@@ -14,7 +14,8 @@
 //!   in an address value only the display name is encoded, never the
 //!   addr-spec: a value whose addr-spec is not ASCII is refused
 //!   (`Error::NonAsciiAddrSpec`), because an encoded-word must not
-//!   appear in an addr-spec (RFC 2047 section 5);
+//!   appear in an addr-spec (RFC 2047 section 5). A quoted display name
+//!   is encoded without its quotes and escaping backslashes;
 //! - An address value is one address: a comma, or an open quote, comment or
 //!   group, which would add or swallow a recipient, is refused;
 //! - No line of the output exceeds 998 bytes (RFC 5322 section 2.1.1);
@@ -355,13 +356,35 @@ fn encode_phrase(header: &'static str, value: &str) -> Result<String, Error> {
             if phrase.is_empty() {
                 Ok(value[i..].to_string())
             } else {
-                Ok(format!("{} {}", encoded_word(phrase), &value[i..]))
+                Ok(format!("{} {}", encoded_word(&phrase_value(phrase)), &value[i..]))
             }
         }
         // Anything else has a non-ASCII addr-spec, which cannot be
         // written as an encoded-word (RFC 2047 section 5).
         _ => Err(Error::NonAsciiAddrSpec(header)),
     }
+}
+
+/// The value of a phrase: quotes delimit a quoted-string and are not
+/// part of its value, and a backslash inside one quotes the next
+/// character (RFC 5322 section 3.2.4). Text outside quotes stays as
+/// written, so quoted and unquoted words may be mixed.
+fn phrase_value(phrase: &str) -> String {
+    let mut value = String::with_capacity(phrase.len());
+    let mut chars = phrase.chars();
+    let mut in_quote = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => in_quote = !in_quote,
+            '\\' if in_quote => {
+                if let Some(escaped) = chars.next() {
+                    value.push(escaped);
+                }
+            }
+            _ => value.push(c),
+        }
+    }
+    value
 }
 
 /// Whether `value`, as it is written, stays one entry of a list of addresses
