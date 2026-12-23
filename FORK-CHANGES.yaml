@@ -1530,3 +1530,4 @@ files:
   - {"path": "rattle/library/std/specs/Collections/RawMap.antt", "change": "edited", "why": "Words for a change of a hash table whose keys have no laws: `Has`, `Reorders`, `Replaces`, `Adds`, `Loses` (#235)"}
   - {"path": "rattle/library/core/src/result.rt", "change": "edited", "why": "`mod defaulting` for `Result::map_or_default` (#881); contracts for `or_else`, `map_or_else`, `inspect` and `inspect_err` (#235)"}
   - {"path": "rattle/library/third_party/rust/core/src/option.rt", "change": "edited", "why": "`mod defaulting` for `Option::map_or_default` (#881); a contract for `inspect` (#235)"}
+  - {"path": "rattle/library/third_party/rust/std/src/lang/rust/sync/errors.rt", "change": "edited", "why": "Contracts for the Rust dialect's `PoisonError`: it holds the guard that it was made with (#235)"}
