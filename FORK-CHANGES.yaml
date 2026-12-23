@@ -1539,3 +1539,4 @@ files:
   - {"path": "rattle/library/third_party/rust/std/src/lang/rust/sync/condvar.rt", "change": "edited", "why": "The same for the waits of the Rust dialect's `Condvar` (#235)"}
   - {"path": "rattle/library/third_party/rust/core/src/lang/rust/traits.rt", "change": "edited", "why": "Contracts for the dialect's `min`, `max` and `clamp` (#235)"}
   - {"path": "rattle/library/core/src/num/float_parts.rt", "change": "edited", "why": "Contracts for `is_normal`, `is_subnormal`, `abs_sub` and the `algebraic_` operations (#235)"}
+  - {"path": "rattle/library/core/src/lang/rust/ranges.rt", "change": "edited", "why": "What `contains` and `is_empty` answer for a used-up `RangeInclusive` (#235)"}
