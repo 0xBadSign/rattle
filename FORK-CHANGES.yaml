@@ -1540,3 +1540,10 @@ files:
   - {"path": "rattle/library/third_party/rust/core/src/lang/rust/traits.rt", "change": "edited", "why": "Contracts for the dialect's `min`, `max` and `clamp` (#235)"}
   - {"path": "rattle/library/core/src/num/float_parts.rt", "change": "edited", "why": "Contracts for `is_normal`, `is_subnormal`, `abs_sub` and the `algebraic_` operations (#235)"}
   - {"path": "rattle/library/core/src/lang/rust/ranges.rt", "change": "edited", "why": "What `contains` and `is_empty` answer for a used-up `RangeInclusive` (#235)"}
+  - {"path": "rattle/library/core/specs/Text/Utf16.antt", "change": "edited", "why": "The text that decoded UTF-16 gives, with and without replacement, and the units in bytes (#235)"}
+  - {"path": "rattle/library/core/specs/Text/Lemmas/Drained.antt", "change": "edited", "why": "One step of a decoder, over any iterator of units (#235)"}
+  - {"path": "rattle/library/std/specs/Lib.antt", "change": "edited", "why": "Contracts can name the specification of UTF-16 (#235)"}
+  - {"path": "rattle/library/third_party/rust/std/src/string/decoding.rt", "change": "edited", "why": "Contracts for `from_utf16` and `from_utf16_lossy` (#235)"}
+  - {"path": "rattle/library/std/proofs/Invariants/String.antt", "change": "edited", "why": "The invariants of the loops that decode UTF-16 (#235)"}
+  - {"path": "rattle/library/std/proofs/Invariants.antt", "change": "edited", "why": "Export them (#235)"}
+  - {"path": "rattle/library/std/proofs/Lib.antt", "change": "edited", "why": "Export the proofs about UTF-16 (#235)"}
