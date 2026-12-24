@@ -169,6 +169,7 @@ class Keeping(CacheBase):
         status, err = self.again(pkg)
         self.assertEqual(self.exec.restored(), [False, False, False])
 
+    @unittest.skipIf(os.name == "nt", "the cache and the lock of a proof are POSIX files; `prove` refuses on Windows")
     def test_clean_removes_it_but_clean_release_does_not(self):
         pkg = self.program()
         self.again(pkg)

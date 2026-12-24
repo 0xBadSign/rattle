@@ -118,6 +118,12 @@ class Base(unittest.TestCase):
         with _cwd(folder):
             return run_cargo_rattle(*argv)
 
+    def clean(self, folder, *argv):
+        """`clean` as the system that this really is. The tests pretend to be Linux (see `windows`), but the lock that `prove`
+        keeps is a POSIX file, which Windows has not: `clean` takes the Linux road only on Linux."""
+        with mock.patch.object(cargo_rattle, "IS_WINDOWS", os.name == "nt"):
+            return self.run_in(folder, "clean", *argv)
+
     def project(self, name="hello", main=True, extra=None):
         """A project folder made by `new`; `extra` changes its manifest."""
         folder = self.work / name
@@ -1044,7 +1050,7 @@ class Clean(Base):
     def test_clean_removes_target_and_counts(self):
         folder = self.two_crates()
         self.build(folder)
-        code, _, err = self.run_in(folder, "clean")
+        code, _, err = self.clean(folder)
         self.assertEqual(code, 0, err)
         self.assertRegex(err, r"Removed \d+ files, [\d.]+(B|KiB) total")
         self.assertFalse((folder / "target").exists())
@@ -1055,13 +1061,13 @@ class Clean(Base):
         folder = self.project()
         self.build(folder)
         self.build(folder, "--release")
-        self.run_in(folder, "clean", "--release")
+        self.clean(folder, "--release")
         self.assertTrue((folder / "target/debug").is_dir())
         self.assertFalse((folder / "target/release").exists())
 
     def test_clean_needs_no_compiler_and_no_target(self):
         folder = self.project()
-        code, _, err = self.run_in(folder, "clean")
+        code, _, err = self.clean(folder)
         self.assertEqual(code, 0, err)
         self.assertIn("Removed 0 files", err)
 
@@ -1070,7 +1076,7 @@ class Clean(Base):
         (folder / "target").mkdir()
         write(folder / "target/x", "x")
         write(folder / "Rattle.json", '{"name": "hello", "version": "0.1.0", "crates": 3}')
-        self.assertEqual(self.run_in(folder, "clean")[0], 0)
+        self.assertEqual(self.clean(folder)[0], 0)
         self.assertFalse((folder / "target").exists())
 
     @unittest.skipUnless(POSIX, "a link needs rights on Windows")
@@ -1079,7 +1085,7 @@ class Clean(Base):
         elsewhere = self.tmp / "elsewhere"
         write(elsewhere / "keep.txt", "mine")
         os.symlink(elsewhere, folder / "target")
-        self.run_in(folder, "clean")
+        self.clean(folder)
         self.assertFalse((folder / "target").exists())
         self.assertEqual((elsewhere / "keep.txt").read_text(), "mine")
 
@@ -1087,7 +1093,7 @@ class Clean(Base):
         folder = self.project()
         write(folder / "target/debug/x", "x")
         (folder / "target/debug/x").chmod(stat.S_IREAD)
-        self.run_in(folder, "clean")
+        self.clean(folder)
         self.assertFalse((folder / "target").exists())
 
 

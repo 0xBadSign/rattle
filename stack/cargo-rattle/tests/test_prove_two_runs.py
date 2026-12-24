@@ -11,12 +11,16 @@ Run: python3 -m unittest test_prove_two_runs -v
 """
 
 import errno
-import fcntl
 import os
 import shutil
 import unittest
 from pathlib import Path
 from unittest import mock
+
+try:
+    import fcntl
+except ImportError:  # Windows: the lock files of a proof are POSIX files, and `prove` itself refuses there
+    fcntl = None
 
 from test_build import write
 from test_cargo_rattle import cargo_rattle
@@ -53,6 +57,7 @@ class Texts(Exec):
         return done
 
 
+@unittest.skipIf(fcntl is None, "the lock files of a proof need fcntl, which Windows has not (`prove` refuses there)")
 class Two(ProveBase):
     def setUp(self):
         super().setUp()
