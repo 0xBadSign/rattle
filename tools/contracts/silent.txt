@@ -145,25 +145,11 @@ core::mem::unproved::<ManuallyDrop<T>>::drop: slot
 core::mem::unproved::<ManuallyDrop<T>>::take: result, slot
 core::mem::unproved::<MaybeUninit<T>>::assume_init_read: result
 core::mem::unproved::<MaybeUninit<T>>::zeroed: result
-core::num::float_parts::float_parts!::<$T>::abs_sub: result
-core::num::float_parts::float_parts!::<$T>::algebraic_add: result
-core::num::float_parts::float_parts!::<$T>::algebraic_div: result
-core::num::float_parts::float_parts!::<$T>::algebraic_mul: result
-core::num::float_parts::float_parts!::<$T>::algebraic_rem: result
-core::num::float_parts::float_parts!::<$T>::algebraic_sub: result
-core::num::float_parts::float_parts!::<$T>::is_normal: result
-core::num::float_parts::float_parts!::<$T>::is_subnormal: result
 core::num::float_parts::float_parts!::<$T>::to_int_unchecked: result
 core::num::floats::floats!::<$T>::to_degrees: result
 core::num::floats::floats!::<$T>::to_radians: result
 core::num::limits::functions!::<$T>::max_value: result
 core::num::limits::functions!::<$T>::min_value: result
-core::num::nonzero::unsigned::unsigned!::<NonZero<$T>>::isolate_highest_one: result
-core::num::nonzero::unsigned::unsigned!::<NonZero<$T>>::isolate_lowest_one: result
-core::num::signed::ones::ones!::<$T>::isolate_highest_one: result
-core::num::signed::ones::ones!::<$T>::isolate_lowest_one: result
-core::num::unsigned::ones::ones!::<$T>::isolate_highest_one: result
-core::num::unsigned::ones::ones!::<$T>::isolate_lowest_one: result
 core::num::wrappers::bitwise!::<$Wrapper<T> as Not>::not: result
 core::object::calls::calls!::<&'a mut(dyn FnMut<A, Output = R> + Unconditional + Drop + $marker + 'b) as FnMut<A>>::call_mut: result, self
 core::object::calls::calls!::<&'a(dyn Fn<A, Output = R> + Unconditional + Drop + $marker + 'b) as Fn<A>>::call: result
@@ -263,17 +249,10 @@ std::collections::btree_map::raw_entry::<Entry<'a, K, V>>::or_default: result
 std::collections::btree_map::raw_entry::<Entry<'a, K, V>>::or_insert: result
 std::collections::btree_map::raw_entry::<Entry<'a, K, V>>::or_insert_with: result
 std::collections::btree_map::raw_entry::<Entry<'a, K, V>>::or_insert_with_key: result
-std::collections::btree_map::raw_entry::<OccupiedEntry<'a, K, V>>::get: result
-std::collections::btree_map::raw_entry::<OccupiedEntry<'a, K, V>>::get_mut: result, self
-std::collections::btree_map::raw_entry::<OccupiedEntry<'a, K, V>>::insert: result, self
-std::collections::btree_map::raw_entry::<OccupiedEntry<'a, K, V>>::into_mut: result
-std::collections::btree_map::raw_entry::<OccupiedEntry<'a, K, V>>::key: result
 std::collections::btree_map::raw_entry::<OccupiedEntry<'a, K, V>>::remove: result
 std::collections::btree_map::raw_entry::<OccupiedEntry<'a, K, V>>::remove_entry: result
 std::collections::btree_map::raw_entry::<VacantEntry<'a, K, V>>::insert: result
 std::collections::btree_map::raw_entry::<VacantEntry<'a, K, V>>::insert_entry: result
-std::collections::btree_map::raw_entry::<VacantEntry<'a, K, V>>::into_key: result
-std::collections::btree_map::raw_entry::<VacantEntry<'a, K, V>>::key: result
 std::collections::btree_set::<BTreeSet<K> as Debug>::fmt: result, f
 std::collections::btree_set::<Iter<'_, K> as Debug>::fmt: result, f
 std::collections::btree_set::<Range<'_, K> as Debug>::fmt: result, f
@@ -284,13 +263,6 @@ std::collections::hash_map::loose::<Entry<'a, K, V>>::and_modify: result
 std::collections::hash_map::loose::<Entry<'a, K, V>>::or_default: result
 std::collections::hash_map::loose::<Entry<'a, K, V>>::or_insert: result
 std::collections::hash_map::loose::<Entry<'a, K, V>>::or_insert_with: result
-std::collections::hash_map::loose::<OccupiedEntry<'a, K, V>>::get: result
-std::collections::hash_map::loose::<OccupiedEntry<'a, K, V>>::get_mut: result, self
-std::collections::hash_map::loose::<OccupiedEntry<'a, K, V>>::insert: result, self
-std::collections::hash_map::loose::<OccupiedEntry<'a, K, V>>::key: result
-std::collections::hash_map::loose::<OccupiedEntry<'a, K, V>>::remove: result
-std::collections::hash_map::loose::<VacantEntry<'a, K, V>>::insert: result
-std::collections::hash_map::loose::<VacantEntry<'a, K, V>>::key: result
 std::collections::hash_map::map::<HashMap<K, V, S> as Debug>::fmt: result, f
 std::collections::hash_map::map::<HashMap<K, V, S>>::hasher: result
 std::collections::hash_map::map::<HashMap<K, V, S>>::try_reserve: result
@@ -951,12 +923,6 @@ std::string::<String as Extend<String>>::extend: self
 std::string::<String as Extend<char>>::extend: self
 std::string::FromUtf8Error::utf8_error: result
 std::string::box_str::<String as Extend<BoxStr>>::extend: self
-std::string::byte_order::String::from_utf16be: result
-std::string::byte_order::String::from_utf16be_lossy: result
-std::string::byte_order::String::from_utf16le: result
-std::string::byte_order::String::from_utf16le_lossy: result
-std::string::decoding::String::from_utf16: result
-std::string::decoding::String::from_utf16_lossy: result
 std::string::drain::<Drain<'_> as Debug>::fmt: result, f
 std::string::unproved::String::as_mut_vec: result, self
 std::sync::arc::object::counts::unproved::downcast!::<Arc<dyn Any + $bound + 'b>>::downcast: result

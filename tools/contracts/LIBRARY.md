@@ -129,12 +129,12 @@ Written by `python3 -B tools/contracts/library.py --write`.
 | `core::num::limits` | none |
 | `core::num::nonzero` | all |
 | `core::num::nonzero::signed` | all |
-| `core::num::nonzero::unsigned` | some |
+| `core::num::nonzero::unsigned` | all |
 | `core::num::partial` | all |
 | `core::num::signed::arithmetic` | all |
 | `core::num::signed::dividing` | all |
 | `core::num::signed::mixed` | all |
-| `core::num::signed::ones` | some |
+| `core::num::signed::ones` | all |
 | `core::num::signed::powers` | all |
 | `core::num::signed::shifts` | all |
 | `core::num::signed::signs` | all |
@@ -143,7 +143,7 @@ Written by `python3 -B tools/contracts/library.py --write`.
 | `core::num::unsigned::carrying` | all |
 | `core::num::unsigned::dividing` | all |
 | `core::num::unsigned::mixed` | all |
-| `core::num::unsigned::ones` | some |
+| `core::num::unsigned::ones` | all |
 | `core::num::unsigned::powers` | all |
 | `core::num::unsigned::shifts` | all |
 | `core::num::unsigned::unchecked` | all |
@@ -285,7 +285,7 @@ Written by `python3 -B tools/contracts/library.py --write`.
 | `std::collections::btree_map::extracting` | all |
 | `std::collections::btree_map::iter` | none |
 | `std::collections::btree_map::key_range` | all |
-| `std::collections::btree_map::raw_entry` | none |
+| `std::collections::btree_map::raw_entry` | some |
 | `std::collections::btree_set` | some |
 | `std::collections::btree_set::methods` | all |
 | `std::collections::extending` | all |
@@ -427,9 +427,9 @@ Written by `python3 -B tools/contracts/library.py --write`.
 | `std::slice::sort` | all |
 | `std::string` | some |
 | `std::string::box_str` | none |
-| `std::string::byte_order` | none |
+| `std::string::byte_order` | all |
 | `std::string::capacity` | all |
-| `std::string::decoding` | some |
+| `std::string::decoding` | all |
 | `std::string::drain` | some |
 | `std::string::editing` | all |
 | `std::string::extending` | all |
