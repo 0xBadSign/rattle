@@ -46,6 +46,9 @@ core::cell::<UnsafeCell<T>>::get_mut: result, self
 core::cell::<UnsafeCell<T>>::raw_get: result
 core::cell::lazy_cell::<LazyCell<T, F> as Deref>::deref: result
 core::cell::lazy_cell::<LazyCell<T, F>>::force: result
+core::cell::lazy_cell::<LazyCell<T, F>>::force_mut: result, this  # a lazy value's state is behind a cell, which no clause sees
+core::cell::lazy_cell::<LazyCell<T, F>>::get: result  # a lazy value's state is behind a cell, which no clause sees
+core::cell::lazy_cell::<LazyCell<T, F>>::get_mut: result, this  # a lazy value's state is behind a cell, which no clause sees
 core::cell::lazy_cell::<LazyCell<T, F>>::new: result
 core::cell::once_cell::<OnceCell<T>>::get: result
 core::cell::once_cell::<OnceCell<T>>::get_mut: result, self
@@ -145,25 +148,11 @@ core::mem::unproved::<ManuallyDrop<T>>::drop: slot
 core::mem::unproved::<ManuallyDrop<T>>::take: result, slot
 core::mem::unproved::<MaybeUninit<T>>::assume_init_read: result
 core::mem::unproved::<MaybeUninit<T>>::zeroed: result
-core::num::float_parts::float_parts!::<$T>::abs_sub: result
-core::num::float_parts::float_parts!::<$T>::algebraic_add: result
-core::num::float_parts::float_parts!::<$T>::algebraic_div: result
-core::num::float_parts::float_parts!::<$T>::algebraic_mul: result
-core::num::float_parts::float_parts!::<$T>::algebraic_rem: result
-core::num::float_parts::float_parts!::<$T>::algebraic_sub: result
-core::num::float_parts::float_parts!::<$T>::is_normal: result
-core::num::float_parts::float_parts!::<$T>::is_subnormal: result
 core::num::float_parts::float_parts!::<$T>::to_int_unchecked: result
 core::num::floats::floats!::<$T>::to_degrees: result
 core::num::floats::floats!::<$T>::to_radians: result
 core::num::limits::functions!::<$T>::max_value: result
 core::num::limits::functions!::<$T>::min_value: result
-core::num::nonzero::unsigned::unsigned!::<NonZero<$T>>::isolate_highest_one: result
-core::num::nonzero::unsigned::unsigned!::<NonZero<$T>>::isolate_lowest_one: result
-core::num::signed::ones::ones!::<$T>::isolate_highest_one: result
-core::num::signed::ones::ones!::<$T>::isolate_lowest_one: result
-core::num::unsigned::ones::ones!::<$T>::isolate_highest_one: result
-core::num::unsigned::ones::ones!::<$T>::isolate_lowest_one: result
 core::num::wrappers::bitwise!::<$Wrapper<T> as Not>::not: result
 core::object::calls::calls!::<&'a mut(dyn FnMut<A, Output = R> + Unconditional + Drop + $marker + 'b) as FnMut<A>>::call_mut: result, self
 core::object::calls::calls!::<&'a(dyn Fn<A, Output = R> + Unconditional + Drop + $marker + 'b) as Fn<A>>::call: result
@@ -196,6 +185,9 @@ core::ptr::non_null::<NonNull<T>>::from_mut: result, value
 core::ptr::non_null::<NonNull<T>>::from_ref: result
 core::ptr::references::<NonNull<T> as From<&T>>::from: result
 core::ptr::references::<NonNull<T> as From<&mut T>>::from: result
+core::ptr::unproved::<*const T>::read_volatile: result  # on purpose: a volatile access may see what a device or another process changed, so no clause may promise the last write
+core::ptr::unproved::<*mut T>::read_volatile: result  # on purpose: a volatile access may see what a device or another process changed, so no clause may promise the last write
+core::ptr::unproved::read_volatile: result  # on purpose: a volatile access may see what a device or another process changed, so no clause may promise the last write
 core::simd::vector::<Simd<T, N> as Default>::default: result
 core::slice::disjoint::unproved::<MutSlice<'a, T>>::align_to_mut: result
 core::slice::disjoint::unproved::<RefSlice<'a, T>>::align_to: result
@@ -263,17 +255,10 @@ std::collections::btree_map::raw_entry::<Entry<'a, K, V>>::or_default: result
 std::collections::btree_map::raw_entry::<Entry<'a, K, V>>::or_insert: result
 std::collections::btree_map::raw_entry::<Entry<'a, K, V>>::or_insert_with: result
 std::collections::btree_map::raw_entry::<Entry<'a, K, V>>::or_insert_with_key: result
-std::collections::btree_map::raw_entry::<OccupiedEntry<'a, K, V>>::get: result
-std::collections::btree_map::raw_entry::<OccupiedEntry<'a, K, V>>::get_mut: result, self
-std::collections::btree_map::raw_entry::<OccupiedEntry<'a, K, V>>::insert: result, self
-std::collections::btree_map::raw_entry::<OccupiedEntry<'a, K, V>>::into_mut: result
-std::collections::btree_map::raw_entry::<OccupiedEntry<'a, K, V>>::key: result
 std::collections::btree_map::raw_entry::<OccupiedEntry<'a, K, V>>::remove: result
 std::collections::btree_map::raw_entry::<OccupiedEntry<'a, K, V>>::remove_entry: result
 std::collections::btree_map::raw_entry::<VacantEntry<'a, K, V>>::insert: result
 std::collections::btree_map::raw_entry::<VacantEntry<'a, K, V>>::insert_entry: result
-std::collections::btree_map::raw_entry::<VacantEntry<'a, K, V>>::into_key: result
-std::collections::btree_map::raw_entry::<VacantEntry<'a, K, V>>::key: result
 std::collections::btree_set::<BTreeSet<K> as Debug>::fmt: result, f
 std::collections::btree_set::<Iter<'_, K> as Debug>::fmt: result, f
 std::collections::btree_set::<Range<'_, K> as Debug>::fmt: result, f
@@ -284,13 +269,6 @@ std::collections::hash_map::loose::<Entry<'a, K, V>>::and_modify: result
 std::collections::hash_map::loose::<Entry<'a, K, V>>::or_default: result
 std::collections::hash_map::loose::<Entry<'a, K, V>>::or_insert: result
 std::collections::hash_map::loose::<Entry<'a, K, V>>::or_insert_with: result
-std::collections::hash_map::loose::<OccupiedEntry<'a, K, V>>::get: result
-std::collections::hash_map::loose::<OccupiedEntry<'a, K, V>>::get_mut: result, self
-std::collections::hash_map::loose::<OccupiedEntry<'a, K, V>>::insert: result, self
-std::collections::hash_map::loose::<OccupiedEntry<'a, K, V>>::key: result
-std::collections::hash_map::loose::<OccupiedEntry<'a, K, V>>::remove: result
-std::collections::hash_map::loose::<VacantEntry<'a, K, V>>::insert: result
-std::collections::hash_map::loose::<VacantEntry<'a, K, V>>::key: result
 std::collections::hash_map::map::<HashMap<K, V, S> as Debug>::fmt: result, f
 std::collections::hash_map::map::<HashMap<K, V, S>>::hasher: result
 std::collections::hash_map::map::<HashMap<K, V, S>>::try_reserve: result
@@ -952,12 +930,6 @@ std::string::<String as Extend<String>>::extend: self
 std::string::<String as Extend<char>>::extend: self
 std::string::FromUtf8Error::utf8_error: result
 std::string::box_str::<String as Extend<BoxStr>>::extend: self
-std::string::byte_order::String::from_utf16be: result
-std::string::byte_order::String::from_utf16be_lossy: result
-std::string::byte_order::String::from_utf16le: result
-std::string::byte_order::String::from_utf16le_lossy: result
-std::string::decoding::String::from_utf16: result
-std::string::decoding::String::from_utf16_lossy: result
 std::string::drain::<Drain<'_> as Debug>::fmt: result, f
 std::string::unproved::String::as_mut_vec: result, self
 std::sync::arc::object::counts::unproved::downcast!::<Arc<dyn Any + $bound + 'b>>::downcast: result
@@ -992,6 +964,9 @@ std::sync::barrier::BarrierWaitResult::is_leader: result
 std::sync::lazy_lock::<LazyLock<T, F> as Debug>::fmt: result, f
 std::sync::lazy_lock::<LazyLock<T, F> as Deref>::deref: result
 std::sync::lazy_lock::<LazyLock<T, F>>::force: result
+std::sync::lazy_lock::<LazyLock<T, F>>::force_mut: result, this  # a lazy value's state is behind a cell, which no clause sees
+std::sync::lazy_lock::<LazyLock<T, F>>::get: result  # a lazy value's state is behind a cell, which no clause sees
+std::sync::lazy_lock::<LazyLock<T, F>>::get_mut: result, this  # a lazy value's state is behind a cell, which no clause sees
 std::sync::lazy_lock::<LazyLock<T, F>>::new: result
 std::sync::mutex::<Mutex<T, L> as Debug>::fmt: result, f
 std::sync::mutex::<Mutex<T, L>>::into_inner: result
@@ -1010,8 +985,10 @@ std::sync::mutex::object::<RefMutex<'a, D>>::lock: result
 std::sync::mutex::object::<RefMutex<'a, D>>::try_lock: result
 std::sync::mutex::object::<RefMutex<'b, D> as DerefUnsized<'a>>::deref: result
 std::sync::once::<Once as Debug>::fmt: result, f
+std::sync::once::<OnceState as Debug>::fmt: result, f  # a Once is a futex word, and no clause sees it
 std::sync::once::Once::is_completed: result
 std::sync::once::Once::new: result
+std::sync::once::OnceState::is_poisoned: result  # a Once is a futex word, and no clause sees it
 std::sync::once_lock::<OnceLock<T> as Clone>::clone: result
 std::sync::once_lock::<OnceLock<T> as Debug>::fmt: result, f
 std::sync::once_lock::<OnceLock<T> as Default>::default: result
