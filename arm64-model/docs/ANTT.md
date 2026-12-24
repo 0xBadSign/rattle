@@ -58,3 +58,12 @@ antt check antt/src
 ```
 
 The first run was made with the preview 2 build of `antt` (`ghcr.io/rattle-foundation/antt`); check it again with the `antt` built from this tree.
+
+## What the tool prints and what a person writes
+
+`antt/tools/symexec.py` runs the words of a function symbolically and prints the states, the proof that `runN` reaches the last, the value of every
+register and of sp at the end, "every other register is as before", the loads that come back from the stack, and "memory is unchanged outside the window", for each path
+through the function. `tools/sym_all.py` holds the four calls (`add`, the first and last part of `sum`, `largest`) and `--check` compares what it would print with the
+files. Nothing it prints is trusted: `antt check` checks it, and `tools/planted.py` changes a printed line and expects the refusal. It does not do calls (`bl`)
+or loops by itself: the pass of the loop of `sum` (`SumLoop.antt`) and the induction over it are still by hand. A person gives the specification, the
+hypotheses about the start state, and how the paths join (`LargestTheorem.antt`).

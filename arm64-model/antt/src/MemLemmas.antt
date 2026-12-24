@@ -155,3 +155,7 @@ readMem-agree s u lo hi a h hb c = rw (r0, r1, r2, r3, r4, r5, r6, r7) refl
     r6 = readByte-agree s u (wadd a 6) (h (wadd a 6) (out 6 omega))
     r7 : readByte s (wadd a 7) ≡ readByte u (wadd a 7)
     r7 = readByte-agree s u (wadd a 7) (h (wadd a 7) (out 7 omega))
+
+-- A word read depends on the memory map alone.
+pub readMem-mem : (s u : State) (a : ℕ) → s.mem ≡ u.mem → readMem s a ≡ readMem u a
+readMem-mem s u a h = rw h refl

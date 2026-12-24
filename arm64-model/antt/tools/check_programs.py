@@ -21,7 +21,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 CASES = {
-    "aarch64-linux": [("main.rt", "main", "src/Main42.antt"), ("sum.rt", "sumCode", "src/SumCode.antt")],
+    "aarch64-linux": [("main.rt", "main", "src/Main42.antt"), ("sum.rt", "sumCode", "src/SumCode.antt"), ("largest.rt", "largestCode", "src/LargestCode.antt")],
     "arm64-macos": [("main.rt", "macMain", "src/Main42Mac.antt")],
 }
 LIBS = ["core", "os", "access", "global", "alloc", "heap", "std"]

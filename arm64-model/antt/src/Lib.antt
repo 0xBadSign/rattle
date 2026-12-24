@@ -32,3 +32,11 @@ pub mod SumInd
 pub mod SumExit
 pub mod SumTheorem
 pub mod Convention
+pub mod Cond
+pub mod LargestCode
+pub mod LargestStraight
+pub mod LargestSym
+pub mod LargestTheorem
+pub mod AddSym
+pub mod ProSym
+pub mod ExitSym

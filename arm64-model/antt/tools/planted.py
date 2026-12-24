@@ -22,6 +22,10 @@ PLANTS = [
     ("the statement says the result is one more", "src/SumTheorem.antt", "pub result : r.regs 0 ≡ tri (s.regs 0) % 18446744073709551616",
      "pub result : r.regs 0 ≡ (tri (s.regs 0) + 1) % 18446744073709551616", "SumTheorem"),
     ("the calling convention is claimed for the faulty bytes of sum", "+PlantConv", None, None, "PlantConv"),
+    ("the calling convention is claimed for the faulty bytes of largest", "+PlantLargestConv", None, None, "PlantLargestConv"),
+    ("a line printed by symexec.py is changed: largest returns the wrong argument", "src/LargestSym.antt",
+     "pub largest0R0 : (s : State) → largest0Hyp s → (largest0S18 s).regs 0 ≡ s.regs 0", "pub largest0R0 : (s : State) → largest0Hyp s → (largest0S18 s).regs 0 ≡ s.regs 1", "LargestSym"),
+    ("the compare of largest is turned round in the words (b.cs becomes b.cc)", "src/LargestCode.antt", "0x54000062", "0x54000063", None),
 ]
 
 
