@@ -37,6 +37,7 @@ impl<T: Drop> RwLock<T> {
     #[partial]
     pub fn read(&self) -> LockResult<RwLockReadGuard<'_, T>>
         ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
+        panics_only_if { ⊥ }
     {
         Ok(self.0.read())
     }
@@ -53,6 +54,7 @@ impl<T: Drop> RwLock<T> {
     #[partial]
     pub fn write(&self) -> LockResult<RwLockWriteGuard<'_, T>>
         ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
+        panics_only_if { ⊥ }
     {
         Ok(self.0.write())
     }
