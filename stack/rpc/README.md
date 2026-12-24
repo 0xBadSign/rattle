@@ -167,7 +167,7 @@ let router = rpc::mount_with(router, vec![list::route(), save::route()], state);
 
 ## Limits
 
-Whole numbers must fit in ±2^53 (they travel as JSON numbers); larger ones are refused on both sides. Nesting deeper than the JSON depth limit is refused, a length longer than the input is refused before any allocation, a length that fits reserves nothing (memory grows with the items read, at every level), and a map with one key twice is refused. A function name is used once per router; `mount` panics on a second. The text of a non-200 answer is cut to 200 bytes in `Error::Status`.
+Integers must be within ±(2^53 - 1), since they travel as JSON numbers. The side that reads refuses a larger one; the side that writes rounds it, so send such a number as a `String`. Nesting deeper than the JSON depth limit is refused, a length longer than the input is refused before any allocation, a length that fits reserves nothing (memory grows with the items read, at every level), and a map with one key twice is refused. A function name is used once per router; `mount` panics on a second. The text of a non-200 answer is cut to 200 bytes in `Error::Status`.
 
 ## Tests
 
