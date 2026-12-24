@@ -4383,7 +4383,8 @@ CONTROLS = [
      "the_default_nonce_comes_from_the_system_and_is_fresh"),
     ("postgres", "postgres/src/message.rs",
      "if body_len > self.max_message {", "if body_len > self.max_message << 12 {",
-     "a_length_over_the_limit_is_refused_before_the_body_arrives"),
+     # the limit of the sign-in is the same field, so its test fails with it
+     ("a_length_over_the_limit_is_refused_before_the_body_arrives", "a_message_is_short_until_the_sign_in_is_done")),
     ("postgres", "postgres/src/lib.rs",
      "Decoder::new(options.max_message.min(login::MAX_MESSAGE))", "Decoder::new(options.max_message)",
      "a_message_is_short_until_the_sign_in_is_done"),
