@@ -1529,3 +1529,10 @@ files:
   - {"path": "rattle/compiler/backend/refinement/assembly/lemmas/Direct/Integers.antt", "change": "edited", "why": "Makes by_lanes public so that Funnels can use it"}
   - {"path": "rattle/compiler/backend/refinement/x86/specs/Subset.antt", "change": "edited", "why": "Lets executables use the IFMA feature and the double-shift, multiply-add-52 and multishift instructions (trusted file; the instructions come from Brian Bland's patch)"}
   - {"path": "rattle/compiler/backend/refinement/linux/tests/lemmas/Avx512.antt", "change": "edited", "why": "The host the AVX-512 test program runs on now reports IFMA in CPUID leaf 7 (bit 21 of EBX), which the program needs after the sidewinder patch; Zen 5 reports it"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "Says that the processor level needs IFMA as well as VBMI, since the instruction subset now asks for avx512ifma"}
+  - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "Says that the processor level needs IFMA as well as VBMI, since the instruction subset now asks for avx512ifma"}
+  - {"path": "rattle/bazel/proofs.bzl", "change": "edited", "why": "Says that the processor level needs IFMA as well as VBMI, since the instruction subset now asks for avx512ifma"}
+  - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Says that the processor level needs IFMA as well as VBMI, since the instruction subset now asks for avx512ifma, with the source for it"}
+  - {"path": "rattle/logic/assembly/README.md", "change": "edited", "why": "Says that the processor level needs IFMA as well as VBMI, since the instruction subset now asks for avx512ifma"}
+  - {"path": "rattle/examples/zlib/benchmark/codecs.js", "change": "edited", "why": "Asks for IFMA as well when it picks the assembly builds by the CPU flags"}
+  - {"path": "rattle/tests/prover/assembly.sh", "change": "edited", "why": "Checks that a function for the AVX-512 processor may use vpmadd52luq"}
