@@ -1,0 +1,309 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Rotates, funnel shifts, the product of 52 bits and the multishift of bytes.
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.assembly_theory.specs.Lemmas.Direct.Integers use by_lanes
+from Rattle.assembly_theory.specs.Lemmas.Direct.Performs use IsRight
+from RattleAssembly.Operands use Width, width32, width64
+from RattleAssembly.State use size32, size64, size8
+use RattleAssembly.Vector as V
+use RattleAssembly.Wide as W
+from Rattle.x64.specs.Operand use byte
+from RattleX86Words.Proofs.Words use toNat-ofNat_of_lt, toNat-add, toNat-lane, toNat-append, toNat-mul, toNat-slice, toNat-zext, toNat-zext_wider
+from X86.Arith.Packed use product52
+from X86.Arith.Lanes use mapLanes, zipLanes
+from X86.Arith.Shuffle use bytesAt
+from X86.Insn.Simd.VecOperand use Shape-allLanesOf
+from RattleAssembly.State use joined, lane
+from RattleAssembly.Proofs.Lanes use joined-bytes, joined-cong, joined-lt, lane-lane
+from Rattle.assembly_theory.specs.Lemmas.Vectors use fills-lt
+from Rattle.assembly_theory.specs.Lemmas.Direct.Performs use by_operands, toNat-lane as toNat-lane_size, toNat-ofLanes
+use X86.Base.Bits
+use X86.Base.Size as Z
+from X86.Base.Bits use Bits, toNat
+from X86.Std.BitVec use add
+from native.Nat use
+    pow-add, div-add-mod, div-lt_iff_lt-mul, mod-eq_of_lt, mod-lt, mod-mod, mul-add-div_right, mul-add-mod_self_left,
+    mul-le-mul_left
+from std.Path use sym, ap
+from RattleX86Arithmetic.Proofs.Lanes use as_truncated
+from RattleX86Arithmetic.Proofs.Shifts use toNat-ShiftOp-rol, toNat-ShiftOp-ror
+from X86.Arith.Packed use PackedOp-apply
+from X86.Arith.Scalar use ShiftOp-apply
+from X86.Syntax.General use ShiftOp
+from X86.Syntax.Simd use PackedOp
+from std.Bool use cond
+from X86.Arith.Scalar use Direction-shiftIn
+from X86.Init use ◌+++◌
+from X86.Std.BitVec use toNat_lt
+from X86.Syntax.General use Direction
+from native.Bits use two-pow-pos
+use X86.Insn.Instr as Model
+from std.Bool use Bool, false, true
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+prod_lt : (a b : ℕ) → a < 2 ^ 52 → b < 2 ^ 52 → a * b < 2 ^ 104
+prod_lt a b ha hb = grind
+
+toNat-product52 : (y z : Bits 64) → toNat (product52 y z) ≡ toNat y % 2 ^ 52 * (toNat z % 2 ^ 52)
+unfolding product52 X86.Arith.Scalar.Sign-product X86.Arith.Scalar.Sign-extend
+toNat-product52 y z = rw (toNat-mul, toNat-zext, toNat-zext, toNat-zext, toNat-zext)
+      (let ha : toNat y % 2 ^ 52 < 2 ^ 52 = omega in
+       let hb : toNat z % 2 ^ 52 < 2 ^ 52 = omega in
+       let ha' : toNat y % 2 ^ 52 < 2 ^ 104 = omega in
+       let hb' : toNat z % 2 ^ 52 < 2 ^ 104 = omega in
+       rw (mod-eq_of_lt ha', mod-eq_of_lt hb', mod-eq_of_lt (prod_lt _ _ ha hb)) refl)
+
+-- ## A funnel is a quotient
+
+-- The part of a pair `A` then `B`, of two numbers below `P * Q`, that starts at `P` and is
+-- as wide as `P * Q`.
+funnel_key : (P Q A B : ℕ) → 0 < P → 0 < Q → A < P * Q → B < P * Q
+    → (A * (P * Q) + B) / P % (P * Q) ≡ (A * Q % (P * Q) + B / P) % (P * Q)
+funnel_key P Q A B pP pQ hA hB =
+    let e1 : A * (P * Q) + B ≡ A * Q * P + B = grind in
+    let e2 : (A * (P * Q) + B) / P ≡ A * Q + B / P = rw e1 (mul-add-div_right pP (A * Q) B) in
+    let hB' : B < Q * P = grind in
+    let r_lt : B / P < Q = (div-lt_iff_lt-mul pP).1 hB' in
+    let eA : P * (A / P) + A % P ≡ A = div-add-mod A P in
+    let u_lt : A % P < P = mod-lt A pP in
+    let eQ : A * Q ≡ P * Q * (A / P) + Q * (A % P) =
+      sym (ap (λ t. t * Q) eA) ∙ grind in
+    let u_fits : Q * (A % P) + Q ≤ P * Q =
+      let t : Q * suc (A % P) ≤ Q * P = mul-le-mul_left Q u_lt in grind in
+    let small : Q * (A % P) < P * Q = grind in
+    let split : A * Q + B / P ≡ P * Q * (A / P) + (Q * (A % P) + B / P) = rw eQ grind in
+    let left : (A * (P * Q) + B) / P % (P * Q) ≡ (Q * (A % P) + B / P) % (P * Q) =
+      ap (λ t. t % (P * Q)) e2 ∙ ap (λ t. t % (P * Q)) split
+      ∙ mul-add-mod_self_left (P * Q) (A / P) (Q * (A % P) + B / P) in
+    let right : A * Q % (P * Q) ≡ Q * (A % P) =
+      ap (λ t. t % (P * Q)) eQ ∙ mul-add-mod_self_left (P * Q) (A / P) (Q * (A % P))
+      ∙ mod-eq_of_lt small in
+    left ∙ sym (ap (λ t. (t + B / P) % (P * Q)) right)
+
+-- ## The model's funnel
+
+pow_split : (n k : ℕ) → k ≤ n → 2 ^ n ≡ 2 ^ (n - k) * 2 ^ k
+pow_split n k k_le = ap (λ t. 2 ^ t) (omega) ∙ pow-add 2 (n - k) k
+
+toNat-shiftIn_left : (n : ℕ) (a b : Bits n) (c : ℕ) → 0 < n
+    → toNat (Direction-shiftIn a b (c % n) Direction.left)
+      ≡ W.funnel_left n (toNat a) (toNat b) c % 2 ^ n
+unfolding Direction-shiftIn
+toNat-shiftIn_left n a b c has_bits =
+    let k_le : c % n ≤ n = omega (mod-lt c has_bits) in
+    let e = pow_split n (c % n) k_le in
+    let hA : toNat a < 2 ^ n = toNat_lt a in
+    let hB : toNat b < 2 ^ n = toNat_lt b in
+    let hA' = rw e at hA in
+    let hB' = rw e at hB in
+    rw (toNat-slice (a +++ b) (n - c % n) n, toNat-append a b, e)
+      (funnel_key _ _ _ _ (two-pow-pos _) (two-pow-pos _) hA' hB')
+
+toNat-shiftIn_right : (n : ℕ) (a b : Bits n) (c : ℕ) → 0 < n
+    → toNat (Direction-shiftIn a b (c % n) Direction.right)
+      ≡ W.funnel_right n (toNat a) (toNat b) c % 2 ^ n
+unfolding Direction-shiftIn
+toNat-shiftIn_right n a b c has_bits =
+    let k_le : c % n ≤ n = omega (mod-lt c has_bits) in
+    let e : 2 ^ n ≡ 2 ^ (c % n) * 2 ^ (n - c % n) = pow_split n (c % n) k_le ∙ grind in
+    let hA : toNat a < 2 ^ n = toNat_lt a in
+    let hB : toNat b < 2 ^ n = toNat_lt b in
+    let hA' = rw e at hA in
+    let hB' = rw e at hB in
+    let key = funnel_key _ _ (toNat b) (toNat a) (two-pow-pos _) (two-pow-pos _) hB' hA' in
+    let comm : toNat b * 2 ^ (n - c % n) % (2 ^ (c % n) * 2 ^ (n - c % n)) + toNat a / 2 ^ (c % n)
+        ≡ toNat a / 2 ^ (c % n) + toNat b * 2 ^ (n - c % n) % (2 ^ (c % n) * 2 ^ (n - c % n)) = grind in
+    rw (toNat-slice (b +++ a) (c % n) n, toNat-append b a, e)
+      (key ∙ ap (λ t. t % (2 ^ (c % n) * 2 ^ (n - c % n))) comm)
+
+ifma_step : (h : ℕ) (x y z : Bits 64)
+    → toNat (add x (Bits.zext 64 (Bits.lane (product52 y z) 52 h)))
+      ≡ (toNat x + toNat y % 2 ^ 52 * (toNat z % 2 ^ 52) / 2 ^ (52 * h) % 2 ^ 52) % 2 ^ 64
+ifma_step h x y z = rw (toNat-add, toNat-zext_wider 64 (Bits.lane (product52 y z) 52 h) omega, toNat-lane, toNat-product52) refl
+
+ifma_low : (s p : ℕ) → (s + p / 2 ^ (52 * 0) % 2 ^ 52) % 2 ^ 64 ≡ (s + p % 2 ^ 52) % 2 ^ 64 % 2 ^ 64
+ifma_low s p = omega
+
+ifma_high : (s p : ℕ) → p < 2 ^ 104 → (s + p / 2 ^ (52 * 1) % 2 ^ 52) % 2 ^ 64 ≡ (s + p / 2 ^ 52) % 2 ^ 64 % 2 ^ 64
+ifma_high s p h = omega
+
+pub add_product_52 : (is_high : Bool) (to a : ℕ) (b : V.Source) → IsRight (W.add_product_52 is_high to a b)
+unfolding X86.Insn.Simd.VecOperand.Operands-run Model.exec X86.Insn.Simd.SimdInt.run X86.Sem.Sem.◌>>=◌ X86.Insn.Simd.SimdInt.runTernary X86.Machine.Prog.bind X86.Syntax.VecShape.Packed-operands X86.Syntax.VecShape.Half-index
+add_product_52 false to a b is_valid =
+    by_lanes size64 to a b (λ x y z. add x (Bits.zext 64 (Bits.lane (product52 y z) 52 0)))
+      (λ old y z. W.with_product_52 false old y z) is_valid refl (λ x y z. ifma_step 0 x y z ∙ ifma_low _ _)
+add_product_52 true to a b is_valid =
+    by_lanes size64 to a b (λ x y z. add x (Bits.zext 64 (Bits.lane (product52 y z) 52 1)))
+      (λ old y z. W.with_product_52 true old y z) is_valid refl (λ x y z. ifma_step 1 x y z ∙ ifma_high _ _ (prod_lt _ _ (omega) (omega)))
+
+-- ## The model's rotation
+
+toNat-rotate : (n : ℕ) (x : Bits n) (c : ℕ) (is_left : Bool) → 0 < n
+    → toNat (ShiftOp-apply x c (cond is_left ShiftOp.rol ShiftOp.ror))
+      ≡ W.rotated is_left n (toNat x) c
+unfolding ShiftOp-apply
+toNat-rotate n x c true has_bits =
+    let same : ShiftOp-apply x c ShiftOp.rol ≡ ShiftOp-apply x (c % n) ShiftOp.rol =
+      rw (mod-mod c n) refl in
+    ap toNat same ∙ toNat-ShiftOp-rol x (c % n) (mod-lt c has_bits)
+toNat-rotate n x c false has_bits = toNat-ShiftOp-ror x c has_bits
+
+pub rotate : (is_left : Bool) (w : Width) (to from count : ℕ) → IsRight (W.rotate is_left w to from count)
+unfolding Model.exec X86.Insn.Simd.SimdInt.run X86.Insn.Simd.MmxOperand.OrMmx-run X86.Insn.Simd.SimdInt.runTernary X86.Syntax.VecShape.Packed-operands X86.Syntax.VecShape.Unary-operands X86.Syntax.VecShape.Shifted-embed X86.Sem.Sem.◌>>=◌ X86.Insn.Simd.VecOperand.Operands-run X86.Insn.Simd.SimdInt.Shifted-source X86.Insn.Simd.VecOperand.readSource X86.Insn.Simd.VecOperand.readVec X86.Sem.Sem.pure X86.Std.BitVec.ofNat X86.Machine.Prog.bind X86.Insn.Simd.VecOperand.writeLanes X86.Arith.Lanes.mapLanes X86.Arith.Lanes.zipLanes3
+rotate true width32 to from count is_valid =
+    by_lanes size32 to to (V.vreg from)
+      (λ _ _ z. ShiftOp-apply z (Bits.toNat (byte count)) (cond true ShiftOp.rol ShiftOp.ror))
+      (λ _ _ n. W.rotated true 32 n count) (grind_qf only is_valid) refl
+      (λ _ _ z. as_truncated _ _ (rw (toNat-ofNat_of_lt 8 count (grind_qf only is_valid))
+          (toNat-rotate 32 z count true omega)))
+rotate true width64 to from count is_valid =
+    by_lanes size64 to to (V.vreg from)
+      (λ _ _ z. ShiftOp-apply z (Bits.toNat (byte count)) (cond true ShiftOp.rol ShiftOp.ror))
+      (λ _ _ n. W.rotated true 64 n count) (grind_qf only is_valid) refl
+      (λ _ _ z. as_truncated _ _ (rw (toNat-ofNat_of_lt 8 count (grind_qf only is_valid))
+          (toNat-rotate 64 z count true omega)))
+rotate false width32 to from count is_valid =
+    by_lanes size32 to to (V.vreg from)
+      (λ _ _ z. ShiftOp-apply z (Bits.toNat (byte count)) (cond false ShiftOp.rol ShiftOp.ror))
+      (λ _ _ n. W.rotated false 32 n count) (grind_qf only is_valid) refl
+      (λ _ _ z. as_truncated _ _ (rw (toNat-ofNat_of_lt 8 count (grind_qf only is_valid))
+          (toNat-rotate 32 z count false omega)))
+rotate false width64 to from count is_valid =
+    by_lanes size64 to to (V.vreg from)
+      (λ _ _ z. ShiftOp-apply z (Bits.toNat (byte count)) (cond false ShiftOp.rol ShiftOp.ror))
+      (λ _ _ n. W.rotated false 64 n count) (grind_qf only is_valid) refl
+      (λ _ _ z. as_truncated _ _ (rw (toNat-ofNat_of_lt 8 count (grind_qf only is_valid))
+          (toNat-rotate 64 z count false omega)))
+
+pub rotate_by : (is_left : Bool) (w : Width) (to a : ℕ) (b : V.Source) → IsRight (W.rotate_by is_left w to a b)
+unfolding X86.Insn.Simd.VecOperand.Operands-run Model.exec X86.Insn.Simd.SimdInt.run X86.Sem.Sem.◌>>=◌ X86.Insn.Simd.SimdInt.runTernary X86.Machine.Prog.bind X86.Syntax.VecShape.Packed-operands X86.Std.BitVec.ofNat X86.Insn.Simd.MmxOperand.OrMmx-run X86.Arith.Lanes.zipLanes PackedOp-apply ShiftOp-apply Bits.ofLanes X86.Arith.Lanes.zipLanes3
+rotate_by true width32 to a b is_valid =
+    by_lanes size32 to a b
+      (λ _ x y. PackedOp-apply x y (PackedOp.shiftv (cond true ShiftOp.rol ShiftOp.ror)))
+      (λ _ x y. W.rotated true 32 x y) is_valid refl
+      (λ _ x y. as_truncated _ _ (toNat-rotate 32 x (toNat y) true omega))
+rotate_by true width64 to a b is_valid =
+    by_lanes size64 to a b
+      (λ _ x y. PackedOp-apply x y (PackedOp.shiftv (cond true ShiftOp.rol ShiftOp.ror)))
+      (λ _ x y. W.rotated true 64 x y) is_valid refl
+      (λ _ x y. as_truncated _ _ (toNat-rotate 64 x (toNat y) true omega))
+rotate_by false width32 to a b is_valid =
+    by_lanes size32 to a b
+      (λ _ x y. PackedOp-apply x y (PackedOp.shiftv (cond false ShiftOp.rol ShiftOp.ror)))
+      (λ _ x y. W.rotated false 32 x y) is_valid refl
+      (λ _ x y. as_truncated _ _ (toNat-rotate 32 x (toNat y) false omega))
+rotate_by false width64 to a b is_valid =
+    by_lanes size64 to a b
+      (λ _ x y. PackedOp-apply x y (PackedOp.shiftv (cond false ShiftOp.rol ShiftOp.ror)))
+      (λ _ x y. W.rotated false 64 x y) is_valid refl
+      (λ _ x y. as_truncated _ _ (toNat-rotate 64 x (toNat y) false omega))
+
+pub funnel_shift : (is_left : Bool) (w : Width) (to a : ℕ) (b : V.Source) (count : ℕ)
+    → IsRight (W.funnel_shift is_left w to a b count)
+unfolding X86.Insn.Simd.VecOperand.Operands-run Model.exec X86.Insn.Simd.SimdInt.run X86.Sem.Sem.◌>>=◌ X86.Insn.Simd.SimdInt.runTernary X86.Machine.Prog.bind X86.Syntax.VecShape.Packed-operands X86.Std.BitVec.ofNat
+funnel_shift true width32 to a b count is_valid =
+    by_lanes size32 to a b
+      (λ _ y z. Direction-shiftIn y z (Bits.toNat (byte count) % 32) Direction.left)
+      (λ _ y z. W.funnel true 32 y z count) (grind_qf only is_valid) refl
+      (λ _ y z. rw (toNat-ofNat_of_lt 8 count (grind_qf only is_valid))
+        (toNat-shiftIn_left 32 y z count omega))
+funnel_shift true width64 to a b count is_valid =
+    by_lanes size64 to a b
+      (λ _ y z. Direction-shiftIn y z (Bits.toNat (byte count) % 64) Direction.left)
+      (λ _ y z. W.funnel true 64 y z count) (grind_qf only is_valid) refl
+      (λ _ y z. rw (toNat-ofNat_of_lt 8 count (grind_qf only is_valid))
+        (toNat-shiftIn_left 64 y z count omega))
+funnel_shift false width32 to a b count is_valid =
+    by_lanes size32 to a b
+      (λ _ y z. Direction-shiftIn y z (Bits.toNat (byte count) % 32) Direction.right)
+      (λ _ y z. W.funnel false 32 y z count) (grind_qf only is_valid) refl
+      (λ _ y z. rw (toNat-ofNat_of_lt 8 count (grind_qf only is_valid))
+        (toNat-shiftIn_right 32 y z count omega))
+funnel_shift false width64 to a b count is_valid =
+    by_lanes size64 to a b
+      (λ _ y z. Direction-shiftIn y z (Bits.toNat (byte count) % 64) Direction.right)
+      (λ _ y z. W.funnel false 64 y z count) (grind_qf only is_valid) refl
+      (λ _ y z. rw (toNat-ofNat_of_lt 8 count (grind_qf only is_valid))
+        (toNat-shiftIn_right 64 y z count omega))
+
+pub funnel_shift_by : (is_left : Bool) (w : Width) (to a : ℕ) (b : V.Source)
+    → IsRight (W.funnel_shift_by is_left w to a b)
+unfolding X86.Insn.Simd.VecOperand.Operands-run Model.exec X86.Insn.Simd.SimdInt.run X86.Sem.Sem.◌>>=◌ X86.Insn.Simd.SimdInt.runTernary X86.Machine.Prog.bind X86.Syntax.VecShape.Packed-operands X86.Std.BitVec.ofNat
+funnel_shift_by true width32 to a b is_valid =
+    by_lanes size32 to a b (λ x y z. Direction-shiftIn x y (Bits.toNat z % 32) Direction.left)
+      (λ old y z. W.funnel true 32 old y z) is_valid refl
+      (λ x y z. toNat-shiftIn_left 32 x y (toNat z) omega)
+funnel_shift_by true width64 to a b is_valid =
+    by_lanes size64 to a b (λ x y z. Direction-shiftIn x y (Bits.toNat z % 64) Direction.left)
+      (λ old y z. W.funnel true 64 old y z) is_valid refl
+      (λ x y z. toNat-shiftIn_left 64 x y (toNat z) omega)
+funnel_shift_by false width32 to a b is_valid =
+    by_lanes size32 to a b (λ x y z. Direction-shiftIn x y (Bits.toNat z % 32) Direction.right)
+      (λ old y z. W.funnel false 32 old y z) is_valid refl
+      (λ x y z. toNat-shiftIn_right 32 x y (toNat z) omega)
+funnel_shift_by false width64 to a b is_valid =
+    by_lanes size64 to a b (λ x y z. Direction-shiftIn x y (Bits.toNat z % 64) Direction.right)
+      (λ old y z. W.funnel false 64 old y z) is_valid refl
+      (λ x y z. toNat-shiftIn_right 64 x y (toNat z) omega)
+
+-- ## The multishift of bytes
+
+-- A byte taken from the doubled word at any bit position below 64.
+pick_eq : (X k : ℕ) → X < 2 ^ 64 → k ≤ 64
+    → (X * 2 ^ 64 + X) / 2 ^ k % 2 ^ 8 ≡ (X / 2 ^ k + X * 2 ^ (64 - k) % 2 ^ 64) % 2 ^ 8
+pick_eq X k small k_le =
+    let e : 2 ^ 64 ≡ 2 ^ k * 2 ^ (64 - k) = pow_split 64 k k_le ∙ grind in
+    let hX : X < 2 ^ k * 2 ^ (64 - k) = rw e at small in
+    let h1 : (X * 2 ^ 64 + X) / 2 ^ k % 2 ^ 8 ≡ (X * 2 ^ 64 + X) / 2 ^ k % 2 ^ 64 % 2 ^ 8 = omega in
+    let h2 : (X * 2 ^ 64 + X) / 2 ^ k % 2 ^ 64
+        ≡ (X * 2 ^ (64 - k) % 2 ^ 64 + X / 2 ^ k) % 2 ^ 64 =
+      rw e (funnel_key (2 ^ k) (2 ^ (64 - k)) X X (two-pow-pos _) (two-pow-pos _) hX hX) in
+    let h3 : (X * 2 ^ (64 - k) % 2 ^ 64 + X / 2 ^ k) % 2 ^ 64 % 2 ^ 8
+        ≡ (X / 2 ^ k + X * 2 ^ (64 - k) % 2 ^ 64) % 2 ^ 8 = omega in
+    h1 ∙ ap (λ t. t % 2 ^ 8) h2 ∙ h3
+
+toNat-bytesAt : (p x : Bits 64) → toNat (bytesAt p x)
+    ≡ joined size8 8 (λ j. W.funnel_right 64 (toNat x) (toNat x) (lane size8 j (toNat p)) % 2 ^ 8)
+unfolding bytesAt mapLanes W.funnel_right
+toNat-bytesAt p x =
+    toNat-ofLanes 64 size8 _ (λ j. W.funnel_right 64 (toNat x) (toNat x) (lane size8 j (toNat p)) % 2 ^ 8)
+      (λ j _. rw (toNat-slice (x +++ x) (toNat (Bits.lane p 8 j) % 64) 8, toNat-append x x,
+          toNat-lane_size size8 p j)
+        (pick_eq (toNat x) _ (toNat_lt x) omega ∙ omega))
+
+pick_byte : (X : ℕ → ℕ) (Y : ℕ → ℕ) (k : ℕ) → ℕ
+pick_byte X Y k = W.funnel_right 64 (X (k / 8)) (X (k / 8)) (Y k) % 2 ^ 8
+
+pick_lane : (i : ℕ) (y z : Bits 512)
+    → toNat (Bits.ofLanes 64 8 (λ i'. Bits.slice (Bits.lane z 64 i +++ Bits.lane z 64 i)
+        (toNat (Bits.lane (Bits.lane y 64 i) 8 i') % 64) 8))
+      ≡ joined size8 8 (λ j. W.funnel_right 64 (lane size64 i (toNat z)) (lane size64 i (toNat z))
+          (lane size8 j (lane size64 i (toNat y))) % 2 ^ 8)
+unfolding toNat-bytesAt bytesAt mapLanes
+pick_lane i y z =
+    toNat-bytesAt (Bits.lane y 64 i) (Bits.lane z 64 i)
+    ∙ rw (toNat-lane_size size64 y i, toNat-lane_size size64 z i) refl
+
+pub pick_bytes : (to a : ℕ) (b : V.Source) → IsRight (W.pick_bytes to a b)
+unfolding zipLanes toNat-bytesAt X86.Insn.Simd.VecOperand.Shape-noFaultSuppression X86.Insn.Simd.VecOperand.Operands-run Model.exec X86.Insn.Simd.SimdShuffle.run X86.Sem.Sem.◌>>=◌ X86.Syntax.VecShape.Packed-operands X86.Std.BitVec.ofNat
+pick_bytes to a b is_valid =
+    by_operands to a b Z.b8 Z.b64 (Shape-allLanesOf Z.b64) (λ _ _. zipLanes 64 bytesAt)
+      (λ _ y z. joined size8 64 (λ k.
+        W.funnel_right 64 (lane size64 (k / 8) z) (lane size64 (k / 8) z) (lane size8 k y) % 2 ^ 8))
+      is_valid refl refl
+      (λ _ y z.
+        toNat-ofLanes 512 size64 _
+          (λ i. joined size8 8 (λ j. W.funnel_right 64 (lane size64 i (toNat z))
+            (lane size64 i (toNat z)) (lane size8 j (lane size64 i (toNat y))) % 2 ^ 8))
+          (λ i is_in. pick_lane i y z ∙ sym (mod-eq_of_lt (joined-lt size8 8 _)))
+        ∙ joined-cong size64 8 _
+            (λ i. joined size8 8 (λ k. W.funnel_right 64 (lane size64 ((8 * i + k) / 8) (toNat z))
+              (lane size64 ((8 * i + k) / 8) (toNat z)) (lane size8 (8 * i + k) (toNat y)) % 2 ^ 8))
+            (λ i is_in. joined-cong size8 8 _ _ (λ k hk.
+              let same_i : (8 * i + k) / 8 ≡ i = omega in
+              rw (same_i, sym (lane-lane size8 size64 8 k i (toNat y) refl hk)) refl))
+        ∙ sym (joined-bytes size64 8 _))
+      (λ _ _ _. fills-lt size8 V.bits512 _)
