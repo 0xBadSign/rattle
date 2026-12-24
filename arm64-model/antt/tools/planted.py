@@ -25,6 +25,8 @@ PLANTS = [
     ("the calling convention is claimed for the faulty bytes of largest", "+PlantLargestConv", None, None, "PlantLargestConv"),
     ("a line printed by symexec.py is changed: largest returns the wrong argument", "src/LargestSym.antt",
      "pub largest0R0 : (s : State) → largest0Hyp s → (largest0S18 s).regs 0 ≡ s.regs 0", "pub largest0R0 : (s : State) → largest0Hyp s → (largest0S18 s).regs 0 ≡ s.regs 1", "LargestSym"),
+    ("the mended bytes of sum have the faulty save of x19 and x20 put back", "src/SumFixedCode.antt", "0xa93ed3b3", "0xa93fd3b3", "SumFixedProSym"),
+    ("the mended bytes of largest have the faulty save of x19 and x20 put back", "src/LargestFixedCode.antt", "0xa93ed3b3", "0xa93fd3b3", "LargestFixedSym"),
     ("the compare of largest is turned round in the words (b.cs becomes b.cc)", "src/LargestCode.antt", "0x54000062", "0x54000063", None),
 ]
 

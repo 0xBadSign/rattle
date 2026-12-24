@@ -85,12 +85,13 @@ def spv(off):
 
 class Sym:
     def __init__(self):
-        self.regs, self.spoff, self.flags, self.mem, self.slots = {}, 0, None, [], []
+        self.regs, self.spoff, self.flags, self.mem, self.slots, self.cur = {}, 0, None, [], [], 1
 
     def copy(self):
         o = Sym()
         o.regs, o.spoff, o.flags, o.mem = dict(self.regs), self.spoff, self.flags, list(self.mem)
         o.slots = getattr(self, 'slots', [])
+        o.cur = self.cur
         return o
 
     def reg(self, k):
@@ -99,7 +100,9 @@ class Sym:
         return self.regs.get(k, V(f"s.regs {k}", f"s.regs {k}"))
 
     def src(self, k):  # readRegSP
-        return spv(self.spoff) if k == 31 else self.reg(k)
+        if k == 31:
+            return V(sp_expr(self.spoff), f"(@{self.cur - 1}@).sp", self.spoff)
+        return self.reg(k)
 
 
 def wop(name, a, b, sgn=0):
@@ -126,6 +129,9 @@ class Step:
     pass
 
 
+CHUNK = 100
+
+
 def run_path(words, entry, last, assume, stops, inv_regs=None, inv_slots=None):
     """Yields (steps, final Sym, notes); a step is a dict describing one word and the symbolic effect."""
     out = []
@@ -142,10 +148,22 @@ def run_path(words, entry, last, assume, stops, inv_regs=None, inv_slots=None):
             d = decode(w)
             st = {"idx": idx, "w": w, "d": d, "before": sym}
             sym = sym.copy()
+            sym.cur = len(steps) + 1
             kind = d[0]
-            if kind == "unknown" or kind == "bl":
+            if kind == "unknown":
                 out.append((f"word {idx} ({w:#010x}) is not understood ({kind})", steps))
                 return
+            if kind == "bl":
+                jstep = len(steps) + 1
+                ra = V(f"wadd (@{jstep - 1}@).pc 4", f"wadd (@{jstep - 1}@).pc 4")
+                ra.ret = idx + 1
+                sym.regs[30] = ra
+                st["target"] = idx + d[1]
+                st["steps_kind"] = "call"
+                st["after"] = sym
+                steps = steps + [st]
+                idx = idx + d[1]
+                continue
             if kind == "movz":
                 sym.regs[d[1]] = V(str((d[2] << (16 * d[3])) % M), str((d[2] << (16 * d[3])) % M)) if d[1] != 31 else None
             elif kind == "movk":
@@ -161,7 +179,7 @@ def run_path(words, entry, last, assume, stops, inv_regs=None, inv_slots=None):
                 v = wop("wsub" if op else "wadd", a, V(str(imm), str(imm)))
                 if S:
                     y = V(str(imm), str(imm))
-                    sym.flags = (a.raw, y.raw, op, idx)
+                    sym.flags = (a.raw, y.raw, op, idx, a.simp, y.simp)
                     if rd != 31:
                         sym.regs[rd] = v
                 else:
@@ -178,7 +196,7 @@ def run_path(words, entry, last, assume, stops, inv_regs=None, inv_slots=None):
                 y = shl_(bb, amt)
                 v = wop("wsub" if op else "wadd", a, V(y.simp, y.raw))
                 if S:
-                    sym.flags = (a.raw, y.raw, op, idx)
+                    sym.flags = (a.raw, y.raw, op, idx, a.simp, y.simp)
                 if rd != 31 and not (S and rd == 31):
                     sym.regs[rd] = v
             elif kind == "logic_r":
@@ -224,6 +242,8 @@ def run_path(words, entry, last, assume, stops, inv_regs=None, inv_slots=None):
                         if rr != 31:
                             sym.regs[rr] = V(hit[1].simp, hit[1].raw, hit[1].off)
                             sym.regs[rr].load = (jstep, rr)
+                            if getattr(hit[1], "ret", None) is not None:
+                                sym.regs[rr].ret = hit[1].ret
                 if idx_t != 2:
                     if rn == 31:
                         sym.spoff = base.off + off
@@ -242,7 +262,7 @@ def run_path(words, entry, last, assume, stops, inv_regs=None, inv_slots=None):
                 if sym.flags is None:
                     out.append((f"word {idx}: branch without a compare before it", steps))
                     return
-                a, y, op, cidx = sym.flags
+                a, y, op, cidx, asimp, ysimp = sym.flags
                 if not op or code not in (2, 3, 10, 11):
                     out.append((f"word {idx}: condition {code} after this compare is not understood", steps))
                     return
@@ -253,12 +273,19 @@ def run_path(words, entry, last, assume, stops, inv_regs=None, inv_slots=None):
                         continue
                     s2 = sym.copy()
                     st2 = dict(st)
-                    st2.update({"taken": taken, "target": target, "cond": (code, a, y), "steps_kind": "cond", "after": s2})
+                    st2.update({"taken": taken, "target": target, "cond": (code, a, y, asimp, ysimp), "steps_kind": "cond", "after": s2})
                     go(target if taken else idx + 1, s2, steps + [st2], dirs + [taken])
                 return
             elif kind == "ret":
-                st["steps_kind"] = "ret"
+                v30 = sym.reg(d[1])
                 st["after"] = sym
+                if getattr(v30, "ret", None) is not None:
+                    st["steps_kind"] = "retcall"
+                    st["target"] = v30.ret
+                    steps = steps + [st]
+                    idx = v30.ret
+                    continue
+                st["steps_kind"] = "ret"
                 steps = steps + [st]
                 out.append((None, steps, sym))
                 return
@@ -394,11 +421,11 @@ def gen_path(pre, fn, name, N, words, steps, final):
     all_text = ""
     for j, st in enumerate(steps):
         if st["steps_kind"] == "cond":
-            code, a, y = st["cond"]
+            code, a, y, asimp, ysimp = st["cond"]
             tl, th, fl, fh, rng = COND[code]
-            hyp = (th if st["taken"] else fh).format(a=P(a), y=P(y))
-            conds.append((f"c{j + 1}", hyp, rng, a, y, j + 1))
-            all_text += a + " " + y + " "
+            hyp = (th if st["taken"] else fh).format(a=P(asimp), y=P(ysimp))
+            conds.append((f"c{j + 1}", hyp, rng, asimp, ysimp, j + 1))
+            all_text += asimp + " " + ysimp + " "
     for sym in [st["after"] for st in steps]:
         for v in sym.regs.values():
             if v is not None:
@@ -442,6 +469,7 @@ def gen_path(pre, fn, name, N, words, steps, final):
     hint_list = [f"h.{f}" for f, _ in fields] + movs
     H = "(" + ", ".join(hint_list) + ")"
 
+    FL, reg_fact_fn, final_fn, reg_fact_sp = make_facts(pre, steps, final, n, S, H, hint_list, movs, PS, PB)
     # ---- states
     for j, st in enumerate(steps, 1):
         k = st["steps_kind"]
@@ -455,13 +483,14 @@ def gen_path(pre, fn, name, N, words, steps, final):
         kw = "pub" if j == n else "abbrev pub"
         L += [f"{kw} {pre}S{j} : State → State", f"{pre}S{j} s = {body}", ""]
 
+    Lhead, L = L, []
     # ---- run
     segs = []  # (kind, first step j, last step j)
     j = 1
     while j <= n:
         if steps[j - 1]["steps_kind"] == "straight":
             e = j
-            while e + 1 <= n and steps[e]["steps_kind"] == "straight":
+            while e + 1 <= n and steps[e]["steps_kind"] == "straight" and e + 1 - j < CHUNK:  # a block of more than CHUNK words is cut: antt takes time quadratic in a block
                 e += 1
             segs.append(("block", j, e))
             j = e + 1
@@ -470,7 +499,7 @@ def gen_path(pre, fn, name, N, words, steps, final):
             j += 1
     first_pc = 4 * steps[0]["idx"]
     ends_ret = steps[-1]["steps_kind"] == "ret"
-    end_idx = steps[-1]["idx"] + 1 if steps[-1]["steps_kind"] == "straight" else (steps[-1]["target"] if steps[-1]["steps_kind"] == "jump" or steps[-1].get("taken") else steps[-1]["idx"] + 1)
+    end_idx = steps[-1]["idx"] + 1 if steps[-1]["steps_kind"] == "straight" else (steps[-1]["target"] if steps[-1]["steps_kind"] in ("jump", "call", "retcall") or steps[-1].get("taken") else steps[-1]["idx"] + 1)
     runty = f"runN {n} s ≡ some ({pre}S{n} s)" if ends_ret else f"(runN {n} s ≡ some ({pre}S{n} s)) × ({S(n)}.pc ≡ b + {4 * end_idx}) × ({S(n)}.code ≡ s.code)"
     L.append(f"pub {pre}Run : (b : ℕ) (s : State){PB} → s.pc ≡ b + {first_pc} → {fn}Mapped b s → b + {4 * N} < {M} → {pre}Hyp s{PS} → {runty}")
     L.append(f"unfolding decode {pre}S{n}")
@@ -508,23 +537,30 @@ def gen_path(pre, fn, name, N, words, steps, final):
             L.append(f"    e{a} : step {S(a - 1)} ≡ some {S(a)}")
             fetch = f"stepAt {S(a - 1)} (b + {pa}) {st['w']:#010x} pc{a - 1} (ap (λ f. f (b + {pa})) code{a - 1} ∙ {mp})"
             if k == "cond":
-                code, ca, cy = st["cond"]
+                code, ca, cy, _, _ = st["cond"]
                 tl, th, fl, fh, rng = COND[code]
                 lem = tl if st["taken"] else fl
-                cnm = [c for c in conds if c[5] == a][0][0]
-                if rng == 63:
-                    args = f"h.{cnm}a h.{cnm}y h.{cnm}"
-                    ar = f"(omega {H}) (omega {H}) (omega {H})"
-                else:
-                    ar = f"(omega {H}) (omega {H}) (omega {H})"
+                toks = sorted({int(t) for t in re.findall(r"@(\d+)@", ca + " " + cy) if int(t) > 0})
+                extra = [f"{reg_fact_sp(t)} s{PS} h" for t in toks]
+                HC = "(" + ", ".join(hint_list + extra) + ")"
+                ar = f"(omega {HC}) (omega {HC}) (omega {HC})"
                 L.append(f"    e{a} = {fetch} ∙ rw ({lem} {P(ca)} {P(cy)} {ar}) refl")
-            elif k == "jump":
-                L.append(f"    e{a} = {fetch} ∙ refl")
             else:
                 L.append(f"    e{a} = {fetch} ∙ refl")
             L.append(f"    r{si} : runN 1 {S(a - 1)} ≡ some {S(a)}")
             L.append(f"    r{si} = rw e{a} refl")
-            if k != "ret":
+            if k in ("call", "retcall"):
+                tgt = 4 * st["target"]
+                L.append(f"    pc{a} : {S(a)}.pc ≡ b + {tgt}")
+                if k == "call":
+                    L.append(f"    pc{a} = omega pc{a - 1}")
+                else:
+                    f30 = reg_fact_fn(a - 1, 30)
+                    ra = re.search(r"@(\d+)@", steps[a - 2]["after"].reg(30).simp).group(1)
+                    L.append(f"    pc{a} = omega ({f30} s{PS} h, pc{ra})")
+                L.append(f"    code{a} : {S(a)}.code ≡ s.code")
+                L.append(f"    code{a} = code{a - 1}")
+            elif k != "ret":
                 tgt = 4 * (st["target"] if (k == "jump" or st["taken"]) else st["idx"] + 1)
                 off = (tgt - pa) % M
                 L.append(f"    pc{a} : {S(a)}.pc ≡ b + {tgt}")
@@ -540,11 +576,13 @@ def gen_path(pre, fn, name, N, words, steps, final):
         covered += cnt
     L = [l.replace("RUNCHAIN", chain if ends_ret else f"({chain}, pc{n}, code{n})") for l in L]
     L.append("")
-    L += gen_facts(pre, steps, final, n, S, H, hint_list, movs, PS, PB)
-    return L
+    cut = len(FL)
+    final_fn()
+    out_lines = Lhead + FL[:cut] + L + FL[cut:]
+    return [re.sub(r"@(\d+)@", lambda m: S(int(m.group(1))), l) for l in out_lines]
 
 
-def gen_facts(pre, steps, final, n, S, H, hint_list, movs, PS, PB):
+def make_facts(pre, steps, final, n, S, H, hint_list, movs, PS, PB):
     L = []
     sig = f"(s : State){PB} → {pre}Hyp s{PS} →"
     unf = f"unfolding decode {pre}S{n}"
@@ -587,28 +625,33 @@ def gen_facts(pre, steps, final, n, S, H, hint_list, movs, PS, PB):
     def val(j, rt):
         return "0" if rt == 31 else f"{S(j - 1)}.regs {rt}"
 
-    def ld_chain(k, rr):
-        name = f"{pre}Ld{k}x{rr}"
+    def ld_chain(k, rr, slot_addr=None):
+        name = f"{pre}Ld{k}x{rr}" if slot_addr is None else f"{pre}Slot{'m' if slot_addr < 0 else ''}{abs(slot_addr)}"
         if name in made:
             return name
         made[name] = True
-        st = steps[k - 1]
-        hit = [x for x in st["loads"] if x[0] == rr][-1]
-        _, a, (ma, mv, js, slot) = hit
-        slot_ld = 1 if a == st["addr"] else 2
-        Alk = addr_model(st, k)[slot_ld - 1]
+        if slot_addr is None:
+            st = steps[k - 1]
+            hit = [x for x in st["loads"] if x[0] == rr][-1]
+            _, a, (ma, mv, js, slot) = hit
+            slot_ld = 1 if a == st["addr"] else 2
+            Alk = addr_model(st, k)[slot_ld - 1]
+        else:
+            ma, mv, js, slot = [m for m in final.mem if m[0] == slot_addr][-1]
+            st = {"d": (None, None, None, 31)}
+            Alk = f"wadd {S(n)}.sp {(slot_addr - final.spoff) % M}"
         init = js == 0
         if init:
             AM = P(sp_expr(ma))
             Xs = S(k - 1)
-            facts = [f for f in [base_fact(k - 1, st["d"][3])] if f]
+            facts = [f for f in [(sp_fact(n) if slot_addr is not None else base_fact(k - 1, st["d"][3]))] if f]
             sst = None
         else:
             sst = steps[js - 1]
             A1, A2 = addr_model(sst, js)
             AM = P(A1) if slot == 1 else P(A2)
             Xs, X2 = S(k - 1), S(js - 1)
-            facts = [f for f in [base_fact(k - 1, st["d"][3]), base_fact(js - 1, sst["d"][3])] if f]
+            facts = [f for f in [(sp_fact(n) if slot_addr is not None else base_fact(k - 1, st["d"][3])), base_fact(js - 1, sst["d"][3])] if f]
         for j in range(js + 1, k):
             if steps[j - 1]["d"][0] == "stp":
                 f = base_fact(j - 1, steps[j - 1]["d"][3])
@@ -621,8 +664,12 @@ def gen_facts(pre, steps, final, n, S, H, hint_list, movs, PS, PB):
         facts = list(dict.fromkeys(facts))
         HX = "(" + ", ".join(hint_list + [f"{f} s{PS} h" for f in facts]) + ")"
         ls = []  # (type, proof)
-        ls.append((f"{S(k)}.regs {rr} ≡ readMem {Xs} {P(Alk)}", "refl"))
-        ls.append((f"readMem {Xs} {P(Alk)} ≡ readMem {Xs} {AM}", f"ap (readMem {Xs}) (omega {HX})"))
+        if slot_addr is None:
+            ls.append((f"{S(k)}.regs {rr} ≡ readMem {Xs} {P(Alk)}", "refl"))
+            ls.append((f"readMem {Xs} {P(Alk)} ≡ readMem {Xs} {AM}", f"ap (readMem {Xs}) (omega {HX})"))
+        else:
+            ls.append((f"readMem {Xs} {P(Alk)} ≡ readMem {Xs} {AM}", f"ap (readMem {Xs}) (omega {HX})"))
+        LHS = f"{S(k)}.regs {rr}" if slot_addr is None else f"readMem {Xs} {P(Alk)}"
         cur = k - 1
         for j in range(k - 1, js, -1):
             stj = steps[j - 1]
@@ -650,8 +697,8 @@ def gen_facts(pre, steps, final, n, S, H, hint_list, movs, PS, PB):
         if init:
             sid = [n_ for n_, off, v in steps[0]["before"].slots if off == ma][0]
             ls.append((f"readMem s {AM} ≡ {mv.simp}", f"h.m{sid}"))
-            E = steps[k - 1]["after"].reg(rr).simp
-            L.append(f"pub {name} : {sig} {S(k)}.regs {rr} ≡ {E}")
+            E = steps[k - 1]["after"].reg(rr).simp if slot_addr is None else mv.simp
+            L.append(f"pub {name} : {sig} {LHS} ≡ {E}")
             L.append(unf)
             L.append(f"{name} s{PS} h = " + " ∙ ".join(f"l{i}" for i in range(len(ls))))
             L.append("  where")
@@ -672,10 +719,10 @@ def gen_facts(pre, steps, final, n, S, H, hint_list, movs, PS, PB):
             ls.append((f"readMem ({W2}) {AM} ≡ readMem ({W1}) {AM}", f"readMem-below ({W1}) ({B1}) ({V2}) (omega {HX})"))
             ls.append((f"readMem ({W1}) {AM} ≡ {P(V1)}", f"readMem-same (nextPc {X2}) ({B1}) ({V1}) (omega {HX}) (omega {HX})"))
             fin = V1
-        E = steps[k - 1]["after"].reg(rr).simp
+        E = steps[k - 1]["after"].reg(rr).simp if slot_addr is None else mv.simp
         if vfact:
             ls.append((f"{P(fin)} ≡ {E}", f"{vfact} s{PS} h"))
-        L.append(f"pub {name} : {sig} {S(k)}.regs {rr} ≡ {E}")
+        L.append(f"pub {name} : {sig} {LHS} ≡ {E}")
         L.append(unf)
         L.append(f"{name} s{PS} h = " + " ∙ ".join(f"l{i}" for i in range(len(ls))))
         L.append("  where")
@@ -685,87 +732,96 @@ def gen_facts(pre, steps, final, n, S, H, hint_list, movs, PS, PB):
         L.append("")
         return name
 
-    # ---- the facts about the end state
-    sp_fact(n)
-    written = {k: v for k, v in final.regs.items() if v is not None}
-    for k in sorted(written):
-        v = written[k]
-        nm = f"{pre}R{k}"
-        if getattr(v, "load", None):
-            body = f"{ld_chain(v.load[0], k)} s{PS} h"
-        else:
-            body = f"omega {H}"
-        L.extend([f"pub {nm} : {sig} {S(n)}.regs {k} ≡ {v.simp}", unf, f"{nm} s{PS} h = {body}", ""])
-    last = steps[-1]
-    if last["steps_kind"] == "ret":
-        prev30 = reg_fact(n - 1, 30)
-        E30 = steps[n - 2]["after"].reg(30).simp if n >= 2 else "s.regs 30"
-        body = f"l0 ∙ {prev30} s{PS} h" if prev30 else "refl"
-        L.extend([f"pub {pre}Pc : {sig} {S(n)}.pc ≡ {E30}", unf, f"{pre}Pc s{PS} h = {body}", "  where",
-                  f"    l0 : {S(n)}.pc ≡ {S(n - 1)}.regs 30", "    l0 = refl", ""])
-    L.extend([f"pub {pre}Code : (s : State) → {S(n)}.code ≡ s.code", unf, f"{pre}Code s = refl", ""])
-    # kept
-    changed = sorted(k for k, v in written.items() if v.simp != f"s.regs {k}")
-    restored = sorted(k for k, v in written.items() if v.simp == f"s.regs {k}")
-    params = " ".join(f"→ i ≢ {k}" for k in changed)
-    names = " ".join(f"n{k}" for k in changed)
-    L.append(f"pub {pre}Kept : {sig} (i : ℕ) {params} → {S(n)}.regs i ≡ s.regs i")
-    L.append(unf)
-    falses = ", ".join([f"e{k}" for k in restored] + [f"(eqb-eq-false_iff i {k}).1 n{k}" for k in changed])
-    if restored:
-        L.append(f"{pre}Kept s{PS} h i {names} = kp{restored[0]} (eqb i {restored[0]}) refl")
-        ind = "  "
-        L.append("  where")
-        for ix, k in enumerate(restored):
-            L.append(f"{ind}  kp{k} : (d : Bool) → eqb i {k} ≡ d → {S(n)}.regs i ≡ s.regs i")
-            L.append(f"{ind}  kp{k} true e = rw ((eqb-eq-true_iff i {k}).0 e) ({pre}R{k} s{PS} h)")
-            if ix + 1 < len(restored):
-                L.append(f"{ind}  kp{k} false e{k} = kp{restored[ix + 1]} (eqb i {restored[ix + 1]}) refl")
-                L.append(f"{ind}    where")
-                ind += "    "
+    def final_facts():
+        final_facts_body()
+
+    def final_facts_body():
+        sp_fact(n)
+        written = {k: v for k, v in final.regs.items() if v is not None}
+        for k in sorted(written):
+            v = written[k]
+            nm = f"{pre}R{k}"
+            if getattr(v, "load", None):
+                body = f"{ld_chain(v.load[0], k)} s{PS} h"
             else:
-                L.append(f"{ind}  kp{k} false e{k} = " + (f"rw ({falses}) refl" if falses else "refl"))
-    else:
-        L.append(f"{pre}Kept s{PS} h i {names} = " + (f"rw ({falses}) refl" if falses else "refl"))
-    L.append("")
-    # memory window
-    stores = [st for st in steps if st["d"][0] == "stp"]
-    if stores:
-        lo = min(st["addr"] for st in stores)
-        hi = max(st["addr"] for st in stores) + 16
-        LO, HI = -lo, -hi
-        low = f"s.sp - {LO}"
-        upp = "s.sp" if HI == 0 else f"s.sp - {HI}"
-        facts = []
-        for j, st in enumerate(steps, 1):
-            if st["d"][0] == "stp":
-                f = base_fact(j - 1, st["d"][3])
-                if f:
-                    facts.append(f)
-        facts = list(dict.fromkeys(facts))
-        HXm = "(" + ", ".join(hint_list + [f"{f} s{PS} h" for f in facts]) + ")"
-        L.append(f"pub {pre}Mem : {sig} (x : ℕ) → (x < {low} ⊎ {upp} ≤ x) → {S(n)}.mem x ≡ s.mem x")
+                body = f"omega {H}"
+            L.extend([f"pub {nm} : {sig} {S(n)}.regs {k} ≡ {v.simp}", unf, f"{nm} s{PS} h = {body}", ""])
+        last = steps[-1]
+        if last["steps_kind"] not in ("ret", "retcall"):
+            for ad in sorted({m[0] for m in final.mem if m[0] >= final.spoff}):
+                ld_chain(n + 1, None, ad)
+        if last["steps_kind"] == "ret":
+            prev30 = reg_fact(n - 1, 30)
+            E30 = steps[n - 2]["after"].reg(30).simp if n >= 2 else "s.regs 30"
+            body = f"l0 ∙ {prev30} s{PS} h" if prev30 else "refl"
+            L.extend([f"pub {pre}Pc : {sig} {S(n)}.pc ≡ {E30}", unf, f"{pre}Pc s{PS} h = {body}", "  where",
+                      f"    l0 : {S(n)}.pc ≡ {S(n - 1)}.regs 30", "    l0 = refl", ""])
+        L.extend([f"pub {pre}Code : (s : State) → {S(n)}.code ≡ s.code", unf, f"{pre}Code s = refl", ""])
+        if not any(st["d"][0] == "stp" for st in steps):
+            L.extend([f"pub {pre}MemSame : (s : State) → {S(n)}.mem ≡ s.mem", unf, f"{pre}MemSame s = refl", ""])
+        # kept
+        changed = sorted(k for k, v in written.items() if v.simp != f"s.regs {k}")
+        restored = sorted(k for k, v in written.items() if v.simp == f"s.regs {k}")
+        params = " ".join(f"→ i ≢ {k}" for k in changed)
+        names = " ".join(f"n{k}" for k in changed)
+        L.append(f"pub {pre}Kept : {sig} (i : ℕ) {params} → {S(n)}.regs i ≡ s.regs i")
         L.append(unf)
-        for side, hyp in (("inl", "lo"), ("inr", "hi")):
-            L.append(f"{pre}Mem s{PS} h x ({side} {hyp}) = mm{n}")
+        falses = ", ".join([f"e{k}" for k in restored] + [f"(eqb-eq-false_iff i {k}).1 n{k}" for k in changed])
+        if restored:
+            L.append(f"{pre}Kept s{PS} h i {names} = kp{restored[0]} (eqb i {restored[0]}) refl")
+            ind = "  "
             L.append("  where")
-            for j in range(0, n + 1):
-                if j == 0:
-                    L.append(f"    mm0 : s.mem x ≡ s.mem x")
-                    L.append("    mm0 = refl")
-                    continue
-                st = steps[j - 1]
-                L.append(f"    mm{j} : {S(j)}.mem x ≡ s.mem x")
-                if st["d"][0] != "stp":
-                    L.append(f"    mm{j} = mm{j - 1}")
+            for ix, k in enumerate(restored):
+                L.append(f"{ind}  kp{k} : (d : Bool) → eqb i {k} ≡ d → {S(n)}.regs i ≡ s.regs i")
+                L.append(f"{ind}  kp{k} true e = rw ((eqb-eq-true_iff i {k}).0 e) ({pre}R{k} s{PS} h)")
+                if ix + 1 < len(restored):
+                    L.append(f"{ind}  kp{k} false e{k} = kp{restored[ix + 1]} (eqb i {restored[ix + 1]}) refl")
+                    L.append(f"{ind}    where")
+                    ind += "    "
                 else:
-                    Xj = S(j - 1)
-                    B1, B2 = addr_model(st, j)
-                    V1, V2 = val(j, st["d"][1]), val(j, st["d"][2])
-                    W1 = f"writeMem (nextPc {Xj}) ({B1}) ({V1})"
-                    L.append(f"    mm{j} = mem-other ({W1}) ({B2}) ({V2}) x (λ hx. omega {HXm}) ∙ mem-other (nextPc {Xj}) ({B1}) ({V1}) x (λ hx. omega {HXm}) ∙ mm{j - 1}")
+                    L.append(f"{ind}  kp{k} false e{k} = " + (f"rw ({falses}) refl" if falses else "refl"))
+        else:
+            L.append(f"{pre}Kept s{PS} h i {names} = " + (f"rw ({falses}) refl" if falses else "refl"))
         L.append("")
-    return L
+        # memory window
+        stores = [st for st in steps if st["d"][0] == "stp"]
+        if stores:
+            lo = min(st["addr"] for st in stores)
+            hi = max(st["addr"] for st in stores) + 16
+            LO, HI = -lo, -hi
+            low = f"s.sp - {LO}"
+            upp = "s.sp" if HI == 0 else f"s.sp - {HI}"
+            facts = []
+            for j, st in enumerate(steps, 1):
+                if st["d"][0] == "stp":
+                    f = base_fact(j - 1, st["d"][3])
+                    if f:
+                        facts.append(f)
+            facts = list(dict.fromkeys(facts))
+            HXm = "(" + ", ".join(hint_list + [f"{f} s{PS} h" for f in facts]) + ")"
+            L.append(f"pub {pre}Mem : {sig} (x : ℕ) → (x < {low} ⊎ {upp} ≤ x) → {S(n)}.mem x ≡ s.mem x")
+            L.append(unf)
+            for side, hyp in (("inl", "lo"), ("inr", "hi")):
+                L.append(f"{pre}Mem s{PS} h x ({side} {hyp}) = mm{n}")
+                L.append("  where")
+                for j in range(0, n + 1):
+                    if j == 0:
+                        L.append(f"    mm0 : s.mem x ≡ s.mem x")
+                        L.append("    mm0 = refl")
+                        continue
+                    st = steps[j - 1]
+                    L.append(f"    mm{j} : {S(j)}.mem x ≡ s.mem x")
+                    if st["d"][0] != "stp":
+                        L.append(f"    mm{j} = mm{j - 1}")
+                    else:
+                        Xj = S(j - 1)
+                        B1, B2 = addr_model(st, j)
+                        V1, V2 = val(j, st["d"][1]), val(j, st["d"][2])
+                        W1 = f"writeMem (nextPc {Xj}) ({B1}) ({V1})"
+                        L.append(f"    mm{j} = mem-other ({W1}) ({B2}) ({V2}) x (λ hx. omega {HXm}) ∙ mem-other (nextPc {Xj}) ({B1}) ({V1}) x (λ hx. omega {HXm}) ∙ mm{j - 1}")
+            L.append("")
+
+    return L, reg_fact, final_facts, sp_fact
 
 
 if __name__ == "__main__":

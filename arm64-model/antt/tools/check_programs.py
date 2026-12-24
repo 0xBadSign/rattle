@@ -2,11 +2,11 @@
 # Copyright 2026 Rattle Foundation contributors
 # SPDX-License-Identifier: Apache-2.0
 """Builds the two small programs of programs/main42 with a Rattle compiler and checks that the bytes of their functions are the ones that the
-theorems of src/Main42*.antt and src/Sum*.antt are about.
+theorems of src/Main42*.antt, src/Sum*.antt and src/Largest*.antt are about.
 
-    RATTLE=/path/to/rattle python3 -I tools/check_programs.py [--target aarch64-linux|arm64-macos]
+    RATTLE=/path/to/rattle RATTLE_FAULTY=/path/to/older/rattle python3 -I tools/check_programs.py [--target aarch64-linux|arm64-macos]
 
-The theorems are about the words in src/Main42.antt, src/Main42Mac.antt and src/SumCode.antt. Those words were read out of files that a compiler wrote
+The theorems are about the words in src/Main42.antt, src/Main42Mac.antt, src/SumCode.antt, src/SumFixedCode.antt, src/LargestCode.antt and src/LargestFixedCode.antt. Those words were read out of files that a compiler wrote
 (tools/extract_program.py). This check writes the files again with the compiler you give it and compares: if the ARM64 backend changes what it writes
 for these programs, this fails, and the theorems are then about old bytes until `extract_program.py write` is run again and the proofs are checked.
 No compiled file is kept in the repository.
@@ -21,8 +21,11 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 CASES = {
-    "aarch64-linux": [("main.rt", "main", "src/Main42.antt"), ("sum.rt", "sumCode", "src/SumCode.antt"), ("largest.rt", "largestCode", "src/LargestCode.antt")],
-    "arm64-macos": [("main.rt", "macMain", "src/Main42Mac.antt")],
+    # (source, name of the words, module, which compiler): "mended" is $RATTLE; "faulty" is $RATTLE_FAULTY, a compiler from before the mend of #192
+    "aarch64-linux": [("main.rt", "main", "src/Main42.antt", "mended"), ("sum.rt", "sumFixedCode", "src/SumFixedCode.antt", "mended"),
+                      ("largest.rt", "largestFixedCode", "src/LargestFixedCode.antt", "mended"),
+                      ("sum.rt", "sumCode", "src/SumCode.antt", "faulty"), ("largest.rt", "largestCode", "src/LargestCode.antt", "faulty")],
+    "arm64-macos": [("main.rt", "macMain", "src/Main42Mac.antt", "mended")],
 }
 LIBS = ["core", "os", "access", "global", "alloc", "heap", "std"]
 DEPS = {"core": [], "os": ["core"], "global": ["core"], "access": ["core", "os"], "alloc": ["core", "global"],
@@ -46,9 +49,13 @@ def main(argv):
     status = 0
     with tempfile.TemporaryDirectory() as tmp:
         for target in targets:
-            for source, name, module in CASES[target]:
+            for source, name, module, which in CASES[target]:
                 out = os.path.join(tmp, f"{name}-{target}")
-                done = build(rattle, library, os.path.join(HERE, "..", "programs", "main42", source), target, out)
+                comp = rattle if which == "mended" else os.environ.get("RATTLE_FAULTY")
+                if not comp:
+                    print(f"skipped {source} ({module}): the faulty bytes need RATTLE_FAULTY, a compiler from before the mend")
+                    continue
+                done = build(comp, library, os.path.join(HERE, "..", "programs", "main42", source), target, out)
                 if "built without the ARM64 backend" in done.stdout + done.stderr:
                     print(f"skipped {source} for {target}: this compiler has the stand-in, not the ARM64 backend")
                     continue

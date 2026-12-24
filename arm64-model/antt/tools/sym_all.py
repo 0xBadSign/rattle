@@ -14,11 +14,16 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "..", "src")
 JOBS = [
-    ["SumCode", "sumCodeWords", "SumStraight", "add", "AddSym", "--entry", "37", "--last", "49", "--assume", "39:taken"],
     ["SumCode", "sumCodeWords", "SumStraight", "pro", "ProSym", "--entry", "0", "--last", "36", "--stop", "14", "--assume", "2:taken"],
     ["SumCode", "sumCodeWords", "SumStraight", "exit", "ExitSym", "--entry", "14", "--last", "36", "--assume", "16:taken",
      "--reg", "29=sp+208", "--slot", "200=?c21", "--slot", "208=?c22", "--slot", "216=?c30"],
+    ["SumCode", "sumCodeWords", "SumStraight", "pass", "PassSym", "--entry", "14", "--last", "49", "--stop", "14", "--assume", "16:not", "--assume", "39:taken"],
     ["LargestCode", "largestCodeWords", "LargestStraight", "largest", "LargestSym", "--assume", "2:taken"],
+    ["LargestFixedCode", "largestFixedCodeWords", "LargestFixedStraight", "largestFixed", "LargestFixedSym", "--assume", "2:taken"],
+    ["SumFixedCode", "sumFixedCodeWords", "SumFixedStraight", "fixedPro", "SumFixedProSym", "--entry", "0", "--last", "36", "--stop", "14", "--assume", "2:taken"],
+    ["SumFixedCode", "sumFixedCodeWords", "SumFixedStraight", "fixedPass", "SumFixedPassSym", "--entry", "14", "--last", "49", "--stop", "14", "--assume", "16:not", "--assume", "39:taken"],
+    ["SumFixedCode", "sumFixedCodeWords", "SumFixedStraight", "fixedExit", "SumFixedExitSym", "--entry", "14", "--last", "36", "--assume", "16:taken",
+     "--reg", "29=sp+208", "--slot", "168=?c21", "--slot", "176=?c22", "--slot", "184=?c19", "--slot", "192=?c20", "--slot", "208=?c29", "--slot", "216=?c30"],
 ]
 
 status = 0

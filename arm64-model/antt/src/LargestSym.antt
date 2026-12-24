@@ -32,7 +32,7 @@ largestMapped b s = (i : ℕ) → i < 21 → s.code (b + 4 * i) ≡ some (nth la
 pub largestMapAt : (s : State) (b k q : ℕ) → q ≡ b + 4 * k → k < 21 → largestMapped b s → s.code q ≡ some (nth largestCodeWords k)
 largestMapAt s b k q hq hk hm = rw hq (hm k hk)
 
--- Path largest0: s.regs 0 < 18446744073709551616, s.regs 1 < 18446744073709551616, s.regs 19 < 18446744073709551616, s.regs 20 < 18446744073709551616, s.regs 28 < 18446744073709551616, s.regs 29 < 18446744073709551616, s.regs 30 < 18446744073709551616, (shl (s.regs 28) 0) ≤ (wsub s.sp 192), (wsub s.sp 192) < 9223372036854775808, (shl (s.regs 28) 0) < 9223372036854775808, (shl (s.regs 1) 0) ≤ (s.regs 0)
+-- Path largest0: s.regs 0 < 18446744073709551616, s.regs 1 < 18446744073709551616, s.regs 19 < 18446744073709551616, s.regs 20 < 18446744073709551616, s.regs 28 < 18446744073709551616, s.regs 29 < 18446744073709551616, s.regs 30 < 18446744073709551616, (s.regs 28) ≤ (wsub s.sp 192), (wsub s.sp 192) < 9223372036854775808, (s.regs 28) < 9223372036854775808, (s.regs 1) ≤ (s.regs 0)
 pub record largest0Hyp (s : State) : Type 0 where
   pub hsp : s.sp < 9223372036854775808
   pub hlow : 192 ≤ s.sp
@@ -43,10 +43,10 @@ pub record largest0Hyp (s : State) : Type 0 where
   pub w28 : s.regs 28 < 18446744073709551616
   pub w29 : s.regs 29 < 18446744073709551616
   pub w30 : s.regs 30 < 18446744073709551616
-  pub c3 : (shl (s.regs 28) 0) ≤ (wsub s.sp 192)
+  pub c3 : (s.regs 28) ≤ (wsub s.sp 192)
   pub c3a : (wsub s.sp 192) < 9223372036854775808
-  pub c3y : (shl (s.regs 28) 0) < 9223372036854775808
-  pub c11 : (shl (s.regs 1) 0) ≤ (s.regs 0)
+  pub c3y : (s.regs 28) < 9223372036854775808
+  pub c11 : (s.regs 1) ≤ (s.regs 0)
 
 abbrev pub largest0S1 : State → State
 largest0S1 s = exe 0xd10303e9 s
@@ -117,7 +117,7 @@ largest0Run b s hp hm hb h = runSeq 17 1 s (largest0S17 s) (largest0S18 s) (runS
     code2 : (largest0S2 s).code ≡ s.code
     code2 = r0.2
     e3 : step (largest0S2 s) ≡ some (largest0S3 s)
-    e3 = stepAt (largest0S2 s) (b + 8) 0x5400004a pc2 (ap (λ f. f (b + 8)) code2 ∙ largestMapAt s b 2 _ omega omega hm) ∙ rw (condGE-true (wsub s.sp 192) (shl (s.regs 28) 0) (omega (h.hsp, h.hlow, h.w0, h.w1, h.w19, h.w20, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, h.c11, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or ((s.regs 1) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((s.regs 0) * 1 % 18446744073709551616)) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((bit_or 0 ((s.regs 0) * 1 % 18446744073709551616)) * 1 % 18446744073709551616)) * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.w0, h.w1, h.w19, h.w20, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, h.c11, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or ((s.regs 1) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((s.regs 0) * 1 % 18446744073709551616)) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((bit_or 0 ((s.regs 0) * 1 % 18446744073709551616)) * 1 % 18446744073709551616)) * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.w0, h.w1, h.w19, h.w20, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, h.c11, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or ((s.regs 1) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((s.regs 0) * 1 % 18446744073709551616)) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((bit_or 0 ((s.regs 0) * 1 % 18446744073709551616)) * 1 % 18446744073709551616)) * 1 % 18446744073709551616)))) refl
+    e3 = stepAt (largest0S2 s) (b + 8) 0x5400004a pc2 (ap (λ f. f (b + 8)) code2 ∙ largestMapAt s b 2 _ omega omega hm) ∙ rw (condGE-true (wsub ((s).sp) 192) (shl (s.regs 28) 0) (omega (h.hsp, h.hlow, h.w0, h.w1, h.w19, h.w20, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, h.c11, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or ((s.regs 1) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((s.regs 0) * 1 % 18446744073709551616)) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((bit_or 0 ((s.regs 0) * 1 % 18446744073709551616)) * 1 % 18446744073709551616)) * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.w0, h.w1, h.w19, h.w20, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, h.c11, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or ((s.regs 1) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((s.regs 0) * 1 % 18446744073709551616)) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((bit_or 0 ((s.regs 0) * 1 % 18446744073709551616)) * 1 % 18446744073709551616)) * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.w0, h.w1, h.w19, h.w20, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, h.c11, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or ((s.regs 1) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((s.regs 0) * 1 % 18446744073709551616)) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((bit_or 0 ((s.regs 0) * 1 % 18446744073709551616)) * 1 % 18446744073709551616)) * 1 % 18446744073709551616)))) refl
     r1 : runN 1 (largest0S2 s) ≡ some (largest0S3 s)
     r1 = rw e3 refl
     pc3 : (largest0S3 s).pc ≡ b + 16
@@ -399,7 +399,7 @@ largest0Mem s h x (inr hi) = mm18
     mm18 : (largest0S18 s).mem x ≡ s.mem x
     mm18 = mm17
 
--- Path largest1: s.regs 0 < 18446744073709551616, s.regs 1 < 18446744073709551616, s.regs 19 < 18446744073709551616, s.regs 20 < 18446744073709551616, s.regs 28 < 18446744073709551616, s.regs 29 < 18446744073709551616, s.regs 30 < 18446744073709551616, (shl (s.regs 28) 0) ≤ (wsub s.sp 192), (wsub s.sp 192) < 9223372036854775808, (shl (s.regs 28) 0) < 9223372036854775808, (s.regs 0) < (shl (s.regs 1) 0)
+-- Path largest1: s.regs 0 < 18446744073709551616, s.regs 1 < 18446744073709551616, s.regs 19 < 18446744073709551616, s.regs 20 < 18446744073709551616, s.regs 28 < 18446744073709551616, s.regs 29 < 18446744073709551616, s.regs 30 < 18446744073709551616, (s.regs 28) ≤ (wsub s.sp 192), (wsub s.sp 192) < 9223372036854775808, (s.regs 28) < 9223372036854775808, (s.regs 0) < (s.regs 1)
 pub record largest1Hyp (s : State) : Type 0 where
   pub hsp : s.sp < 9223372036854775808
   pub hlow : 192 ≤ s.sp
@@ -410,10 +410,10 @@ pub record largest1Hyp (s : State) : Type 0 where
   pub w28 : s.regs 28 < 18446744073709551616
   pub w29 : s.regs 29 < 18446744073709551616
   pub w30 : s.regs 30 < 18446744073709551616
-  pub c3 : (shl (s.regs 28) 0) ≤ (wsub s.sp 192)
+  pub c3 : (s.regs 28) ≤ (wsub s.sp 192)
   pub c3a : (wsub s.sp 192) < 9223372036854775808
-  pub c3y : (shl (s.regs 28) 0) < 9223372036854775808
-  pub c11 : (s.regs 0) < (shl (s.regs 1) 0)
+  pub c3y : (s.regs 28) < 9223372036854775808
+  pub c11 : (s.regs 0) < (s.regs 1)
 
 abbrev pub largest1S1 : State → State
 largest1S1 s = exe 0xd10303e9 s
@@ -484,7 +484,7 @@ largest1Run b s hp hm hb h = runSeq 17 1 s (largest1S17 s) (largest1S18 s) (runS
     code2 : (largest1S2 s).code ≡ s.code
     code2 = r0.2
     e3 : step (largest1S2 s) ≡ some (largest1S3 s)
-    e3 = stepAt (largest1S2 s) (b + 8) 0x5400004a pc2 (ap (λ f. f (b + 8)) code2 ∙ largestMapAt s b 2 _ omega omega hm) ∙ rw (condGE-true (wsub s.sp 192) (shl (s.regs 28) 0) (omega (h.hsp, h.hlow, h.w0, h.w1, h.w19, h.w20, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, h.c11, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or ((s.regs 1) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((s.regs 1) * 1 % 18446744073709551616)) * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.w0, h.w1, h.w19, h.w20, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, h.c11, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or ((s.regs 1) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((s.regs 1) * 1 % 18446744073709551616)) * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.w0, h.w1, h.w19, h.w20, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, h.c11, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or ((s.regs 1) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((s.regs 1) * 1 % 18446744073709551616)) * 1 % 18446744073709551616)))) refl
+    e3 = stepAt (largest1S2 s) (b + 8) 0x5400004a pc2 (ap (λ f. f (b + 8)) code2 ∙ largestMapAt s b 2 _ omega omega hm) ∙ rw (condGE-true (wsub ((s).sp) 192) (shl (s.regs 28) 0) (omega (h.hsp, h.hlow, h.w0, h.w1, h.w19, h.w20, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, h.c11, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or ((s.regs 1) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((s.regs 1) * 1 % 18446744073709551616)) * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.w0, h.w1, h.w19, h.w20, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, h.c11, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or ((s.regs 1) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((s.regs 1) * 1 % 18446744073709551616)) * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.w0, h.w1, h.w19, h.w20, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, h.c11, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or ((s.regs 1) * 1 % 18446744073709551616), zero-bit_or ((bit_or 0 ((s.regs 1) * 1 % 18446744073709551616)) * 1 % 18446744073709551616)))) refl
     r1 : runN 1 (largest1S2 s) ≡ some (largest1S3 s)
     r1 = rw e3 refl
     pc3 : (largest1S3 s).pc ≡ b + 16

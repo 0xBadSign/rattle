@@ -32,7 +32,7 @@ proMapped b s = (i : ℕ) → i < 50 → s.code (b + 4 * i) ≡ some (nth sumCod
 pub proMapAt : (s : State) (b k q : ℕ) → q ≡ b + 4 * k → k < 50 → proMapped b s → s.code q ≡ some (nth sumCodeWords k)
 proMapAt s b k q hq hk hm = rw hq (hm k hk)
 
--- Path pro0: s.regs 0 < 18446744073709551616, s.regs 19 < 18446744073709551616, s.regs 20 < 18446744073709551616, s.regs 21 < 18446744073709551616, s.regs 22 < 18446744073709551616, s.regs 28 < 18446744073709551616, s.regs 29 < 18446744073709551616, s.regs 30 < 18446744073709551616, (shl (s.regs 28) 0) ≤ (wsub s.sp 224), (wsub s.sp 224) < 9223372036854775808, (shl (s.regs 28) 0) < 9223372036854775808
+-- Path pro0: s.regs 0 < 18446744073709551616, s.regs 19 < 18446744073709551616, s.regs 20 < 18446744073709551616, s.regs 21 < 18446744073709551616, s.regs 22 < 18446744073709551616, s.regs 28 < 18446744073709551616, s.regs 29 < 18446744073709551616, s.regs 30 < 18446744073709551616, (s.regs 28) ≤ (wsub s.sp 224), (wsub s.sp 224) < 9223372036854775808, (s.regs 28) < 9223372036854775808
 pub record pro0Hyp (s : State) : Type 0 where
   pub hsp : s.sp < 9223372036854775808
   pub hlow : 224 ≤ s.sp
@@ -44,9 +44,9 @@ pub record pro0Hyp (s : State) : Type 0 where
   pub w28 : s.regs 28 < 18446744073709551616
   pub w29 : s.regs 29 < 18446744073709551616
   pub w30 : s.regs 30 < 18446744073709551616
-  pub c3 : (shl (s.regs 28) 0) ≤ (wsub s.sp 224)
+  pub c3 : (s.regs 28) ≤ (wsub s.sp 224)
   pub c3a : (wsub s.sp 224) < 9223372036854775808
-  pub c3y : (shl (s.regs 28) 0) < 9223372036854775808
+  pub c3y : (s.regs 28) < 9223372036854775808
 
 abbrev pub pro0S1 : State → State
 pro0S1 s = exe 0xd10383e9 s
@@ -102,7 +102,7 @@ pro0Run b s hp hm hb h = (runSeq 3 10 s (pro0S3 s) (pro0S13 s) (runSeq 2 1 s (pr
     code2 : (pro0S2 s).code ≡ s.code
     code2 = r0.2
     e3 : step (pro0S2 s) ≡ some (pro0S3 s)
-    e3 = stepAt (pro0S2 s) (b + 8) 0x5400004a pc2 (ap (λ f. f (b + 8)) code2 ∙ proMapAt s b 2 _ omega omega hm) ∙ rw (condGE-true (wsub s.sp 224) (shl (s.regs 28) 0) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616)))) refl
+    e3 = stepAt (pro0S2 s) (b + 8) 0x5400004a pc2 (ap (λ f. f (b + 8)) code2 ∙ proMapAt s b 2 _ omega omega hm) ∙ rw (condGE-true (wsub ((s).sp) 224) (shl (s.regs 28) 0) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616)))) refl
     r1 : runN 1 (pro0S2 s) ≡ some (pro0S3 s)
     r1 = rw e3 refl
     pc3 : (pro0S3 s).pc ≡ b + 16
@@ -140,13 +140,49 @@ pub pro0R29 : (s : State) → pro0Hyp s → (pro0S13 s).regs 29 ≡ wsub s.sp 16
 unfolding decode pro0S13
 pro0R29 s h = omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616))
 
-pub pro0Code : (s : State) → (pro0S13 s).code ≡ s.code
+pub pro0Rg7x29 : (s : State) → pro0Hyp s → (pro0S7 s).regs 29 ≡ wsub s.sp 16
 unfolding decode pro0S13
-pro0Code s = refl
+pro0Rg7x29 s h = omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616))
 
-pub pro0Kept : (s : State) → pro0Hyp s → (i : ℕ) → i ≢ 9 → i ≢ 19 → i ≢ 20 → i ≢ 21 → i ≢ 29 → (pro0S13 s).regs i ≡ s.regs i
+pub pro0Rg7x21 : (s : State) → pro0Hyp s → (pro0S7 s).regs 21 ≡ s.regs 21
 unfolding decode pro0S13
-pro0Kept s h i n9 n19 n20 n21 n29 = rw ((eqb-eq-false_iff i 9).1 n9, (eqb-eq-false_iff i 19).1 n19, (eqb-eq-false_iff i 20).1 n20, (eqb-eq-false_iff i 21).1 n21, (eqb-eq-false_iff i 29).1 n29) refl
+pro0Rg7x21 s h = omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616))
+
+pub pro0Slotm24 : (s : State) → pro0Hyp s → readMem (pro0S13 s) (wadd (pro0S13 s).sp 200) ≡ s.regs 21
+unfolding decode pro0S13
+pro0Slotm24 s h = l0 ∙ l1 ∙ l2 ∙ l3 ∙ l4 ∙ l5
+  where
+    l0 : readMem (pro0S13 s) (wadd (pro0S13 s).sp 200) ≡ readMem (pro0S13 s) (wadd ((pro0S7 s).regs 29) (pairOffset 127))
+    l0 = ap (readMem (pro0S13 s)) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Rg7x29 s h, pro0Rg7x21 s h))
+    l1 : readMem (pro0S13 s) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ≡ readMem (pro0S8 s) (wadd ((pro0S7 s).regs 29) (pairOffset 127))
+    l1 = readMem-mem (pro0S13 s) (pro0S8 s) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) refl
+    l2 : readMem (pro0S8 s) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ≡ readMem (writeMem (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) ((pro0S7 s).regs 22)) (wadd ((pro0S7 s).regs 29) (pairOffset 127))
+    l2 = readMem-mem (pro0S8 s) (writeMem (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) ((pro0S7 s).regs 22)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) refl
+    l3 : readMem (writeMem (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) ((pro0S7 s).regs 22)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ≡ readMem (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd ((pro0S7 s).regs 29) (pairOffset 127))
+    l3 = readMem-below (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 22) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Rg7x29 s h, pro0Rg7x21 s h))
+    l4 : readMem (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ≡ ((pro0S7 s).regs 21)
+    l4 = readMem-same (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Rg7x29 s h, pro0Rg7x21 s h)) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Rg7x29 s h, pro0Rg7x21 s h))
+    l5 : ((pro0S7 s).regs 21) ≡ s.regs 21
+    l5 = pro0Rg7x21 s h
+
+pub pro0Rg7x22 : (s : State) → pro0Hyp s → (pro0S7 s).regs 22 ≡ s.regs 22
+unfolding decode pro0S13
+pro0Rg7x22 s h = omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616))
+
+pub pro0Slotm16 : (s : State) → pro0Hyp s → readMem (pro0S13 s) (wadd (pro0S13 s).sp 208) ≡ s.regs 22
+unfolding decode pro0S13
+pro0Slotm16 s h = l0 ∙ l1 ∙ l2 ∙ l3 ∙ l4
+  where
+    l0 : readMem (pro0S13 s) (wadd (pro0S13 s).sp 208) ≡ readMem (pro0S13 s) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8)
+    l0 = ap (readMem (pro0S13 s)) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Rg7x29 s h, pro0Rg7x22 s h))
+    l1 : readMem (pro0S13 s) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) ≡ readMem (pro0S8 s) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8)
+    l1 = readMem-mem (pro0S13 s) (pro0S8 s) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) refl
+    l2 : readMem (pro0S8 s) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) ≡ readMem (writeMem (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) ((pro0S7 s).regs 22)) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8)
+    l2 = readMem-mem (pro0S8 s) (writeMem (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) ((pro0S7 s).regs 22)) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) refl
+    l3 : readMem (writeMem (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) ((pro0S7 s).regs 22)) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) ≡ ((pro0S7 s).regs 22)
+    l3 = readMem-same (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) ((pro0S7 s).regs 22) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Rg7x29 s h, pro0Rg7x22 s h)) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Rg7x29 s h, pro0Rg7x22 s h))
+    l4 : ((pro0S7 s).regs 22) ≡ s.regs 22
+    l4 = pro0Rg7x22 s h
 
 pub pro0Sp3 : (s : State) → pro0Hyp s → (pro0S3 s).sp ≡ s.sp
 unfolding decode pro0S13
@@ -156,9 +192,50 @@ pub pro0Rg6x29 : (s : State) → pro0Hyp s → (pro0S6 s).regs 29 ≡ wsub s.sp 
 unfolding decode pro0S13
 pro0Rg6x29 s h = omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616))
 
-pub pro0Rg7x29 : (s : State) → pro0Hyp s → (pro0S7 s).regs 29 ≡ wsub s.sp 16
+pub pro0Rg3x30 : (s : State) → pro0Hyp s → (pro0S3 s).regs 30 ≡ s.regs 30
 unfolding decode pro0S13
-pro0Rg7x29 s h = omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616))
+pro0Rg3x30 s h = omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616))
+
+pub pro0Slotm8 : (s : State) → pro0Hyp s → readMem (pro0S13 s) (wadd (pro0S13 s).sp 216) ≡ s.regs 30
+unfolding decode pro0S13
+pro0Slotm8 s h = l0 ∙ l1 ∙ l2 ∙ l3 ∙ l4 ∙ l5 ∙ l6 ∙ l7 ∙ l8 ∙ l9 ∙ l10 ∙ l11 ∙ l12 ∙ l13
+  where
+    l0 : readMem (pro0S13 s) (wadd (pro0S13 s).sp 216) ≡ readMem (pro0S13 s) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8)
+    l0 = ap (readMem (pro0S13 s)) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Sp3 s h, pro0Rg6x29 s h, pro0Rg7x29 s h, pro0Rg3x30 s h))
+    l1 : readMem (pro0S13 s) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ≡ readMem (pro0S8 s) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8)
+    l1 = readMem-mem (pro0S13 s) (pro0S8 s) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) refl
+    l2 : readMem (pro0S8 s) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ≡ readMem (writeMem (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) ((pro0S7 s).regs 22)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8)
+    l2 = readMem-mem (pro0S8 s) (writeMem (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) ((pro0S7 s).regs 22)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) refl
+    l3 : readMem (writeMem (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) ((pro0S7 s).regs 22)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ≡ readMem (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8)
+    l3 = readMem-apart (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd (wadd ((pro0S7 s).regs 29) (pairOffset 127)) 8) ((pro0S7 s).regs 22) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Sp3 s h, pro0Rg6x29 s h, pro0Rg7x29 s h, pro0Rg3x30 s h)) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Sp3 s h, pro0Rg6x29 s h, pro0Rg7x29 s h, pro0Rg3x30 s h)) (inl (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Sp3 s h, pro0Rg6x29 s h, pro0Rg7x29 s h, pro0Rg3x30 s h)))
+    l4 : readMem (writeMem (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ≡ readMem (nextPc (pro0S7 s)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8)
+    l4 = readMem-apart (nextPc (pro0S7 s)) (wadd ((pro0S7 s).regs 29) (pairOffset 127)) ((pro0S7 s).regs 21) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Sp3 s h, pro0Rg6x29 s h, pro0Rg7x29 s h, pro0Rg3x30 s h)) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Sp3 s h, pro0Rg6x29 s h, pro0Rg7x29 s h, pro0Rg3x30 s h)) (inl (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Sp3 s h, pro0Rg6x29 s h, pro0Rg7x29 s h, pro0Rg3x30 s h)))
+    l5 : readMem (nextPc (pro0S7 s)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ≡ readMem (pro0S7 s) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8)
+    l5 = readMem-mem (nextPc (pro0S7 s)) (pro0S7 s) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) refl
+    l6 : readMem (pro0S7 s) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ≡ readMem (writeMem (writeMem (nextPc (pro0S6 s)) (wadd ((pro0S6 s).regs 29) (pairOffset 127)) ((pro0S6 s).regs 19)) (wadd (wadd ((pro0S6 s).regs 29) (pairOffset 127)) 8) ((pro0S6 s).regs 20)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8)
+    l6 = readMem-mem (pro0S7 s) (writeMem (writeMem (nextPc (pro0S6 s)) (wadd ((pro0S6 s).regs 29) (pairOffset 127)) ((pro0S6 s).regs 19)) (wadd (wadd ((pro0S6 s).regs 29) (pairOffset 127)) 8) ((pro0S6 s).regs 20)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) refl
+    l7 : readMem (writeMem (writeMem (nextPc (pro0S6 s)) (wadd ((pro0S6 s).regs 29) (pairOffset 127)) ((pro0S6 s).regs 19)) (wadd (wadd ((pro0S6 s).regs 29) (pairOffset 127)) 8) ((pro0S6 s).regs 20)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ≡ readMem (writeMem (nextPc (pro0S6 s)) (wadd ((pro0S6 s).regs 29) (pairOffset 127)) ((pro0S6 s).regs 19)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8)
+    l7 = readMem-apart (writeMem (nextPc (pro0S6 s)) (wadd ((pro0S6 s).regs 29) (pairOffset 127)) ((pro0S6 s).regs 19)) (wadd (wadd ((pro0S6 s).regs 29) (pairOffset 127)) 8) ((pro0S6 s).regs 20) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Sp3 s h, pro0Rg6x29 s h, pro0Rg7x29 s h, pro0Rg3x30 s h)) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Sp3 s h, pro0Rg6x29 s h, pro0Rg7x29 s h, pro0Rg3x30 s h)) (inl (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Sp3 s h, pro0Rg6x29 s h, pro0Rg7x29 s h, pro0Rg3x30 s h)))
+    l8 : readMem (writeMem (nextPc (pro0S6 s)) (wadd ((pro0S6 s).regs 29) (pairOffset 127)) ((pro0S6 s).regs 19)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ≡ readMem (nextPc (pro0S6 s)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8)
+    l8 = readMem-apart (nextPc (pro0S6 s)) (wadd ((pro0S6 s).regs 29) (pairOffset 127)) ((pro0S6 s).regs 19) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Sp3 s h, pro0Rg6x29 s h, pro0Rg7x29 s h, pro0Rg3x30 s h)) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Sp3 s h, pro0Rg6x29 s h, pro0Rg7x29 s h, pro0Rg3x30 s h)) (inl (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Sp3 s h, pro0Rg6x29 s h, pro0Rg7x29 s h, pro0Rg3x30 s h)))
+    l9 : readMem (nextPc (pro0S6 s)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ≡ readMem (pro0S6 s) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8)
+    l9 = readMem-mem (nextPc (pro0S6 s)) (pro0S6 s) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) refl
+    l10 : readMem (pro0S6 s) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ≡ readMem (pro0S4 s) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8)
+    l10 = readMem-mem (pro0S6 s) (pro0S4 s) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) refl
+    l11 : readMem (pro0S4 s) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ≡ readMem (writeMem (writeMem (nextPc (pro0S3 s)) (wadd ((pro0S3 s).sp) (pairOffset 126)) ((pro0S3 s).regs 29)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ((pro0S3 s).regs 30)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8)
+    l11 = readMem-mem (pro0S4 s) (writeMem (writeMem (nextPc (pro0S3 s)) (wadd ((pro0S3 s).sp) (pairOffset 126)) ((pro0S3 s).regs 29)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ((pro0S3 s).regs 30)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) refl
+    l12 : readMem (writeMem (writeMem (nextPc (pro0S3 s)) (wadd ((pro0S3 s).sp) (pairOffset 126)) ((pro0S3 s).regs 29)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ((pro0S3 s).regs 30)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ≡ ((pro0S3 s).regs 30)
+    l12 = readMem-same (writeMem (nextPc (pro0S3 s)) (wadd ((pro0S3 s).sp) (pairOffset 126)) ((pro0S3 s).regs 29)) (wadd (wadd ((pro0S3 s).sp) (pairOffset 126)) 8) ((pro0S3 s).regs 30) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Sp3 s h, pro0Rg6x29 s h, pro0Rg7x29 s h, pro0Rg3x30 s h)) (omega (h.hsp, h.hlow, h.w0, h.w19, h.w20, h.w21, h.w22, h.w28, h.w29, h.w30, h.c3, h.c3a, h.c3y, zero-bit_or ((s.regs 0) * 1 % 18446744073709551616), zero-bit_or (0 * 1 % 18446744073709551616), pro0Sp13 s h, pro0Sp3 s h, pro0Rg6x29 s h, pro0Rg7x29 s h, pro0Rg3x30 s h))
+    l13 : ((pro0S3 s).regs 30) ≡ s.regs 30
+    l13 = pro0Rg3x30 s h
+
+pub pro0Code : (s : State) → (pro0S13 s).code ≡ s.code
+unfolding decode pro0S13
+pro0Code s = refl
+
+pub pro0Kept : (s : State) → pro0Hyp s → (i : ℕ) → i ≢ 9 → i ≢ 19 → i ≢ 20 → i ≢ 21 → i ≢ 29 → (pro0S13 s).regs i ≡ s.regs i
+unfolding decode pro0S13
+pro0Kept s h i n9 n19 n20 n21 n29 = rw ((eqb-eq-false_iff i 9).1 n9, (eqb-eq-false_iff i 19).1 n19, (eqb-eq-false_iff i 20).1 n20, (eqb-eq-false_iff i 21).1 n21, (eqb-eq-false_iff i 29).1 n29) refl
 
 pub pro0Mem : (s : State) → pro0Hyp s → (x : ℕ) → (x < s.sp - 24 ⊎ s.sp ≤ x) → (pro0S13 s).mem x ≡ s.mem x
 unfolding decode pro0S13

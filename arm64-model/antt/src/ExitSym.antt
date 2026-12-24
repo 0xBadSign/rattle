@@ -32,7 +32,7 @@ exitMapped b s = (i : ℕ) → i < 50 → s.code (b + 4 * i) ≡ some (nth sumCo
 pub exitMapAt : (s : State) (b k q : ℕ) → q ≡ b + 4 * k → k < 50 → exitMapped b s → s.code q ≡ some (nth sumCodeWords k)
 exitMapAt s b k q hq hk hm = rw hq (hm k hk)
 
--- Path exit0: c21 < 18446744073709551616, c22 < 18446744073709551616, c30 < 18446744073709551616, s.regs 29 ≡ wadd s.sp 208, readMem s (wadd s.sp 200) ≡ c21, readMem s (wadd s.sp 208) ≡ c22, readMem s (wadd s.sp 216) ≡ c30, s.regs 19 < 18446744073709551616, s.regs 20 < 18446744073709551616, s.regs 21 < 18446744073709551616, (shl (s.regs 19) 0) ≤ (s.regs 20)
+-- Path exit0: c21 < 18446744073709551616, c22 < 18446744073709551616, c30 < 18446744073709551616, s.regs 29 ≡ wadd s.sp 208, readMem s (wadd s.sp 200) ≡ c21, readMem s (wadd s.sp 208) ≡ c22, readMem s (wadd s.sp 216) ≡ c30, s.regs 19 < 18446744073709551616, s.regs 20 < 18446744073709551616, s.regs 21 < 18446744073709551616, (s.regs 19) ≤ (s.regs 20)
 pub record exit0Hyp (s : State) (c21 c22 c30 : ℕ) : Type 0 where
   pub hsp : s.sp < 9223372036854775808
   pub hlow : 0 ≤ s.sp
@@ -46,7 +46,7 @@ pub record exit0Hyp (s : State) (c21 c22 c30 : ℕ) : Type 0 where
   pub w19 : s.regs 19 < 18446744073709551616
   pub w20 : s.regs 20 < 18446744073709551616
   pub w21 : s.regs 21 < 18446744073709551616
-  pub c3 : (shl (s.regs 19) 0) ≤ (s.regs 20)
+  pub c3 : (s.regs 19) ≤ (s.regs 20)
 
 abbrev pub exit0S1 : State → State
 exit0S1 s = exe 0xaa1303e1 s
@@ -262,6 +262,10 @@ exit0Pc s c21 c22 c30 h = l0 ∙ exit0Ld10x30 s c21 c22 c30 h
 pub exit0Code : (s : State) → (exit0S11 s).code ≡ s.code
 unfolding decode exit0S11
 exit0Code s = refl
+
+pub exit0MemSame : (s : State) → (exit0S11 s).mem ≡ s.mem
+unfolding decode exit0S11
+exit0MemSame s = refl
 
 pub exit0Kept : (s : State) (c21 c22 c30 : ℕ) → exit0Hyp s c21 c22 c30 → (i : ℕ) → i ≢ 0 → i ≢ 1 → i ≢ 9 → i ≢ 19 → i ≢ 20 → i ≢ 21 → i ≢ 22 → i ≢ 29 → i ≢ 30 → (exit0S11 s).regs i ≡ s.regs i
 unfolding decode exit0S11

@@ -62,8 +62,17 @@ The first run was made with the preview 2 build of `antt` (`ghcr.io/rattle-found
 ## What the tool prints and what a person writes
 
 `antt/tools/symexec.py` runs the words of a function symbolically and prints the states, the proof that `runN` reaches the last, the value of every
-register and of sp at the end, "every other register is as before", the loads that come back from the stack, and "memory is unchanged outside the window", for each path
-through the function. `tools/sym_all.py` holds the four calls (`add`, the first and last part of `sum`, `largest`) and `--check` compares what it would print with the
-files. Nothing it prints is trusted: `antt check` checks it, and `tools/planted.py` changes a printed line and expects the refusal. It does not do calls (`bl`)
-or loops by itself: the pass of the loop of `sum` (`SumLoop.antt`) and the induction over it are still by hand. A person gives the specification, the
-hypotheses about the start state, and how the paths join (`LargestTheorem.antt`).
+register and of sp at the end, "every other register is as before", the loads that come back from the stack, the words that a path left on the stack (`Slot` facts, for a path that
+stops before the `ret`), and "memory is unchanged outside the window", for each path through the function. A `bl` is followed into the callee, and the `ret` that comes back is
+taken as a jump to the word after the `bl`, so a function that calls another one is one path (the pass of the loop of `sum`, with its two calls of `add`, is 39 steps and one path).
+`tools/sym_all.py` holds the calls (the three parts of `sum` for the faulty bytes and for the mended bytes, `largest` for both) and `--check` compares what it would print with the
+files. Nothing it prints is trusted: `antt check` checks it, and `tools/planted.py` changes a printed line and expects the refusal. It does not follow a loop by itself: the loop is
+cut at its head, the pass is one path, and the induction over the passes is `LoopGen.antt`, written once for every function with a loop of one fixed length. A person gives the
+specification, the hypotheses about the start state, the invariant of the loop head and how the paths join (`LargestTheorem.antt`, `SumTheorem.antt`).
+
+`sum` for the faulty bytes (`SumTheorem.antt`, 153 lines) and for the mended bytes (`SumFixedTheorem.antt`, 168 lines) are each the invariant, the room and the step counts by hand,
+on top of 57 shared lines (`LoopGen.antt`). The hand-written parts that they replace came to 858 lines (`SumAdd`, `SumPro`, `SumLoop`, `SumInd`, `SumExit`, `SumTheorem`).
+The same statement, `Convention`, is proved for the mended bytes (`SumFixedTheorem.antt`, `LargestFixedTheorem.antt`) and refused for the faulty ones
+(`tools/plants/PlantConv.antt`, `PlantLargestConv.antt`: `tools/planted.py` expects the refusal).
+
+`tools/scale.py` measures how the tool and `antt check` grow with the length of a function; the numbers are in `.dev/or-harvest/ARM64-COST.md`.
