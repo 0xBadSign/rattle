@@ -4,6 +4,7 @@ Twenty weakenings are planted and must be risky rows; ten harmless edits must no
 files are small copies of our own shapes (a crate with `specs/`, contracts, a BUILD.bazel, a
 second crate that cites the first one's spec).
 """
+import json
 import os
 import subprocess
 import sys
@@ -801,6 +802,200 @@ class EveryPromise(unittest.TestCase):
                 ("struct S { a: u8, ghost invariant: { a < 5 } }", "struct S { b: u8, ghost invariant: { a < 5 } }")):
             with self.subTest(old[:60]):
                 self.assertEqual(self.risky(old, new), [])
+
+
+METHODS = """\
+pub struct Stack<T> { items: Vec<T> }
+
+impl<T: Clone + Into<Vec<u8>>> Stack<T> where T: Eq {
+    pub fn push(&mut self, x: T)
+        ensures { self.new.len() ≡ self.old.len() + 1 }
+    { }
+}
+
+impl Drop for Stack<u8> {
+    fn drop(&mut self)
+        ensures { ⊤ }
+    { }
+}
+
+trait Shape {
+    fn area(&self) -> u32
+        ensures { result ≤ 100 }
+    ;
+}
+
+mod inner {
+    pub fn helper(n: u8) -> u8
+        ensures { result ≡ n }
+    { n }
+}
+"""
+METHODS_BASE = dict(BASE, **{"stack/x/src/stack/mod.rt": METHODS})
+
+
+def finding_lines(rows):
+    return [r.as_json(i) for i, r in enumerate(rows)]
+
+
+class JsonLines(WithGit):
+    """`--message-format json`: one line for each row of the table, with the same facts, for a program to read."""
+
+    def main_json(self, repo, *extra, base="HEAD~1"):
+        from io import StringIO
+        from unittest import mock
+
+        with mock.patch("sys.stdout", new=StringIO()) as out, mock.patch("sys.stderr", new=StringIO()) as err:
+            code = c.main(["--repo", repo, "--base", base, "--head", "HEAD", "--message-format", "json", *extra])
+        for line in out.getvalue().splitlines():
+            self.assertTrue(line.startswith("{"), line)  # standard output is data and nothing else
+        return code, [json.loads(line) for line in out.getvalue().splitlines()], out.getvalue(), err.getvalue()
+
+    def test_each_row_of_the_table_is_one_line_with_the_same_facts(self):
+        changes = [(LIBP, "    ensures sealed { length buf.old ≤ specs.max → specs.is_ok result ≡ true }\n", ""),
+                   (LIBP, "    requires { i < length v.now }\n", "    requires { i < length v.now }\n    requires { i ≡ 0 }\n"),
+                   (LIBP, "#[total]\npub fn seal", "#[unconfined]\n#[total]\npub fn seal"),
+                   (BUILDP, 'name = "x",', 'name = "x",\n    proved = False,'),
+                   (LIBP, "#[test]", "pub fn extra(x: u8) -> u8\n    ensures { result ≡ x }\n{ x }\n\n#[test]")]
+        repo = self.make(edit(*changes))
+        rows = c.analyze(c.Source(repo), "HEAD~1", "HEAD")
+        code, lines, text, _ = self.main_json(repo)
+        self.assertEqual(code, 1)
+        found, last = lines[:-1], lines[-1]
+        self.assertEqual(len(found), len(rows))
+        self.assertTrue(len(found) >= 4)
+        self.assertEqual([f["id"] for f in found], list(range(len(rows))))
+        self.assertEqual([(f["risk"], f["file"], f["what"]) for f in found],
+                         [(c.TIER_NAME[r.tier], r.path, r.kind) for r in rows])
+        self.assertEqual(last["reason"], "contracts-finished")
+        self.assertEqual((last["findings"], last["verdict"], last["exit_status"]), (len(rows), "compared", 1))
+        self.assertEqual(last["needs_reading"], sum(1 for r in rows if r.risky))
+        self.assertEqual(sum(last["by_risk"].values()), len(rows))
+        self.assertEqual(len(last["base"]), 40)
+        self.assertEqual(len(last["head"]), 40)
+        for f in found:
+            self.assertEqual((f["reason"], f["version"]), ("finding", 1))
+            self.assertEqual(f["needs_reading"], f["risk"] in ("weaker", "unknown"))
+        self.assertNotIn("::error::", text)  # standard output is data
+
+    def test_the_clause_the_kind_the_label_and_the_texts_are_given(self):
+        repo = self.make(edit((LIBP, "    ensures sealed { length buf.old ≤ specs.max → specs.is_ok result ≡ true }\n", ""),
+                              (LIBP, "    requires { i < length v.now }\n", "    requires { i < length v.now }\n    requires { i ≡ 0 }\n"),
+                              (LIBP, "{ result ≡ at v.now i }", "{ result ≤ 255 }")))
+        _, lines, _, _ = self.main_json(repo)
+        by = {(f["clause"], f["kind"]): f for f in lines[:-1]}
+        gone = by[("ensures", "removed")]
+        self.assertEqual((gone["risk"], gone["needs_reading"], gone["label"], gone["function"]),
+                         ("weaker", True, "sealed", "x::seal"))
+        self.assertIn("specs . is_ok result", gone["before"])
+        self.assertIsNone(gone["after"])
+        self.assertEqual(gone["side"], "head")
+        added = by[("requires", "added")]
+        self.assertEqual((added["risk"], added["needs_reading"], added["function"]), ("weaker", True, "x::get"))
+        self.assertEqual(added["after"], "i ≡ 0")
+        self.assertIsNone(added["before"])
+        self.assertTrue(added["line"] > 0)
+        weaker = [f for f in lines[:-1] if f["clause"] == "ensures" and f["function"] == "x::get"]
+        self.assertTrue(any(f["before"] for f in weaker) and any(f["after"] for f in weaker), weaker)
+
+    def test_a_row_of_a_build_file_has_no_function_and_a_row_from_the_base_says_so(self):
+        repo = self.make(edit((BUILDP, '["one", "two"]', '["one"]')))
+        _, lines, _, _ = self.main_json(repo)
+        row = lines[0]
+        self.assertEqual((row["function"], row["clause"], row["kind"], row["side"]), (None, None, "removed", "base"))
+        self.assertEqual(row["file"], BUILDP)
+
+    def test_a_method_has_the_name_of_its_type(self):
+        head = dict(METHODS_BASE)
+        head["stack/x/src/stack/mod.rt"] = METHODS.replace("self.new.len() ≡ self.old.len() + 1", "⊤").replace(
+            "ensures { ⊤ }\n    { }\n}\n\ntrait", "ensures { ⊤ }\n    { }\n}\n\ntrait").replace("result ≤ 100", "result ≤ 1000").replace(
+            "ensures { result ≡ n }", "ensures { ⊤ }")
+        rows = run(head, METHODS_BASE)
+        named = {r.subject: r.as_json(0)["function"] for r in rows if r.subject in ("push", "area", "helper")}
+        self.assertEqual(named, {"push": "x::stack::Stack::push", "area": "x::stack::Shape::area",
+                                 "helper": "x::stack::inner::helper"})
+        one = next(r for r in rows if r.subject == "push").as_json(0)
+        self.assertEqual((one["crate"], one["module"], one["type"], one["trait"], one["name" if "name" in one else "subject"]),
+                         ("x", "stack", "Stack", None, "push"))
+
+    def test_function_parts(self):
+        for path, name, scopes, want in (
+                ("rattle/library/std/src/process/child.rt", "kill", ("impl Child",), "std::process::child::Child::kill"),
+                ("rattle/library/std/src/lib.rt", "f", (), "std::f"),
+                ("stack/http/src/head.rt", "go", ("impl < T : Clone > Head < T > where T : Eq",), "http::head::Head::go"),
+                ("stack/http/src/head.rt", "drop", ("impl Drop for Head",), "http::head::<Head as Drop>::drop"),
+                ("stack/http/src/head.rt", "fmt", ("impl std : : fmt : : Display for & ' a Head < ' a >",), "http::head::<Head as std::fmt::Display>::fmt"),
+                ("stack/http/src/head.rt", "area", ("trait Shape",), "http::head::Shape::area"),
+                ("stack/http/src/head.rt", "n", ("mod a", "impl B", "outer"), "http::head::a::B::outer::n"),
+                ("stack/my-crate/src/main.rt", "main", (), "my_crate::main"),
+                ("stack/http/tests/t.rt", "t", (), "http::tests::t::t"),
+                ("rattle/tests/language/closures/proved/src/main.rt", "run", (), "proved::run"),
+                ("lib.rt", "f", (), "f")):
+            self.assertEqual(c.function_parts(path, name, scopes)[4], want, (path, scopes))
+        self.assertEqual(c.function_parts("a/src/b.rt", "x", None), (None,) * 5)
+
+    def test_the_rule_does_not_change_with_a_number_or_a_name_in_brackets(self):
+        self.assertEqual(c.rule_of("ensures weakened (assumption added)"), "ensures-weakened")
+        self.assertEqual(c.rule_of("3 functions with 12 clauses removed"), "functions-with-clauses-removed")
+        self.assertEqual(c.rule_of("mark added #[unconfined]"), "mark-added-unconfined")
+        self.assertEqual(c.rule_of("%$#"), "row")
+        for kind, want in (("ensures removed", "removed"), ("requires added", "added"), ("ensures weakened (x)", "weakened"),
+                           ("target taken out of a list", "removed"), ("spec definition changed", "changed"),
+                           ("macro lost or changed a clause", "changed"), ("proved = False", "changed")):
+            self.assertEqual(c.change_of(kind), want, kind)
+
+    def test_hostile_text_stays_in_one_line_of_plain_json(self):
+        name = "a\"b\n\x1b[31m\u202e<script>"
+        row = c.Row(c.WEAKER, "k\n|`", "p/%s.rt" % name, name, 3, before=name * 3000, after="\x00\u202e", label=name,
+                    clause="ensures", scopes=("impl %s" % name, "mod %s" % name), cited=[name])
+        line = json.dumps(row.as_json(0), ensure_ascii=True, separators=(",", ":"))
+        self.assertNotIn("\n", line)
+        back = json.loads(line)
+        for key in ("file", "subject", "before", "after", "label", "function", "what", "type"):
+            self.assertNotRegex(back[key] or "", "[\x00-\x1f\x7f-\x9f\u202e]", key)
+        self.assertTrue(back["cut"])
+        self.assertLessEqual(len(back["before"]), c.JSON_TEXT)
+
+    def test_a_change_with_no_contract_prints_only_the_last_line(self):
+        repo = self.make(edit(("README.md", "x\n", "y\n")))
+        code, lines, _, _ = self.main_json(repo)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(lines), 1)
+        self.assertEqual((lines[0]["reason"], lines[0]["findings"], lines[0]["exit_status"]), ("contracts-finished", 0, 0))
+
+    def test_a_named_row_gives_status_0_and_the_same_lines(self):
+        repo = self.make(edit((LIBP, "    ensures { result ≡ at v.now i }\n", "")))
+        _, first, _, _ = self.main_json(repo)
+        body = os.path.join(repo, "body.txt")
+        with open(body, "w", encoding="utf-8") as f:
+            f.write("## Contracts\n`get` no longer promises its result.\n")
+        code, second, _, _ = self.main_json(repo, "--body-file", body)
+        self.assertEqual(code, 0)
+        self.assertEqual(first[:-1], second[:-1])
+        self.assertEqual((first[-1]["unnamed"] > 0, second[-1]["unnamed"], second[-1]["exit_status"]), (True, 0, 0))
+
+    def test_an_unknown_revision_ends_in_a_line_that_says_failed(self):
+        repo = self.make(edit())
+        code, lines, _, err = self.main_json(repo, base="nonesuch")
+        self.assertEqual(code, 2)
+        self.assertEqual(len(lines), 1)
+        self.assertEqual((lines[0]["verdict"], lines[0]["exit_status"]), ("failed", 2))
+        self.assertIn("nonesuch", lines[0]["message"])
+        self.assertIn("could not compare", err)
+
+    def test_the_summary_still_gets_the_table(self):
+        repo = self.make(edit((LIBP, "    ensures { result ≡ at v.now i }\n", "")))
+        out = os.path.join(repo, "summary.md")
+        self.main_json(repo, "--summary", out)
+        with open(out, encoding="utf-8") as f:
+            self.assertIn("ensures removed", f.read())
+
+    def test_the_human_format_is_what_it_was(self):
+        repo = self.make(edit((LIBP, "    ensures { result ≡ at v.now i }\n", "")))
+        code, out, summary = self.run_main(repo)
+        self.assertEqual(code, 1)
+        self.assertIn("::error::", out)
+        self.assertTrue(summary.startswith("### Contracts compared with the base"))
 
 
 if __name__ == "__main__":

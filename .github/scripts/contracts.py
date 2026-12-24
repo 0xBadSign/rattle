@@ -19,6 +19,7 @@ see.
 """
 import argparse
 import difflib
+import json
 import os
 import subprocess
 import sys
@@ -44,6 +45,9 @@ TRIVIAL = {"⊤", "true", "True", "tt", "Unit"}
 # Tiers, riskiest first. Tiers 0 and 1 are the risky kinds that need a name in the pull request.
 WEAKER, UNKNOWN, NOTE, ADDED = 0, 1, 2, 3
 TIER_NAME = {WEAKER: "weaker", UNKNOWN: "unknown", NOTE: "note", ADDED: "added"}
+
+JSON_VERSION = 1  # of the lines that `--message-format json` prints; see stack/cargo-rattle/CONTRACTS-JSON.md
+JSON_TEXT = 4000  # characters of a before or after text in JSON, which is read by a program and needs no table's cell
 
 
 # ---------------------------------------------------------------- output safety
@@ -169,6 +173,7 @@ class Fn:
         self.line = line
         self.marks = {}  # mark name -> line
         self.clauses = []  # (kind, label, tokens, line)
+        self.scopes = ()  # what it is written inside, outermost first: `mod x`, `impl A for B`, `trait T`, a function's name
 
 
 class RtFile:
@@ -379,6 +384,7 @@ def parse_tokens(toks):
             skip = 1 if toks[i + 1][0] == "$" else 0  # a function made by a macro is named `$name`
             name = ("$" if skip else "") + toks[i + 1 + skip][0]
             fn = Fn(unique(qualified(name)), name, line)
+            fn.scopes = tuple(s[1] for s in scopes)
             fn.marks = pending
             pending = {}
             j = i + 2 + skip
@@ -541,19 +547,20 @@ def compare_atoms(old, new, requires=False):
 def diff_fns(old, new, path_old, path_new, rows):
     """Compare two parsed functions (same key). Appends Rows."""
     name = new.name
-    where = dict(path=path_new, subject=name)
+    where = dict(path=path_new, subject=name, scopes=new.scopes)
     for mark in sorted(set(new.marks) - set(old.marks)):
         if mark in WEAK_MARKS:
-            rows.append(Row(WEAKER, "mark added #[%s]" % mark, line=new.marks[mark], after="#[%s]" % mark, **where))
+            rows.append(Row(WEAKER, "mark added #[%s]" % mark, line=new.marks[mark], after="#[%s]" % mark, change="added", **where))
     for mark in sorted(set(old.marks) - set(new.marks)):
         if mark in STRONG_MARKS:
-            rows.append(Row(WEAKER, "mark dropped #[%s]" % mark, line=new.line, before="#[%s]" % mark, **where))
+            rows.append(Row(WEAKER, "mark dropped #[%s]" % mark, line=new.line, before="#[%s]" % mark, change="removed", **where))
     if old.clauses or new.clauses or old.key.startswith("scope "):
         for mark in sorted(set(old.marks) ^ set(new.marks)):
             if mark.startswith("cfg"):  # a condition can switch a contract off, as `#[cfg(any())]` does
                 added = mark in new.marks
                 rows.append(Row(UNKNOWN, "condition %s" % ("added" if added else "dropped"), line=new.marks.get(mark, new.line),
-                                before="" if added else "#[%s]" % mark, after="#[%s]" % mark if added else "", **where))
+                                before="" if added else "#[%s]" % mark, after="#[%s]" % mark if added else "",
+                                change="added" if added else "removed", **where))
     kinds = []
     for kind, _, _, _ in old.clauses + new.clauses:
         if kind not in kinds:
@@ -567,7 +574,7 @@ def diff_fns(old, new, path_old, path_new, rows):
         old_atoms = [(a, c) for c in olds for a in atoms(c[2])]
         new_atoms = [(a, c) for c in news for a in atoms(c[2])]
         if any(sum(1 for a, c in group if c is it) >= MAX_ATOMS for group in (old_atoms, new_atoms) for _, it in group[:: MAX_ATOMS]):
-            rows.append(Row(UNKNOWN, "%s changed, and is too long to compare" % kind, line=new.line, **where))
+            rows.append(Row(UNKNOWN, "%s changed, and is too long to compare" % kind, line=new.line, clause=kind, change="changed", **where))
         first = len(rows)
         pairs, lost, gained = compare_atoms([a for a, _ in old_atoms], [a for a, _ in new_atoms], is_req)
 
@@ -580,24 +587,25 @@ def diff_fns(old, new, path_old, path_new, rows):
         for tier, why, a, g in pairs:
             co, cn = clause_of(a, old_atoms), clause_of(g, new_atoms)
             rows.append(Row(tier, "%s %s (%s)" % (kind, "weakened" if tier == WEAKER else "changed", why), before=atom_text(a),
-                            after=atom_text(g), line=cn[3], label=cn[1] or co[1], **where))
+                            after=atom_text(g), line=cn[3], label=cn[1] or co[1], clause=kind,
+                            change="weakened" if tier == WEAKER else "changed", **where))
         for a in lost:
             co = clause_of(a, old_atoms)
             if is_req:
-                rows.append(Row(NOTE, "%s removed" % kind, before=atom_text(a), line=new.line, label=co[1], **where))
+                rows.append(Row(NOTE, "%s removed" % kind, before=atom_text(a), line=new.line, label=co[1], clause=kind, change="removed", **where))
             else:
-                rows.append(Row(WEAKER, "%s removed" % kind, before=atom_text(a), line=new.line, label=co[1], **where))
+                rows.append(Row(WEAKER, "%s removed" % kind, before=atom_text(a), line=new.line, label=co[1], clause=kind, change="removed", **where))
         for g in gained:
             cn = clause_of(g, new_atoms)
             if is_req:
-                rows.append(Row(WEAKER, "%s added" % kind, after=atom_text(g), line=cn[3], label=cn[1], **where))
+                rows.append(Row(WEAKER, "%s added" % kind, after=atom_text(g), line=cn[3], label=cn[1], clause=kind, change="added", **where))
             elif g[1] in TRIVIAL and not g[0]:
-                rows.append(Row(NOTE, "%s added, trivial" % kind, after=atom_text(g), line=cn[3], label=cn[1], **where))
+                rows.append(Row(NOTE, "%s added, trivial" % kind, after=atom_text(g), line=cn[3], label=cn[1], clause=kind, change="added", **where))
             else:
-                rows.append(Row(ADDED, "%s added" % kind, after=atom_text(g), line=cn[3], label=cn[1], **where))
+                rows.append(Row(ADDED, "%s added" % kind, after=atom_text(g), line=cn[3], label=cn[1], clause=kind, change="added", **where))
         if kind.rstrip("*") not in ORDERED and len(rows) == first and len(olds) == len(news) and sorted(c[1] for c in olds) != sorted(c[1] for c in news):
             # the same text under other names: the name of a `spec` or `canceled` clause says which one it is (a renamed `ensures` is harmless, as it always was)
-            rows.append(Row(UNKNOWN, "%s renamed" % kind, line=new.line, before=", ".join(sorted(str(c[1]) for c in olds)),
+            rows.append(Row(UNKNOWN, "%s renamed" % kind, line=new.line, clause=kind, change="changed", before=", ".join(sorted(str(c[1]) for c in olds)),
                             after=", ".join(sorted(str(c[1]) for c in news)), **where))
         if kind.rstrip("*") not in ORDERED:
             for row in rows[first:]:
@@ -902,8 +910,117 @@ def parse_bazel(text):
 
 # ---------------------------------------------------------------- rows
 
+def change_of(kind):
+    """removed, weakened, added or changed, from the words of a row's `kind` (a row that says it itself needs no guess)."""
+    words = set(kind.replace(",", " ").replace("(", " ").replace(")", " ").split())
+    if "changed" in words:
+        return "changed"
+    if words & {"removed", "dropped", "gone", "lost", "shrank"} or "taken out" in kind:
+        return "removed"
+    if "weakened" in words:
+        return "weakened"
+    if words & {"added", "gained", "grew"}:
+        return "added"
+    return "changed"
+
+
+def rule_of(kind):
+    """A name for the kind of a row that stays the same when a number or a name in it does not: lowercase words with
+    dashes, without what stands in brackets and without a number (`ensures weakened (assumption added)` is `ensures-weakened`)."""
+    text = kind.split("(")[0] if "(" in kind else kind
+    words, word = [], ""
+    for c in text.lower() + " ":
+        if c.isascii() and c.isalnum():
+            word += c
+        elif word:
+            if not word.isdigit():
+                words.append(word)
+            word = ""
+    return "-".join(words) or "row"
+
+
+def _words_of_type(words):
+    """The name that a type or a trait in an `impl` line has, without its generic arguments, a borrow or a lifetime."""
+    out, depth, skip = [], 0, False
+    previous = ""
+    for w in words:
+        if skip:
+            skip = False
+        elif w == "<":
+            depth += 1
+        elif w == ">" and previous not in ("-", "="):
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            if w == "'":
+                skip = True  # a lifetime: the word after it
+            elif w not in ("&", "*", "mut", "dyn", "const"):
+                out.append(w)
+        previous = w
+    return "".join(out) or None
+
+
+def impl_parts(label):
+    """(trait, type) of the text of an `impl` scope (the tokens of `impl<T: A> B<T> for C<T> where ..`, one space apart);
+    the trait is None for an impl of the type alone."""
+    words = label.split(" ")[1:]
+    if words[:1] == ["<"]:
+        depth = 0
+        for i, w in enumerate(words):
+            if w == "<":
+                depth += 1
+            elif w == ">" and words[i - 1] not in ("-", "="):
+                depth -= 1
+                if depth == 0:
+                    words = words[i + 1:]
+                    break
+    if "where" in words:
+        words = words[: words.index("where")]
+    if "for" in words:
+        at = words.index("for")
+        return _words_of_type(words[:at]), _words_of_type(words[at + 1:])
+    return None, _words_of_type(words)
+
+
+def function_parts(path, name, scopes):
+    """(crate, module, type, trait, function): who a function is, as a program can compare it between two revisions.
+    `function` has the crate, the modules (from the file's path and from `mod x {}`), the type of a method (a method of a
+    trait impl as `<Type as Trait>`) and the name: `std::process::child::Child::kill`. None for a row that is about no function."""
+    if scopes is None:
+        return None, None, None, None, None
+    folders = path.split("/")
+    sources = [i for i, x in enumerate(folders[:-1]) if x == "src"]  # the last one: a test crate holds a crate of its own
+    at = sources[-1] if sources else next((i for i, x in enumerate(folders[:-1]) if x in ("tests", "benches", "examples", "fuzz")), None)
+    below_src = at is not None and folders[at] == "src"
+    if at is None:  # a file of some other folder: that folder is the crate
+        at = len(folders) - 1
+    crate = folders[at - 1] if at else None
+    crate = crate.replace("-", "_") if crate else None
+    parts = [x for x in (folders[at + 1:] if below_src else folders[at:]) if x]
+    if parts:
+        stem = parts[-1].rsplit(".", 1)[0]
+        parts = parts[:-1] + ([] if stem in ("lib", "main", "mod") else [stem])
+    inner, kind, trait = [], None, None
+    for label in scopes:
+        head = label.split(" ", 1)[0]
+        if head == "mod" and " " in label:
+            parts.append(label.split(" ")[1])
+        elif head == "impl":
+            trait, kind = impl_parts(label)
+        elif head == "trait" and " " in label:
+            trait = label.split(" ")[1]
+        else:
+            inner.append(label)
+    middle = "<%s as %s>" % (kind, trait) if kind and trait else (kind or trait)
+    function = "::".join([x for x in [crate] + parts + ([middle] if middle else []) + inner + [name] if x])
+    return crate, "::".join(parts) or None, kind, trait, function
+
+
 class Row:
-    def __init__(self, tier, kind, path, subject, line=0, before="", after="", label="", cited=None, base_side=False):
+    def __init__(self, tier, kind, path, subject, line=0, before="", after="", label="", cited=None, base_side=False,
+                 clause=None, change=None, scopes=None):
+        self.clause = clause  # the word of the clause as written (`ensures`, `requires*`), or None
+        self.change = change  # removed, weakened, added or changed; None: read it from `kind`
+        self.scopes = scopes  # what a function is written inside (Fn.scopes); None for a row that is about no function
         self.tier = tier
         self.kind = kind
         self.path = path
@@ -921,6 +1038,33 @@ class Row:
 
     def sort_key(self):
         return (self.tier, self.path, self.line, self.kind)
+
+    def as_json(self, number):
+        """The row as the dictionary of one `finding` line (CONTRACTS-JSON.md): every text is `printable` and cut."""
+        crate, module, kind_of, trait, function = function_parts(self.path, self.subject, self.scopes)
+        what = self.kind.split("(")[0].strip() if "(" in self.kind and self.kind.rstrip().endswith(")") else self.kind
+        why = self.kind[self.kind.index("(") + 1:-1] if what != self.kind else None
+        out = {"reason": "finding", "version": JSON_VERSION, "id": number,
+               "rule": rule_of(self.kind), "risk": TIER_NAME[self.tier], "needs_reading": self.risky,
+               "kind": self.change or change_of(self.kind), "clause": self.clause, "label": self.label or None,
+               "what": self.kind, "why": why, "subject": self.subject,
+               "function": function, "crate": crate, "module": module, "type": kind_of, "trait": trait,
+               "file": self.path or None, "line": self.line or None, "side": "base" if self.base_side else "head",
+               "before": self.before or None, "after": self.after or None, "cited_by": list(self.cited)}
+        cut = False
+        for key in ("before", "after"):
+            text = out[key]
+            if text is not None:
+                text = printable(text)
+                if len(text) > JSON_TEXT:
+                    text, cut = text[: JSON_TEXT - 1] + "…", True
+                out[key] = text
+        out["cut"] = cut
+        for key in ("rule", "what", "why", "subject", "function", "crate", "module", "type", "trait", "file", "label", "clause"):
+            if out[key] is not None:
+                out[key] = printable(out[key])
+        out["cited_by"] = [printable(x) for x in out["cited_by"]]
+        return out
 
     def names(self):
         """What a `## Contracts` section may say to name this row: its subject, its file or its folder."""
@@ -1222,7 +1366,7 @@ def diff_snapshots(old, new, rows):
     new_tests = Counter(path for _, (fn, path) in fresh.items() if "test" in fn.marks)
     for path, fns in sorted(lost_tests.items()):
         for fn in fns[: max(0, len(fns) - new_tests[path])]:  # a test that was only renamed is not lost
-            rows.append(Row(UNKNOWN, "test removed", path, fn.name, fn.line, before="#[test] fn " + fn.name, base_side=True))
+            rows.append(Row(UNKNOWN, "test removed", path, fn.name, fn.line, before="#[test] fn " + fn.name, base_side=True, scopes=fn.scopes))
     for path, fns in sorted(removed_by_path.items()):
         if len(fns) > 3:
             rows.append(Row(UNKNOWN, "%d functions with %d clauses removed" % (len(fns), sum(len(f.clauses) for f in fns)),
@@ -1230,19 +1374,19 @@ def diff_snapshots(old, new, rows):
         else:
             for fn in fns:
                 rows.append(Row(UNKNOWN, "function removed (%d clauses)" % len(fn.clauses), path, fn.name, fn.line,
-                                before=" ".join(fn.clauses[0][2]), base_side=True))
+                                before=" ".join(fn.clauses[0][2]), base_side=True, scopes=fn.scopes))
     added_by_path = defaultdict(list)
     sigs_old = Counter(moved_signature(v[0]) for v in old.fns.values())
     for key, (fn, path) in fresh.items():
         if sigs_old[moved_signature(fn)] > 0:
             continue
         for mark in sorted(set(fn.marks) & WEAK_MARKS):
-            rows.append(Row(NOTE, "function added with #[%s]" % mark, path, fn.name, fn.marks[mark], after="#[%s]" % mark))
+            rows.append(Row(NOTE, "function added with #[%s]" % mark, path, fn.name, fn.marks[mark], after="#[%s]" % mark, scopes=fn.scopes))
         if fn.clauses:
             added_by_path[path].append(fn)
     for path, fns in sorted(added_by_path.items()):
         rows.append(Row(ADDED, "%d function%s with %d clauses added" % (len(fns), "" if len(fns) == 1 else "s", sum(len(f.clauses) for f in fns)),
-                        path, fns[0].name if len(fns) == 1 else path, fns[0].line))
+                        path, fns[0].name if len(fns) == 1 else path, fns[0].line, scopes=fns[0].scopes if len(fns) == 1 else None))
     # names: modules a crate holds, and what `use` and `mod` make a name mean
     held = {(rt_crate(p), m) for p, mods in new.modules.items() for m in mods}
     for path in sorted(set(old.binds) | set(new.binds)):
@@ -1569,6 +1713,28 @@ def render(rows, missing=None, limit=MAX_ROWS):
     return "\n".join(out) + "\n"
 
 
+def revision(source, rev):
+    """The commit that REV names, as 40 hexadecimal digits, or REV itself if Git cannot say."""
+    try:
+        text = source.run(["rev-parse", "--verify", "-q", rev + "^{commit}"]).decode("ascii", "replace").strip()
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        return rev
+    return text if len(text) in (40, 64) and all(c in "0123456789abcdef" for c in text) else rev
+
+
+def json_lines(rows, missing, base, head, status, message=None):
+    """The lines of `--message-format json`: one `finding` for each row, then `contracts-finished`."""
+    out = [json.dumps(row.as_json(i), ensure_ascii=True, separators=(",", ":")) for i, row in enumerate(rows)]
+    count = Counter(TIER_NAME[r.tier] for r in rows)
+    out.append(json.dumps({
+        "reason": "contracts-finished", "version": JSON_VERSION, "verdict": "compared" if status in (0, 1) else "failed",
+        "exit_status": status, "base": base, "head": head, "findings": len(rows),
+        "needs_reading": sum(1 for r in rows if r.risky), "unnamed": len(missing or []),
+        "by_risk": {name: count[name] for name in TIER_NAME.values()},
+        "message": printable(message)[:300] if message else None}, ensure_ascii=True, separators=(",", ":")))
+    return "\n".join(out) + "\n"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--base", required=True)
@@ -1579,7 +1745,11 @@ def main(argv=None):
     ap.add_argument("--body-file", help="the pull request's text, as a file")
     ap.add_argument("--body-env", help="the name of an environment variable that holds the pull request's text")
     ap.add_argument("--summary", help="append the table to this file (GITHUB_STEP_SUMMARY)")
+    ap.add_argument("--message-format", choices=("human", "json"), default="human",
+                    help="json: one line of JSON for each row on standard output instead of the table, and a last line "
+                    "with the verdict (stack/cargo-rattle/CONTRACTS-JSON.md)")
     args = ap.parse_args(argv)
+    wants_json = args.message_format == "json"
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     body = ""
@@ -1594,16 +1764,22 @@ def main(argv=None):
         rows = analyze(source, base, args.head, args.cite_rev)
     except Exception as error:
         print("contracts: could not compare %s" % printable(str(error))[:300], file=sys.stderr)
+        if wants_json:
+            sys.stdout.write(json_lines([], [], args.base, args.head, 2, "could not compare: %s" % error))
         return 2
     missing = unnamed(rows, body)
     text = render(rows, missing)
-    if text:
+    if wants_json:
+        sys.stdout.write(json_lines(rows, missing, revision(source, base), revision(source, args.head), 1 if missing else 0))
+    elif text:
         sys.stdout.write(text)
-        if args.summary:
-            with open(args.summary, "a", encoding="utf-8") as f:
-                f.write(text)
+    if text and args.summary:
+        with open(args.summary, "a", encoding="utf-8") as f:
+            f.write(text)
     if missing:
-        print("::error::A contract, spec, axiom or proof switch changed and the pull request text has no `## Contracts` section that names it.")
+        # standard output is the data in json mode, so the line that GitHub reads goes to the other stream
+        print("::error::A contract, spec, axiom or proof switch changed and the pull request text has no `## Contracts` section that names it.",
+              file=sys.stderr if wants_json else sys.stdout)
         return 1
     return 0
 
