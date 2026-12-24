@@ -63,7 +63,11 @@ jobs:
         working-directory: arm64-model
         run: |
           lean --version
-          lake build A64 A64Test a64-oracle a64-functions
+          lake build A64 A64Test a64-oracle a64-functions a64-compare
+      - name: Probe the top byte of an address (prints what this system does; it decides nothing yet)
+        run: |
+          cc -O0 -Wall -Wextra -o "$RUNNER_TEMP/tag_probe" arm64-model/oracle/tag_probe.c
+          "$RUNNER_TEMP/tag_probe"
       - name: Tests of the harness itself
         run: python3 -I arm64-model/oracle/test_compare.py
       - name: Compare linked functions and nested calls with the processor

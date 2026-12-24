@@ -37,7 +37,10 @@ words; `mem` holds one byte per address, and a doubleword is eight of them
 (`readMem`, `writeMem`). Code and data are separate maps in this cut; one
 address space comes later.
 
-`flags` is NZCV; it starts clear when a literal leaves it out. -/
+`flags` is NZCV; it starts clear when a literal leaves it out.
+
+`vregs` holds V0..V31, the registers of floating point; they start as zero
+when a literal leaves them out. -/
 structure State where
   regs : Fin 32 → Word
   sp : Word
@@ -45,6 +48,7 @@ structure State where
   code : Nat → Option (BitVec 32)
   mem : Nat → Option (BitVec 8)
   flags : Flags := {}
+  vregs : Fin 32 → BitVec 128 := fun _ => 0
 
 /-- Read a register. Index 31 is XZR: it reads as zero. -/
 def readReg (s : State) (r : Fin 32) : Word :=
@@ -81,6 +85,13 @@ def writeMem (s : State) (addr w : Word) : State :=
   { s with mem := fun a =>
       let i := (BitVec.ofNat 64 a - addr).toNat
       if a < 2 ^ 64 ∧ i < 8 then some (w.extractLsb' (8 * i) 8) else s.mem a }
+
+/-- The low `bits` bits of a floating-point register. -/
+def readFloat (s : State) (bits : Nat) (r : Fin 32) : Nat := (s.vregs r).toNat % (1 <<< bits)
+
+/-- Write a floating-point register. The bits above `x` become zero. -/
+def writeFloat (s : State) (r : Fin 32) (x : Nat) : State :=
+  { s with vregs := fun i => if i = r then BitVec.ofNat 128 x else s.vregs i }
 
 end A64
 
