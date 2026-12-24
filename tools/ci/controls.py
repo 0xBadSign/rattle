@@ -1484,6 +1484,13 @@ CONTROLS = [
      'test_compiler_identity', ('test_the_sums_are_kept_for_an_old_compiler_and_read_anew_when_it_changes',)),
     ("stack/cargo-rattle/cargo-rattle", '    facts = {"version": _compiler_version(exe)}\n', '    facts = {"version": ""}\n',
      'test_compiler_identity', ('test_a_compiler_that_tells_another_version_or_commit_builds_again',)),
+    # A manual test that no pattern of the whole run reaches has to be in rattle/tests/manual-tests.txt with its reason.
+    (CI + "manual_tests.py", "    for label in sorted(found - set(rows)):", "    for label in sorted(set(rows) - set(rows)):",
+     "test_manual_tests", "test_a_new_manual_test_with_no_line_is_named"),
+    (CI + "manual_tests.py", "    for label in sorted(set(rows) - found):", "    for label in ():",
+     "test_manual_tests", "test_a_line_for_a_target_that_left_is_named"),
+    (CI + "manual_tests.py", "    if not found:", "    if False:",
+     "test_manual_tests", "test_an_empty_answer_is_a_broken_query_not_a_clean_tree"),
 ]
 
 COPY = [CI.rstrip("/"), "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/tests/windows/build"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]
