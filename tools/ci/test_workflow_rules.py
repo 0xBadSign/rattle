@@ -346,6 +346,16 @@ class CompilerCache(unittest.TestCase):
         self.assertIn('elif python3 -B trusted/tools/ci/compiler.py main-sums --key "$KEY" --repo "$REPO"', said)
         self.assertIn("[ \"$HIT\" = true ]", said)
 
+    def test_a_change_to_a_build_file_is_checked_against_the_list_of_manual_tests(self):
+        text = self.read(".github/workflows/ci.yml")
+        job = text[text.index("\n  rattle-select:\n"):text.index("\n  rattle-stamp:")]
+        self.assertIn("manual_tests.py", job)
+        step = job[job.index("- name: Every manual test that no run reaches"):job.index("- uses: actions/upload-artifact")]
+        self.assertIn('python3 -B "$TOOLS/tools/ci/manual_tests.py" check --root rattle', step)
+        self.assertIn("manual-tests", step)
+        self.assertIn("BUILD", step)
+        self.assertLess(job.index("- id: select"), job.index("- name: Every manual test that no run reaches"))
+
     def test_the_jobs_that_ask_what_main_published_may_read_the_runs_of_the_repository(self):
         text = self.read(".github/workflows/ci.yml")
         for name in ("rattle-stamp", "rattle-select", "rattle-compiler", "rattle-tests", "rattle-proofs"):

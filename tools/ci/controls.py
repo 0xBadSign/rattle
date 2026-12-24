@@ -1484,6 +1484,9 @@ CONTROLS = [
      'test_compiler_identity', ('test_the_sums_are_kept_for_an_old_compiler_and_read_anew_when_it_changes',)),
     ("stack/cargo-rattle/cargo-rattle", '    facts = {"version": _compiler_version(exe)}\n', '    facts = {"version": ""}\n',
      'test_compiler_identity', ('test_a_compiler_that_tells_another_version_or_commit_builds_again',)),
+    # The check of the manual tests has to be started by the workflow, or nobody runs it.
+    (WF, '          python3 -B "$TOOLS/tools/ci/manual_tests.py" check --root rattle\n', "          true\n",
+     "test_workflow_rules", "test_a_change_to_a_build_file_is_checked_against_the_list_of_manual_tests"),
     # A manual test that no pattern of the whole run reaches has to be in rattle/tests/manual-tests.txt with its reason.
     (CI + "manual_tests.py", "    for label in sorted(found - set(rows)):", "    for label in sorted(set(rows) - set(rows)):",
      "test_manual_tests", "test_a_new_manual_test_with_no_line_is_named"),
