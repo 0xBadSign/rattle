@@ -1,0 +1,60 @@
+# The model in AnTT: how two people split it
+
+`antt/` holds the same model as `A64/` in AnTT, checked by `antt check antt/src` (the project file mounts `../../antt/lib`).
+The Lean model stays the reference until the AnTT one replays the same recordings and passes the same tests. Both read the one
+`test/hardware/cases.tsv`.
+
+## What is there
+
+| Module | What it holds | Who |
+|---|---|---|
+| `Word` | a word is a native number below 2^64; `wadd`, `wsub`, `wmul`, `wnot`, `shl`, `field`, `msb`, `sext` | 1 |
+| `Insn` | all 112 forms, **generated** from `A64/Insn.lean` by `tools/lean2antt_insn.py` (`--check` fails when they differ) | 1 |
+| `State` | `Flags`, `State`, `readReg`/`writeReg`, `readRegSP`/`writeRegSP`, `readMem`/`writeMem`, `nextPc` | 1 |
+| `Decode`, `Encode` | the forms that `Exec` has, with the tests in the same order as the Lean ones | 1 for the forms of `Exec`, 2 for the forms of `ExecFloat` |
+| `Exec` | integer, branch, memory: 23 forms today | 1 |
+| `ExecFloat` | floating point, vector, atomic (today empty) | 2 |
+| `Step` | `step`: fetch, `decode`, then `exec`, else `execFloat` | 1 |
+| `Replay`, `Cases` | one theorem for each row of `cases.tsv` that the model has, proved by `refl`; `Cases` is **generated** by `tools/gen_cases.py` | 1, and 2 adds names to `IMPLEMENTED` as forms arrive |
+
+## The agreement
+
+1. **A word is a `ℕ` below 2^64.** Every operation of `Word` returns such a number if its arguments are. A field that is
+   a `Fin n` in Lean is a `ℕ` below `n` here; `decode` makes only such numbers, so `exec` need not check.
+2. **`State` is the record of `State.antt`**, with the same fields as the Lean one: `regs`, `sp`, `pc`, `code`, `mem` (bytes), `flags`, `vregs`
+   (a 128-bit register as a number). Person 2 may add a field (an exclusive monitor, FPSR) only by editing `State` and `Replay.check` in one
+   pull request that person 1 reads.
+3. **Both halves have one shape: `State → Instr → Option State`.** `none` means "not a form of this module". `Step.stepInstr` tries `Exec.exec`, then
+   `ExecFloat.execFloat`. A form must be answered by exactly one of them. A form with a case in neither gives `none` from `step`, which is
+   never mistaken for a result.
+4. **The case for a form in `ExecFloat` is the Lean case**, line for line: the same helper names where there is a helper
+   (`float1`, `float2`, `compareFlags`, `toRegister`, `widthOf`), in a module of its own (`Float.antt`) that person 2 writes.
+   The floating-point arithmetic works on `ℕ` as in `A64/Float.lean`; there is no machine float in AnTT.
+5. **`decode`** gets one test in `Decode` for each new form, in the order of the Lean `decode`, and `Encode` the round trip. A word of
+   a form that is not decoded gives `none`; `Cases.antt` ends with a comment that names the rows not replayed yet.
+6. **`Replay.check` compares x0 to x30, SP, PC, NZCV and the 32 words of the window.** It does not compare `vregs` yet. Person 2 extends it
+   to compare them (and the floating-point rows, whose registers `gen_cases.py` has to print as `v` pairs) in the same pull request that brings the first
+   floating-point form.
+7. **A definition that a test must run is `abbrev pub`**, or `unfoldable pub` when it is recursive or large (`decode`). A theorem that goes
+   through `decode` says `unfolding decode`.
+
+## Where it stands
+
+All 35 rows of `cases.tsv` replay by `refl`: 22 integer rows, 5 branches and 8 loads and stores, which use 23 forms (`movZ`, `movK`, the four `ADD`/`SUB`
+immediate and the four register forms with and without flags, `andReg`, `orrReg`, `eorReg`, `andsReg`, `b`, `bl`, `ret`, `bCond`, `cbz`, `cbnz`, `ldr`,
+`str`, `ldp`, `stp`). A wrong rule is found: with `wsub` turned into an addition the three `sub` rows fail.
+One more row, `CasesEmu.antt`, was recorded under an emulator (qemu-user), not on a chip: a `subs` of equal values, where only the carry-in of a subtraction sets C. The 35 rows hold no such case, and without it a model that ignored the carry-in was accepted.
+That is the whole of what is shown: the recordings of the other 89 forms come from `inputs.py` and `record.c` and need the comparison on a chip (`a64-compare`),
+which the AnTT model has no reader for yet. The next step for person 1 is the remaining forms of `Exec` (shifts, bitfields, multiplication, selects, partial loads
+and stores, the extended-register forms, `tbz`, logical immediates), each with its Lean test ported; for person 2 the whole of `ExecFloat` and `Float`.
+
+## Checking it
+
+```sh
+cd arm64-model
+python3 -I antt/tools/lean2antt_insn.py --check
+python3 -I antt/tools/gen_cases.py --check
+antt check antt/src
+```
+
+The first run was made with the preview 2 build of `antt` (`ghcr.io/rattle-foundation/antt`); check it again with the `antt` built from this tree.

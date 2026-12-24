@@ -1,0 +1,15 @@
+-- Copyright 2026 Rattle Foundation contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The A64 model in AnTT. docs/ANTT.md (in arm64-model/) says how it is split between two people.
+pub mod Word
+pub mod Insn
+pub mod State
+pub mod Decode
+pub mod Encode
+pub mod Exec
+pub mod ExecFloat
+pub mod Step
+pub mod Replay
+pub mod Cases
+pub mod CasesEmu

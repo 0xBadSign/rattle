@@ -1,0 +1,30 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `step`: fetch the word at PC, decode it, run it. `none` when the fetch misses, the word does not decode, or no half of `exec` has
+-- the form yet.
+from Prim.Native.Nat use ℕ
+from std.Option use Option, none, some
+from a64.Insn use Instr
+from a64.State use State
+from a64.Decode use decode
+from a64.Exec use exec
+from a64.ExecFloat use execFloat
+
+abbrev pub stepInstr : State → Instr → Option State
+stepInstr s i = first (exec s i) (execFloat s i)
+  where
+    first : Option State → Option State → Option State
+    first (some r) other = some r
+    first none other = other
+
+abbrev pub stepDecoded : State → Option Instr → Option State
+stepDecoded s none = none
+stepDecoded s (some i) = stepInstr s i
+
+abbrev pub run : State → Option ℕ → Option State
+run s none = none
+run s (some w) = stepDecoded s (decode w)
+
+abbrev pub step : State → Option State
+step s = run s (s.code s.pc)
