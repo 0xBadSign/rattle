@@ -65,9 +65,19 @@ class RunEnd(Base):
             def __init__(self, *a, **k):
                 pass
 
+            def __enter__(self):  # Python 3.13 and later run `subprocess.run` as `with Popen(...)`
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
             def wait(self):
                 return -4
-        with mock.patch.object(cargo_rattle.subprocess, "Popen", Done):
+        real = cargo_rattle.subprocess.Popen
+
+        def popen(command, *a, **k):  # the question to the compiler for its version (asked again where its files are young) is real
+            return real(command, *a, **k) if "--version" in command else Done(command, *a, **k)
+        with mock.patch.object(cargo_rattle.subprocess, "Popen", popen):
             code, _, err = self.run_in(folder, "run", "--compiler", str(self.compiler))
         self.assertIn("(signal: 4, SIGILL)", err)
         self.assertIn("starts with `panicked`", err)

@@ -70,6 +70,9 @@ class Identity(Base):
         self.build(self.folder)  # the same bytes of `rattle` and of `std.rti`, and another commit
         self.assertEqual(self.built(), 2)
 
+    @unittest.skipIf(os.name == "nt", "the change time of a file on Windows is its creation time, and the test rewrites the "
+                     "file in place: windows_package.py gives each release's files the time of its commit, so unpacking "
+                     "one release over another moves the key anyway")
     def test_the_sums_are_kept_for_an_old_compiler_and_read_anew_when_it_changes(self):
         old = mock.patch.object(cargo_rattle, "_COMPILER_FACTS_AGE_NS", -10**9)  # every file is old
         old.start()
