@@ -76,7 +76,7 @@ CRATES=(
   "session:session:http,crypto,server,no_panic"
   "postgres:postgres:crypto,tls,x509"
   "redis:redis:crypto,tls,x509"
-  "mail:mail:"
+  "mail:mail:crypto,tls,x509"
   "db:db:"
   "migrate:migrate:crypto,postgres,db"
   "auth:auth:http,json,crypto,session,no_panic"
