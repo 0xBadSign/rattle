@@ -75,7 +75,7 @@ CRATES=(
   "lsp:lsp:json"
   "session:session:http,crypto,server,no_panic"
   "postgres:postgres:crypto,tls,x509"
-  "redis:redis:"
+  "redis:redis:crypto,tls,x509"
   "mail:mail:"
   "db:db:"
   "migrate:migrate:crypto,postgres,db"
