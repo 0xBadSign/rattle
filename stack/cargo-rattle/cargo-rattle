@@ -8879,6 +8879,39 @@ _PROVE_BOOLEAN_SETTINGS = ("large", "const_eval")
 _PROVE_SOURCES = (".antt", ".rs", ".rt")  # the files of a package that crates.bzl takes
 # In lowercase, as crates.bzl lists them: a disk that ignores case finds BUILD.bazel as build.bazel.
 _PROVE_BAZEL_FILES = ("build", "build.bazel", "module.bazel", "repo.bazel", "workspace", "workspace.bazel")
+# Files that a file manager leaves in any folder: no note about people's own files, so no line for these.
+_PROVE_LITTER = (".ds_store", "thumbs.db", "desktop.ini")
+_PROVE_STRAY_NAMES = 5  # how many left-out files one line names
+_PROVE_STRAY_KEPT = 1000  # how many are remembered to be named: a folder of a million notes costs no memory
+
+
+def stray_hint(name, is_folder=False):
+    """Why a file of specs/, lemmas/ or proofs/ that is read by no one still gets a word, or None. A name that
+    holds `.antt` but does not end in it (`X.antt.later`, `X.ANTT`, `X.antt~`) is one that a person may think is
+    a module, and a folder with such a name is not a module either."""
+    if is_folder:
+        return "a folder, not a module" if name.lower().endswith(".antt") else None
+    if ".antt" in name.lower():
+        return "not read: a module's name ends in exactly .antt"
+    return None
+
+
+def stray_line(strays, total):
+    """The one line about the files that were left out: (name, hint) pairs and the count, or None if none.
+    The names that look like modules come first, at most _PROVE_STRAY_NAMES in all, then `and N more`."""
+    if not total:
+        return None
+    ordered = sorted(strays, key=lambda item: (item[1] is None, item[0]))
+    shown = ordered[:_PROVE_STRAY_NAMES]
+    words = [q(name, 80) + (" (%s)" % hint if hint else "") for name, hint in shown]
+    more = total - len(shown)
+    if more:
+        words.append("and %d more" % more)
+    return "note: %s in specs/, lemmas/ or proofs/ %s no .antt file, so %s left out and nothing in %s is checked: %s" % (
+        "a file" if total == 1 else "%d files" % total, "is" if total == 1 else "are",
+        "it is" if total == 1 else "they are", "it" if total == 1 else "them", ", ".join(words))
+
+
 _PROVE_MOST = 1 << 20  # the largest number that crates.bzl takes for a setting
 _PROVE_BIN = "bazel-out/k8-fastbuild/bin"
 _PROVE_CRATE_BYTES = 256 << 20  # the most that the files of one crate may have in all: they are copied
@@ -9780,6 +9813,7 @@ class Prove:
         # the hash of each source file as the steps read it (of its copy), and the crates' folders
         self.read_sums = {}
         self.read_folders = []
+        self.strays, self.strays_seen = [], 0  # what specs/, lemmas/ and proofs/ have that no step reads
 
     # --- running the compiler
     def say(self, verb, text):
@@ -10005,6 +10039,7 @@ class Prove:
                 die("%s is a symbolic link, which a crate cannot have" % walk)
         target = self.out / "in" / crate.name
         files = total = 0
+        folded = {}  # each file's path in lowercase, for two that a disk which ignores case would make one
         for folder in (("src",) if crate.program_of else ("specs", "lemmas", "proofs", "src")):
             base = crate.folder / folder
             if base.is_symlink():
@@ -10019,16 +10054,29 @@ class Prove:
                     if path.is_symlink():
                         die("%s is a symbolic link, which a crate cannot have" % path)
                     if name in dirnames:
+                        if folder != "src" and stray_hint(name, True):
+                            self.left_out(path, name, True)
                         continue
                     if not stat.S_ISREG(path.lstat().st_mode):
                         die("%s is not a plain file, which a crate cannot have" % path)
                     if name.lower() in _PROVE_BAZEL_FILES or name.endswith(".bzl"):
                         die("%s is a file for Bazel, which a package can't have" % path)
+                    where = path.relative_to(crate.folder).as_posix()
+                    taken = where.casefold()
+                    if folded.setdefault(taken, where) != where:
+                        die("%s and %s differ only in upper and lower case: a disk that ignores case (Windows, a Mac) "
+                            "holds one of them, and the proof would be about another text there than here. Rename one"
+                            % (folded[taken], where))
                     if folder != "src" and not name.endswith(".antt"):
-                        die("%s: proofs/ and lemmas/ may have only .antt files" % path
-                            if folder in ("proofs", "lemmas") else "%s is not an .antt file" % path)
+                        if name.endswith(_PROVE_SOURCES):  # crates.bzl takes it as a source, and it is no proof
+                            die("%s: proofs/ and lemmas/ may have only .antt files" % path
+                                if folder in ("proofs", "lemmas") else "%s is not an .antt file" % path)
+                        # a note, a README, a file of an editor or of a coding agent: no step reads it (crates.bzl
+                        # takes no file that does not end in .antt, .rs or .rt), so it is left out and said once
+                        self.left_out(path, name)
+                        continue
                     if folder != "src":
-                        refuse_proof_file("the crate `%s`" % crate.name, path.relative_to(crate.folder).as_posix())
+                        refuse_proof_file("the crate `%s`" % crate.name, where)
                     if not name.endswith(_PROVE_SOURCES):
                         continue  # crates.bzl takes no other file of a package, so a step has none of them
                     files += 1
@@ -10055,6 +10103,20 @@ class Prove:
         self.unsnapped.append((mine + "/", ("%s/" % self.path(crate.folder)) if self.path(crate.folder)
                                not in ("", ".") else ""))
         return view
+
+    def left_out(self, path, name, is_folder=False):
+        """A file (or folder) of specs/, lemmas/ or proofs/ that no step reads, kept to be named once, at the start."""
+        if name.lower() in _PROVE_LITTER:
+            return
+        self.strays_seen += 1
+        if len(self.strays) < _PROVE_STRAY_KEPT:
+            self.strays.append((self.path(path) + ("/" if is_folder else ""), stray_hint(name, is_folder)))
+
+    def tell_left_out(self):
+        """One line for the whole run about what `snapshot` left out, before the first step."""
+        line = stray_line(self.strays, self.strays_seen)
+        if line:
+            print(visible(line), file=sys.stderr)
 
     def check_unedited(self):
         """The steps read copies. If a file of a crate is another now (or is new, or gone), the verdict
@@ -10093,7 +10155,7 @@ class Prove:
                         die("%s is a symbolic link, which a crate cannot have" % (Path(dirpath) / name))
                 for name in names:
                     path = Path(dirpath) / name
-                    if folder != "src" and not name.endswith(".antt"):
+                    if folder != "src" and not name.endswith(".antt") and name.endswith(_PROVE_SOURCES):
                         die("%s: proofs/ and lemmas/ may have only .antt files" % path
                             if folder in ("proofs", "lemmas") else "%s is not an .antt file" % path)
                     if name.endswith(".antt") or folder == "src":
@@ -10444,6 +10506,7 @@ class Prove:
             self.recheck_library()
         for name in order:
             self.prepare(self.project.crates[name])
+        self.tell_left_out()
         programs = []
         for name in order:
             try:

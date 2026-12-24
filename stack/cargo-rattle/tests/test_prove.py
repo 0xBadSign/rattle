@@ -518,9 +518,18 @@ class Refusals(ProveBase):
             self.skipTest("no symbolic links here")
         self.prove_refused(pkg, "symbolic link")
 
-    def test_a_file_that_is_not_antt_in_proofs_is_refused(self):
+    def test_a_file_that_is_not_antt_in_proofs_is_left_out_and_said(self):
+        # it was refused (`may have only .antt files`) until 28 Dec; test_prove_strays.py has the rest
         pkg = self.lib()
         write(pkg / "crates/sift/proofs/notes.txt", "x")
+        got, out, err = self.prove(pkg)
+        self.assertEqual(got, 0, err)
+        self.assertIn('"crates/sift/proofs/notes.txt"', err)
+        self.assertIn("nothing in it is checked", err)
+
+    def test_a_source_that_is_no_proof_in_proofs_is_refused(self):
+        pkg = self.lib()
+        write(pkg / "crates/sift/proofs/helper.rt", "x")
         self.prove_refused(pkg, "may have only .antt files")
 
     def test_windows_has_nothing_to_prove_with(self):
