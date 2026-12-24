@@ -134,7 +134,7 @@ lane_counts : (size : Size) → 512 / bits size ≡ 64 / bytes size
 lane_counts size8 = refl
 lane_counts _ = refl
 
-by_lanes :
+pub by_lanes :
     {it : Instr} (size : Size) (to a : ℕ) (b : V.Source)
     (theirs : (x y z : Bits (bits size)) → Bits (bits size)) (ours : (old a b : ℕ) → ℕ)
     → are_far to a b ≡ true
