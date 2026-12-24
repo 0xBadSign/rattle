@@ -1567,3 +1567,4 @@ files:
   - {"path": "rattle/compiler/driver/src/passes/demands.rt", "change": "edited", "why": "Refuses a type whose `repr` asks for a layout that isn't MIR's (#229)"}
   - {"path": "rattle/tests/errors/dialect/alignments.stderr", "change": "edited", "why": "Expected text of the message about an unsupported `repr` (#229)"}
   - {"path": "rattle/compiler/BUILD.bazel", "change": "edited", "why": "Test the list of every x86-64 instruction form that the backends emit, which x86-model/x86-compare runs on real processors (#137)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/README.md", "change": "edited", "why": "How the child of a `Command` ends whose program can't start (#12)"}
