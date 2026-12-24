@@ -1545,3 +1545,4 @@ files:
   - {"path": "rattle/compiler/backend/codegen/common/rules/lemmas/Wrapper/Words.antt", "change": "edited", "why": "Proves the wrapper's frame that never writes below `rsp` (#294)"}
   - {"path": "rattle/compiler/backend/codegen/common/tracking/specs/Shared/Wrapper.antt", "change": "edited", "why": "States the wrapper's frame that never writes below `rsp` (#294)"}
   - {"path": "rattle/compiler/backend/codegen/optimizing/lowering/src/shared/wrapper.rt", "change": "edited", "why": "A shared function's wrapper opens and leaves its frame as every other generator does, never writing below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/tests/placed/src/frames.rt", "change": "edited", "why": "The prologue is 3 bytes longer: the frame size is read from where the new prologue puts it (#294)"}
