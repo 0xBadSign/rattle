@@ -7171,6 +7171,11 @@ class Build:
     def own_deps(self, crate):
         return [d for d in crate.deps if d in self.project.crates]
 
+    def listed(self, name, root):
+        """A crate as `rattle build` reads it: its name, its root and the crates that it may name."""
+        crate = self.project.crates[name]
+        return "%s=%s" % (name, ",".join([root] + self.visible(crate) + self.own_deps(crate)))
+
     def show(self, command):
         if self.verbose:
             print("     Running `%s`" % " ".join(command), file=sys.stderr)
@@ -7198,6 +7203,11 @@ class Build:
 
     def path(self, path):
         return _rel(path, self.project.folder)
+
+    def place(self, path):
+        """`path` as text for a key: from the root of the workspace, if there is one, so that a crate
+        has one key whichever member it is built for."""
+        return _rel(path, find_workspace_root(self.project.folder) or self.project.folder)
 
     def key_file(self, name):
         return self.out / ".fingerprint" / name
@@ -7229,9 +7239,12 @@ class Build:
         file.write_bytes(self.made(key, outputs))
 
     def key(self, order, extra):
+        """What a step is made from: the compiler, the sources of the crates `order` and which of them
+        may name which, their features, and `extra`."""
         h = hashlib.sha256()
+        crates = [self.listed(name, self.place(self.project.crates[name].root)) for name in order]
         for part in (self.compiler.identity(self.project), self.profile, source_digest(self.project, order),
-                     json.dumps(self.project.feature_flags(order)), json.dumps(extra)):
+                     json.dumps(self.project.feature_flags(order)), json.dumps([self.libraries(), crates, extra])):
             h.update(part.encode("utf-8") + b"\0")
         return h.hexdigest()
 
