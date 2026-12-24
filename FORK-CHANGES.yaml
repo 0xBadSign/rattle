@@ -1716,3 +1716,5 @@ files:
   - {"path": "rattle/compiler/backend/build/src/generate.rt", "change": "edited", "why": "Adds that note (#140)"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`--opt-functions` and `--opt-passes`, which hold the MIR optimizer to part of a program to find what broke it (#140)"}
   - {"path": "rattle/compiler/cli/rattle/src/config.rt", "change": "edited", "why": "Gives those limits to the backend (#140)"}
+  - {"path": "antt/kernels/proved/kernel/src/wire.rs", "change": "edited", "why": "A number of the wire past 64 bits is refused as no frame, as the judge's reader does"}
+  - {"path": "antt/kernels/proved/tests/sessions.rs", "change": "edited", "why": "Test that an overlong number gives no answer and leaves the kernel usable"}
