@@ -1,0 +1,101 @@
+-- Copyright 2026 Rattle Foundation contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- THEOREM about the bytes of `sum` (SumCode.antt, the function `fn sum(n: u64) -> u64` with a `while` loop, as the ARM64 backend wrote it into
+-- the Linux ELF programs/main42/sum-linux): for every start state in `Start`, the model reaches the return address after 24 + 39 n steps, where
+-- n is the argument in x0, with x0 = 1 + 2 + ... + n (modulo 2^64), the stack pointer as before, memory unchanged but for the 240 bytes below it,
+-- and the registers as `Frame` says.
+--
+-- WHAT `Frame` SAYS ABOUT x19, x20 AND x29 IS A FAULT OF THE COMPILED CODE, NOT OF THE STATEMENT: `sum` saves x19..x22 with two `stp` to the same
+-- place (the second overwrites the first and the saved x29), so on return x19 and x21 hold the caller's x21, x20, x22 and x29 hold the caller's x22.
+-- A caller that keeps a value in x19, x20 or x29 across a call of `sum` would lose it. The theorem states what the bytes do; that it differs from the
+-- calling convention is what this theorem shows in the model. jsl found this fault first, on a Mac (#192: `mask_signed` in `arm64.rt` turns a
+-- negative offset into `v as u32`, so the offsets of the saved registers X19 to X24 come out wrong).
+--
+-- NOT SAID: nothing about the compiler (that it wrote these bytes for that source), about how the system starts the program, about threads,
+-- interrupts or caches, or about any state that fails `Start`. The model was compared with 35 recorded cases and an emulator (qemu) so far, no chip.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌, ap, sym, ◌∙◌
+from a64.State use State
+from a64.Proof use runN
+from a64.Replay use nth
+from a64.Seq use runSeq
+from a64.SumCode use sumCodeWords
+from a64.SumExit use X5, e0, e19, e20, e21, e22, e29, e30, ekept, esp, exitRun, xcode, xmem, xpc
+from a64.SumInd use Glob, LInv, loopRun, tri
+from a64.SumLoop use Mapped, mapCode
+from a64.SumPro use Pro3, pro-kept, pro-memS, pro-mem, pro-r19, pro-r20, pro-r21, pro-r22, pro-r28, pro-r29, pro-sp, proRun
+
+-- What the start state must be (b is the address of the first word of SumCode.antt).
+pub record Start (b : ℕ) (s : State) : Type 0 where
+  pub atFn : s.pc ≡ b
+  pub fits : b + 200 < 18446744073709551616
+  pub mapped : (i : ℕ) → i < 50 → s.code (b + 4 * i) ≡ some (nth sumCodeWords i)
+  pub w0 : s.regs 0 < 18446744073709551616
+  pub w21 : s.regs 21 < 18446744073709551616
+  pub w22 : s.regs 22 < 18446744073709551616
+  pub w30 : s.regs 30 < 18446744073709551616
+  pub user : s.sp < 9223372036854775808
+  -- the stack limit (x28) is at least 416 bytes below the stack pointer: 224 for `sum`, 192 for the `add` it calls
+  pub room : s.regs 28 + 416 ≤ s.sp
+
+pub record Frame (s r : State) : Type 0 where
+  pub result : r.regs 0 ≡ tri (s.regs 0) % 18446744073709551616
+  pub returns : r.pc ≡ s.regs 30
+  pub stack : r.sp ≡ s.sp
+  pub r19 : r.regs 19 ≡ s.regs 21
+  pub r20 : r.regs 20 ≡ s.regs 22
+  pub r21 : r.regs 21 ≡ s.regs 21
+  pub r22 : r.regs 22 ≡ s.regs 22
+  pub r29 : r.regs 29 ≡ s.regs 22
+  pub r30 : r.regs 30 ≡ s.regs 30
+  pub kept : (i : ℕ) → i ≢ 0 → i ≢ 1 → i ≢ 8 → i ≢ 9 → i ≢ 17 → i ≢ 19 → i ≢ 20 → i ≢ 21 → i ≢ 22 → i ≢ 29 → i ≢ 30 → r.regs i ≡ s.regs i
+  pub code : r.code ≡ s.code
+  pub mem : (x : ℕ) → (x < s.sp - 240 ⊎ s.sp ≤ x) → r.mem x ≡ s.mem x
+
+pub zeroAdd : (k : ℕ) → 0 + k ≡ k
+zeroAdd k = omega
+
+pub steps : (n : ℕ) → 13 + (39 * n + 11) ≡ 24 + 39 * n
+steps n = omega
+
+pub inv0 : (b : ℕ) (s : State) → Start b s → (runN 13 s ≡ some (Pro3 s)) × ((Pro3 s).pc ≡ b + 56) × ((Pro3 s).code ≡ s.code) → LInv b s (Pro3 s) 0
+inv0 b s st pr = record { pc = pr.1; code = pr.2; r19 = pro-r19 s st.w0; r20 = pro-r20 s; r21 = pro-r21 s; r22 = pro-r22 s; r28 = pro-r28 s
+  ; r29 = pro-r29 s st.user (omega st.room); sp = pro-sp s st.user (omega st.room)
+  ; kept = λ i n0 n1 n8 n9 n17 n19 n20 n21 n22 n29 n30. pro-kept s i n9 n19 n20 n21 n29
+  ; mem = λ x w. refl }
+
+pub fin : (b : ℕ) (s : State) → Start b s → ((runN 13 s ≡ some (Pro3 s)) × ((Pro3 s).pc ≡ b + 56) × ((Pro3 s).code ≡ s.code))
+  → ((t : State) × (runN (39 * s.regs 0) (Pro3 s) ≡ some t) × LInv b s t (0 + s.regs 0)) → (r : State) × (runN (24 + 39 * s.regs 0) s ≡ some r) × Frame s r
+fin b s st pr lp = (X5 lp.0, rw (sym (steps (s.regs 0))) (runSeq 13 (39 * s.regs 0 + 11) s (Pro3 s) (X5 lp.0) pr.0 (runSeq (39 * s.regs 0) 11 (Pro3 s) lp.0 (X5 lp.0) lp.1 ex)), fr)
+  where
+    inv : LInv b s lp.0 (s.regs 0)
+    inv = rw (sym (zeroAdd (s.regs 0))) lp.2
+    ex : runN 11 lp.0 ≡ some (X5 lp.0)
+    ex = exitRun b lp.0 inv.pc (mapCode b lp.0.code s.code inv.code st.mapped) st.fits (omega (inv.r19, st.w0)) (omega (inv.r19, inv.r20))
+    memw : (x : ℕ) → (x < s.sp - 240 ⊎ s.sp ≤ x) → (x < s.sp - 24 ⊎ s.sp ≤ x)
+    memw x (inl h) = inl omega
+    memw x (inr h) = inr h
+    memw2 : (x : ℕ) → (x < s.sp - 240 ⊎ s.sp ≤ x) → (x < s.sp - 240 ⊎ s.sp - 224 ≤ x)
+    memw2 x (inl h) = inl h
+    memw2 x (inr h) = inr (omega (h, st.user))
+    fr : Frame s (X5 lp.0)
+    fr = record { result = e0 b s lp.0 (s.regs 0) inv; returns = xpc lp.0 ∙ e30 b s lp.0 (s.regs 0) inv st.user (omega st.room) st.w30
+      ; stack = esp b s lp.0 (s.regs 0) inv st.user (omega st.room)
+      ; r19 = e19 b s lp.0 (s.regs 0) inv st.user (omega st.room) st.w21; r20 = e20 b s lp.0 (s.regs 0) inv st.user (omega st.room) st.w22
+      ; r21 = e21 b s lp.0 (s.regs 0) inv st.user (omega st.room) st.w21; r22 = e22 b s lp.0 (s.regs 0) inv st.user (omega st.room) st.w22
+      ; r29 = e29 b s lp.0 (s.regs 0) inv st.user (omega st.room) st.w22; r30 = e30 b s lp.0 (s.regs 0) inv st.user (omega st.room) st.w30
+      ; kept = ekept b s lp.0 (s.regs 0) inv
+      ; code = xcode lp.0 ∙ inv.code
+      ; mem = λ x w. ap (λ f. f x) (xmem lp.0) ∙ inv.mem x (memw2 x w) ∙ pro-memS s st.user (omega st.room) x (memw x w) }
+
+pub sum42 : (b : ℕ) (s : State) → Start b s → (r : State) × (runN (24 + 39 * s.regs 0) s ≡ some r) × Frame s r
+sum42 b s st = fin b s st pr (loopRun b s g (s.regs 0) 0 (Pro3 s) (inv0 b s st pr) omega)
+  where
+    pr : (runN 13 s ≡ some (Pro3 s)) × ((Pro3 s).pc ≡ b + 56) × ((Pro3 s).code ≡ s.code)
+    pr = proRun b s st.atFn st.mapped st.fits (omega st.room) st.user
+    g : Glob b s
+    g = record { mapped = st.mapped; fits = st.fits; room = st.room; user = st.user; w0 = st.w0 }
+

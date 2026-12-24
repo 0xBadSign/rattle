@@ -1,0 +1,146 @@
+-- Copyright 2026 Rattle Foundation contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The function `add` (the 13 words from index 37 of SumCode.antt: `x0 + x1` with wrap-around, which `wrapping_add` becomes in this build) run from
+-- any start state. Its address is b + 148, where b is the address of the first word of SumCode.antt.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Bool use Bool
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌, ap, sym, ◌∙◌
+from a64.MemLemmas use mem-other, readMem-below, readMem-same
+from a64.Word use Word, msb, shl, wadd, wnot, wrap, wsub
+from a64.State use State, readMem, writeMem
+from a64.Block use BlockRes, Fit, Straight, exe, exes, runBlock
+from a64.Decode use decode
+from a64.Exec use addFlags, condHolds
+from a64.Main42Run use A, M2, msb-false, msb-true
+from a64.Proof use runN, stepAt
+from a64.Replay use nth
+from a64.Seq use runSeq
+from a64.Step use step, stepDecoded
+from a64.SumCode use sumCodeWords
+from a64.SumStraight use st-8b010000, st-910003bf, st-910003fd, st-a8c17bfd, st-a9bf7bfd, st-aa0003f1, st-aa0103e8, st-d102c3ff, st-d10303e9, st-eb1c013f
+
+pub mapAt : (s : State) (b k q : ℕ) → q ≡ b + 4 * k → k < 50 → ((i : ℕ) → i < 50 → s.code (b + 4 * i) ≡ some (nth sumCodeWords i)) → s.code q ≡ some (nth sumCodeWords k)
+mapAt s b k q hq hk hm = rw hq (hm k hk)
+
+pub bgeAt : (sp x28 k : ℕ) → x28 + k ≤ sp → sp < 9223372036854775808 → condHolds (addFlags (wsub sp k) (wnot (shl x28 0)) 1) 10 ≡ true
+bgeAt sp x28 k h1 h2 = rw (mx, my, mr) refl
+  where
+    mx : msb (wsub sp k) ≡ false
+    mx = msb-false _ omega
+    my : msb (wnot (shl x28 0)) ≡ true
+    my = msb-true _ omega omega
+    mr : msb (wrap (wsub sp k + wnot (shl x28 0) + 1)) ≡ false
+    mr = msb-false _ omega
+
+-- The states of the run.
+abbrev pub AddB1 : State → State
+AddB1 s = exes [ 0xd10303e9, 0xeb1c013f ] s
+
+abbrev pub AddB2 : State → State
+AddB2 s = record (AddB1 s) { pc = wadd (AddB1 s).pc 8 }
+
+abbrev pub AddB3 : State → State
+AddB3 s = exes [ 0xa9bf7bfd, 0x910003fd, 0xd102c3ff, 0xaa0003f1, 0xaa0103e8, 0x8b010000, 0x910003bf, 0xa8c17bfd ] (AddB2 s)
+
+pub AddR : State → State
+AddR s = exe 0xd65f03c0 (AddB3 s)
+
+pub addRun : (b : ℕ) (s : State) → s.pc ≡ b + 148 → ((i : ℕ) → i < 50 → s.code (b + 4 * i) ≡ some (nth sumCodeWords i)) → b + 200 < 18446744073709551616
+  → s.regs 28 + 192 ≤ s.sp → s.sp < 9223372036854775808 → runN 12 s ≡ some (AddR s)
+unfolding decode AddR
+addRun b s hp hm hb h1 h2 = runSeq 3 9 s (AddB2 s) (AddR s) (runSeq 2 1 s (AddB1 s) (AddB2 s) r1.0 r2) (runSeq 8 1 (AddB2 s) (AddB3 s) (AddR s) r3.0 r4)
+  where
+    r1 : BlockRes [ 0xd10303e9, 0xeb1c013f ] (b + 148) s s.code
+    r1 = runBlock [ 0xd10303e9, 0xeb1c013f ] (b + 148) s s.code hp refl (mapAt s b 37 _ omega omega hm, st-d10303e9, (mapAt s b 38 _ omega omega hm, st-eb1c013f, tt)) omega
+    e2 : step (AddB1 s) ≡ some (AddB2 s)
+    e2 = stepAt (AddB1 s) (b + 156) 0x5400004a (r1.1 ∙ omega) (ap (λ f. f (b + 156)) r1.2 ∙ mapAt s b 39 _ omega omega hm) ∙ rw (bgeAt s.sp (s.regs 28) 192 h1 h2) refl
+    r2 : runN 1 (AddB1 s) ≡ some (AddB2 s)
+    r2 = rw e2 refl
+    pc2 : (AddB2 s).pc ≡ b + 164
+    pc2 = ap (λ x. wadd x 8) r1.1 ∙ omega
+    r3 : BlockRes [ 0xa9bf7bfd, 0x910003fd, 0xd102c3ff, 0xaa0003f1, 0xaa0103e8, 0x8b010000, 0x910003bf, 0xa8c17bfd ] (b + 164) (AddB2 s) s.code
+    r3 = runBlock [ 0xa9bf7bfd, 0x910003fd, 0xd102c3ff, 0xaa0003f1, 0xaa0103e8, 0x8b010000, 0x910003bf, 0xa8c17bfd ] (b + 164) (AddB2 s) s.code pc2 (r1.2) (mapAt s b 41 _ omega omega hm, st-a9bf7bfd, (mapAt s b 42 _ omega omega hm, st-910003fd, (mapAt s b 43 _ omega omega hm, st-d102c3ff, (mapAt s b 44 _ omega omega hm, st-aa0003f1, (mapAt s b 45 _ omega omega hm, st-aa0103e8, (mapAt s b 46 _ omega omega hm, st-8b010000, (mapAt s b 47 _ omega omega hm, st-910003bf, (mapAt s b 48 _ omega omega hm, st-a8c17bfd, tt)))))))) omega
+    e4 : step (AddB3 s) ≡ some (AddR s)
+    e4 = stepAt (AddB3 s) (b + 196) 0xd65f03c0 (r3.1 ∙ omega) (ap (λ f. f (b + 196)) r3.2 ∙ mapAt s b 49 _ omega omega hm) ∙ refl
+    r4 : runN 1 (AddB3 s) ≡ some (AddR s)
+    r4 = rw e4 refl
+
+pub t-sp : (s : State) → s.sp < 9223372036854775808 → 16 ≤ s.sp → (AddR s).sp ≡ s.sp
+unfolding decode AddR
+t-sp s h1 h2 = omega
+
+pub t-r0 : (s : State) → s.regs 0 < 18446744073709551616 → s.regs 1 < 18446744073709551616 → (AddR s).regs 0 ≡ wadd (s.regs 0) (s.regs 1)
+unfolding decode AddR
+t-r0 s h1 h2 = omega
+
+-- the state just before `ldp x29, x30, [sp], #16`
+abbrev pub AddP : State → State
+AddP s = exes [ 0xa9bf7bfd, 0x910003fd, 0xd102c3ff, 0xaa0003f1, 0xaa0103e8, 0x8b010000, 0x910003bf ] (AddB2 s)
+
+pub rm29 : (s : State) → (AddR s).regs 29 ≡ readMem (AddP s) (AddP s).sp
+unfolding decode AddR
+rm29 s = refl
+
+pub rm30 : (s : State) → (AddR s).regs 30 ≡ readMem (AddP s) (wadd (AddP s).sp 8)
+unfolding decode AddR
+rm30 s = refl
+
+pub p-sp : (s : State) → s.sp < 9223372036854775808 → 16 ≤ s.sp → (AddP s).sp ≡ A s
+unfolding decode AddR
+p-sp s h1 h2 = omega
+
+pub p-mem : (s : State) → (AddP s).mem ≡ (M2 s).mem
+unfolding decode AddR
+p-mem s = refl
+
+pub rdP : (s : State) (a : ℕ) → readMem (AddP s) a ≡ readMem (M2 s) a
+unfolding decode AddR
+rdP s a = refl
+
+pub t-r29 : (s : State) → s.sp < 9223372036854775808 → 16 ≤ s.sp → s.regs 29 < 18446744073709551616 → (AddR s).regs 29 ≡ s.regs 29
+unfolding decode AddR
+t-r29 s h1 h2 w29 = rm29 s ∙ ap (readMem (AddP s)) (p-sp s h1 h2) ∙ rdP s (A s)
+  ∙ readMem-below (writeMem s (A s) (s.regs 29)) (A s) (s.regs 30) omega ∙ readMem-same s (A s) (s.regs 29) omega w29
+
+pub t-r30 : (s : State) → s.sp < 9223372036854775808 → 16 ≤ s.sp → s.regs 30 < 18446744073709551616 → (AddR s).regs 30 ≡ s.regs 30
+unfolding decode AddR
+t-r30 s h1 h2 w30 = rm30 s ∙ ap (λ a. readMem (AddP s) (wadd a 8)) (p-sp s h1 h2) ∙ rdP s (wadd (A s) 8)
+  ∙ readMem-same (writeMem s (A s) (s.regs 29)) (wadd (A s) 8) (s.regs 30) omega w30
+
+pub pc30 : (s : State) → (AddR s).pc ≡ (AddR s).regs 30
+unfolding decode AddR
+pc30 s = refl
+
+pub t-pc : (s : State) → s.sp < 9223372036854775808 → 16 ≤ s.sp → s.regs 30 < 18446744073709551616 → (AddR s).pc ≡ s.regs 30
+unfolding decode AddR
+t-pc s h1 h2 w30 = pc30 s ∙ t-r30 s h1 h2 w30
+
+pub t-code : (s : State) → (AddR s).code ≡ s.code
+unfolding decode AddR
+t-code s = refl
+
+pub t-kept : (s : State) → s.sp < 9223372036854775808 → 16 ≤ s.sp → s.regs 29 < 18446744073709551616 → s.regs 30 < 18446744073709551616
+  → (i : ℕ) → i ≢ 0 → i ≢ 8 → i ≢ 9 → i ≢ 17 → (AddR s).regs i ≡ s.regs i
+unfolding decode AddR
+t-kept s h1 h2 w29 w30 i n0 n8 n9 n17 = sp30 (eqb i 30) refl
+  where
+    sp30 : (d : Bool) → eqb i 30 ≡ d → (AddR s).regs i ≡ s.regs i
+    sp30 true e = rw ((eqb-eq-true_iff i 30).0 e) (t-r30 s h1 h2 w30)
+    sp30 false e30 = sp29 (eqb i 29) refl
+      where
+        sp29 : (c : Bool) → eqb i 29 ≡ c → (AddR s).regs i ≡ s.regs i
+        sp29 true e = rw ((eqb-eq-true_iff i 29).0 e) (t-r29 s h1 h2 w29)
+        sp29 false e29 = rw (e30, e29, (eqb-eq-false_iff i 0).1 n0, (eqb-eq-false_iff i 8).1 n8, (eqb-eq-false_iff i 9).1 n9, (eqb-eq-false_iff i 17).1 n17) refl
+
+pub t-mem : (s : State) → s.sp < 9223372036854775808 → 16 ≤ s.sp → (x : ℕ) → (x < s.sp - 16 ⊎ s.sp ≤ x) → (AddR s).mem x ≡ s.mem x
+unfolding decode AddR
+t-mem s h1 h2 x (inl lo) = ap (λ f. f x) (p-mem s) ∙ mem-other (writeMem s (A s) (s.regs 29)) (wadd (A s) 8) (s.regs 30) x (λ hx. omega)
+  ∙ mem-other s (A s) (s.regs 29) x (λ hx. omega)
+t-mem s h1 h2 x (inr hi) = ap (λ f. f x) (p-mem s) ∙ mem-other (writeMem s (A s) (s.regs 29)) (wadd (A s) 8) (s.regs 30) x (λ hx. omega)
+  ∙ mem-other s (A s) (s.regs 29) x (λ hx. omega)
