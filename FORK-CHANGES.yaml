@@ -1680,3 +1680,6 @@ files:
   - {"path": "rattle/compiler/backend/link/proofs/Answers/Elf/BuildId.antt", "change": "edited", "why": "The proof of the contract of `hash_bytes` (#496)"}
   - {"path": "rattle/compiler/backend/link/proofs/Answers/Relink/Image.antt", "change": "edited", "why": "The proof of the contract of `hash_all` (#496)"}
   - {"path": "rattle/compiler/backend/link/proofs/Invariants/Relink/Image.antt", "change": "edited", "why": "The loop invariant for the contract of `hash_all` (#496)"}
+  - {"path": "rattle/tools/stack-depth/src/frames.rt", "change": "edited", "why": "Reads the frame of the prologue that keeps nothing below rsp."}
+  - {"path": "rattle/compiler/backend/build/tests/executables/floor/src/elf.rt", "change": "edited", "why": "Counts a frame opened by the new prologue too."}
+  - {"path": "rattle/compiler/backend/passes/quick-specialize/tests/corpus/src/elf.rt", "change": "edited", "why": "Counts a frame opened by the new prologue too."}
