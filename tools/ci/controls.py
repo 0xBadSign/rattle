@@ -1532,6 +1532,16 @@ CONTROLS = [
      "test_contracts", ("test_function_parts",)),
     (".github/scripts/contracts.py", '"verdict": "compared" if status in (0, 1) else "failed",', '"verdict": "compared",',
      "test_contracts", ("test_an_unknown_revision_ends_in_a_line_that_says_failed",)),
+    # The check of the manual tests has to be started by the workflow, or nobody runs it.
+    (WF, '          python3 -B "$TOOLS/tools/ci/manual_tests.py" check --root rattle\n', "          true\n",
+     "test_workflow_rules", "test_a_change_to_a_build_file_is_checked_against_the_list_of_manual_tests"),
+    # A manual test that no pattern of the whole run reaches has to be in rattle/tests/manual-tests.txt with its reason.
+    (CI + "manual_tests.py", "    for label in sorted(found - set(rows)):", "    for label in sorted(set(rows) - set(rows)):",
+     "test_manual_tests", "test_a_new_manual_test_with_no_line_is_named"),
+    (CI + "manual_tests.py", "    for label in sorted(set(rows) - found):", "    for label in ():",
+     "test_manual_tests", "test_a_line_for_a_target_that_left_is_named"),
+    (CI + "manual_tests.py", "    if not found:", "    if False:",
+     "test_manual_tests", "test_an_empty_answer_is_a_broken_query_not_a_clean_tree"),
 ]
 
 COPY = [CI.rstrip("/"), "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/tests/windows/build"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]
