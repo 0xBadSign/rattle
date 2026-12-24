@@ -1706,3 +1706,13 @@ files:
   - {"path": "rattle/compiler/backend/build/tests/executables/floor/stdout", "change": "edited", "why": "Lower bounds for the counts of framed functions, which were green at 0 after the prologue changed"}
   - {"path": "rattle/compiler/backend/passes/quick-specialize/tests/corpus/src/main.rt", "change": "edited", "why": "Lower bounds for the counts of framed functions, which were green at 0 after the prologue changed"}
   - {"path": "rattle/compiler/backend/passes/quick-specialize/tests/corpus/stdout", "change": "edited", "why": "Lower bounds for the counts of framed functions, which were green at 0 after the prologue changed"}
+  - {"path": "rattle/compiler/backend/tests/steps.sh", "change": "edited", "why": "Tests of what `--opt-functions` and `--opt-passes` refuse, and that a limit above every hash changes no byte (#140)"}
+  - {"path": "rattle/tests/config/builds.sh", "change": "edited", "why": "A program also runs when `--opt-functions 0` lets the MIR optimizer treat no function (#140)"}
+  - {"path": "rattle/compiler/backend/passes/optimize/src/heuristics/budget.rt", "change": "edited", "why": "The limits on the functions and on the kinds of step (#140)"}
+  - {"path": "rattle/compiler/backend/passes/optimize/src/heuristics/advisor.rt", "change": "edited", "why": "No inlining, and no pass, past those limits (#140)"}
+  - {"path": "rattle/compiler/backend/passes/optimize/src/worker.rt", "change": "edited", "why": "Each pass has a rank, which the limit counts (#140)"}
+  - {"path": "rattle/compiler/backend/build/src/config.rt", "change": "edited", "why": "`Config::limiting` sets those limits (#140)"}
+  - {"path": "rattle/compiler/backend/build/src/fallbacks.rt", "change": "edited", "why": "A note names the function at the limit (#140)"}
+  - {"path": "rattle/compiler/backend/build/src/generate.rt", "change": "edited", "why": "Adds that note (#140)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`--opt-functions` and `--opt-passes`, which hold the MIR optimizer to part of a program to find what broke it (#140)"}
+  - {"path": "rattle/compiler/cli/rattle/src/config.rt", "change": "edited", "why": "Gives those limits to the backend (#140)"}
