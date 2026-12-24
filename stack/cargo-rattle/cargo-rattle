@@ -4073,7 +4073,7 @@ def link_harness(job, target, io):
     finally:
         if part.exists():
             part.unlink()
-    job.remember(name + ".test-program", key, [program])
+    job.remember(name + ".test-program", key, [program], target.order + [name])
     return program
 
 
@@ -7862,6 +7862,9 @@ class Build:
                 compiler_word(crate.name, self.path(crate.root), self.project.folder, [])
         self.started = time.monotonic()
         self.announced = []
+        self.digests = {}  # of the crates' sources: see `digest`
+        self.moved = set()  # the crates with a source that was saved since its digest: see `unchanged`
+        self.finished = {}  # what each step that this command ran has made: see `remember`
         self.drop_links()
 
     def drop_links(self):
@@ -7948,23 +7951,50 @@ class Build:
         return "\n".join(lines).encode("utf-8")
 
     def is_fresh(self, name, key, outputs):
-        kept = read_regular(self.key_file(name), 4096)
+        """Whether this command or an earlier build made `outputs` from the same key, and they are unchanged."""
+        kept = self.finished[name] if name in self.finished else read_regular(self.key_file(name), 4096)
         try:
             return kept is not None and kept == self.made(key, outputs)
         except OSError:
             return False
 
-    def remember(self, name, key, outputs):
-        file = self.key_file(name)
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_bytes(self.made(key, outputs))
+    def remember(self, name, key, outputs, order):
+        """Keep the record of a finished step, unless a source of the crates `order` was saved since its
+        digest was taken: the step may have read the new text, or what a step below made of it, and the key
+        stands for the old. Then the next command runs the step again, and this one doesn't."""
+        made = self.finished[name] = self.made(key, outputs)
+        if self.unchanged(order):
+            file = self.key_file(name)
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(made)
+
+    def digest(self, name):
+        """The hash of a crate's sources as they were when this command first used them. A crate above is
+        built against what the compiler made of those. If its key took a file that was saved meanwhile, the
+        next command would find that key current and not build the crate again."""
+        if name not in self.digests:
+            self.digests[name] = source_digest(self.project, [name])
+        return self.digests[name]
+
+    def unchanged(self, order):
+        """Whether the sources of these crates are the ones of their digests, and were each time that this
+        command looked: before a step and after it. A crate whose old text was put back does not count,
+        since a step may have read the other one, and the steps above use what it made."""
+        for name in order:
+            try:
+                if source_digest(self.project, [name]) == self.digest(name):
+                    continue
+            except OSError:  # a file that is being replaced
+                pass
+            self.moved.add(name)
+        return self.moved.isdisjoint(order)
 
     def key(self, order, extra):
         """What a step is made from: the compiler, the sources of the crates `order` and which of them
         may name which, their features, and `extra`."""
         h = hashlib.sha256()
         crates = [self.listed(name, self.place(self.project.crates[name].root)) for name in order]
-        for part in (self.compiler.identity(self.project), self.profile, source_digest(self.project, order),
+        for part in (self.compiler.identity(self.project), self.profile, *map(self.digest, order),
                      json.dumps(self.project.feature_flags(order)), json.dumps([self.libraries(), crates, extra]),
                      json.dumps([self.extra_sums.get(name, "") for name in order])):
             h.update(part.encode("utf-8") + b"\0")
@@ -8002,6 +8032,7 @@ class Build:
             command.append(compiler_word(name, self.path(member.root), self.project.folder,
                                          self.visible(member) + self.own_deps(member)))
         self.announce(order)
+        self.unchanged(order)  # notes a source that was saved before the compiler reads it
         foreign = self.known_foreign(crate, key)
         try:
             if foreign is None:
@@ -8017,7 +8048,8 @@ class Build:
                 else:
                     foreign = found.group(1).rpartition("::")[2]
             if foreign is not None:
-                self.mark_foreign(crate, key, foreign)
+                if self.unchanged(order):
+                    self.mark_foreign(crate, key, foreign)
                 if not self.build_with_image(crate, order, part, foreign):
                     return None
             try:
@@ -8028,7 +8060,7 @@ class Build:
         finally:
             if part.exists():
                 part.unlink()  # a stopped or failed build leaves no half of a program
-        self.remember(crate.name, key, [final])
+        self.remember(crate.name, key, [final], order)
         return final
 
     # a program that calls the C library
@@ -8172,7 +8204,7 @@ class Build:
         if not ok:
             self.fail(crate)
             return False
-        self.remember(final.name, key, [final])
+        self.remember(final.name, key, [final], order)
         self.shared_note(final)
         return True
 
@@ -8219,6 +8251,7 @@ class Build:
             if self.is_fresh(mark, key, wanted):
                 continue
             self.announce([name])
+            self.unchanged(below + [name])
             common = ["--library-crates", ",".join(libs), "--crate-name", name] + self.target_flags()
             interfaces = []
             # what `crate` may name, as `rattle build` is told: crates of the standard library, and its own
@@ -8258,7 +8291,7 @@ class Build:
                 if not self.compile(command):
                     self.fail(crate)
                     return False
-            self.remember(mark, key, wanted)
+            self.remember(mark, key, wanted, below + [name])
         return True
 
     def lint(self, order):
@@ -8286,7 +8319,7 @@ class Build:
                     + self.project.feature_flags([name]) + ["--output", self.path(file), self.path(crate.root)])
                 denied = any(m.group(1) == "error" for m in _LINT.finditer(said))
                 if status == 0:
-                    self.remember(file.name, key, [file])
+                    self.remember(file.name, key, [file], [name])
                 elif not denied:  # an older compiler, or a file that it cannot read: the crate itself checks
                     print("note: `rattle lint` could not run on `%s`, so none of its warnings are shown: %s"
                           % (name, (said.strip().splitlines() or ["it said nothing"])[0]), file=sys.stderr)
