@@ -69,6 +69,8 @@ impl<X: Clone + Eq + Hash> PerItem<X> {
             n
         } else {
             let Some(n) = value_u32(numbers.len()) else {
+                // (the lock is let go first: a stop that unwinds through it would poison it for the next reader)
+                drop(numbers);
                 stop(Stop::Limit(0))
             };
             numbers.insert(x.clone(), n);
@@ -1034,6 +1036,19 @@ pub fn walk(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the test below cannot reach through `Walk` (a frame of over 4 GiB): no count of this file is cut to 32 bits
+    /// by a bare cast. A length or an index goes through `count_u32`, `list_u32` or `value_u32`.
+    #[test]
+    fn no_length_is_cast_to_u32_in_this_file() {
+        let source = include_str!("grammar.rs");
+        let code = source.split("#[cfg(test)]").next().expect("code");
+        for (at, line) in code.lines().enumerate() {
+            let cast = line.contains(" as u32");
+            let capped = line.contains(".min(1 << 30) as u32");
+            assert!(!cast || capped, "line {}: `{}` cuts a count to 32 bits", at + 1, line.trim());
+        }
+    }
 
     #[test]
     fn counts_beyond_u32_are_refused() {
