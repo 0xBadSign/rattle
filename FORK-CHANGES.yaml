@@ -1718,3 +1718,4 @@ files:
   - {"path": "rattle/compiler/cli/rattle/src/config.rt", "change": "edited", "why": "Gives those limits to the backend (#140)"}
   - {"path": "antt/kernels/proved/kernel/src/wire.rs", "change": "edited", "why": "A number of the wire past 64 bits is refused as no frame, as the judge's reader does"}
   - {"path": "antt/kernels/proved/tests/sessions.rs", "change": "edited", "why": "Test that an overlong number gives no answer and leaves the kernel usable"}
+  - {"path": "antt/crates/antt-elab/src/tests/blocks_scope.rs", "change": "edited", "why": "Cases for `open ... use *` above a line or a declaration that takes the name"}
