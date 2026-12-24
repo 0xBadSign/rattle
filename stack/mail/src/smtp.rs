@@ -78,7 +78,8 @@ pub enum Error {
     /// that neither completes nor refuses the command.
     Protocol(&'static str),
     /// The server refused a command. The code and the text are the
-    /// server's own, with U+FFFD for bytes that are not UTF-8.
+    /// server's own, with U+FFFD for bytes that are not UTF-8. For
+    /// `AUTH PLAIN` the text is ours.
     Server(u16, String),
     /// Our own check refused the call before anything was sent.
     BadRequest(&'static str),
@@ -239,9 +240,13 @@ impl Client {
         // AUTH PLAIN: base64 of \0username\0password.
         let token = base64(format!("\0{username}\0{password}").as_bytes());
         // 235 is success (RFC 4954 section 4); a 334 asks for more, and any other code below 400 is not an answer to this.
-        match self.command(&format!("AUTH PLAIN {token}"))? {
-            235 => Ok(()),
-            _ => Err(Error::Protocol("a reply to AUTH other than 235")),
+        // Of a refusal only the code stays: a server that does not know the
+        // command may repeat the line, and an error may be written to a log.
+        match self.command(&format!("AUTH PLAIN {token}")) {
+            Ok(235) => Ok(()),
+            Ok(_) => Err(Error::Protocol("a reply to AUTH other than 235")),
+            Err(Error::Server(code, _)) => Err(Error::Server(code, "the server refused AUTH PLAIN".to_string())),
+            Err(other) => Err(other),
         }
     }
 

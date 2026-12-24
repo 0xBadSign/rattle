@@ -9364,6 +9364,12 @@ CONTROLS = [
     ("client", "client/src/cookie.rs",
      "    crate::url::is_host_name(s)\n", "    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b\"-._\".contains(&b))\n",
      "cookie::a_domain_attribute_that_ends_in_a_number_is_refused_unless_it_is_an_address_that_is_refused_too"),
+    ("redis", "redis/src/lib.rs",
+     "{} the server refused AUTH\", code.unwrap_or(\"ERR\")", "{} {text}\", code.unwrap_or(\"ERR\")",
+     "a_refused_sign_in_keeps_the_code_and_not_the_servers_words"),
+    ("mail", "mail/src/smtp.rs",
+     "Err(Error::Server(code, _)) => Err(Error::Server(code, \"the server refused AUTH PLAIN\".to_string()))", "Err(Error::Server(code, text)) => Err(Error::Server(code, text))",
+     "a_refused_sign_in_keeps_the_code_and_not_the_servers_words"),
 ]
 
 
