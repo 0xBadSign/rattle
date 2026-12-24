@@ -52,3 +52,18 @@ routine stub rorx r15, r15, 31	c443fbf0ff1f	compare
 routine stub lea r15, [r15 * 1 + 0]	4e8d3c3d00000000	compare
 routine stub rorx r15, r15, 33	c443fbf0ff21	compare
 routine windows mov rax, gs:[0x10]	65488b042510000000	its segment base is the operating system's, not the program's
+quick spread vpbroadcastd xmm0, [rip - 13]	c4e2795805f3ffffff	compare
+quick spread vpbroadcastd xmm3, [rip - 13]	c4e279581df3ffffff	compare
+quick spread vpbroadcastd xmm7, [rip - 13]	c4e279583df3ffffff	compare
+quick spread vpbroadcastd xmm8, [rip - 13]	c462795805f3ffffff	compare
+quick spread vpbroadcastd xmm11, [rip - 13]	c46279581df3ffffff	compare
+quick spread vpbroadcastd xmm15, [rip - 13]	c46279583df3ffffff	compare
+quick spread vpbroadcastq xmm0, [rip - 17]	c4e2795905efffffff	compare
+quick spread vpbroadcastq xmm3, [rip - 17]	c4e279591defffffff	compare
+quick spread vpbroadcastq xmm7, [rip - 17]	c4e279593defffffff	compare
+quick spread vpbroadcastq xmm8, [rip - 17]	c462795905efffffff	compare
+quick spread vpbroadcastq xmm11, [rip - 17]	c46279591defffffff	compare
+quick spread vpbroadcastq xmm15, [rip - 17]	c46279593defffffff	compare
+quick switch lea r11, [rip + 5]	4c8d1d05000000	compare
+quick switch add rax, r11	4903c3	compare
+quick call_descriptor call [r10 + disp32]	41ff9290000000	its address register is not one that the recorder points at memory
