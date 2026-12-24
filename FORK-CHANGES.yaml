@@ -1683,3 +1683,5 @@ files:
   - {"path": "rattle/tools/stack-depth/src/frames.rt", "change": "edited", "why": "Reads the frame of the prologue that keeps nothing below rsp."}
   - {"path": "rattle/compiler/backend/build/tests/executables/floor/src/elf.rt", "change": "edited", "why": "Counts a frame opened by the new prologue too."}
   - {"path": "rattle/compiler/backend/passes/quick-specialize/tests/corpus/src/elf.rt", "change": "edited", "why": "Counts a frame opened by the new prologue too."}
+  - {"path": "antt/crates/antt-elab/tests/handed_over_as_data.rs", "change": "edited", "why": "The test of a module name's segments expects the refusal's written-out quote"}
+  - {"path": "antt/docs/elaborator/messages-as-data.md", "change": "edited", "why": "A name quoted in a message is written out with backslashes and unicode escapes"}
