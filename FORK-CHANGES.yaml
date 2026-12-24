@@ -1720,3 +1720,4 @@ files:
   - {"path": "antt/kernels/proved/tests/sessions.rs", "change": "edited", "why": "Test that an overlong number gives no answer and leaves the kernel usable"}
   - {"path": "antt/crates/antt-elab/src/tests/blocks_scope.rs", "change": "edited", "why": "Cases for `open ... use *` above a line or a declaration that takes the name"}
   - {"path": "antt/crates/antt-elab/src/incr/reuse.rs", "change": "edited", "why": "A record whose meta counters do not fit 32 bits is refused, not cut"}
+  - {"path": "antt/mathlib/third_party/mathlib/src/Names.antt", "change": "edited", "why": "the module line names Names/Con_.antt, as the file is called since it was renamed for Windows (#33)"}
