@@ -64,14 +64,14 @@ Faults, system calls and unaligned accesses are outside this set.
 
 The recorder and the 35 original samples come from
 [parasxos/rattle-arm64](https://github.com/parasxos/rattle-arm64/tree/d2b5618580957cf53fb0bb60079857e06c39df39/rattle/compiler/backend/aarch64/model/tests/vectors)
-(Paris Moschovakos, Apache-2.0), through openrattleorg/rattle, which took them
+(Paris Moschovakos, Apache-2.0), through another fork of Rattle, which took them
 in with `record.c` unchanged. No Sail specification or code is used here.
 `inputs.py` writes the larger input sets of the comparison that records 2,000
 states for each instruction (see `../../README.md`).
 
 ## Tagged addresses are left out
 
-openrattleorg/rattle has five more rows (`control-tagged-*`, `memory-tagged-*`)
+That fork has five more rows (`control-tagged-*`, `memory-tagged-*`)
 that run a `ret`, a load, a store and a post-index store pair through an address
 with a tag in its top byte. Linux turns on the processor's top-byte-ignore for
 user addresses, so the processor drops the byte. This model does not: whether
