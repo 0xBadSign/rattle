@@ -1576,3 +1576,21 @@ files:
   - {"path": "rattle/tests/errors/dialect/alignments.stderr", "change": "edited", "why": "Expected text of the message about an unsupported `repr` (#229)"}
   - {"path": "rattle/compiler/BUILD.bazel", "change": "edited", "why": "Test the list of every x86-64 instruction form that the backends emit, which x86-model/x86-compare runs on real processors (#137)"}
   - {"path": "rattle/compiler/backend/abi/ffi/README.md", "change": "edited", "why": "How the child of a `Command` ends whose program can't start (#12)"}
+  - {"path": "antt/crates/antt-bytes/src/reads.rs", "change": "edited", "why": "The sort key of the reads borrows from its read, and encode_reads is a function of the set."}
+  - {"path": "antt/crates/antt-elab/src/carried/shelf.rs", "change": "edited", "why": "Control characters in a project name and in mount errors are escaped."}
+  - {"path": "antt/crates/antt-formats/src/parts/index.rs", "change": "edited", "why": "Refuses a module level count that the row's marks cannot hold."}
+  - {"path": "antt/crates/antt-terms/src/error.rs", "change": "edited", "why": "A refusal keeps its reads in first-read order when it meets what was found."}
+  - {"path": "antt/crates/antt-terms/src/tests.rs", "change": "edited", "why": "Tests for the order of a refusal's reads."}
+  - {"path": "antt/crates/antt-terms/src/trace.rs", "change": "edited", "why": "A refusal keeps its reads in first-read order when it meets what was found."}
+  - {"path": "antt/kernels/proved/src/grammar.rs", "change": "edited", "why": "A grammar count that overflows is refused instead of wrapping, the lock is let go before a count stops the walk, and casts stay out of the grammar."}
+  - {"path": "rattle/compiler/syntax/expand/src/contracts.rt", "change": "edited", "why": "A macro contract with 0b1010, 0o17 or 0x_ff is read."}
+  - {"path": "rattle/compiler/syntax/expand/src/rs_text.rt", "change": "edited", "why": "A bare carriage return in a plain comment of a .rs file is read."}
+  - {"path": "rattle/compiler/syntax/expand/tests/src/characters.rt", "change": "edited", "why": "Tests for the syntax mends."}
+  - {"path": "rattle/compiler/syntax/specs/Literals.antt", "change": "edited", "why": "A raw tab, line feed or carriage return is no byte."}
+  - {"path": "rattle/compiler/syntax/src/escapes.rt", "change": "edited", "why": "A raw tab, line feed or carriage return is no character."}
+  - {"path": "rattle/compiler/syntax/src/literal.rt", "change": "edited", "why": "A raw tab, line feed or carriage return is no byte."}
+  - {"path": "rattle/compiler/syntax/tests/src/literals.rt", "change": "edited", "why": "Tests for the literal mends."}
+  - {"path": "rattle/docs/MACROS.md", "change": "edited", "why": "Says what the mended macro fragments match."}
+  - {"path": "rattle/tests/language/macros/statement_fragments/main.rt", "change": "edited", "why": "Tests the statement fragment of a macro."}
+  - {"path": "rattle/tests/language/macros/statement_fragments/main.stdout", "change": "edited", "why": "Output of the statement fragment test."}
+  - {"path": "rattle/third_party/rust/compiler/syntax/expand/src/docs.rt", "change": "edited", "why": "Twin of the macro docs of the expander."}
