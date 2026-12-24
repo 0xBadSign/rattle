@@ -18,13 +18,22 @@ fn a_level_count_that_fits_is_kept() {
     let most = u64::from(u32::MAX >> LEVELS_AT);
     assert_eq!(marks_of(&row(json!(0))), Ok(RECORD));
     assert_eq!(marks_of(&row(json!(3))), Ok(RECORD | 3 << LEVELS_AT));
-    assert_eq!(marks_of(&row(json!(most))), Ok(RECORD | (most as u32) << LEVELS_AT));
+    assert_eq!(
+        marks_of(&row(json!(most))),
+        Ok(RECORD | (most as u32) << LEVELS_AT)
+    );
 }
 
 #[test]
 fn a_level_count_that_does_not_fit_is_refused() {
     let past = u64::from(u32::MAX >> LEVELS_AT) + 1;
-    for count in [json!(past), json!(past + 5), json!(1u64 << 32), json!((1u64 << 32) + 7), json!(u64::MAX)] {
+    for count in [
+        json!(past),
+        json!(past + 5),
+        json!(1u64 << 32),
+        json!((1u64 << 32) + 7),
+        json!(u64::MAX),
+    ] {
         assert!(marks_of(&row(count.clone())).is_err(), "{count}");
     }
     for no_number in [json!("3"), json!(-1), json!(1.5), json!(true)] {
@@ -34,8 +43,17 @@ fn a_level_count_that_does_not_fit_is_refused() {
 
 #[test]
 fn a_row_with_no_level_count_has_none() {
-    assert_eq!(marks_of(&json!({"kind": "record", "kernel": {}, "module": []})), Ok(RECORD));
-    assert_eq!(marks_of(&json!({"kind": "record", "kernel": {}, "module": [[u32::MAX]]})), Ok(RECORD));
+    assert_eq!(
+        marks_of(&json!({"kind": "record", "kernel": {}, "module": []})),
+        Ok(RECORD)
+    );
+    assert_eq!(
+        marks_of(&json!({"kind": "record", "kernel": {}, "module": [[u32::MAX]]})),
+        Ok(RECORD)
+    );
     // (a module that is not the line's own has no level count to read)
-    assert_eq!(marks_of(&json!({"kind": "record", "kernel": {}, "module": [[7, 1u64 << 40, 0]]})), Ok(RECORD));
+    assert_eq!(
+        marks_of(&json!({"kind": "record", "kernel": {}, "module": [[7, 1u64 << 40, 0]]})),
+        Ok(RECORD)
+    );
 }
