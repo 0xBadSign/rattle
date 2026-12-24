@@ -46,6 +46,9 @@ core::cell::<UnsafeCell<T>>::get_mut: result, self
 core::cell::<UnsafeCell<T>>::raw_get: result
 core::cell::lazy_cell::<LazyCell<T, F> as Deref>::deref: result
 core::cell::lazy_cell::<LazyCell<T, F>>::force: result
+core::cell::lazy_cell::<LazyCell<T, F>>::force_mut: result, this  # a lazy value's state is behind a cell, which no clause sees
+core::cell::lazy_cell::<LazyCell<T, F>>::get: result  # a lazy value's state is behind a cell, which no clause sees
+core::cell::lazy_cell::<LazyCell<T, F>>::get_mut: result, this  # a lazy value's state is behind a cell, which no clause sees
 core::cell::lazy_cell::<LazyCell<T, F>>::new: result
 core::cell::once_cell::<OnceCell<T>>::get: result
 core::cell::once_cell::<OnceCell<T>>::get_mut: result, self
@@ -182,6 +185,9 @@ core::ptr::non_null::<NonNull<T>>::from_mut: result, value
 core::ptr::non_null::<NonNull<T>>::from_ref: result
 core::ptr::references::<NonNull<T> as From<&T>>::from: result
 core::ptr::references::<NonNull<T> as From<&mut T>>::from: result
+core::ptr::unproved::<*const T>::read_volatile: result  # on purpose: a volatile access may see what a device or another process changed, so no clause may promise the last write
+core::ptr::unproved::<*mut T>::read_volatile: result  # on purpose: a volatile access may see what a device or another process changed, so no clause may promise the last write
+core::ptr::unproved::read_volatile: result  # on purpose: a volatile access may see what a device or another process changed, so no clause may promise the last write
 core::simd::vector::<Simd<T, N> as Default>::default: result
 core::slice::disjoint::unproved::<MutSlice<'a, T>>::align_to_mut: result
 core::slice::disjoint::unproved::<RefSlice<'a, T>>::align_to: result
@@ -957,6 +963,9 @@ std::sync::barrier::BarrierWaitResult::is_leader: result
 std::sync::lazy_lock::<LazyLock<T, F> as Debug>::fmt: result, f
 std::sync::lazy_lock::<LazyLock<T, F> as Deref>::deref: result
 std::sync::lazy_lock::<LazyLock<T, F>>::force: result
+std::sync::lazy_lock::<LazyLock<T, F>>::force_mut: result, this  # a lazy value's state is behind a cell, which no clause sees
+std::sync::lazy_lock::<LazyLock<T, F>>::get: result  # a lazy value's state is behind a cell, which no clause sees
+std::sync::lazy_lock::<LazyLock<T, F>>::get_mut: result, this  # a lazy value's state is behind a cell, which no clause sees
 std::sync::lazy_lock::<LazyLock<T, F>>::new: result
 std::sync::mutex::<Mutex<T, L> as Debug>::fmt: result, f
 std::sync::mutex::<Mutex<T, L>>::into_inner: result
@@ -975,8 +984,10 @@ std::sync::mutex::object::<RefMutex<'a, D>>::lock: result
 std::sync::mutex::object::<RefMutex<'a, D>>::try_lock: result
 std::sync::mutex::object::<RefMutex<'b, D> as DerefUnsized<'a>>::deref: result
 std::sync::once::<Once as Debug>::fmt: result, f
+std::sync::once::<OnceState as Debug>::fmt: result, f  # a Once is a futex word, and no clause sees it
 std::sync::once::Once::is_completed: result
 std::sync::once::Once::new: result
+std::sync::once::OnceState::is_poisoned: result  # a Once is a futex word, and no clause sees it
 std::sync::once_lock::<OnceLock<T> as Clone>::clone: result
 std::sync::once_lock::<OnceLock<T> as Debug>::fmt: result, f
 std::sync::once_lock::<OnceLock<T> as Default>::default: result

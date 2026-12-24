@@ -191,6 +191,7 @@ Written by `python3 -B tools/contracts/library.py --write`.
 | `core::ptr::non_null` | some |
 | `core::ptr::references` | some |
 | `core::ptr::unaligned` | all |
+| `core::ptr::unproved` | none |
 | `core::result` | all |
 | `core::result::defaulting` | all |
 | `core::simd::blocks` | all |
