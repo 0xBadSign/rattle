@@ -6,7 +6,7 @@ On x86-64 Linux, with a C compiler and Lean:
 
     python3 -B ../../.github/scripts/model_hardware.py x86
 
-This records, compares, and then does it again with one wrong rule planted in the model, which the comparison has to find. CI runs it on a hosted runner when the model or the comparison changes (`.github/workflows/model-hardware.yml`). The parts by hand:
+This records, compares, and then does it again with one wrong rule planted in the model, which the comparison has to find. `.github/workflows/model-hardware.yml` runs it on a hosted runner when the model or the comparison changes, and a sample of it every night; its report names the processor. `--portion K/N` compares only the forms of line number K modulo N (`--portion 3/16` is a sixteenth, with every kind of instruction in it), and `--inputs N` sets the states for each form. The parts by hand:
 
     cc -O2 -o record record.c
     ./record ../../rattle/compiler/backend/x86/tests/forms/src/forms.tsv 32 records
@@ -32,4 +32,4 @@ The model asks what it leaves open: which bytes a load finds, which of several a
 - The compiler's proofs use the AnTT copy of the model (`../x86/antt`). This compares the Lean one. That the two say the same is checked elsewhere, not here.
 - Instructions in `asm fn`s of libraries and programs are not in the list, unless a backend emits them too.
 
-ARM64 has its own comparison, in `arm64-model/test/hardware`.
+The ARM64 model is not compared here yet. `.github/scripts/model_hardware.py` has one entry in `MODELS` for each model, and a second one goes in beside the x86 one.

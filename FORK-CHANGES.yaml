@@ -1514,3 +1514,4 @@ files:
   - {"path": "rattle/README.md", "change": "edited", "why": "Say what --config=small-disk saves and what it breaks"}
   - {"path": "rattle/bootstrap/recheck/caches.sh", "change": "edited", "why": "Refuse, and say why, when no cache was kept"}
   - {"path": "rattle/bootstrap/recheck/README.md", "change": "edited", "why": "Build what is rechecked without --config=small-disk"}
+  - {"path": "rattle/compiler/BUILD.bazel", "change": "edited", "why": "Test the list of every x86-64 instruction form that the backends emit, which x86-model/x86-compare runs on real processors (#137)"}
