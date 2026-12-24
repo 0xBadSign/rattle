@@ -32,16 +32,19 @@ ROOT = Path(__file__).resolve().parents[2]
 CC = ["cc", "-O2", "-Wall", "-Wextra", "-Werror"]
 
 
+FORMS = ROOT / "rattle/compiler/backend/x86/tests/forms/src"
+
+
 def portion(forms, work, which):
-    """A copy of the forms in which the lines outside the portion say so. Line numbers stay."""
-    if not which:
-        return forms
-    k, n = which
+    """The list of the forms for the recorder and the comparer: forms.tsv, which the Rattle crate beside
+    it writes, and routines.tsv, the instructions that the compiler's hand-assembled routines have and
+    that no backend's encoder writes. With a portion, the lines outside it say so; line numbers stay."""
+    text = "".join(path.read_text(encoding="utf-8").rstrip("\n") + "\n" for path in forms)
     out = []
-    for number, line in enumerate(forms.read_text(encoding="utf-8").split("\n")):
+    for number, line in enumerate(text.split("\n")):
         parts = line.split("\t")
-        if len(parts) == 3 and parts[2] == "compare" and number % n != k:
-            parts[2] = f"outside the portion {k}/{n}"
+        if which and len(parts) == 3 and parts[2] == "compare" and number % which[1] != which[0]:
+            parts[2] = f"outside the portion {which[0]}/{which[1]}"
         out.append("\t".join(parts))
     path = work / "forms.tsv"
     path.write_text("\n".join(out), encoding="utf-8", newline="\n")
@@ -50,7 +53,7 @@ def portion(forms, work, which):
 
 def x86(work, inputs, which):
     here = ROOT / "x86-model/x86-compare"
-    forms = portion(ROOT / "rattle/compiler/backend/x86/tests/forms/src/forms.tsv", work, which)
+    forms = portion([FORMS / "forms.tsv", FORMS / "routines.tsv"], work, which)
     run([*CC, "-o", work / "record", here / "record.c"])
     run([work / "record", forms, str(inputs or 32), work / "records"])
     return here, "x86-compare", [forms, work / "records"]
@@ -64,9 +67,9 @@ X86_PLANTS = (
     ("x86-model/x86/lean/X86/Insn/General/Shift.lean",
      "  when (k != 0) (flags a (f a))\n", "  flags a (f a)\n",
      SHIFTS),
-    # An 8-bit shift by zero sets the flags, and no other width does.
+    # A 32-bit shift by zero sets the flags, and no other width does. (An 8-bit one is not found: the compiler writes no shifts of 8 or 16 bits, so forms.tsv has none.)
     ("x86-model/x86/lean/X86/Insn/General/Shift.lean",
-     "  when (k != 0) (flags a (f a))\n", "  when (k != 0 || size.bits == 8) (flags a (f a))\n",
+     "  when (k != 0) (flags a (f a))\n", "  when (k != 0 || size.bits == 32) (flags a (f a))\n",
      SHIFTS),
     # A write of 32 bits keeps the upper half of the register.
     ("x86-model/x86/lean/X86/Insn/ReadWrite.lean",
