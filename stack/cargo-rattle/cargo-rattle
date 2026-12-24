@@ -7481,7 +7481,8 @@ class Build:
             self.announce([name])
             common = ["--library-crates", ",".join(libs), "--crate-name", name] + self.target_flags()
             interfaces = []
-            for lib in [l for l in _STD_NEEDED if l in libs]:
+            # what `crate` may name, as `rattle build` is told: crates of the standard library, and its own
+            for lib in self.visible(crate):
                 interfaces += ["--interface", str(std / (lib + ".rti")),
                                "--codegen-interface", str(std / (lib + ".rtc"))]
             for dep in self.own_deps(crate):
