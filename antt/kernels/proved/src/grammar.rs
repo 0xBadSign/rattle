@@ -579,7 +579,10 @@ impl Walk<'_> {
             (11, Item::Data(d)) if n.b < d.sorts as u64 => Ok(d.levels),
             (11 | 13, _) if own.is_some() => Err(INVALID_SIGNATURE),
             (13, Item::Data(d)) if n.b < d.sorts as u64 => {
-                let width = d.params.saturating_add(d.sorts).saturating_add(d.cons.len());
+                let width = d
+                    .params
+                    .saturating_add(d.sorts)
+                    .saturating_add(d.cons.len());
                 it.room = count_u32(width);
                 Ok(d.levels + 1)
             }
@@ -769,10 +772,7 @@ impl Walk<'_> {
         };
         self.plan.push(usize::from(tag != 7 && it.places != 0));
         let steps = count_u32(it.1.len());
-        self.infos.push(Info {
-            steps,
-            ..it.0
-        });
+        self.infos.push(Info { steps, ..it.0 });
         Ok(())
     }
 
@@ -1046,7 +1046,12 @@ mod tests {
         for (at, line) in code.lines().enumerate() {
             let cast = line.contains(" as u32");
             let capped = line.contains(".min(1 << 30) as u32");
-            assert!(!cast || capped, "line {}: `{}` cuts a count to 32 bits", at + 1, line.trim());
+            assert!(
+                !cast || capped,
+                "line {}: `{}` cuts a count to 32 bits",
+                at + 1,
+                line.trim()
+            );
         }
     }
 

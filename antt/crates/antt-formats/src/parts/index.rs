@@ -99,7 +99,9 @@ pub fn marks_of(row: &Value) -> Result<u32, String> {
             u32::try_from(n)
                 .ok()
                 .filter(|n| n >> (32 - LEVELS_AT) == 0)
-                .ok_or_else(|| format!("a module level count of {n}, past what a row's marks hold"))?
+                .ok_or_else(|| {
+                    format!("a module level count of {n}, past what a row's marks hold")
+                })?
         }
     };
     Ok(marks.iter().filter(|it| it.0).map(|it| it.1).sum::<u32>() | levels << LEVELS_AT)
