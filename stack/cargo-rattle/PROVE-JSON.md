@@ -15,7 +15,18 @@ know, and refuses a `version` that it does not know.
 |---|---|---|
 | `goal` | a goal that is not proved | each open goal that the compiler printed |
 | `error` | any other error or warning of a step | each one that is not about goals |
+| `left-out` | the files that no step read | at most one, before the first goal, and only when a file of `specs/`, `lemmas/` or `proofs/` is no `.antt` file |
 | `prove-finished` | the end | always the last line, whatever way `prove` ended |
+
+## A `left-out` line
+
+A note, a README or `Types.antt.later` in `specs/`, `lemmas/` or `proofs/` is no proof: the steps never get it, and nothing in it is
+checked. `prove` says so on standard error for a person, and with this flag also in one line here, so that a reader of only this stream does not
+take such a file for one that was checked. It has `count` (all of them, in the whole run), and `files`, at most 50, those that look like a
+module first, each with `file` (relative to the folder of `Rattle.json`), `kind` (`"file"` or `"folder"`) and `hint` (`null`, or the reason that a
+person may think it is read, as `"not read: a module's name ends in exactly .antt"` and `"a folder, not a module"`). Names are the file's
+own, with control characters shown as U+FFFD. `.DS_Store`, `Thumbs.db` and `desktop.ini` are not counted. The last line has `left_out` (the count)
+when there was one.
 
 ## A `goal` line
 

@@ -1505,6 +1505,12 @@ CONTROLS = [
      "test_prove_strays", "test_a_folder_that_is_named_like_a_module_is_said_not_to_be_one"),
     ("stack/cargo-rattle/cargo-rattle", 'self.strays.append((self.path(path) + ("/" if is_folder else ""), stray_hint(name, is_folder)))', 'self.strays.append((q(self.path(path)), stray_hint(name, is_folder)))',
      "test_prove_strays", ("test_a_folder_that_is_named_like_a_module_is_said_not_to_be_one", "test_a_name_that_is_close_to_a_module_has_a_hint_and_comes_first", "test_a_note_in_specs_and_proofs_is_left_out_and_said_once_with_its_name")),
+    ("stack/cargo-rattle/cargo-rattle", '            if self.json is not None:  # an editor or an agent reads only the stream on standard output', '            if False:',
+     "test_prove_strays", ("test_json_has_a_line_of_its_own_for_what_was_left_out", "test_json_names_at_most_fifty_and_counts_all")),
+    ("stack/cargo-rattle/cargo-rattle", "[:_PROVE_STRAY_JSON]]})", "[:5]]})",
+     "test_prove_strays", "test_json_names_at_most_fifty_and_counts_all"),
+    ("stack/cargo-rattle/cargo-rattle", '        if self.left_out:  # files that no step read', '        if False:  # files that no step read',
+     "test_prove_strays", "test_json_has_a_line_of_its_own_for_what_was_left_out"),
 ]
 
 COPY = [CI.rstrip("/"), "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/tests/windows/build"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]

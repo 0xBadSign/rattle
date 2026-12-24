@@ -131,13 +131,38 @@ class Strays(test_prove.ProveBase):
         self.assertEqual(status, 0, err)
         self.assertEqual(notes_lines(err), [])
 
-    def test_json_keeps_the_line_off_standard_output(self):
-        pkg = self.lib({"proofs/Lib.antt": "-- p\n", "proofs/AGENTS.md": "x"})
+    def test_json_has_a_line_of_its_own_for_what_was_left_out(self):
+        pkg = self.lib({"proofs/Lib.antt": "-- p\n", "proofs/AGENTS.md": "x", "proofs/Old.antt.later": "x", "specs/Types.antt/inner.antt": "x"})
         status, out, err = self.prove(pkg, "--message-format", "json")
         self.assertEqual(status, 0, err)
-        self.assertEqual(len(notes_lines(err)), 1, err)
-        for line in out.splitlines():
-            json.loads(line)
+        self.assertEqual(len(notes_lines(err)), 1, err)  # the line for a person stays
+        lines = [json.loads(line) for line in out.splitlines()]
+        left = [l for l in lines if l["reason"] == "left-out"]
+        self.assertEqual(len(left), 1, lines)
+        self.assertEqual((left[0]["version"], left[0]["count"]), (1, 3))
+        files = {f["file"]: (f["kind"], f["hint"]) for f in left[0]["files"]}
+        self.assertEqual(files["crates/sift/proofs/AGENTS.md"], ("file", None))
+        self.assertEqual(files["crates/sift/proofs/Old.antt.later"][0], "file")
+        self.assertIn("not read", files["crates/sift/proofs/Old.antt.later"][1])
+        self.assertEqual(files["crates/sift/specs/Types.antt"], ("folder", "a folder, not a module"))
+        self.assertEqual(lines[-1]["reason"], "prove-finished")
+        self.assertEqual(lines[-1]["left_out"], 3)
+        self.assertLess(lines.index(left[0]), len(lines) - 1)
+
+    def test_json_without_a_note_has_no_such_line_and_no_count(self):
+        pkg = self.lib({"proofs/Lib.antt": "-- p\n"})
+        status, out, err = self.prove(pkg, "--message-format", "json")
+        self.assertEqual(status, 0, err)
+        lines = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual([l["reason"] for l in lines], ["prove-finished"])
+        self.assertNotIn("left_out", lines[0])
+
+    def test_json_names_at_most_fifty_and_counts_all(self):
+        pkg = self.lib({"proofs/Lib.antt": "-- p\n", **{"proofs/n%03d.md" % i: "x" for i in range(60)}})
+        status, out, err = self.prove(pkg, "--message-format", "json")
+        self.assertEqual(status, 0, err)
+        left = next(json.loads(l) for l in out.splitlines() if '"left-out"' in l)
+        self.assertEqual((left["count"], len(left["files"])), (60, 50))
 
     # --- what is still refused
 
