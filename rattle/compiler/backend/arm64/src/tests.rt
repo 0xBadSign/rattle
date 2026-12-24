@@ -2452,3 +2452,24 @@ fn the_open_flags_come_back() {
         if all & flag == 0 { assert!(linux_open_flags(flag).is_none() && linux_open_flags(all | flag).is_none()); }
     }
 }
+
+/// These nest 2^20 deep, and their type not at all. A recursive walk would overflow the stack.
+#[test]
+fn a_constant_of_any_depth_is_searched_for_its_function() {
+    let id = ItemId::from_bits(9);
+    let nested = |innermost: &[Constant<'_>]| {
+        let mut fields = ConstantBuf::new();
+        for field in innermost {
+            fields.push(field);
+        }
+        for _ in 0..1 << 20 {
+            let mut outer = ConstantBuf::new();
+            outer.push_aggregate(Ty::Unit, 0, &mut fields);
+            fields = outer;
+        }
+        only_function(&fields.as_constants().next().unwrap())
+    };
+    let pointer = || Constant::Function(id, List::empty());
+    assert!(nested(&[pointer()]) == Some(id));
+    assert!(nested(&[pointer(), Constant::Static(id, 0)]).is_none());
+}
