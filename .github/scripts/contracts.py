@@ -1232,9 +1232,10 @@ def diff_snapshots(old, new, rows):
                 rows.append(Row(UNKNOWN, "function removed (%d clauses)" % len(fn.clauses), path, fn.name, fn.line,
                                 before=" ".join(fn.clauses[0][2]), base_side=True))
     added_by_path = defaultdict(list)
-    sigs_old = Counter(moved_signature(v[0]) for v in old.fns.values())
+    sigs_old = Counter(moved_signature(v[0]) for v in gone.values())  # only what left: a function that stays moved nowhere
     for key, (fn, path) in fresh.items():
         if sigs_old[moved_signature(fn)] > 0:
+            sigs_old[moved_signature(fn)] -= 1  # each function that left explains one that turned up, not all of them
             continue
         for mark in sorted(set(fn.marks) & WEAK_MARKS):
             rows.append(Row(NOTE, "function added with #[%s]" % mark, path, fn.name, fn.marks[mark], after="#[%s]" % mark))

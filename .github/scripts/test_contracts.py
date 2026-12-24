@@ -803,5 +803,35 @@ class EveryPromise(unittest.TestCase):
                 self.assertEqual(self.risky(old, new), [])
 
 
+class AddedLikeAnOldOne(unittest.TestCase):
+    """A function that is added with a weak mark is a row, also when an old function that stays has the same clauses and marks.
+    (`panics_only_if { ⊥ }` on every `#[unconfined]` call of `std::os::unproved` hid the 24 new ones of preview 2, as one
+    old function with that text counted as the place that all of them had moved from.)"""
+
+    OLD = "#[partial]\n#[unconfined]\npub unsafe fn first() -> isize\n    panics_only_if { ⊥ }\n{ 1 }\n"
+    NEW = "\n#[partial]\n#[unconfined]\npub unsafe fn %s() -> isize\n    panics_only_if { ⊥ }\n{ 2 }\n"
+
+    def rows(self, old, new):
+        base = dict(BASE, **{"stack/x/src/calls.rt": old})
+        head = dict(BASE, **{"stack/x/src/calls.rt": new})
+        return [(r.kind, r.subject) for r in run(head, base) if r.path == "stack/x/src/calls.rt"]
+
+    def test_each_new_function_is_a_row_though_an_old_one_that_stays_looks_the_same(self):
+        got = self.rows(self.OLD, self.OLD + self.NEW % "second" + self.NEW % "third")
+        for name in ("second", "third"):
+            for mark in ("partial", "unconfined"):
+                self.assertIn(("function added with #[%s]" % mark, name), got)
+        self.assertNotIn(("function added with #[partial]", "first"), got)
+
+    def test_a_function_that_only_moved_or_was_renamed_is_still_no_row(self):
+        got = self.rows(self.OLD, self.OLD.replace("first", "renamed"))
+        self.assertFalse([r for r in got if r[0].startswith("function added with")], got)
+
+    def test_one_function_that_left_explains_only_one_that_turned_up(self):
+        got = self.rows(self.OLD, self.OLD.replace("first", "renamed") + self.NEW % "second")
+        self.assertEqual([r for r in got if r[0].startswith("function added with")],
+                         [("function added with #[partial]", "second"), ("function added with #[unconfined]", "second")])
+
+
 if __name__ == "__main__":
     unittest.main()
