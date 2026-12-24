@@ -1484,6 +1484,23 @@ CONTROLS = [
      'test_compiler_identity', ('test_the_sums_are_kept_for_an_old_compiler_and_read_anew_when_it_changes',)),
     ("stack/cargo-rattle/cargo-rattle", '    facts = {"version": _compiler_version(exe)}\n', '    facts = {"version": ""}\n',
      'test_compiler_identity', ('test_a_compiler_that_tells_another_version_or_commit_builds_again',)),
+    # --- the contract check writes one line of JSON for each row
+    (".github/scripts/contracts.py", '            fn.scopes = tuple(s[1] for s in scopes)\n', '            fn.scopes = ()\n',
+     "test_contracts", ("test_a_method_has_the_name_of_its_type",)),
+    (".github/scripts/contracts.py", '"rule": rule_of(self.kind), "risk": TIER_NAME[self.tier], "needs_reading": self.risky,', '"rule": rule_of(self.kind), "risk": TIER_NAME[self.tier], "needs_reading": True,',
+     "test_contracts", ("test_each_row_of_the_table_is_one_line_with_the_same_facts",)),
+    (".github/scripts/contracts.py", 'file=sys.stderr if wants_json else sys.stdout)', 'file=sys.stdout)',
+     "test_contracts", ("test_a_named_row_gives_status_0_and_the_same_lines", "test_a_row_of_a_build_file_has_no_function_and_a_row_from_the_base_says_so", "test_each_row_of_the_table_is_one_line_with_the_same_facts", "test_the_clause_the_kind_the_label_and_the_texts_are_given", "test_the_summary_still_gets_the_table")),
+    (".github/scripts/contracts.py", '"side": "base" if self.base_side else "head",', '"side": "head",',
+     "test_contracts", ("test_a_row_of_a_build_file_has_no_function_and_a_row_from_the_base_says_so",)),
+    (".github/scripts/contracts.py", '                text = printable(text)\n                if len(text) > JSON_TEXT:', '                if len(text) > JSON_TEXT:',
+     "test_contracts", ("test_hostile_text_stays_in_one_line_of_plain_json",)),
+    (".github/scripts/contracts.py", '                if len(text) > JSON_TEXT:\n', '                if False:\n',
+     "test_contracts", ("test_hostile_text_stays_in_one_line_of_plain_json",)),
+    (".github/scripts/contracts.py", '    if "for" in words:\n        at = words.index("for")', '    if False:\n        at = 0',
+     "test_contracts", ("test_function_parts",)),
+    (".github/scripts/contracts.py", '"verdict": "compared" if status in (0, 1) else "failed",', '"verdict": "compared",',
+     "test_contracts", ("test_an_unknown_revision_ends_in_a_line_that_says_failed",)),
 ]
 
 COPY = [CI.rstrip("/"), "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/tests/windows/build"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]
