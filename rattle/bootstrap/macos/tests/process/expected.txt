@@ -2,7 +2,7 @@ failed starts: [Some(2), Some(2), Some(13), Some(36)]
 children left: 0
 this text was in C's buffer
 ended by 1: None Some(1) false | signal: 1 (SIGHUP)
-ended by 7: None Some(64) false | signal: 64
+ended by 7: None Some(71) false | signal: 71
 ended by 10: None Some(7) false | signal: 7 (SIGBUS)
 ended by 12: None Some(31) false | signal: 31 (SIGSYS)
 ended by 15: None Some(15) false | signal: 15 (SIGTERM)

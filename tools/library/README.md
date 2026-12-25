@@ -38,3 +38,6 @@ of other types is asked about at one of them. `table.json` has each line, its an
 `test_own_names.py` reads the text of `std` and fails where `std`'s own code uses a name that is for programs and that takes or
 gives the system's numbers: `from_raw_os_error`, `raw_os_error`, `from_wait`, `ExitStatusExt`, `custom_flags`, `dev` and `rdev`.
 `std` has names of its own for them, and the test says which.
+
+`test_darwin_numbers.py` compares `std/src/os/darwin.rt`, the table of macOS's errors, signals and `open` flags beside Linux's, with
+lists of both systems' numbers by name. On a Mac and on x86-64 Linux it compares those lists with the system's own numbers too.

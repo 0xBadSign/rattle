@@ -20,6 +20,7 @@ mod incremental;
 mod linux_elf;
 mod linux_runtime;
 mod macho;
+mod numbers;
 mod ops;
 mod runtime;
 mod sha256;
