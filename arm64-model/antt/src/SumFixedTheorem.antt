@@ -10,7 +10,8 @@
 -- and antt refuses it. The proof is built from what tools/symexec.py prints (SumFixedProSym, SumFixedPassSym, SumFixedExitSym) and the loop induction
 -- of LoopGen.antt; what a person wrote here is the invariant of the loop head, the room, and the step counts.
 --
--- NOT SAID: nothing about the compiler (that it wrote these bytes for that source), about how the system starts the program, about threads,
+-- NOT SAID: nothing about the compiler (that it wrote these bytes for that source), about how the system starts the program (`Start` has an SP that
+-- is a multiple of 16, `align`, as a premise: the processor faults on a load or store through any other, and the model stops there), about threads,
 -- interrupts or caches, or about any state that fails `Start`. The model was compared with 35 recorded cases and an emulator (qemu) so far, no chip.
 from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌<◌, ◌≤◌
 from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
@@ -44,6 +45,9 @@ pub record Start (b : ℕ) (s : State) : Type 0 where
   pub user : s.sp < 9223372036854775808
   -- the stack limit (x28) is at least 416 bytes below the stack pointer: 224 for `sum`, 192 for the `add` it calls
   pub room : s.regs 28 + 416 ≤ s.sp
+  -- the stack pointer is a multiple of 16: the processor faults on a load or store through an SP that is not, and the model stops there
+  -- (`spFault`). Linux starts a program with such an SP, the frames below keep it, and here it is a premise.
+  pub align : s.sp % 16 ≡ 0
 
 pub record Frame (s r : State) : Type 0 where
   pub result : r.regs 0 ≡ tri (s.regs 0) % 18446744073709551616
@@ -77,7 +81,7 @@ passStep b s st k t inv lt = (run.0, record { pc = run.1; code = run.2 ∙ inv.c
   ; mem = λ x w. fixedPass0Mem t h x (omega (inv.sp, w)) ∙ inv.mem x w })
   where
     h : fixedPass0Hyp t
-    h = record { hsp = omega (inv.sp, st.user); hlow = omega (inv.sp, st.room, st.user)
+    h = record { halign = omega (inv.sp, st.align); hsp = omega (inv.sp, st.user); hlow = omega (inv.sp, st.room, st.user)
       ; w19 = omega (inv.r19, st.w0); w20 = omega (inv.r20, lt, st.w0); w21 = omega inv.r21
       ; w28 = omega (inv.r28, st.room, st.user); w29 = omega (inv.r29, st.user, st.room)
       ; c3 = omega (inv.r20, inv.r19, lt)
@@ -94,7 +98,7 @@ sumFixed b s st = (fixedExit0S11 lp.0, rw (sym (steps (s.regs 0))) (runSeq 13 (3
     (runSeq (39 * s.regs 0) 11 (fixedPro0S13 s) lp.0 (fixedExit0S11 lp.0) lp.1 ex)), fr)
   where
     hP : fixedPro0Hyp s
-    hP = record { hsp = st.user; hlow = omega (st.room, st.user); w0 = st.w0; w19 = st.w19; w20 = st.w20; w21 = st.w21; w22 = st.w22
+    hP = record { halign = st.align; hsp = st.user; hlow = omega (st.room, st.user); w0 = st.w0; w19 = st.w19; w20 = st.w20; w21 = st.w21; w22 = st.w22
       ; w28 = omega (st.room, st.user); w29 = st.w29; w30 = st.w30
       ; c3 = omega (st.room, st.user); c3a = omega (st.room, st.user); c3y = omega (st.room, st.user) }
     pr : (runN 13 s ≡ some (fixedPro0S13 s)) × ((fixedPro0S13 s).pc ≡ b + 56) × ((fixedPro0S13 s).code ≡ s.code)
@@ -116,7 +120,7 @@ sumFixed b s st = (fixedExit0S11 lp.0, rw (sym (steps (s.regs 0))) (runSeq 13 (3
     pa : (off : ℕ) → wadd t.sp off ≡ wadd (fixedPro0S13 s).sp off
     pa off = omega (inv.sp, fixedPro0Sp13 s hP, st.room, st.user)
     hE : fixedExit0Hyp t (s.regs 21) (s.regs 22) (s.regs 19) (s.regs 20) (s.regs 29) (s.regs 30)
-    hE = record { hsp = omega (inv.sp, st.user); hlow = omega
+    hE = record { halign = omega (inv.sp, st.align); hsp = omega (inv.sp, st.user); hlow = omega
       ; wc21 = st.w21; wc22 = st.w22; wc19 = st.w19; wc20 = st.w20; wc29 = st.w29; wc30 = st.w30
       ; r29 = omega (inv.r29, inv.sp, st.room, st.user)
       ; m0 = rd 168 omega ∙ ap (readMem (fixedPro0S13 s)) (pa 168) ∙ fixedPro0Slotm56 s hP

@@ -67,8 +67,31 @@ of every load and store, as `Rd` or `Rn` of `ADD`/`SUB` immediate or extended
 register (so `MOV` to and from SP), as `Rn` of `ADDS`/`SUBS` immediate or
 extended register (so `CMP SP, #n`), and as `Rd` of `AND`/`ORR`/`EOR`
 immediate (so `and sp, x1, #0xfffffffffffffff0`). Everywhere else it is XZR: reads
-yield zero and writes are discarded. An SP that is not 16-byte aligned is
-not checked; hardware faults on a load or store through one.
+yield zero and writes are discarded.
+
+A load or store whose base is SP stops, like an instruction the model does not
+know (`step` is `none`), when SP is not a multiple of 16. The processor takes
+an SP alignment fault there (Arm ARM, `CheckSPAlignment`), and Linux turns the
+check on for user programs (`SCTLR_EL1.SA0`). The check reads SP before the
+instruction, also for pre- and post-index, and covers every form with a base
+register in `baseOf` (`A64/Exec.lean`, `usesSp` in `antt/src/Step.antt`;
+`antt/tools/sp_tie.py` compares the two lists). A base that is not SP, and an
+instruction that is not a load or store (`add sp, sp, #16`, `mov x29, sp`), is
+not asked. So a theorem about a program that keeps its frames in SP needs "SP
+is a multiple of 16" as a premise, and the proofs in `antt/` have it
+(`Start.align`). Nothing here proves that the premise holds at entry: it is
+taken from the convention of the system that starts the program: on Linux the
+kernel rounds the initial SP of a program down to a multiple of 16
+(`arch_align_stack` in the arm64 kernel, `STACK_ROUND` in `fs/binfmt_elf.c`), and
+the AAPCS64 asks for it at every call. That is the kernel's source as we read
+it; we have not run a program on a chip or under an emulator to see it, and for
+macOS we have not checked it at all. The ARM64 programs checked in `antt/` are
+compiled functions, entered by a call, and the repository has no ARM64 start
+code of its own, so nothing of ours sets SP before the first instruction of a
+theorem: the premise is about whoever calls. The
+frames that the compiler writes (`sub sp, sp, #n`, `stp x29, x30, [sp, #-16]!`,
+with `n` a multiple of 16) keep it, and the proofs of `main`, `sum`, `largest`
+and their mended forms show that for every store and load through SP.
 
 Out of scope: other 32-bit variants, shifted-register
 forms beyond LSL, the inverted logical forms `BIC`, `EON` and `BICS`,
@@ -78,8 +101,11 @@ offsets, pre- and post-index `LDR`/`STR`), exclusive loads and stores
 the system instructions, other orderings of the atomic forms, floating point
 in half precision and on vectors, `FMSUB`, `FNMADD`, `FCSEL`, `FCMPE` and the
 other floating-point and SIMD forms not listed above, the rule that
-Linux drops the top byte of an address (see below), and faults, including the
-SP alignment fault and that of an atomic form at an unaligned address.
+Linux drops the top byte of an address (see below), and faults other than the
+SP alignment one: an atomic form at an unaligned address (`LDAR`, `STLR` and
+the atomics fault on the chip; the model reads and writes), and an access to an
+address that is not mapped (the model reads zero and writes the byte, where
+the chip faults).
 
 ## The top byte of an address
 

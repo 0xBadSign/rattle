@@ -21,7 +21,7 @@ from a64.MemLemmas use mem-other, readMem-apart, readMem-below, readMem-mem, rea
 from a64.Proof use runN, stepAt
 from a64.Replay use nth
 from a64.Seq use runSeq
-from a64.Step use step, stepDecoded
+from a64.Step use aligned-ok, step, stepDecoded
 from a64.SumFixedCode use sumFixedCodeWords
 from a64.SumFixedStraight use st-910003bf, st-a8c17bfd, st-a97ddbb5, st-a97ed3b3, st-aa0003e9, st-aa0003f4, st-aa0003f5, st-aa1303e1, st-aa1403e0, st-aa1403e1, st-aa1503e0, st-aa1503e9, st-d2800021, st-eb13029f
 
@@ -36,6 +36,7 @@ fixedExitMapAt s b k q hq hk hm = rw hq (hm k hk)
 pub record fixedExit0Hyp (s : State) (c21 c22 c19 c20 c29 c30 : ℕ) : Type 0 where
   pub hsp : s.sp < 9223372036854775808
   pub hlow : 0 ≤ s.sp
+  pub halign : s.sp % 16 ≡ 0
   pub wc21 : c21 < 18446744073709551616
   pub wc22 : c22 < 18446744073709551616
   pub wc19 : c19 < 18446744073709551616
@@ -87,6 +88,10 @@ fixedExit0S10 s = exe 0xa8c17bfd (fixedExit0S9 s)
 pub fixedExit0S11 : State → State
 fixedExit0S11 s = exe 0xd65f03c0 (fixedExit0S10 s)
 
+pub fixedExit0Sp9 : (s : State) (c21 c22 c19 c20 c29 c30 : ℕ) → fixedExit0Hyp s c21 c22 c19 c20 c29 c30 → (fixedExit0S9 s).sp ≡ wadd s.sp 208
+unfolding decode fixedExit0S11
+fixedExit0Sp9 s c21 c22 c19 c20 c29 c30 h = omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))
+
 pub fixedExit0Run : (b : ℕ) (s : State) (c21 c22 c19 c20 c29 c30 : ℕ) → s.pc ≡ b + 56 → fixedExitMapped b s → b + 200 < 18446744073709551616 → fixedExit0Hyp s c21 c22 c19 c20 c29 c30 → runN 11 s ≡ some (fixedExit0S11 s)
 unfolding decode fixedExit0S11
 fixedExit0Run b s c21 c22 c19 c20 c29 c30 hp hm hb h = runSeq 10 1 s (fixedExit0S10 s) (fixedExit0S11 s) (runSeq 4 6 s (fixedExit0S4 s) (fixedExit0S10 s) (runSeq 3 1 s (fixedExit0S3 s) (fixedExit0S4 s) (runSeq 2 1 s (fixedExit0S2 s) (fixedExit0S3 s) (r0.0) r1) r2) r3.0) r4
@@ -96,13 +101,13 @@ fixedExit0Run b s c21 c22 c19 c20 c29 c30 hp hm hb h = runSeq 10 1 s (fixedExit0
     code0 : s.code ≡ s.code
     code0 = refl
     r0 : BlockRes [ 0xaa1303e1, 0xeb13029f ] (b + 56) s s.code
-    r0 = runBlock [ 0xaa1303e1, 0xeb13029f ] (b + 56) s s.code pc0 code0 (fixedExitMapAt s b 14 _ omega omega hm, st-aa1303e1, (fixedExitMapAt s b 15 _ omega omega hm, st-eb13029f, tt)) omega
+    r0 = runBlock [ 0xaa1303e1, 0xeb13029f ] (b + 56) s s.code pc0 code0 (fixedExitMapAt s b 14 _ omega omega hm, st-aa1303e1, (fixedExitMapAt s b 15 _ omega omega hm, st-eb13029f, tt)) (refl, (refl, tt)) omega
     pc2 : (fixedExit0S2 s).pc ≡ b + 64
     pc2 = r0.1 ∙ omega
     code2 : (fixedExit0S2 s).code ≡ s.code
     code2 = r0.2
     e3 : step (fixedExit0S2 s) ≡ some (fixedExit0S3 s)
-    e3 = stepAt (fixedExit0S2 s) (b + 64) 0x54000182 pc2 (ap (λ f. f (b + 64)) code2 ∙ fixedExitMapAt s b 16 _ omega omega hm) ∙ rw (condCS-true (s.regs 20) (shl (s.regs 19) 0) (omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616)))) refl
+    e3 = stepAt (fixedExit0S2 s) (b + 64) 0x54000182 pc2 (ap (λ f. f (b + 64)) code2 ∙ fixedExitMapAt s b 16 _ omega omega hm) (refl) ∙ rw (condCS-true (s.regs 20) (shl (s.regs 19) 0) (omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))) (omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616)))) refl
     r1 : runN 1 (fixedExit0S2 s) ≡ some (fixedExit0S3 s)
     r1 = rw e3 refl
     pc3 : (fixedExit0S3 s).pc ≡ b + 112
@@ -110,7 +115,7 @@ fixedExit0Run b s c21 c22 c19 c20 c29 c30 hp hm hb h = runSeq 10 1 s (fixedExit0
     code3 : (fixedExit0S3 s).code ≡ s.code
     code3 = code2
     e4 : step (fixedExit0S3 s) ≡ some (fixedExit0S4 s)
-    e4 = stepAt (fixedExit0S3 s) (b + 112) 0x14000002 pc3 (ap (λ f. f (b + 112)) code3 ∙ fixedExitMapAt s b 28 _ omega omega hm) ∙ refl
+    e4 = stepAt (fixedExit0S3 s) (b + 112) 0x14000002 pc3 (ap (λ f. f (b + 112)) code3 ∙ fixedExitMapAt s b 28 _ omega omega hm) (refl) ∙ refl
     r2 : runN 1 (fixedExit0S3 s) ≡ some (fixedExit0S4 s)
     r2 = rw e4 refl
     pc4 : (fixedExit0S4 s).pc ≡ b + 120
@@ -118,35 +123,35 @@ fixedExit0Run b s c21 c22 c19 c20 c29 c30 hp hm hb h = runSeq 10 1 s (fixedExit0
     code4 : (fixedExit0S4 s).code ≡ s.code
     code4 = code3
     r3 : BlockRes [ 0xaa1503e9, 0xaa1503e0, 0xa97ed3b3, 0xa97ddbb5, 0x910003bf, 0xa8c17bfd ] (b + 120) (fixedExit0S4 s) s.code
-    r3 = runBlock [ 0xaa1503e9, 0xaa1503e0, 0xa97ed3b3, 0xa97ddbb5, 0x910003bf, 0xa8c17bfd ] (b + 120) (fixedExit0S4 s) s.code pc4 code4 (fixedExitMapAt s b 30 _ omega omega hm, st-aa1503e9, (fixedExitMapAt s b 31 _ omega omega hm, st-aa1503e0, (fixedExitMapAt s b 32 _ omega omega hm, st-a97ed3b3, (fixedExitMapAt s b 33 _ omega omega hm, st-a97ddbb5, (fixedExitMapAt s b 34 _ omega omega hm, st-910003bf, (fixedExitMapAt s b 35 _ omega omega hm, st-a8c17bfd, tt)))))) omega
+    r3 = runBlock [ 0xaa1503e9, 0xaa1503e0, 0xa97ed3b3, 0xa97ddbb5, 0x910003bf, 0xa8c17bfd ] (b + 120) (fixedExit0S4 s) s.code pc4 code4 (fixedExitMapAt s b 30 _ omega omega hm, st-aa1503e9, (fixedExitMapAt s b 31 _ omega omega hm, st-aa1503e0, (fixedExitMapAt s b 32 _ omega omega hm, st-a97ed3b3, (fixedExitMapAt s b 33 _ omega omega hm, st-a97ddbb5, (fixedExitMapAt s b 34 _ omega omega hm, st-910003bf, (fixedExitMapAt s b 35 _ omega omega hm, st-a8c17bfd, tt)))))) (refl, (refl, (refl, (refl, (refl, (aligned-ok (fixedExit0S9 s) (omega (h.halign, fixedExit0Sp9 s c21 c22 c19 c20 c29 c30 h)), tt)))))) omega
     pc10 : (fixedExit0S10 s).pc ≡ b + 144
     pc10 = r3.1 ∙ omega
     code10 : (fixedExit0S10 s).code ≡ s.code
     code10 = r3.2
     e11 : step (fixedExit0S10 s) ≡ some (fixedExit0S11 s)
-    e11 = stepAt (fixedExit0S10 s) (b + 144) 0xd65f03c0 pc10 (ap (λ f. f (b + 144)) code10 ∙ fixedExitMapAt s b 36 _ omega omega hm) ∙ refl
+    e11 = stepAt (fixedExit0S10 s) (b + 144) 0xd65f03c0 pc10 (ap (λ f. f (b + 144)) code10 ∙ fixedExitMapAt s b 36 _ omega omega hm) (refl) ∙ refl
     r4 : runN 1 (fixedExit0S10 s) ≡ some (fixedExit0S11 s)
     r4 = rw e11 refl
 
 pub fixedExit0Sp11 : (s : State) (c21 c22 c19 c20 c29 c30 : ℕ) → fixedExit0Hyp s c21 c22 c19 c20 c29 c30 → (fixedExit0S11 s).sp ≡ wadd s.sp 224
 unfolding decode fixedExit0S11
-fixedExit0Sp11 s c21 c22 c19 c20 c29 c30 h = omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))
+fixedExit0Sp11 s c21 c22 c19 c20 c29 c30 h = omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))
 
 pub fixedExit0R0 : (s : State) (c21 c22 c19 c20 c29 c30 : ℕ) → fixedExit0Hyp s c21 c22 c19 c20 c29 c30 → (fixedExit0S11 s).regs 0 ≡ s.regs 21
 unfolding decode fixedExit0S11
-fixedExit0R0 s c21 c22 c19 c20 c29 c30 h = omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))
+fixedExit0R0 s c21 c22 c19 c20 c29 c30 h = omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))
 
 pub fixedExit0R1 : (s : State) (c21 c22 c19 c20 c29 c30 : ℕ) → fixedExit0Hyp s c21 c22 c19 c20 c29 c30 → (fixedExit0S11 s).regs 1 ≡ s.regs 19
 unfolding decode fixedExit0S11
-fixedExit0R1 s c21 c22 c19 c20 c29 c30 h = omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))
+fixedExit0R1 s c21 c22 c19 c20 c29 c30 h = omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))
 
 pub fixedExit0R9 : (s : State) (c21 c22 c19 c20 c29 c30 : ℕ) → fixedExit0Hyp s c21 c22 c19 c20 c29 c30 → (fixedExit0S11 s).regs 9 ≡ s.regs 21
 unfolding decode fixedExit0S11
-fixedExit0R9 s c21 c22 c19 c20 c29 c30 h = omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))
+fixedExit0R9 s c21 c22 c19 c20 c29 c30 h = omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))
 
 pub fixedExit0Rg6x29 : (s : State) (c21 c22 c19 c20 c29 c30 : ℕ) → fixedExit0Hyp s c21 c22 c19 c20 c29 c30 → (fixedExit0S6 s).regs 29 ≡ wadd s.sp 208
 unfolding decode fixedExit0S11
-fixedExit0Rg6x29 s c21 c22 c19 c20 c29 c30 h = omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))
+fixedExit0Rg6x29 s c21 c22 c19 c20 c29 c30 h = omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))
 
 pub fixedExit0Ld7x19 : (s : State) (c21 c22 c19 c20 c29 c30 : ℕ) → fixedExit0Hyp s c21 c22 c19 c20 c29 c30 → (fixedExit0S7 s).regs 19 ≡ c19
 unfolding decode fixedExit0S11
@@ -155,7 +160,7 @@ fixedExit0Ld7x19 s c21 c22 c19 c20 c29 c30 h = l0 ∙ l1 ∙ l2 ∙ l3
     l0 : (fixedExit0S7 s).regs 19 ≡ readMem (fixedExit0S6 s) (wadd ((fixedExit0S6 s).regs 29) (pairOffset 125))
     l0 = refl
     l1 : readMem (fixedExit0S6 s) (wadd ((fixedExit0S6 s).regs 29) (pairOffset 125)) ≡ readMem (fixedExit0S6 s) (wadd s.sp 184)
-    l1 = ap (readMem (fixedExit0S6 s)) (omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616), fixedExit0Rg6x29 s c21 c22 c19 c20 c29 c30 h))
+    l1 = ap (readMem (fixedExit0S6 s)) (omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616), fixedExit0Rg6x29 s c21 c22 c19 c20 c29 c30 h))
     l2 : readMem (fixedExit0S6 s) (wadd s.sp 184) ≡ readMem s (wadd s.sp 184)
     l2 = readMem-mem (fixedExit0S6 s) s (wadd s.sp 184) refl
     l3 : readMem s (wadd s.sp 184) ≡ c19
@@ -172,7 +177,7 @@ fixedExit0Ld7x20 s c21 c22 c19 c20 c29 c30 h = l0 ∙ l1 ∙ l2 ∙ l3
     l0 : (fixedExit0S7 s).regs 20 ≡ readMem (fixedExit0S6 s) (wadd (wadd ((fixedExit0S6 s).regs 29) (pairOffset 125)) 8)
     l0 = refl
     l1 : readMem (fixedExit0S6 s) (wadd (wadd ((fixedExit0S6 s).regs 29) (pairOffset 125)) 8) ≡ readMem (fixedExit0S6 s) (wadd s.sp 192)
-    l1 = ap (readMem (fixedExit0S6 s)) (omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616), fixedExit0Rg6x29 s c21 c22 c19 c20 c29 c30 h))
+    l1 = ap (readMem (fixedExit0S6 s)) (omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616), fixedExit0Rg6x29 s c21 c22 c19 c20 c29 c30 h))
     l2 : readMem (fixedExit0S6 s) (wadd s.sp 192) ≡ readMem s (wadd s.sp 192)
     l2 = readMem-mem (fixedExit0S6 s) s (wadd s.sp 192) refl
     l3 : readMem s (wadd s.sp 192) ≡ c20
@@ -184,7 +189,7 @@ fixedExit0R20 s c21 c22 c19 c20 c29 c30 h = fixedExit0Ld7x20 s c21 c22 c19 c20 c
 
 pub fixedExit0Rg7x29 : (s : State) (c21 c22 c19 c20 c29 c30 : ℕ) → fixedExit0Hyp s c21 c22 c19 c20 c29 c30 → (fixedExit0S7 s).regs 29 ≡ wadd s.sp 208
 unfolding decode fixedExit0S11
-fixedExit0Rg7x29 s c21 c22 c19 c20 c29 c30 h = omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))
+fixedExit0Rg7x29 s c21 c22 c19 c20 c29 c30 h = omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))
 
 pub fixedExit0Ld8x21 : (s : State) (c21 c22 c19 c20 c29 c30 : ℕ) → fixedExit0Hyp s c21 c22 c19 c20 c29 c30 → (fixedExit0S8 s).regs 21 ≡ c21
 unfolding decode fixedExit0S11
@@ -193,7 +198,7 @@ fixedExit0Ld8x21 s c21 c22 c19 c20 c29 c30 h = l0 ∙ l1 ∙ l2 ∙ l3
     l0 : (fixedExit0S8 s).regs 21 ≡ readMem (fixedExit0S7 s) (wadd ((fixedExit0S7 s).regs 29) (pairOffset 123))
     l0 = refl
     l1 : readMem (fixedExit0S7 s) (wadd ((fixedExit0S7 s).regs 29) (pairOffset 123)) ≡ readMem (fixedExit0S7 s) (wadd s.sp 168)
-    l1 = ap (readMem (fixedExit0S7 s)) (omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616), fixedExit0Rg7x29 s c21 c22 c19 c20 c29 c30 h))
+    l1 = ap (readMem (fixedExit0S7 s)) (omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616), fixedExit0Rg7x29 s c21 c22 c19 c20 c29 c30 h))
     l2 : readMem (fixedExit0S7 s) (wadd s.sp 168) ≡ readMem s (wadd s.sp 168)
     l2 = readMem-mem (fixedExit0S7 s) s (wadd s.sp 168) refl
     l3 : readMem s (wadd s.sp 168) ≡ c21
@@ -210,7 +215,7 @@ fixedExit0Ld8x22 s c21 c22 c19 c20 c29 c30 h = l0 ∙ l1 ∙ l2 ∙ l3
     l0 : (fixedExit0S8 s).regs 22 ≡ readMem (fixedExit0S7 s) (wadd (wadd ((fixedExit0S7 s).regs 29) (pairOffset 123)) 8)
     l0 = refl
     l1 : readMem (fixedExit0S7 s) (wadd (wadd ((fixedExit0S7 s).regs 29) (pairOffset 123)) 8) ≡ readMem (fixedExit0S7 s) (wadd s.sp 176)
-    l1 = ap (readMem (fixedExit0S7 s)) (omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616), fixedExit0Rg7x29 s c21 c22 c19 c20 c29 c30 h))
+    l1 = ap (readMem (fixedExit0S7 s)) (omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616), fixedExit0Rg7x29 s c21 c22 c19 c20 c29 c30 h))
     l2 : readMem (fixedExit0S7 s) (wadd s.sp 176) ≡ readMem s (wadd s.sp 176)
     l2 = readMem-mem (fixedExit0S7 s) s (wadd s.sp 176) refl
     l3 : readMem s (wadd s.sp 176) ≡ c22
@@ -220,10 +225,6 @@ pub fixedExit0R22 : (s : State) (c21 c22 c19 c20 c29 c30 : ℕ) → fixedExit0Hy
 unfolding decode fixedExit0S11
 fixedExit0R22 s c21 c22 c19 c20 c29 c30 h = fixedExit0Ld8x22 s c21 c22 c19 c20 c29 c30 h
 
-pub fixedExit0Sp9 : (s : State) (c21 c22 c19 c20 c29 c30 : ℕ) → fixedExit0Hyp s c21 c22 c19 c20 c29 c30 → (fixedExit0S9 s).sp ≡ wadd s.sp 208
-unfolding decode fixedExit0S11
-fixedExit0Sp9 s c21 c22 c19 c20 c29 c30 h = omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616))
-
 pub fixedExit0Ld10x29 : (s : State) (c21 c22 c19 c20 c29 c30 : ℕ) → fixedExit0Hyp s c21 c22 c19 c20 c29 c30 → (fixedExit0S10 s).regs 29 ≡ c29
 unfolding decode fixedExit0S11
 fixedExit0Ld10x29 s c21 c22 c19 c20 c29 c30 h = l0 ∙ l1 ∙ l2 ∙ l3
@@ -231,7 +232,7 @@ fixedExit0Ld10x29 s c21 c22 c19 c20 c29 c30 h = l0 ∙ l1 ∙ l2 ∙ l3
     l0 : (fixedExit0S10 s).regs 29 ≡ readMem (fixedExit0S9 s) ((fixedExit0S9 s).sp)
     l0 = refl
     l1 : readMem (fixedExit0S9 s) ((fixedExit0S9 s).sp) ≡ readMem (fixedExit0S9 s) (wadd s.sp 208)
-    l1 = ap (readMem (fixedExit0S9 s)) (omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616), fixedExit0Sp9 s c21 c22 c19 c20 c29 c30 h))
+    l1 = ap (readMem (fixedExit0S9 s)) (omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616), fixedExit0Sp9 s c21 c22 c19 c20 c29 c30 h))
     l2 : readMem (fixedExit0S9 s) (wadd s.sp 208) ≡ readMem s (wadd s.sp 208)
     l2 = readMem-mem (fixedExit0S9 s) s (wadd s.sp 208) refl
     l3 : readMem s (wadd s.sp 208) ≡ c29
@@ -248,7 +249,7 @@ fixedExit0Ld10x30 s c21 c22 c19 c20 c29 c30 h = l0 ∙ l1 ∙ l2 ∙ l3
     l0 : (fixedExit0S10 s).regs 30 ≡ readMem (fixedExit0S9 s) (wadd ((fixedExit0S9 s).sp) 8)
     l0 = refl
     l1 : readMem (fixedExit0S9 s) (wadd ((fixedExit0S9 s).sp) 8) ≡ readMem (fixedExit0S9 s) (wadd s.sp 216)
-    l1 = ap (readMem (fixedExit0S9 s)) (omega (h.hsp, h.hlow, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616), fixedExit0Sp9 s c21 c22 c19 c20 c29 c30 h))
+    l1 = ap (readMem (fixedExit0S9 s)) (omega (h.hsp, h.hlow, h.halign, h.wc21, h.wc22, h.wc19, h.wc20, h.wc29, h.wc30, h.r29, h.m0, h.m1, h.m2, h.m3, h.m4, h.m5, h.w19, h.w20, h.w21, h.c3, zero-bit_or ((s.regs 19) * 1 % 18446744073709551616), zero-bit_or ((s.regs 21) * 1 % 18446744073709551616), fixedExit0Sp9 s c21 c22 c19 c20 c29 c30 h))
     l2 : readMem (fixedExit0S9 s) (wadd s.sp 216) ≡ readMem s (wadd s.sp 216)
     l2 = readMem-mem (fixedExit0S9 s) s (wadd s.sp 216) refl
     l3 : readMem s (wadd s.sp 216) ≡ c30

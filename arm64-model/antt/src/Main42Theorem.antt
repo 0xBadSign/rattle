@@ -7,9 +7,10 @@
 -- say that the words of each file are such a list, and the files' own sha256 and bytes are in Main42.antt and Main42Mac.antt.
 --
 -- NOT SAID: nothing about the compiler (that it wrote these bytes for that source, or that they mean the source), about how the system starts
--- `main` or what x28 holds when it does (the statement has it as a hypothesis), about threads, interrupts, signals or caches (the model has a
--- single thread and flat memory), or about any state that fails `Start`. The model was compared with 35 recorded cases and an emulator (qemu)
--- so far, no chip.
+-- `main`, what x28 holds when it does, or whether its SP is a multiple of 16 (the statement has x28 and the alignment, `Start.align`, as premises: the
+-- processor faults on a load or store through an SP that is not a multiple of 16, and the model stops there), about threads, interrupts, signals or
+-- caches (the model has a single thread and flat memory), or about any state that fails `Start`. The model was compared with 35 recorded cases and an
+-- emulator (qemu) so far, no chip.
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
 from std.Bool use Bool, cond, false, true
@@ -53,6 +54,9 @@ pub record Start (b : ℕ) (ws : List ℕ) (s : State) : Type 0 where
   pub user : s.sp < 9223372036854775808
   -- the stack limit register (x28) is at least 0xb0 = 176 bytes below the stack pointer: the check in the first instructions of `main`
   pub room : s.regs 28 + 176 ≤ s.sp
+  -- the stack pointer is a multiple of 16: the processor faults on a load or store through an SP that is not, and the model stops there
+  -- (`spFault`). Linux starts a program with such an SP; here it is a premise, and no step of `main` changes it before its first store.
+  pub align : s.sp % 16 ≡ 0
 
 -- What stays the same, and what changes.
 pub record Frame (s r : State) : Type 0 where
@@ -71,8 +75,8 @@ pub record Frame (s r : State) : Type 0 where
 
 -- The 11 steps, one after another.
 run11 : (b : ℕ) (ws : List ℕ) → Core ws → (s : State) → Start b ws s → runN 11 (E0 b s) ≡ some (E11 b s)
-run11 b ws c s st = rw (step1 b s st.fits (m 0 omega c.c0), step2 b s st.fits (m 1 omega c.c1), step3 b s st.fits st.room st.user (m 2 omega c.c2), step4 b s st.fits (m 4 omega c.c4), step5 b s st.fits (m 5 omega c.c5),
-    step6 b s st.fits (m 6 omega c.c6), step7 b s st.fits (m 7 omega c.c7), step8 b s st.fits (m 8 omega c.c8), step9 b s st.fits (m 9 omega c.c9), step10 b s st.fits (m 10 omega c.c10), step11 b s st.fits (m 11 omega c.c11)) refl
+run11 b ws c s st = rw (step1 b s st.fits (m 0 omega c.c0), step2 b s st.fits (m 1 omega c.c1), step3 b s st.fits st.room st.user (m 2 omega c.c2), step4 b s st.fits st.align (m 4 omega c.c4), step5 b s st.fits (m 5 omega c.c5),
+    step6 b s st.fits (m 6 omega c.c6), step7 b s st.fits (m 7 omega c.c7), step8 b s st.fits (m 8 omega c.c8), step9 b s st.fits (m 9 omega c.c9), step10 b s st.fits st.align st.user omega (m 10 omega c.c10), step11 b s st.fits (m 11 omega c.c11)) refl
   where
     m : (i : ℕ) → i < 12 → {w : ℕ} → nth ws i ≡ w → s.code (b + 4 * i) ≡ some w
     m i hi e = st.mapped i hi ∙ ap some e

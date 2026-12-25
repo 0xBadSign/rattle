@@ -27,6 +27,12 @@ PLANTS = [
      "pub largest0R0 : (s : State) → largest0Hyp s → (largest0S18 s).regs 0 ≡ s.regs 0", "pub largest0R0 : (s : State) → largest0Hyp s → (largest0S18 s).regs 0 ≡ s.regs 1", "LargestSym"),
     ("the mended bytes of sum have the faulty save of x19 and x20 put back", "src/SumFixedCode.antt", "0xa93ed3b3", "0xa93fd3b3", "SumFixedProSym"),
     ("the mended bytes of largest have the faulty save of x19 and x20 put back", "src/LargestFixedCode.antt", "0xa93ed3b3", "0xa93fd3b3", "LargestFixedSym"),
+    ("the SP alignment check of step is taken out: spFault is always false", "src/Step.antt", "spFault s i = cond (usesSp i) (not (eqb (s.sp % 16) 0)) false", "spFault s i = false", "SpAlign"),
+    ("the SP alignment check forgets the load pair: usesSp ldp is false", "src/Step.antt", "usesSp (ldp rt rt2 rn idx imm) = isSp rn", "usesSp (ldp rt rt2 rn idx imm) = false", "SpAlign"),
+    ("the SP alignment check asks for a multiple of 8 and not 16", "src/Step.antt", "not (eqb (s.sp % 16) 0)", "not (eqb (s.sp % 8) 0)", "SpAlign"),
+    ("step does not run the check: stepChecked is stepInstr", "src/Step.antt", "cond (spFault s i) none (stepInstr s i)", "stepInstr s i", None),
+    ("the premise that SP is a multiple of 16 is dropped from sum", "src/SumTheorem.antt", "pub align : s.sp % 16 ≡ 0", "pub align : 0 ≡ 0", "SumTheorem"),
+    ("the premise that SP is a multiple of 16 is dropped from main", "src/Main42Theorem.antt", "pub align : s.sp % 16 ≡ 0", "pub align : 0 ≡ 0", "Main42Theorem"),
     ("the compare of largest is turned round in the words (b.cs becomes b.cc)", "src/LargestCode.antt", "0x54000062", "0x54000063", None),
 ]
 

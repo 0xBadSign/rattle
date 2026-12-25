@@ -386,14 +386,33 @@ def exec (s : State) (i : Instr) : State :=
       (fun sum i => sum + readFloat s 64 rn >>> (8 * i)) 0 % 256)
   | .umov rd rn => writeReg (nextPc s) rd (BitVec.ofNat 64 (readFloat s 8 rn))
 
+/-- The register that a load or store takes its address from. Where it is 31 it is SP. -/
+def baseOf : Instr → Option (Fin 32)
+  | .ldr _ rn _ | .str _ rn _ | .ldrPart _ _ rn _ | .strPart _ _ rn _ | .ldur _ _ rn _
+  | .stur _ _ rn _ | .ldar _ _ rn | .stlr _ _ rn | .swpal _ _ _ rn | .ldaddal _ _ _ rn
+  | .ldclral _ _ _ rn | .ldeoral _ _ _ rn | .ldsetal _ _ _ rn | .ldsmaxal _ _ _ rn
+  | .ldsminal _ _ _ rn | .ldumaxal _ _ _ rn | .lduminal _ _ _ rn | .casal _ _ _ rn
+  | .ldp _ _ rn _ _ | .stp _ _ rn _ _ => some rn
+  | _ => none
+
+/-- A load or store whose base is SP, with SP not a multiple of 16: the processor takes an
+SP alignment fault (Arm ARM, `CheckSPAlignment`; Linux sets `SCTLR_EL1.SA0`). The model has no
+faults, so such a step does not exist: `step` is `none`, as for a word it does not decode. The
+check is on SP as it is before the instruction, also for pre- and post-index. -/
+def spFault (s : State) (i : Instr) : Bool :=
+  match baseOf i with
+  | some rn => rn.val == 31 && s.sp.toNat % 16 != 0
+  | none => false
+
 /-- Fetch, decode and run the instruction at the PC. `none` means the fetch
-missed or the word does not decode in this cut. -/
+missed, the word does not decode in this cut, or a load or store through SP finds SP
+not a multiple of 16. -/
 def step (s : State) : Option State :=
   match s.code s.pc.toNat with
   | none => none
   | some w => match decode w with
     | none => none
-    | some i => some (exec s i)
+    | some i => if spFault s i then none else some (exec s i)
 
 end A64
 

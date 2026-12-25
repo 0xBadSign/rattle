@@ -46,3 +46,4 @@ pub mod SumFixedPassSym
 pub mod SumFixedExitSym
 pub mod LoopGen
 pub mod SumFixedTheorem
+pub mod SpAlign

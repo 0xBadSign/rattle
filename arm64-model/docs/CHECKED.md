@@ -135,8 +135,7 @@ makes its own words, covers the rest, and an exhaustive comparison of `decode` w
 ## What the reading found
 
 No wrong rule. Things that Sail does and this model leaves out, on purpose and written in the README: the alignment
-fault of an atomic, `LDAR`/`STLR` and the exclusive forms; the stack alignment check (`CheckSPAlignment`); the
-acquire/release orderings (one thread); `FPCR` other than 0 (flush to zero, default NaN, rounding mode, `AH`/`NEP`
+fault of an atomic, `LDAR`/`STLR` and the exclusive forms; the acquire/release orderings (one thread); `FPCR` other than 0 (flush to zero, default NaN, rounding mode, `AH`/`NEP`
 variants, which Sail tests with `HaveAltFP`/`IsMerging`) and `FPSR`; MTE and pointer-authentication checks (`BR`/`RET`
 without `PAC`); guarded-page `BTYPE`; GCS (guarded control stack) records for `BL`/`RET`, which a process on a chip with GCS
 turned on would meet. Each of these is a place where the model says more than the chip promises for some setting
