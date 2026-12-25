@@ -9,8 +9,8 @@ pub mod Limbs
 from Rattle.core.specs.Lemmas.Auto use auto
 from Prim.Native.Nat use bit_or, bit_xor
 from Rattle.mont.specs use value
-from Rattle.mont.crate.proofs.Limbs use flag, fs-math, item, pick, sub-math, value-lt
-from Rattle.mont.crate.needs use final_subtract-returns-clause-bound-goal, final_subtract-returns-goal, sbb-returns-goal, select-returns-goal, sub-returns-clause-bound-goal, sub-returns-goal
+from Rattle.mont.crate.proofs.Limbs use flag, fs-math, item, pick, redc, round-math, sub-math, value-lt
+from Rattle.mont.crate.needs use final_subtract-returns-clause-bound-goal, final_subtract-returns-goal, round-returns-clause-bound-goal, round-returns-goal, sbb-returns-goal, select-returns-goal, sub-returns-clause-bound-goal, sub-returns-goal
 
 pub ruleset default_tactic = (auto)
 
@@ -86,3 +86,79 @@ sub-returns-clause-bound known =
       (value-lt known.sub_raw-d.result.0 known.sub_raw-d.range-field-0-length known.sub_raw-d.range-field-0-items)
       (value-lt known.add_raw-e.result.0 known.add_raw-e.range-field-0-length known.add_raw-e.range-field-0-items)
       known.sub_raw-d.ensures.value known.add_raw-e.ensures.value known.mask.ensures.value known.select.ensures.value).1
+
+pub round-returns {𝓁} : round-returns-goal {𝓁}
+round-returns known =
+    let k = known.args in
+    let t0 = item k.t.now 0 known.element-t.value omega known.element-t.is in
+    let t1 = item k.t.now 1 known.element-t-2.value omega known.element-t-2.is in
+    let t2 = item k.t.now 2 known.element-t-3.value omega known.element-t-3.is in
+    let t3 = item k.t.now 3 known.element-t-4.value omega known.element-t-4.is in
+    let t4 = item k.t.now 4 known.element-t-5.value omega known.element-t-5.is in
+    let a0 = item k.a.now 0 known.element-a.value omega known.element-a.is in
+    let a1 = item k.a.now 1 known.element-a-2.value omega known.element-a-2.is in
+    let a2 = item k.a.now 2 known.element-a-3.value omega known.element-a-3.is in
+    let a3 = item k.a.now 3 known.element-a-4.value omega known.element-a-4.is in
+    let m0 = item k.m.now 0 known.element-m.value omega known.element-m.is in
+    let m1 = item k.m.now 1 known.element-m-2.value omega known.element-m-2.is in
+    let m2 = item k.m.now 2 known.element-m-3.value omega known.element-m-3.is in
+    let m3 = item k.m.now 3 known.element-m-4.value omega known.element-m-4.is in
+        let rm = round-math known.element-t.value known.element-t-2.value known.element-t-3.value known.element-t-4.value known.element-t-5.value
+      known.element-a.value known.element-a-2.value known.element-a-3.value known.element-a-4.value k.bi
+      known.element-m.value known.element-m-2.value known.element-m-3.value known.element-m-4.value
+      known.mac-s0.result.0 known.mac-s1.result.0 known.mac-s2.result.0 known.mac-s3.result.0 known.adc-s4.result.0
+      known.mac-s0.result.1 known.mac-s1.result.1 known.mac-s2.result.1 known.mac-s3.result.1 known.adc-s4.result.1
+      known.wrapping_mul-q.result known.mac-c.result.0 known.mac-c.result.1 known.mac-u0.result.0 known.mac-u0.result.1
+      known.mac-u1.result.0 known.mac-u1.result.1 known.mac-u2.result.0 known.mac-u2.result.1 known.adc-u3.result.0 known.adc-u3.result.1
+      (omega (known.requires.unnamed-1, t0, t1, t2, t3, t4, m0, m1, m2, m3))
+      (omega (known.requires.a_below, a0, a1, a2, a3, m0, m1, m2, m3))
+      (omega (known.requires.m_big, m0, m1, m2, m3))
+      known.ranges.bi
+      known.wrapping_mul-q.range
+      known.mac-s0.ensures.value known.mac-s1.ensures.value known.mac-s2.ensures.value known.mac-s3.ensures.value
+      known.adc-s4.ensures.value
+      known.mac-c.ensures.value
+      (redc known.mac-s0.result.0 k.n0 known.element-m.value known.wrapping_mul-q.result
+         (known.wrapping_mul-q.ensures.value) (rw (← m0) known.requires.n0_is))
+      known.mac-u0.ensures.value known.mac-u1.ensures.value known.mac-u2.ensures.value known.adc-u3.ensures.value
+      known.mac-c.range-field-0 known.mac-s0.range-field-0 known.mac-s1.range-field-0 known.mac-s2.range-field-0
+      known.mac-s3.range-field-0 known.adc-s4.range-field-0 in
+    (known.wrapping_mul-q.result, known.wrapping_mul-q.range, rw (t0, t1, t2, t3, t4, a0, a1, a2, a3, m0, m1, m2, m3) rm.0)
+
+pub round-returns-clause-bound {𝓁} : round-returns-clause-bound-goal {𝓁}
+round-returns-clause-bound known =
+    let k = known.args in
+    let t0 = item k.t.now 0 known.element-t.value omega known.element-t.is in
+    let t1 = item k.t.now 1 known.element-t-2.value omega known.element-t-2.is in
+    let t2 = item k.t.now 2 known.element-t-3.value omega known.element-t-3.is in
+    let t3 = item k.t.now 3 known.element-t-4.value omega known.element-t-4.is in
+    let t4 = item k.t.now 4 known.element-t-5.value omega known.element-t-5.is in
+    let a0 = item k.a.now 0 known.element-a.value omega known.element-a.is in
+    let a1 = item k.a.now 1 known.element-a-2.value omega known.element-a-2.is in
+    let a2 = item k.a.now 2 known.element-a-3.value omega known.element-a-3.is in
+    let a3 = item k.a.now 3 known.element-a-4.value omega known.element-a-4.is in
+    let m0 = item k.m.now 0 known.element-m.value omega known.element-m.is in
+    let m1 = item k.m.now 1 known.element-m-2.value omega known.element-m-2.is in
+    let m2 = item k.m.now 2 known.element-m-3.value omega known.element-m-3.is in
+    let m3 = item k.m.now 3 known.element-m-4.value omega known.element-m-4.is in
+        let rm = round-math known.element-t.value known.element-t-2.value known.element-t-3.value known.element-t-4.value known.element-t-5.value
+      known.element-a.value known.element-a-2.value known.element-a-3.value known.element-a-4.value k.bi
+      known.element-m.value known.element-m-2.value known.element-m-3.value known.element-m-4.value
+      known.mac-s0.result.0 known.mac-s1.result.0 known.mac-s2.result.0 known.mac-s3.result.0 known.adc-s4.result.0
+      known.mac-s0.result.1 known.mac-s1.result.1 known.mac-s2.result.1 known.mac-s3.result.1 known.adc-s4.result.1
+      known.wrapping_mul-q.result known.mac-c.result.0 known.mac-c.result.1 known.mac-u0.result.0 known.mac-u0.result.1
+      known.mac-u1.result.0 known.mac-u1.result.1 known.mac-u2.result.0 known.mac-u2.result.1 known.adc-u3.result.0 known.adc-u3.result.1
+      (omega (known.requires.unnamed-1, t0, t1, t2, t3, t4, m0, m1, m2, m3))
+      (omega (known.requires.a_below, a0, a1, a2, a3, m0, m1, m2, m3))
+      (omega (known.requires.m_big, m0, m1, m2, m3))
+      known.ranges.bi
+      known.wrapping_mul-q.range
+      known.mac-s0.ensures.value known.mac-s1.ensures.value known.mac-s2.ensures.value known.mac-s3.ensures.value
+      known.adc-s4.ensures.value
+      known.mac-c.ensures.value
+      (redc known.mac-s0.result.0 k.n0 known.element-m.value known.wrapping_mul-q.result
+         (known.wrapping_mul-q.ensures.value) (rw (← m0) known.requires.n0_is))
+      known.mac-u0.ensures.value known.mac-u1.ensures.value known.mac-u2.ensures.value known.adc-u3.ensures.value
+      known.mac-c.range-field-0 known.mac-s0.range-field-0 known.mac-s1.range-field-0 known.mac-s2.range-field-0
+      known.mac-s3.range-field-0 known.adc-s4.range-field-0 in
+        rw (m0, m1, m2, m3) rm.1

@@ -6,12 +6,12 @@
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bits use bit_and-two-pow-sub-one, bit_and-zero, bit_or-zero, zero-bit_or
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, length
-from native.Nat use add-mul-mod_self_left, mod-eq_of_lt
+from native.Nat use mul-le-mul, add-mul-mod_self_left, mod-eq_of_lt
 from Rattle.mont.specs use value
 from std.Logic use inl, inr, ◌⊎◌
 from std.List use List
 from std.Option use some, some-injective
-from std.Path use refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- An element that indexing gave.
 pub item : (l : List ℕ) (n x : ℕ) → n < length l → get_elem? l n ≡ some x → get_or l n 0 ≡ x
@@ -68,3 +68,49 @@ pub sub-math : (A Bv M D E B C Mk R : ℕ) → B ≤ 1 → C ≤ 1 → A < M →
     → (Mk ≡ 2 ^ 64 - 1 → R ≡ E) × (Mk ≡ 0 → R ≡ D)
     → ((Bv ≤ A → R + Bv ≡ A) × (A < Bv → R + Bv ≡ A + M)) × (R < M)
 sub-math A Bv M D E B C Mk R hb hc ha hbm hm hd he diff add mk sel = grind
+
+-- The multiple of m that `round` adds clears limb 0: q = s * n mod 2^64 and m0 * n = -1 mod 2^64.
+pub redc : (s n m0 q : ℕ) → q ≡ (s * n) % 2 ^ 64 → (m0 * n + 1) % 2 ^ 64 ≡ 0 → (s + q * m0) % 2 ^ 64 ≡ 0
+redc s n m0 q e h =
+    let j = s * n / 2 ^ 64 in
+    let k = (m0 * n + 1) / 2 ^ 64 in
+    let e1 : s * n ≡ q + 2 ^ 64 * j = omega e in
+    let e2 : m0 * n + 1 ≡ 2 ^ 64 * k = omega h in
+    let p1 : s * n * m0 ≡ (q + 2 ^ 64 * j) * m0 = ap (λ x. x * m0) e1 in
+    let p2 : s * (m0 * n + 1) ≡ s * (2 ^ 64 * k) = ap (λ x. s * x) e2 in
+    let id : s + q * m0 + 2 ^ 64 * (j * m0) ≡ 2 ^ 64 * (s * k) = grind (p1, p2) in
+    let a1 : (s + q * m0 + 2 ^ 64 * (j * m0)) % 2 ^ 64 ≡ (s + q * m0) % 2 ^ 64 = add-mul-mod_self_left (s + q * m0) (2 ^ 64) (j * m0) in
+    omega (id, a1)
+
+-- The arithmetic of `round`, on its limbs. `c5` is the carry that `adc` made out of limb 4 of the first sum, and
+-- `k0` the limb 0 of the second, which `redc` makes zero.
+pub round-math : (t0 t1 t2 t3 t4 a0 a1 a2 a3 bi m0 m1 m2 m3 s0 s1 s2 s3 s4 c1 c2 c3 c4 c5 q k0 d1 u0 d2 u1 d3 u2 d4 u3 u4 : ℕ)
+    → t0 + 2 ^ 64 * t1 + 2 ^ 128 * t2 + 2 ^ 192 * t3 + 2 ^ 256 * t4 < 2 * (m0 + 2 ^ 64 * m1 + 2 ^ 128 * m2 + 2 ^ 192 * m3)
+    → a0 + 2 ^ 64 * a1 + 2 ^ 128 * a2 + 2 ^ 192 * a3 < m0 + 2 ^ 64 * m1 + 2 ^ 128 * m2 + 2 ^ 192 * m3
+    → m0 + 2 ^ 64 * m1 + 2 ^ 128 * m2 + 2 ^ 192 * m3 + 2 ^ 192 < 2 ^ 256
+    → bi < 2 ^ 64 → q < 2 ^ 64
+    → s0 + 2 ^ 64 * c1 ≡ t0 + a0 * bi + 0
+    → s1 + 2 ^ 64 * c2 ≡ t1 + a1 * bi + c1
+    → s2 + 2 ^ 64 * c3 ≡ t2 + a2 * bi + c2
+    → s3 + 2 ^ 64 * c4 ≡ t3 + a3 * bi + c3
+    → s4 + 2 ^ 64 * c5 ≡ t4 + c4 + 0
+    → k0 + 2 ^ 64 * d1 ≡ s0 + q * m0 + 0
+    → (s0 + q * m0) % 2 ^ 64 ≡ 0
+    → u0 + 2 ^ 64 * d2 ≡ s1 + q * m1 + d1
+    → u1 + 2 ^ 64 * d3 ≡ s2 + q * m2 + d2
+    → u2 + 2 ^ 64 * d4 ≡ s3 + q * m3 + d3
+    → u3 + 2 ^ 64 * u4 ≡ s4 + d4 + 0
+    → k0 < 2 ^ 64 → s0 < 2 ^ 64 → s1 < 2 ^ 64 → s2 < 2 ^ 64 → s3 < 2 ^ 64 → s4 < 2 ^ 64
+    → ((u0 + 2 ^ 64 * u1 + 2 ^ 128 * u2 + 2 ^ 192 * u3 + 2 ^ 256 * u4) * 2 ^ 64
+        ≡ (t0 + 2 ^ 64 * t1 + 2 ^ 128 * t2 + 2 ^ 192 * t3 + 2 ^ 256 * t4)
+          + (a0 + 2 ^ 64 * a1 + 2 ^ 128 * a2 + 2 ^ 192 * a3) * bi
+          + q * (m0 + 2 ^ 64 * m1 + 2 ^ 128 * m2 + 2 ^ 192 * m3))
+    × (u0 + 2 ^ 64 * u1 + 2 ^ 128 * u2 + 2 ^ 192 * u3 + 2 ^ 256 * u4 < 2 * (m0 + 2 ^ 64 * m1 + 2 ^ 128 * m2 + 2 ^ 192 * m3))
+round-math t0 t1 t2 t3 t4 a0 a1 a2 a3 bi m0 m1 m2 m3 s0 s1 s2 s3 s4 c1 c2 c3 c4 c5 q k0 d1 u0 d2 u1 d3 u2 d4 u3 u4 ht ha hm hbi hq e0 e1 e2 e3 e4 f0 redc f1 f2 f3 f4 bk b0 b1 b2 b3 b4 =
+    let A = a0 + 2 ^ 64 * a1 + 2 ^ 128 * a2 + 2 ^ 192 * a3 in
+    let M = m0 + 2 ^ 64 * m1 + 2 ^ 128 * m2 + 2 ^ 192 * m3 in
+    let ab : A * bi ≤ (M - 1) * (2 ^ 64 - 1) = mul-le-mul (omega ha) (omega hbi) in
+    let qm : q * M ≤ (2 ^ 64 - 1) * M = mul-le-mul (omega hq) (omega) in
+    let c5z : c5 ≡ 0 = omega (ht, ab, hm, e0, e1, e2, e3, e4, b0, b1, b2, b3, b4) in
+    let k0z : k0 ≡ 0 = omega (f0, redc, bk) in
+    omega (ht, ab, qm, hm, c5z, k0z, e0, e1, e2, e3, e4, f0, f1, f2, f3, f4, b0, b1, b2, b3, b4)

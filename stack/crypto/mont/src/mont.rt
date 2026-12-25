@@ -128,3 +128,35 @@ pub fn sub(a: &Limbs, b: &Limbs, m: &Limbs) -> Limbs
     let (e, _) = add_raw(&d, m);
     select(mask(borrow), &e, &d)
 }
+
+/// Five limbs: the running number of `mul`, below `2m`.
+pub type Wide = [u64; 5];
+
+/// One round of the Montgomery product: `t + a * bi`, plus the multiple `q * m` of `m` that makes its lowest limb
+/// zero, divided by `2^64`. `n0 * m[0] = -1 mod 2^64`.
+#[total]
+pub fn round(t: &Wide, a: &Limbs, bi: u64, m: &Limbs, n0: u64) -> Wide
+    requires { specs.value5 t.now < 2 * specs.value m.now }
+    requires a_below { specs.value a.now < specs.value m.now }
+    requires n0_is { (get_or m.now 0 0 * n0 + 1) % 2 ^ 64 ≡ 0 }
+    requires m_big { specs.value m.now + 2 ^ 192 < 2 ^ 256 }
+    ensures {
+        (q : ℕ) × (q < 2 ^ 64) × (specs.value5 result * 2 ^ 64 ≡ specs.value5 t.now + specs.value a.now * bi + q * specs.value m.now)
+    }
+    ensures bound { specs.value5 result < 2 * specs.value m.now }
+{
+    // t += a * bi. The sum is below `m * 2^64 + m < 2^320`: no carry out of limb 4.
+    let (s0, c) = mac(t[0], a[0], bi, 0);
+    let (s1, c) = mac(t[1], a[1], bi, c);
+    let (s2, c) = mac(t[2], a[2], bi, c);
+    let (s3, c) = mac(t[3], a[3], bi, c);
+    let (s4, _) = adc(t[4], c, 0);
+    // t += q * m with q chosen so that limb 0 becomes 0, then t /= 2^64.
+    let q = s0.wrapping_mul(n0);
+    let (_, c) = mac(s0, q, m[0], 0);
+    let (u0, c) = mac(s1, q, m[1], c);
+    let (u1, c) = mac(s2, q, m[2], c);
+    let (u2, c) = mac(s3, q, m[3], c);
+    let (u3, u4) = adc(s4, c, 0);
+    [u0, u1, u2, u3, u4]
+}
