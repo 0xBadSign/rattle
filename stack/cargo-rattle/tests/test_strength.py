@@ -296,11 +296,27 @@ class Hidden(unittest.TestCase):
         checker = fake_checker(refused=(self.CANARY, "_det", "_no", "_w", "_in"), shown=3)
         verdicts = Verdicts.ask(self, checker, self.MANY)
         self.assertEqual([v.verdict for v in verdicts], ["open"] * 12)
-        self.assertGreater(len(checker.asked), 4)
 
     def test_hidden_twins_give_no_counterexample(self):
         checker = fake_checker(refused=(self.CANARY, "_det", "_no", "_w"), shown=3)
         self.assertEqual({v.verdict for v in Verdicts.ask(self, checker, self.MANY)}, {"open"})
+
+    def test_a_cut_list_is_asked_again_in_portions(self):
+        source = "".join("pub fn f%d(a: u32) -> u32 { a }\n" % n for n in range(60))
+        checker = fake_checker(refused=(self.CANARY, "_det", "_no"))
+        self.assertEqual({v.verdict for v in Verdicts.ask(self, checker, source)}, {"loose"})
+        self.assertIn(cargo_rattle._ST_PORTION + 1, map(len, checker.asked))  # a portion and the planted one
+
+    def test_an_answer_needs_a_run_of_its_own_that_succeeds(self):
+        usual = fake_checker(refused=(self.CANARY, "_no"))
+
+        def fails_alone(job, name, theorem, only=()):
+            status, text = usual(job, name, theorem, only)
+            return (status, text) if "strength_canary_det" in only or any(h.endswith("_c") for h in only) else (1, "")
+
+        [v] = Verdicts.ask(self, fails_alone)
+        self.assertEqual(v.verdict, "open")
+        self.assertIn("doesn't succeed", v.why)
 
     def test_an_answer_needs_its_control_refused(self):
         [v] = Verdicts.ask(self, fake_checker(refused=(self.CANARY, "_no"), unchecked=("strength_0_det_c",)))

@@ -12034,6 +12034,7 @@ def _st_term_name(name):
 _ST_MARK = re.compile(r"//\s*strength:\s*loose:\s*(.*)$")
 _ST_UINTS = {"u8": 8, "u16": 16, "u32": 32, "u64": 64, "u128": 128, "usize": 64}
 _ST_SINTS = {"i8": 8, "i16": 16, "i32": 32, "i64": 64, "i128": 128, "isize": 64}
+_ST_PORTION = 90  # helpers in one run when the compiler cut its list of errors, which it does at 100
 _ST_INPUTS, _ST_OUTPUTS = 5, 7   # the most candidate inputs, and outcomes for each, of one round
 
 
@@ -12865,6 +12866,13 @@ class _Strength(Prove):
             raise Refused("a helper has no file to go into")
         return where
 
+    def passes(self, name, helpers):
+        """Whether the trial proof of just these helpers succeeds. This, and no list of errors, is what
+        says that they are proved."""
+        self.write(name, helpers)
+        status, text = self.check_crate(name, True, [h[4] for h in helpers])
+        return status == 0 and not re.search(r"^error\b", text, re.M)
+
     def judge(self, name, helpers):
         """Which of the helpers are proved: ({proved names}, {name: why not}, {name: its goals})."""
         helpers = list(helpers)
@@ -12911,6 +12919,20 @@ class _Strength(Prove):
                     broken[hit[0]] = block["message"]
                 else:
                     unknown.append(block["rendered"])
+            if hidden and not broken:  # the list is cut: nothing of this run counts
+                planted = [h for h in helpers if h[0] == "strength_canary_det"]
+                rest = [h for h in helpers if h[0] != "strength_canary_det"]
+                if len(rest) <= _ST_PORTION:
+                    failed.update((h[0], "the compiler left errors out, so it says nothing of this") for h in rest)
+                    goals.update(refused)  # what it did print is refused
+                    return set(), failed, goals
+                proved = set()
+                for at in range(0, len(rest), _ST_PORTION):
+                    some, why, open_ = self.judge(name, planted + rest[at:at + _ST_PORTION])
+                    proved |= some
+                    failed.update(why)
+                    goals.update(open_)
+                return proved, failed, goals
             if not broken:
                 if unknown or (status == 1 and not refused):
                     raise Refused("the compiler refuses the package, so nothing can be said of it:\n%s"
@@ -12918,12 +12940,6 @@ class _Strength(Prove):
                 for h, g in refused.items():
                     goals[h] = g
                     failed[h] = "its goals are not proved"
-                if hidden:  # once more without those that are answered; the planted one stays in every run
-                    left = [h for h in helpers if h[0] not in refused or h[0] == "strength_canary_det"]
-                    if len(left) == len(helpers):
-                        raise Refused("the compiler hides errors and names no new helper, so nothing can be said")
-                    helpers = left
-                    continue
                 return {h[0] for h in helpers if h[0] not in refused}, failed, goals
             failed.update(broken)  # a helper that doesn't compile hides what the others do: again without it
             helpers = [h for h in helpers if h[0] not in broken]
@@ -13132,6 +13148,11 @@ def _st_one_crate(job, name, functions, types):
             if out[f].verdict != "open" and not all(h + "_c" in checked for h in helpers):
                 out[f] = _StVerdict(f, "open", "a false claim put into a helper of this answer was not refused: "
                                     "the compiler may not have checked it")
+    sure = [f for f in rests if out[f].verdict != "open"]
+    if sure and not job.passes(name, [sent[h] for f in sure for h in rests[f]]):
+        for f in sure:  # which of them it is
+            if len(sure) == 1 or not job.passes(name, [sent[h] for h in rests[f]]):
+                out[f] = _StVerdict(f, "open", "a trial proof of just the helpers of this answer doesn't succeed")
     return [out[f] for f in functions]
 
 
