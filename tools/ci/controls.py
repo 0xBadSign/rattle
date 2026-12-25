@@ -786,6 +786,10 @@ CONTROLS = [
     # The planted faults are not run on Windows.
     (".github/workflows/windows-package.yml", "-Plant $plant -SkipBuildCheck", "-SkipBuildCheck",
      "test_windows_package_workflow", "test_the_test_plants_a_fault_for_each_thing_it_looks_at"),
+    (".github/workflows/windows-package.yml", "greeting = 'run prints the greeting'", "greeting = 'run prints a greeting'",
+     "test_windows_package_workflow", "test_the_test_plants_a_fault_for_each_thing_it_looks_at"),
+    (".github/workflows/windows-package.yml", "          exit 0  # else", "          # else",
+     "test_windows_package_workflow", "test_the_planted_faults_do_not_fail_the_step_that_plants_them"),
     # --- lean.py
     (CI + "lean.py", "    if want != have:", "    if False:", "test_lean", "test_another_installed_version_stops_before_lake_runs"),
     # --- workflow_rules.py: the new rules
@@ -1156,7 +1160,7 @@ CONTROLS = [
     # an archive may leave its folder
     (CI + "free_night.py", ' or ".." in name.split("/")', "", "test_free_night", "test_names_that_leave_the_folder_are_refused"),
     # no -O3 build at all
-    (CI + "free_night.py", '"--o3-every", str(O3_EVERY)', '"--o3-every", "0"', "test_free_night", "test_every_fourth_program_is_built_with_o3"),
+    (CI + "free_night.py", '"--o3-every", str(O3_EVERY)', '"--o3-every", "0"', "test_free_night", ("test_every_fourth_program_is_built_with_o3", "test_the_command_that_the_shard_gives_run_py_is_one_that_run_py_takes")),
     # a shard that compared nothing is green
     (CI + "free_night.py", "    if not compared(result):\n", "    if False:\n", "test_free_night", "test_a_run_that_compared_nothing_is_not_green"),
     # an untrusted chunk hides a difference
@@ -1600,6 +1604,21 @@ CONTROLS = [
     # --- contracts.py: the clauses after `ghost NAME: {..}` and `for ".." {..}` are read
     (".github/scripts/contracts.py", "while j < n and (starts_clause(toks, j) or other_clause(toks, j)):", "while j < n and starts_clause(toks, j):",
      "test_contracts", ("test_the_clauses_after_a_ghost_or_a_for_clause_are_read", "test_a_ghost_clause_first_in_the_list")),
+    # --- step_cache.sh goes on beside an old cache that it could not remove
+    ("rattle/bazel/step_cache.sh", 'rm -rf -- "$cache" || {', 'rm -rf -- "$cache" || true || {',
+     "test_step_cache", "test_the_cases_of_step_cache"),
+    # --- no_secrets.py: a name that git quotes is taken as it stands, a file that git takes for binary shows no line,
+    # and what a merge or a commit's own text adds is not read
+    (".github/scripts/no_secrets.py", "    if name.startswith('\"'):\n", "    if False:\n",
+     "test_no_secrets", ("test_a_file_whose_name_git_quotes_is_still_read", "test_a_key_file_under_a_name_git_quotes_or_ends_with_a_tab_is_refused",
+                         "test_an_empty_key_file_is_refused")),
+    (".github/scripts/no_secrets.py", '"--no-renames", "--text", ', '"--no-renames", ',
+     "test_no_secrets", ("test_a_key_in_a_message_a_name_or_wide_letters_is_refused", "test_an_attribute_hides_no_key",
+                         "test_no_name_or_text_of_a_file_hides_a_key")),
+    (".github/scripts/no_secrets.py", '"log", "-p", "--remerge-diff", ', '"log", "-p", ',
+     "test_no_secrets", "test_a_key_that_only_a_merge_commit_adds_is_refused"),
+    (".github/scripts/no_secrets.py", "        more = scan_messages(span) + scan_wide_merges(span, base)\n", "        more = scan_wide_merges(span, base)\n",
+     "test_no_secrets", "test_a_key_in_a_message_a_name_or_wide_letters_is_refused"),
     # --- devloop.sh: a lane run one at a time fails when a step in its middle fails
     ("antt/devloop.sh", '    unset "LANE_PID[$1]"\n    LANE_STATUS[$1]=$status\n', '    unset "LANE_PID[$1]"\n    LANE_STATUS[$1]=0\n',
      "test_serial_lane", ("test_a_step_that_fails_in_the_middle_of_a_lane_fails_the_lane", "test_the_status_of_the_failing_step_is_kept")),
