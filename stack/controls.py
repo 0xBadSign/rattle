@@ -8167,7 +8167,7 @@ CONTROLS = [
      "    let mut out = response.to_head_bytes();\n    if !has_body {\n        put(", "    let mut out = response.to_head_bytes();\n    put(stream, life, &out)?;\n    stream.flush()?;\n    out.clear();\n    if !has_body {\n        put(",
      "nodelay::an_accepted_socket_has_tcp_nodelay_and_a_streamed_answer_starts_with_one_write"),
     ("server", "server/src/lib.rs",
-     "    if result.is_err() {\n        TAINTED.set(true);\n    }\n", "",
+     "catch_unwind(f).map_err(|_| TAINTED.set(true))", "catch_unwind(f).map_err(|_| ())",
      "a_thread_whose_handler_panicked_is_not_used_again"),
     ("server", "server/src/lib.rs",
      "            TAINTED.set(true);\n            // A panic there", "            // A panic there",
