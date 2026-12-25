@@ -180,12 +180,26 @@ else
   cargo fmt --all -- "${FMT_ARGS[@]}"
 fi
 
+# The checks below that take seconds start together, now that fmt has written what it had to. Each is reported at its place.
+the_places() { python3 tools/debug-only-places/places.py --check; }
+the_spelling() { python3 tools/american/american.py --check; }
+the_paste_back() { python3 tools/paste-back/paste_back.py --cases; }
+the_sketch_sweep() { python3 tools/sketch-sweep/sweep.py --cases; }
+the_limit_ladder() { python3 tools/limit-ladder/limit_ladder.py --cases; }
+the_library_paths() {
+  # (without mathlib/, the Mathlib library)
+  local ours=() it
+  for it in */; do [[ $it == mathlib/ || $it == target/ ]] || ours+=("$it"); done
+  python3 tools/own-library-paths/own_library_paths.py --check --beside port/cubical cubical port/cubical/overrides "${ours[@]}"
+}
+for l in the_places the_spelling the_paste_back the_sketch_sweep the_limit_ladder the_library_paths; do lane "$l" "$l"; done
+
 echo "== docs/debug-only-checks.md matches the debug_assert and debug_assertions lines in the crates' sources (tools/debug-only-places/places.py)"
 # A check that runs only with debug assertions guards nothing in a release build, so
 # docs/debug-only-checks.md gives each debug_assert! or cfg(debug_assertions) a reason to stay.
 # It builds nothing, so it stands early. --cases tests the tool itself first.
 python3 tools/debug-only-places/places.py --cases
-python3 tools/debug-only-places/places.py --check
+join the_places
 
 echo "== docs/elaborator/codes/ is what the sources declare (tools/codes-page/codes.py)"
 # The catalog of the codes of antt's findings, and of the types of their fields, is made from the declarations, doc
@@ -201,7 +215,7 @@ echo "== the editor's grammar matches the table of words, and reads the table's 
 python3 tools/words/words.py --check
 
 echo "== the spelling is American (tools/american/american.py)"
-python3 tools/american/american.py --check
+join the_spelling
 
 echo "== the tool that holds a floor under how deep a text may nest passes its own cases (tools/nesting-floor/floor.py --cases)"
 # Stand-ins for antt show that the tool tells an antt that ran out of stack from one that stopped for
@@ -217,7 +231,7 @@ python3 tools/par-tests/par_tests.py --cases
 echo "== the tool that pastes antt's prints back into the text passes its own cases (tools/paste-back/paste_back.py --cases)"
 # Texts written into the tool show that it finds a file's definitions, clauses and places for holes. A stand-in for
 # antt shows that it tells whose print a refusal is about. It builds nothing and runs no antt, so it stands early.
-python3 tools/paste-back/paste_back.py --cases
+join the_paste_back
 
 echo "== the faults that tools/statement-faults plants still fit this tree, and its table is whole (tools/statement-faults/run.py --self-test)"
 # A whole run of the tool, which is no part of this gate, plants faults in a copy of the elaborator, each at a line
@@ -232,7 +246,7 @@ python3 tools/match-faults/run.py --self-test
 echo "== the tool that compares two builds on sketches passes its own cases (tools/sketch-sweep/sweep.py --cases)"
 # Texts written into the tool show that it finds a file's clauses and makes each a hole. Made-up reports and stand-ins
 # for antt show that it sees and names each kind of difference. It builds nothing and runs no antt, so it stands early.
-python3 tools/sketch-sweep/sweep.py --cases
+join the_sketch_sweep
 
 echo "== the tool that makes long mismatches passes its own cases (tools/long-mismatches/long_mismatches.py --cases)"
 # A text written into the tool shows that it plants each kind of slip. Made-up messages show that it tells a refusal that shows
@@ -242,17 +256,14 @@ python3 tools/long-mismatches/long_mismatches.py --cases
 echo "== the tool that runs right texts under ladders of limits passes its own cases (tools/limit-ladder/limit_ladder.py --cases)"
 # Stand-ins for antt show that it fails where a right text is called refused, and that each of its controls fails a sweep
 # that checked nothing: a ladder that was never met, a wrong text that is not counted. It builds nothing and runs no antt, so it stands early.
-python3 tools/limit-ladder/limit_ladder.py --cases
+join the_limit_ladder
 
 echo "== no \`use\` path below a library's root begins with a module of the library's top (tools/own-library-paths/own_library_paths.py)"
 # A path's first name is to be looked up in the scope of the module that writes it, where a module at the top
 # of the library is not in scope. The tool prints each line that is to change; without --check it rewrites them. It reads the texts of the
 # libraries that project files declare, and no text inside a Rust test. It builds nothing, so it stands early. --cases tests the tool first.
 python3 tools/own-library-paths/own_library_paths.py --cases
-# (without mathlib/, the Mathlib library)
-OURS=()
-for it in */; do [[ $it == mathlib/ || $it == target/ ]] || OURS+=("$it"); done
-python3 tools/own-library-paths/own_library_paths.py --check --beside port/cubical cubical port/cubical/overrides "${OURS[@]}"
+join the_library_paths
 
 # What the lanes do. The log reads as if they ran in a row.
 # (what of LANDING_SKIP applies to this run: all of it, or the named crate's entries)
