@@ -3727,10 +3727,6 @@ def _test_lock_folder(root):
 # test runs in a process of its own, and a panic, which ends a Rattle program, ends only that test.
 # The harness is the one of rattle/bazel/harness, and the statuses are its own. Nothing is proved.
 
-import concurrent.futures  # the imports of this section
-import tempfile
-import threading
-
 _TEST_PASSED, _TEST_RETURNED_AN_ERROR, _NO_SUCH_TEST = 50, 51, 52
 _TEST_SLOW_SECONDS = 60  # as `cargo test`: it says that a test is still running, and waits for it
 _TEST_OUTPUT_MOST = 1 << 20  # of one failed test, the last MiB is shown
@@ -3858,7 +3854,7 @@ def test_outcome(status, kind, expected, output, checks=True):
                        "note: the test panicked (%s)" % exit_text(status))
     if status == 0:
         return False, "note: the program ended with status 0 before the test returned"
-    return False, ("note: the test crashed (%s): it may have run out of stack or memory"
+    return False, ("note: the test crashed (%s): a stack overflow, too little memory or a bad pointer ends a program so"
                    % exit_text(status))
 
 
@@ -4038,7 +4034,10 @@ def link_harness(job, target, io):
     libraries = job.libraries()
     objects = [str(folder / (name + ".rto")), str(folder / (tested.name + ".rto"))]
     objects += [str(job.out / (n + ".rto")) for n in reversed(target.order[:-1])]
-    objects += [str(job.compiler.std / (lib + ".rts")) for lib in libraries]
+    # the library's code: preview 2's package for Windows has it as .rto only
+    for lib in libraries:
+        code = job.compiler.std / (lib + ".rts")
+        objects.append(str(code if code.is_file() else code.with_suffix(".rto")))
     part = folder / (".%s.part%s" % (name, suffix))
     common = ["--library-crates", ",".join(libraries), "--crate-name", name]
     command = [str(job.compiler.exe), "link", "--unproved"] + job.target_flags() + common
@@ -4117,6 +4116,7 @@ class _TestRun:
     """Runs the tests of one program, several at a time."""
 
     def __init__(self, job, target, opts, checks):
+        import threading  # here, so that no other command pays for it
         self.job, self.target, self.opts, self.checks = job, target, opts, checks
         self.lock, self.running, self.stopped = threading.Lock(), set(), False
 
@@ -4146,6 +4146,7 @@ class _TestRun:
 
     def one(self, test):
         """(passed, output, note) of one test."""
+        import tempfile
         kind, expected = test[2], test[3]
         if kind == "ignored":
             panics, expected = self.target.ignored[test[1]][:2]
@@ -4171,6 +4172,7 @@ class _TestRun:
 
     def run(self, tests):
         """[(test, passed, output, note)] for those that ran, and prints a line for each as it ends."""
+        import concurrent.futures
         results = []
         todo = []
         for test in tests:
