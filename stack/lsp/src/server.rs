@@ -358,7 +358,14 @@ impl Server {
                         None => said.push(other.message.clone()),
                     }
                 }
-                messages.push(log(&format!("The proof run ended: {} open goals ({secs:.1}s).", report.goals.len())));
+                let ended = match report.cut {
+                    None => format!("The proof run ended: {} open goals ({secs:.1}s).", report.goals.len()),
+                    Some((found, listed)) => format!("The proof run ended: at least {} open goals. The list is cut: the compiler found {found} errors and printed {listed} ({secs:.1}s).", report.goals.len()),
+                };
+                if report.cut.is_some() {
+                    messages.push(shown_message(2, &ended));
+                }
+                messages.push(log(&ended));
             }
             _ => {
                 // It did not say what is proved or not, so what was shown is gone and says nothing.

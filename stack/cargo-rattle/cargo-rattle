@@ -11586,6 +11586,7 @@ class JsonReport:
         self.out = out or sys.stdout
         self.ids = self.goals = self.errors = 0
         self.left_out = 0  # the files that were left out of the proof (a `left-out` line has them)
+        self.errors_found = self.errors_listed = 0  # of the steps whose list of errors was cut
         self.crate = None
         self.broken_by = None  # (function, how, goal, block) -> the entry of `broken by`, or None
         self.goal_ids = {}  # (crate, function, goal_name) -> emitted goal id
@@ -11597,6 +11598,10 @@ class JsonReport:
     def take(self, text):
         """Every block of `text` becomes a line. What is not in a block goes on to stderr."""
         blocks, rest = _blocks_of(text)
+        cut = _errors_cut([text])
+        if cut:
+            self.errors_found += cut[0]
+            self.errors_listed += cut[1]
         for lines in blocks:
             block = _parse_block(lines)
             heading = _GOALS_HEAD.match(block["message"])
@@ -11669,6 +11674,8 @@ class JsonReport:
             line["assumed_may_lack"] = True
         if alone:  # `proved` says less of these: no program that was proved uses them
             line["alone"] = alone
+        if self.errors_found:  # the compiler printed only some: the lines above are not all there is
+            line["errors_found"], line["errors_listed"] = self.errors_found, self.errors_listed
         if self.left_out:  # files that no step read: the `left-out` line names them
             line["left_out"] = self.left_out
         self.emit(line)
@@ -12580,16 +12587,28 @@ def _unfold_probe_argv(argv, probe_lib_rel, probe_out):
     return out
 
 
+def _errors_cut(texts):
+    """(found, printed) if the compiler counted more errors than it printed, as it does above 100;
+    None if it printed all that it counted, or counted none."""
+    found = sum(int(n) for t in texts for n in re.findall(r"^found (\d+) errors?\b", t, re.M))
+    printed = sum(_parse_block(lines)["severity"] == "error" for t in texts for lines in _blocks_of(t)[0])
+    return (found, printed) if found > printed else None
+
+
 def _unfold_closed(status, out_text, err_text, function, goal_name):
     """True only when the probe actually proved `(function, goal_name)`: either status 0 without a
-    no-proof compiler note, or a non-zero exit whose ONLY diagnostics are open-goal blocks and
-    `(function, goal_name)` is no longer among them."""
+    no-proof compiler note, or a non-zero exit whose ONLY diagnostics are open-goal blocks, all of
+    them printed (the compiler says how many there are), with `(function, goal_name)` not among them."""
     text = (out_text, err_text)
     if any(_COMPILER_NOTE.match(ln) for t in text for ln in t.splitlines()):
         return False
     if status == 0:
         return True
     if status < 0 or status >= 128 or status in (_STEP_LIMIT, _STEP_EDITED):
+        return False
+    # A goal that isn't printed is not thereby proved: without the compiler's count, or with fewer
+    # errors printed than counted, this says nothing.
+    if _errors_cut(text) or not any(re.search(r"^found \d+ errors?\b", t, re.M) for t in text):
         return False
     saw_goal_block = False
     remaining = set()
@@ -12719,6 +12738,1428 @@ def cmd_run(args):
 
 def _same_drive(path):
     return not IS_WINDOWS or os.path.splitdrive(path)[0].lower() == os.path.splitdrive(os.getcwd())[0].lower()
+
+
+# --- strength: does each public function's contract fix its result? --------------------------------
+#
+# A proof says that the code keeps its contract. A contract that says too little is kept by wrong code
+# too. For each public function this appends, to a copy of the crate, a helper that calls the function
+# twice with the same inputs and has to prove that both outcomes are equal. A call tells a proof nothing
+# but the callee's contract, so the helper is proved only if the contract fixes the result.
+#
+#   fixed  that helper is proved: the contract allows one outcome for each input. It doesn't say that
+#          it is the right one.
+#   loose  only with a counterexample that the compiler itself checked: a caller with literal inputs is
+#          proved (they meet every `requires`), and two twins of the function, each with its contract,
+#          these inputs and a body that returns another value, are proved.
+#   open   neither, or something that this can't handle yet, with the reason.
+#
+# The same question is asked by Couplet (github.com/notrabbits/rattle-couplet, Apache 2.0) and, for
+# Dafny, by DafnyCert (arXiv 2611.15548); no code of theirs is used here.
+
+_ST_WORDS = re.compile(
+    r"""(?P<space>\s+|//[^\n]*)
+    |(?P<string>(?:b|c|br|cr|r)?"(?:\\.|[^"\\])*")
+    |(?P<char>b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[^}]*\}|.)|[^'\\\n])')
+    |(?P<life>'[A-Za-z_]\w*)
+    |(?P<number>\d(?:[\w]|\.(?=\d))*)
+    |(?P<word>\$?[^\W\d]\w*)
+    |(?P<sign>::|->|=>|[^\w\s])""", re.VERBOSE | re.DOTALL)
+_ST_CLAUSES = ("requires", "ensures", "always", "canceled", "panics_only_if", "total_if", "spec")
+_ST_ANTT = _ST_CLAUSES + ("ghost",)  # the braces after these hold AnTT, which isn't read as Rust
+_ST_PAIRS = {"(": ")", "[": "]", "{": "}"}
+_ST_RESERVED = frozenset("data record module package open elim axiom abbrev unfold unfolding unfoldable ruleset "
+                         "mutual infix infixl infixr Type coe fcoe tcoe com hcom".split())
+
+
+def _st_term_name(name):
+    """A parameter's name as a clause writes it."""
+    return "«%s»" % name if name in _ST_RESERVED else name
+
+
+_ST_MARK = re.compile(r"//\s*strength:\s*loose:\s*(.*)$")
+_ST_UINTS = {"u8": 8, "u16": 16, "u32": 32, "u64": 64, "u128": 128, "usize": 64}
+_ST_SINTS = {"i8": 8, "i16": 16, "i32": 32, "i64": 64, "i128": 128, "isize": 64}
+_ST_PORTION = 90  # helpers in one run when the compiler cut its list of errors, which it does at 100
+_ST_INPUTS, _ST_OUTPUTS = 5, 7   # the most candidate inputs, and outcomes for each, of one round
+
+
+class _StUnreadable(Exception):
+    pass
+
+
+class _StItem:
+    """A token, a group in brackets with its items, or the braces of a clause (AnTT, `kind` "antt")."""
+    __slots__ = ("kind", "text", "start", "end", "items")
+
+    def __init__(self, kind, text, start, end, items=None):
+        self.kind, self.text, self.start, self.end, self.items = kind, text, start, end, items
+
+    def is_(self, *texts):
+        return self.items is None and self.text in texts
+
+    def group(self, opening):
+        return self.kind == "group" and self.text == opening
+
+
+def _st_end(text, at, comment):
+    """The end of what opens at `at`: a `/*` comment, or (not `comment`) the braces of a clause, in AnTT."""
+    depth, i = 0, at
+    while i < len(text):
+        if comment:
+            if text.startswith("/*", i):
+                depth, i = depth + 1, i + 2
+                continue
+            if text.startswith("*/", i):
+                depth, i = depth - 1, i + 2
+                if depth == 0:
+                    return i
+                continue
+        elif text.startswith("--", i) and text[i - 1].isspace():
+            i = text.find("\n", i)
+            if i < 0:
+                break
+            continue
+        else:
+            depth += (text[i] == "{") - (text[i] == "}")
+            if depth == 0:
+                return i + 1
+        i += 1
+    raise _StUnreadable("a comment or the braces of a clause never end")
+
+
+def _st_opens_antt(items):
+    """Whether a `{` after these items starts AnTT: a clause with its name, a ghost field or `prove!`."""
+    back = items[-3:]
+    if back and back[-1].is_("!") and len(back) > 1 and back[-2].is_("prove"):
+        return True
+    if len(back) > 1 and back[-1].is_("=") and back[-2].kind == "antt":
+        return True
+    while back and (back[-1].is_("*", ":", "=") or back[-1].kind == "word" and back[-1].text not in _ST_ANTT):
+        if back[-1].kind == "word" and len(back) == 1:
+            return False
+        back.pop()
+    return bool(back) and back[-1].kind == "word" and back[-1].text in _ST_ANTT
+
+
+def _st_read(text):
+    """The items of a file."""
+    stack, items, i = [], [], 0
+    while i < len(text):
+        if text.startswith("/*", i):
+            i = _st_end(text, i, True)
+            continue
+        raw = re.compile(r'(?:b|c)?r(#+)"').match(text, i)
+        if raw:
+            end = text.find('"' + raw.group(1), raw.end())
+            if end < 0:
+                raise _StUnreadable("a raw string never ends")
+            items.append(_StItem("string", "", i, end + 1 + len(raw.group(1))))
+            i = items[-1].end
+            continue
+        m = _ST_WORDS.match(text, i)
+        if not m:
+            raise _StUnreadable("line %d can't be read" % (text.count("\n", 0, i) + 1))
+        kind, word = m.lastgroup, m.group()
+        if kind == "space":
+            i = m.end()
+            continue
+        if word == "{" and _st_opens_antt(items):
+            end = _st_end(text, i, False)
+            items.append(_StItem("antt", text[i:end], i, end))
+            i = end
+            continue
+        if word in _ST_PAIRS:
+            stack.append((items, word, i))
+            items = []
+        elif word in _ST_PAIRS.values():
+            if not stack or _ST_PAIRS[stack[-1][1]] != word:
+                raise _StUnreadable("line %d closes a bracket that isn't open" % (text.count("\n", 0, i) + 1))
+            inner = items
+            items, opening, start = stack.pop()
+            items.append(_StItem("group", opening, start, m.end(), inner))
+        else:
+            items.append(_StItem(kind, word, i, m.end()))
+        i = m.end()
+    if stack:
+        raise _StUnreadable("a bracket never closes")
+    return items
+
+
+class _StFunction:
+    """A `pub fn` as its source has it."""
+
+    def __init__(self):
+        self.name, self.type, self.path, self.line = "", None, None, 0
+        self.at = 0               # where helpers go: the end of the block that holds it
+        self.impl_at_type = None  # the text of the impl's type, for `Self`
+        self.generics, self.params, self.returns, self.where = "", [], "", ""
+        self.clauses = []         # (keyword, the clause's text as written)
+        self.marks, self.reason, self.unsupported = [], None, None
+        self.number = 0
+        self.prefix = ""          # what the compiler puts before the name: its modules and `impl-TYPE-`
+
+    @property
+    def title(self):
+        return "%s::%s" % (self.type, self.name) if self.type else self.name
+
+    def texts(self, keyword):
+        return [text for word, text in self.clauses if word == keyword]
+
+
+def _st_split(text, items, sign=","):
+    """The texts between the signs at depth 0 (a `<` of generics counts as depth)."""
+    parts, start, angle = [], None, 0
+    for it in items:
+        if it.is_("<"):
+            angle += 1
+        elif it.is_(">"):
+            angle -= 1
+        if it.is_(sign) and angle <= 0:
+            if start is not None:
+                parts.append((start, it.start))
+            start = None
+        elif start is None:
+            start = it.start
+    if start is not None and items:
+        parts.append((start, items[-1].end))
+    return [text[a:b].strip() for a, b in parts]
+
+
+def _st_param(text):
+    """(name, type, how) of one parameter's text; how is "own", "ref" or "mut"; None if it can't be read."""
+    found = re.match(r"^(&\s*(?:'\w+\s+)?)?(mut\s+)?self$", text)
+    if found:
+        how = "own" if not found.group(1) else "mut" if found.group(2) else "ref"
+        return "self", "Self", how
+    found = re.match(r"^(?:mut\s+)?([A-Za-z_]\w*)\s*:\s*(.+)$", text, re.S)
+    if not found:
+        return None
+    name, kind = found.group(1), " ".join(found.group(2).split())
+    ref = re.match(r"^&\s*(?:'\w+\s+)?(mut\s+)?(.+)$", kind)
+    if ref:
+        return name, ref.group(2), "mut" if ref.group(1) else "ref"
+    return name, kind, "own"
+
+
+def _st_type_name(subject):
+    """What the compiler calls the type of an `impl`: `Gcm<C>` is `Gcm-C`. A wrong guess is noticed: the compiler
+    says that no function has that name, and the function comes out `open`."""
+    return "-".join(x for x in re.split(r"[<>,\s]+", subject) if x and not x.startswith("'"))
+
+
+def _st_functions(text, path, items=None, block_end=None, impl=None, found=None, skipped=None, prefix="",
+                  impls=None):
+    """Every `pub fn` of a file, with the number of methods of trait impls that are passed over."""
+    impls = {} if impls is None else impls  # {a type's `impl-NAME` with its modules: how many blocks so far}
+    items = _st_read(text) if items is None else items
+    block_end = len(text) if block_end is None else block_end
+    found = [] if found is None else found
+    skipped = [0] if skipped is None else skipped
+    i = start = 0
+    while i < len(items):
+        it = items[i]
+        if it.is_(";") or it.group("{"):
+            start = i + 1
+        if it.is_("#") and i + 1 < len(items):
+            j = i + 1 + items[i + 1].is_("!")
+            attr = text[items[j].start:items[j].end] if j < len(items) else ""
+            if j == i + 1 and re.match(r"^\[\s*(test\b|cfg\s*\(\s*test\s*\))", attr):
+                while j < len(items) and not (items[j].is_(";") or items[j].group("{")):
+                    j += 1
+                i = start = j + 1
+                continue
+            i = j + 1
+            continue
+        if it.is_("impl", "trait") and all(x.is_("#", "pub", "unsafe", "auto") or x.group("[") or x.group("(")
+                                           for x in items[start:i]):
+            j = i + 1
+            while j < len(items) and not (items[j].group("{") or items[j].is_(";")):
+                j += 1
+            if j < len(items) and items[j].group("{"):
+                head = items[i + 1:j]
+                k = 0
+                if head and head[0].is_("<"):
+                    depth = 0
+                    while k < len(head):
+                        depth += head[k].is_("<") - head[k].is_(">")
+                        k += 1
+                        if depth == 0:
+                            break
+                generics = text[head[0].start:head[k - 1].end] if k else ""
+                stop = next((n for n, x in enumerate(head) if x.is_("where")), len(head))
+                subject = text[head[k].start:head[stop - 1].end] if k < stop else ""
+                if it.text == "trait" or any(x.is_("for") for x in head[k:stop]):
+                    skipped[0] += sum(x.is_("fn") for x in items[j].items)
+                else:
+                    where = text[head[stop].start:head[-1].end] if stop < len(head) else ""
+                    named = "%simpl-%s" % (prefix, _st_type_name(subject))
+                    impls[named] = impls.get(named, 0) + 1  # the compiler numbers the second block and on
+                    if impls[named] > 1:
+                        named = "%s-%d" % (named, impls[named])
+                    _st_functions(text, path, items[j].items, items[j].end - 1, (generics, subject, where),
+                                  found, skipped, named + "-", impls)
+            i = start = j + 1
+            continue
+        if it.is_("fn") and i + 1 < len(items) and items[i + 1].kind == "word":
+            j = i + 2
+            while j < len(items) and not (items[j].is_(";") or items[j].group("{")):
+                j += 1
+            before = items[start:i]
+            public = any(x.is_("pub") and not (n + 1 < len(before) and before[n + 1].group("("))
+                         for n, x in enumerate(before))
+            if public and j < len(items) and items[j].group("{"):
+                found.append(_st_function(text, path, items, start, i, j, block_end, impl))
+                found[-1].prefix = prefix
+            i = start = j + 1
+            continue
+        if it.group("{"):  # an inline module
+            back = items[max(i - 2, 0):i]
+            if len(back) == 2 and back[0].is_("mod"):
+                _st_functions(text, path, it.items, it.end - 1, impl, found, skipped, prefix + back[1].text + "-",
+                              impls)
+        i += 1
+    return found, skipped[0]
+
+
+def _st_function(text, path, items, start, at, body, block_end, impl):
+    f = _StFunction()
+    f.name, f.path, f.at = items[at + 1].text, path, block_end
+    f.line = text.count("\n", 0, items[at].start) + 1
+    if impl:
+        f.impl_at_type = " ".join(impl[1].split())
+        f.type = re.sub(r"\s*<.*$", "", f.impl_at_type)
+    for x in items[start:at]:
+        if x.group("["):
+            f.marks.append(" ".join(text[x.start + 1:x.end - 1].split()))
+        elif x.is_("async", "unsafe", "extern"):
+            f.unsupported = "it is `%s`" % x.text
+    lines = text[:items[at].start].split("\n")[:-1]
+    while lines and (lines[-1].strip().startswith(("//", "#[", "pub")) or lines[-1].strip().endswith("]")):
+        mark = _ST_MARK.search(lines.pop().strip())
+        if mark:
+            f.reason = mark.group(1).strip() or None
+    k, angle = at + 2, 0
+    while k < body and not (items[k].group("(") and angle == 0):
+        angle += items[k].is_("<") - items[k].is_(">")
+        k += 1
+    if k >= body:
+        f.unsupported = "its header can't be read"
+        return f
+    f.generics = text[items[at + 2].start:items[k - 1].end] if k > at + 2 else ""
+    for part in _st_split(text, items[k].items):
+        p = _st_param(part)
+        if p is None:
+            f.unsupported = "the parameter `%s` is a pattern" % part
+        else:
+            f.params.append(p)
+    rest = items[k + 1:body]
+    cuts = []  # where each clause starts in `rest`
+    for n, x in enumerate(rest):
+        if x.kind == "antt":
+            m = n - 1
+            while m >= 0 and not (rest[m].kind == "word" and rest[m].text in _ST_CLAUSES):
+                m -= 1
+            if m >= 0:
+                cuts.append((m, n))
+    head = rest[:cuts[0][0]] if cuts else rest
+    if any(x.is_("ghost") and n + 1 < len(rest) and (rest[n + 1].kind == "word") for n, x in enumerate(rest)):
+        f.unsupported = f.unsupported or "it has a ghost parameter"
+    for m, n in cuts:
+        f.clauses.append((rest[m].text, text[rest[m].start:rest[n].end]))
+    where = next((n for n, x in enumerate(head) if x.is_("where")), len(head))
+    if head and head[0].is_("->"):
+        if where > 1:
+            f.returns = " ".join(text[head[1].start:head[where - 1].end].split())
+    if where < len(head):
+        f.where = text[head[where].start:head[-1].end].rstrip().rstrip(",")
+    return f
+
+
+def _st_structs(text, items=None, found=None, closed=None):
+    """{name: [(field, type)]} of the structs with named fields and no generics. `closed` gets the name of
+    each struct, with or without generics, that has a field which is not `pub`."""
+    items = _st_read(text) if items is None else items
+    found = {} if found is None else found
+    for i, it in enumerate(items):
+        if it.is_("struct") and i + 1 < len(items) and items[i + 1].kind == "word":
+            body = next((x for x in items[i + 2:] if x.group("{") or x.group("(") or x.is_(";")), None)
+            if closed is not None and body is not None and body.items:
+                if any(not re.match(r"^(?:#\[[^\]]*\]\s*|//[^\n]*\n\s*)*pub\s", part) for part in _st_split(text, body.items)):
+                    closed.add(items[i + 1].text)
+        if it.is_("struct") and i + 2 < len(items) and items[i + 1].kind == "word" and items[i + 2].group("{"):
+            fields = []
+            for part in _st_split(text, items[i + 2].items):
+                m = re.match(r"^(?:#\[[^\]]*\]\s*|//[^\n]*\n\s*)*(?:pub(?:\([^)]*\))?\s+)?(\w+)\s*:\s*(.+)$", part, re.S)
+                if not m:
+                    fields = None
+                    break
+                fields.append((m.group(1), " ".join(m.group(2).split())))
+            if fields is not None:
+                found[items[i + 1].text] = fields
+        elif it.group("{"):
+            _st_structs(text, it.items, found, closed)
+    return found
+
+
+# --- values of a type: candidates, the literal in code and the facts that pin a parameter to it
+
+def _st_type_args(kind):
+    """The types between the outer commas of `A, B`."""
+    out, depth, last = [], 0, 0
+    for i, c in enumerate(kind):
+        depth += (c in "([<") - (c in ")]>")
+        if c == "," and depth == 0:
+            out.append(kind[last:i].strip())
+            last = i + 1
+    out.append(kind[last:].strip())
+    return [x for x in out if x]
+
+
+class _StNoValues(Exception):
+    pass
+
+
+# A type of these names holds state that changes behind a `&` or goes on living outside the value: two
+# calls can leave it differently, and no helper compares that.
+# A name that the package itself defines is read by its definition instead.
+_ST_SHARED = re.compile(r"\b(Cell|RefCell|UnsafeCell|KeyedRefCell|Atomic\w*|Mutex|RwLock|Once|OnceCell|OnceLock|SetOnce|"
+                        r"TakeOnce|LazyCell|LazyLock|Late|Condvar|Barrier|Sender|SyncSender|Receiver|Shared|File|Stdin|"
+                        r"Stdout|Stderr|TcpStream|TcpListener|UdpSocket|UnixStream|UnixListener|UnixDatagram|Listener|"
+                        r"Child|ChildStdin|NonNull|\w+Mut)\b")
+_ST_BORROWS = re.compile(r"&\s*(?:'\w+\s+)?mut\b|\*\s*(?:mut|const)\b|\bdyn\b|\bFn(?:Mut|Once)\b")
+
+
+def _st_definitions(text, items=None, defs=None, models=None):
+    """`defs`: {name: the texts of what `struct`, `enum`, `union` or `type` say it is made of}; `models`: the
+    types that an `impl Model` shows to clauses as something else."""
+    items = _st_read(text) if items is None else items
+    defs = {} if defs is None else defs
+    models = set() if models is None else models
+    for i, it in enumerate(items):
+        if it.is_("struct", "enum", "union", "type") and i + 1 < len(items) and items[i + 1].kind == "word":
+            for x in items[i + 2:]:
+                if x.group("{") or x.is_(";"):
+                    break
+            else:
+                x = items[-1]
+            defs.setdefault(items[i + 1].text, []).append(text[items[i + 1].end:x.end])
+        if it.is_("impl"):
+            head = []
+            for x in items[i + 1:]:
+                if x.group("{") or x.is_(";"):
+                    break
+                head.append(x)
+            words = [x.text for x in head if x.kind == "word"]
+            if "Model" in words and "for" in words[words.index("Model"):]:
+                after = words[len(words) - words[::-1].index("for"):]
+                if after:
+                    models.add(after[0])
+        if it.group("{"):
+            _st_definitions(text, it.items, defs, models)
+    return defs, models
+
+
+def _st_enums(text, items=None, found=None):
+    """{name: [the variants without data]} of the enums that have one."""
+    items = _st_read(text) if items is None else items
+    found = {} if found is None else found
+    for i, it in enumerate(items):
+        if it.is_("enum") and i + 2 < len(items) and items[i + 1].kind == "word" and items[i + 2].group("{"):
+            parts = [re.sub(r"^(?:#\[[^\]]*\]\s*|//[^\n]*\n\s*)+", "", p)
+                     for p in _st_split(text, items[i + 2].items)]
+            plain = [p for p in parts if re.match(r"^\w+$", p)]
+            if plain:
+                found[items[i + 1].text] = plain
+        elif it.group("{"):
+            _st_enums(text, it.items, found)
+    return found
+
+
+def _st_merge_enums(others, own):
+    """The enums that a crate can name: its own, and those of the crates before it whose name only one has.
+    `others` is brought up to date; a name with two meanings there is None."""
+    merged = {**{name: v for name, v in others.items() if v}, **own}
+    for name, variants in own.items():
+        others[name] = variants if others.get(name, variants) == variants else None
+    return merged
+
+
+def _st_constructors(functions):
+    """{type: [constructors]}: public, total functions without `self` that return the type and say something
+    of it in an `ensures`. They are how a program makes a value of a type with private fields."""
+    found = {}
+    for f in functions:
+        if (f.type and not f.generics and not f.unsupported and "total" in f.marks
+                and f.returns in ("Self", f.type, f.impl_at_type) and f.texts("ensures")
+                and not any(p == "self" or how == "mut" for p, _, how in f.params)
+                and not any(re.match(r"^\w+(\*|\s+io\b)", c) for _, c in f.clauses)):
+            found.setdefault(f.type, []).append(f)
+    return found
+
+
+class _StTypes:
+    def __init__(self, structs, numbers, consts=None, closed=(), defs=None, models=(), enums=None, ctors=None):
+        self.structs, self.numbers, self.consts = structs, numbers, consts or {}
+        self.closed = set(closed)  # structs with a field that is not `pub`
+        self.defs, self.models = defs or {}, set(models)
+        self.enums, self.ctors = enums or {}, ctors or {}
+
+    def carries(self, kind, seen=()):
+        """What in a value of this type can be changed without the value being compared, or None."""
+        found = _ST_BORROWS.search(kind) or next(
+            (m for m in _ST_SHARED.finditer(kind) if m.group(0) not in self.defs), None)
+        if found:
+            return found.group(0)
+        for name, borrowed in re.findall(r"\b([A-Za-z_]\w*)\b(\s*<\s*')?", kind):
+            if name in self.defs:
+                if name not in seen:
+                    for inner in self.defs[name]:
+                        found = self.carries(inner, seen + (name,))
+                        if found:
+                            return found
+            elif borrowed:
+                return name  # a type of another package that borrows: what it may change isn't known
+        return None
+
+    def modeled(self, kind, seen=()):
+        """A type with a model that a value of this type is made of, or None."""
+        for name in re.findall(r"\w+", kind):
+            if name in self.models:
+                return name
+            if name in self.defs and name not in seen:
+                for inner in self.defs[name]:
+                    found = self.modeled(inner, seen + (name,))
+                    if found:
+                        return found
+        return None
+
+    def not_compared(self, f):
+        """Why two equal outcomes, as a helper compares them, would not say that two calls do the same; or None."""
+        def own(kind):
+            return re.sub(r"\bSelf\b", lambda _: f.impl_at_type, kind) if f.impl_at_type else kind
+
+        if any(word == "always" for word, _ in f.clauses) or any(re.match(r"^\w+\*", c) for _, c in f.clauses):
+            return "it has `always`, `requires*` or `ensures*` clauses: what it does on the way isn't compared"
+        if any(re.match(r"^(?:requires|ensures)\s+io\b", c) for _, c in f.clauses):
+            return "it has clauses about IO, and what a call reads and writes isn't compared"
+        if re.search(r"\bFn(?:Mut|Once)\b", " ".join([f.generics, f.where] + [k for _, k, _ in f.params])):
+            return "it takes a closure that may change what it captured, which isn't compared"
+        for p, kind, _ in f.params:  # the `&` or `&mut` of the parameter itself is not in `kind`
+            found = self.carries(own(kind))
+            if found:
+                return "`%s` holds `%s`: what a call changes through it isn't compared" % (p, found)
+        if any(m.group(0) not in self.defs for m in _ST_SHARED.finditer(f.returns)) or "*mut" in f.returns:
+            return "it returns `%s`, whose state isn't compared" % f.returns
+        for kind in [f.returns] + [k for _, k, how in f.params if how == "mut"]:
+            found = self.modeled(own(kind))
+            if found:
+                return ("`%s` has a model: clauses, and so this command, don't see two values with the same "
+                        "model apart" % found)
+        return None
+
+    def hidden(self, kind, seen=()):
+        """A struct with a private field that a value of this type is made of, or None."""
+        for name in re.findall(r"\w+", kind):
+            if name in self.closed:
+                return name
+            if name in self.structs and name not in seen:
+                for _, inner in self.structs[name]:
+                    found = self.hidden(inner, seen + (name,))
+                    if found:
+                        return found
+        return None
+
+    def length(self, text):
+        """The length of an array type, a number or a constant of the crate; None if it is too long to write out."""
+        n = int(text) if text.isdigit() else self.consts.get(text)
+        return n if n is not None and n <= 64 else None
+
+    def values(self, kind, depth=0):
+        """A few values of a type, the plainest first."""
+        if depth > 3:
+            raise _StNoValues(kind)
+        if kind in _ST_UINTS or kind in _ST_SINTS:
+            signed = kind in _ST_SINTS
+            bits = (_ST_SINTS if signed else _ST_UINTS)[kind]
+            low, high = (-2 ** (bits - 1), 2 ** (bits - 1) - 1) if signed else (0, 2 ** bits - 1)
+            wanted = [0, 1] + ([-1] if signed else []) + [2]
+            for n in self.numbers:
+                wanted += [n, n - 1, n + 1]
+            wanted += [high, low]
+            return list(dict.fromkeys(v for v in wanted if low <= v <= high))[:10]
+        if kind == "bool":
+            return [False, True]
+        if kind in ("", "()"):
+            return [()]
+        ref = re.match(r"^&\s*(?:'\w+\s+)?(?!mut\b)(.+)$", kind)
+        if ref:
+            return self.values(ref.group(1), depth + 1)
+        if kind.startswith("(") and kind.endswith(")"):
+            return self.product([self.values(t, depth + 1) for t in _st_type_args(kind[1:-1])])
+        option = re.match(r"^Option\s*<(.+)>$", kind)
+        if option:
+            return [("None",)] + [("Some", v) for v in self.values(option.group(1), depth + 1)[:5]]
+        array = re.match(r"^\[(.+);\s*(\w+)\]$", kind)
+        if array and self.length(array.group(2)) is not None:
+            each, n = self.values(array.group(1), depth + 1), self.length(array.group(2))
+            return [[each[0]] * n, [each[1 % len(each)]] * n, [each[i % len(each)] for i in range(n)]]
+        listed = re.match(r"^(?:Vec\s*<(.+)>|\[([^;]+)\])$", kind)
+        if listed:
+            each = self.values(listed.group(1) or listed.group(2), depth + 1)
+            a, b = each[0], each[1 % len(each)]
+            out = [[], [a], [b], [a, b], [b, a]]
+            if len(self.numbers) > 1:  # what a clause names, as a list
+                named = [n for n in self.numbers if n in each]
+                out += [named[:2], named[:2][::-1]] if len(named) > 1 else []
+            return [x for i, x in enumerate(out) if x not in out[:i]]
+        result = re.match(r"^Result\s*<(.+)>$", kind)
+        if result and len(_st_type_args(result.group(1))) == 2:
+            ok, err = _st_type_args(result.group(1))
+            return ([("Ok", v) for v in self.values(ok, depth + 1)[:3]]
+                    + [("Err", v) for v in self.values(err, depth + 1)[:3]])
+        if kind in self.enums:
+            return [("variant", kind, v) for v in self.enums[kind][:6]]
+        if kind in self.ctors and (kind in self.closed or kind not in self.structs):
+            made = []
+            for f in self.ctors[kind][:3]:
+                try:
+                    args = self.product([self.values(k, depth + 1) for _, k, _ in f.params], most=3)
+                    for values in args:
+                        value = {"made": kind, "by": f, "args": values}
+                        self.facts("x", kind, value)  # a clause that can't be said of these arguments raises
+                        made.append(value)
+                except _StNoValues:
+                    continue
+            if made:
+                return made
+        if kind in self.structs:
+            fields = self.structs[kind]
+            return [{"struct": kind, "fields": list(zip([n for n, _ in fields], values))}
+                    for values in self.product([self.values(t, depth + 1) for _, t in fields])]
+        raise _StNoValues(kind)
+
+    @staticmethod
+    def product(lists, most=12):
+        """Tuples from the lists, those with the earliest values first."""
+        if not lists:
+            return [()]
+        import itertools
+        indices = itertools.product(*[range(min(len(x), 6)) for x in lists[:6]], *[range(1)] * len(lists[6:]))
+        best = sorted(itertools.islice(indices, 5000), key=lambda t: (max(t), sum(t), t))[:most]
+        return [tuple(x[i] for x, i in zip(lists, t)) for t in best]
+
+    def code(self, kind, value):
+        """Rattle code that gives the value."""
+        kind = re.sub(r"^&\s*(?:'\w+\s+)?", "", kind)
+        if kind in _ST_UINTS or kind in _ST_SINTS:
+            return "%d%s" % (value, kind)
+        if kind == "bool":
+            return "true" if value else "false"
+        if kind in ("", "()"):
+            return "()"
+        if kind.startswith("("):
+            return "(%s)" % "".join(self.code(t, v) + "," for t, v in zip(_st_type_args(kind[1:-1]), value))
+        option = re.match(r"^Option\s*<(.+)>$", kind)
+        if option:
+            return "None" if value == ("None",) else "Some(%s)" % self.code(option.group(1), value[1])
+        result = re.match(r"^Result\s*<(.+)>$", kind)
+        if result:
+            return "%s(%s)" % (value[0], self.code(_st_type_args(result.group(1))[value[0] == "Err"], value[1]))
+        if isinstance(value, tuple) and value[:1] == ("variant",):
+            return "%s::%s" % value[1:]
+        if isinstance(value, dict) and "made" in value:
+            return "%s::%s(%s)" % (value["made"], value["by"].name, ", ".join(
+                {"own": "", "ref": "&"}[how] + self.code(k, v)
+                for (_, k, how), v in zip(value["by"].params, value["args"])))
+        array = re.match(r"^\[(.+);\s*(\w+)\]$", kind)
+        if array:
+            return "[%s]" % ", ".join(self.code(array.group(1), v) for v in value)
+        listed = re.match(r"^(?:Vec\s*<(.+)>|\[([^;]+)\])$", kind)
+        if listed:
+            if listed.group(2):
+                return "[%s]" % ", ".join(self.code(listed.group(2), v) for v in value)
+            if not value:
+                return "Vec::new()"
+            return "{ let mut list = Vec::new(); %s list }" % " ".join(
+                "list.push(%s);" % self.code(listed.group(1), v) for v in value)
+        return "%s { %s }" % (kind, ", ".join("%s: %s" % (n, self.code(t, v))
+                                             for (n, t), (_, v) in zip(self.structs[kind], value["fields"])))
+
+    def facts(self, path, kind, value):
+        """[(a term of the logic, the value that it has)] for a term `path` of this type. For a value that a
+        constructor makes, [(None, what its `ensures` says of the value at `path`)]."""
+        kind = re.sub(r"^&\s*(?:'\w+\s+)?", "", kind)
+        if isinstance(value, dict) and "made" in value:
+            return [(None, text) for text in self.said(path, value)]
+        if re.match(r"^Result\s*<", kind) or kind in self.enums:
+            raise _StNoValues(kind)
+        if kind in _ST_UINTS:
+            return [(path, str(value))]
+        if kind in _ST_SINTS:
+            return [(path, "pos %d" % value if value >= 0 else "(pos 0 -ℤ pos %d)" % -value)]
+        if kind in ("bool",):
+            return [(path, "true" if value else "false")]
+        if kind in ("", "()"):
+            return []
+        if kind.startswith("("):
+            return [fact for n, (t, v) in enumerate(zip(_st_type_args(kind[1:-1]), value))
+                    for fact in self.facts("%s.%d" % (path, n), t, v)]
+        if kind in self.structs:
+            return [fact for (n, t), (_, v) in zip(self.structs[kind], value["fields"])
+                    for fact in self.facts("%s.%s" % (path, n), t, v)]
+        return [(path, self.term(kind, value))]
+
+    def said(self, path, value):
+        """The bodies of a constructor's `ensures`, with `result` as `path` and its parameters as their values."""
+        f = value["by"]
+        words = {"result": path}
+        for (p, kind, how), v in zip(f.params, value["args"]):
+            kind = re.sub(r"^&\s*(?:'\w+\s+)?", "", kind)
+            words[p + (".now" if how == "ref" else "")] = "(%s)" % self.term(kind, v)
+        out = []
+        for text in f.texts("ensures"):
+            body = re.sub(r"--[^\n]*", "", text[text.index("{") + 1:text.rindex("}")]).strip()
+            names = "|".join(re.escape(n) for n in sorted(words, key=len, reverse=True))
+            out.append(re.sub(r"(?<![\w.\-«])(?:%s)(?![\w\-'»])" % names, lambda m: words[m.group(0)], body))
+        return out
+
+    def term(self, kind, value):
+        if isinstance(value, dict) and "made" in value:
+            raise _StNoValues(kind)
+        option = re.match(r"^Option\s*<(.+)>$", kind)
+        if option:
+            return "None" if value == ("None",) else "(Some %s)" % self.term(option.group(1), value[1])
+        listed = re.match(r"^(?:Vec\s*<(.+)>|\[([^;]+?)(?:;\s*\w+)?\])$", kind)
+        if listed:
+            each = listed.group(1) or listed.group(2)
+            return "(%s[])" % "".join("%s ∷ " % self.term(each, v) for v in value) if value else "[]"
+        facts = self.facts("x", kind, value)
+        if len(facts) == 1 and facts[0][0] == "x":
+            return facts[0][1]
+        raise _StNoValues(kind)
+
+
+def _st_show(value):
+    """A value as the output says it."""
+    if value is True or value is False:
+        return "true" if value else "false"
+    if isinstance(value, dict) and "made" in value:
+        return "%s::%s(%s)" % (value["made"], value["by"].name, ", ".join(map(_st_show, value["args"])))
+    if isinstance(value, tuple) and value[:1] == ("variant",):
+        return "%s::%s" % value[1:]
+    if isinstance(value, dict):
+        return "%s { %s }" % (value["struct"], ", ".join("%s: %s" % (n, _st_show(v)) for n, v in value["fields"]))
+    if isinstance(value, list):
+        return "[%s]" % ", ".join(map(_st_show, value))
+    if value == ("None",):
+        return "None"
+    if isinstance(value, tuple):
+        if len(value) == 2 and value[0] in ("Some", "Ok", "Err"):
+            return "%s(%s)" % (value[0], _st_show(value[1]))
+        return "(%s)" % ", ".join(map(_st_show, value))
+    return str(value)
+
+
+# --- the helpers
+
+class _StHelpers:
+    """The text of the helpers for one function."""
+
+    def __init__(self, f, types):
+        self.f, self.types = f, types
+        self.instance = {}  # a type parameter and what a witness puts there
+        inside = f.generics.strip()[1:-1] if f.generics else ""
+        for part in _st_type_args(inside):
+            if not part.startswith(("'", "const ")):
+                self.instance[part.split(":")[0].strip()] = "u32"
+
+    def concrete(self, kind):
+        """A type for a witness: `Self` and the type parameters replaced."""
+        for name, what in self.instance.items():
+            kind = re.sub(r"\b%s\b" % name, what, kind)
+        if self.f.type:
+            kind = re.sub(r"\bSelf\b", self.f.type, kind)
+        return kind
+
+    def clauses(self, keywords, extra=()):
+        lines = ["    " + text for word, text in self.f.clauses if word in keywords]
+        return lines + ["    " + x for x in extra]
+
+    def call(self, args):
+        return "%s%s(%s)" % ("Self::" if self.f.type else "", self.f.name, ", ".join(args))
+
+    def param(self, name, kind, how, second=False):
+        if name == "self":
+            if second:
+                return "self__2: %sSelf" % {"own": "", "ref": "&", "mut": "&mut "}[how]
+            return {"own": "self", "ref": "&self", "mut": "&mut self"}[how]
+        return "%s%s: %s%s" % (name, "__2" if second else "", {"own": "", "ref": "&", "mut": "&mut "}[how], kind)
+
+    def returnable(self):
+        r = self.f.returns
+        return bool(r) and r != "()" and "&" not in r and "impl " not in r and "'" not in r
+
+    def function(self, name, generics, params, returns, where, clauses, body):
+        head = "pub fn %s%s(%s)%s" % (name, generics, ", ".join(params), " -> " + returns if returns else "")
+        lines = ["#[allow(unused)]", head]
+        if where:
+            lines.append("    " + where)
+        return "\n".join(lines + clauses + ["{"] + ["    " + x for x in body] + ["}"]) + "\n"
+
+    def twice(self, name, impossible=False):
+        """`det`: two calls with equal inputs have equal outcomes. With `impossible`, one call proves False."""
+        f = self.f
+        params, extra, first, second, ensures = [], [], [], [], []
+        for p, kind, how in f.params:
+            params.append(self.param(p, kind, how))
+            first.append(p)
+            if how == "ref" or impossible:
+                second.append(p)
+                continue
+            second.append(p + "__2")
+            params.append(self.param(p, kind, how, second=True))
+            old = ".old" if how == "mut" else ""
+            extra.append("requires { %s__2%s ≡ %s%s }" % (p, old, _st_term_name(p), old))
+            if how == "mut":
+                ensures.append("ensures { %s.new ≡ %s__2.new }" % (_st_term_name(p), p))
+        returns, where = "", f.where
+        value = f.returns not in ("", "()")
+        body = ["let strength_r1 = %s;" % self.call(first)]
+        if impossible:
+            body.append("prove! { ⊥ };")
+            ensures = []
+        else:
+            body.append("let strength_r2 = %s;" % self.call(second))
+            if value:
+                body.append("prove! { strength_r1 ≡ strength_r2 };")
+        if self.returnable():
+            returns = f.returns if impossible else "(%s, %s)" % (f.returns, f.returns)
+            body.append("strength_r1" if impossible else "(strength_r1, strength_r2)")
+        return self.function(name, f.generics, params, returns, where,
+                             self.clauses(("requires",), extra + ensures), body)
+
+    def inputs(self, name, values):
+        """A caller with literal inputs: it is proved only if they meet every `requires`."""
+        body, args = [], []
+        for n, ((p, kind, how), v) in enumerate(zip(self.f.params, values)):
+            kind = self.concrete(kind)
+            slice_ = re.match(r"^\[[^;]+\]$", kind)
+            body.append("let %sa%d%s = %s;" % ("mut " if how == "mut" else "", n,
+                                               "" if slice_ else ": " + kind, self.types.code(kind, v)))
+            args.append({"own": "", "ref": "&", "mut": "&mut "}[how] + "a%d" % n)
+        returns = self.concrete(self.f.returns) if self.returnable() else ""
+        body.append("let r = %s;" % self.call(args))
+        if returns:
+            body.append("r")
+        return self.function(name, "", [], returns, "", [], body)
+
+    def twin(self, name, values, outcome):
+        """The function's signature and contract, the inputs pinned, and a body that gives `outcome`."""
+        result, finals = outcome
+        params, extra, body = [], [], []
+        mutable = iter(finals)
+        for (p, kind, how), v in zip(self.f.params, values):
+            kind = self.concrete(kind)
+            params.append(self.param(p, kind, how))
+            path = _st_term_name(p) + {"own": "", "ref": ".now", "mut": ".old"}[how]
+            extra += ["requires {\n        %s\n    }" % said if term is None else "requires { %s ≡ %s }" % (term, said)
+                      for term, said in self.types.facts(path, kind, v)]
+            if how == "mut":
+                body.append("*%s = %s;" % (p, self.types.code(kind, next(mutable))))
+        returns = self.concrete(self.f.returns)
+        if returns not in ("", "()"):
+            body.append(self.types.code(returns, result))
+        clauses = self.clauses(("requires",), extra) + self.clauses(("ensures",))
+        return self.function(name, "", params, returns, "", clauses, body)
+
+
+def _st_env(f, values, outcome=None):
+    """The names of a clause with their numbers, for the quick look that drops hopeless candidates."""
+    env = {}
+
+    def put(name, value):
+        if isinstance(value, int):
+            env[name] = value
+        elif isinstance(value, dict):
+            for n, v in value.get("fields", ()):
+                put("%s.%s" % (name, n), v)
+
+    finals = iter(outcome[1]) if outcome else iter(())
+    for (p, _, how), v in zip(f.params, values):
+        put(p + {"own": "", "ref": ".now", "mut": ".old"}[how], v)
+        if how == "mut" and outcome:
+            put(p + ".new", next(finals))
+    if outcome:
+        put("result", outcome[0])
+    return env
+
+
+def _st_hopeless(f, keyword, env):
+    """Whether a clause is False for sure at these values (`_bb_holds` says None for what it can't compute)."""
+    for text in f.texts(keyword):
+        found = re.match(r"^\w+\*?[^{]*\{(.*)\}$", text, re.S)
+        if found and _bb_holds(re.sub(r"--[^\n]*", "", found.group(1)).strip(), env) is False:
+            return True
+    return False
+
+
+# --- running the compiler over the helpers
+
+class _Strength(Prove):
+    """The steps of `prove` over a copy of the package in a folder of its own, with helpers appended."""
+
+    def __init__(self, args, work):
+        super().__init__(args)
+        self.out = work  # not in the package: nothing of the package is written
+        self.pristine = {}  # {(crate, a file's path below the crate): its text}
+        self.cache = None
+
+    def path(self, path):
+        return str(path)
+
+    def antt_words(self, crate, option, folder, files, specs_dir=None):
+        words = []
+        for path in files:
+            rel = path.relative_to(crate.folder).as_posix()
+            if folder == "specs" and not rel.startswith("specs/"):
+                name = "Lemmas/" + rel[len("lemmas/"):] if rel.startswith("lemmas/") else "../" + rel
+            else:
+                name = rel[len(folder) + 1:]
+            words += [option, compiler_word(name, str(path), self.out)]
+        return words
+
+    def step(self, argv):
+        command = [str(self.compiler.exe)] + [str(a) for a in argv]
+        if self.verbose:
+            print("     Running `%s`" % " ".join(command), file=sys.stderr)
+        return _prove_exec(command, self.out, self.env(), "step")
+
+    def interfaces(self, name):
+        item = self.items[name]
+        crate, pc = item["crate"], item["pc"]
+        pc.folder.mkdir(parents=True, exist_ok=True)
+        status, out, err = self.step(
+            ["interface", "--crate-name", name, "--threads", 1, "--output", pc.rti] + self.feature_flags(name)
+            + self.interface_words(item, codegen=True) + ["--codegen-output", pc.rtc, crate.root])
+        if status != 0:
+            raise Refused("the interface of `%s` failed:\n%s" % (name, (out + err).strip()))
+
+    def contract_words(self, item):
+        direct = [self.contracts_of(c) for c in item["library"]]
+        for d in item["deps"]:
+            if d in self.project.crates and self.contracts_of(d) not in direct:
+                direct.append(self.contracts_of(d))
+        return [w for c in direct for w in ("--contracts", c)]
+
+    def check_crate(self, name, theorem, only=()):
+        """The contracts of a library and, with `theorem`, a trial proof of its helpers.
+        Returns the text of the step that failed, or of the theorem step."""
+        item = self.items[name]
+        crate, pc = item["crate"], item["pc"]
+        specs, impls, proofs = self.groups(crate)
+        feats, iface = self.feature_flags(name), self.interface_words(item, codegen=True)
+        spec_option = specs + impls
+        deps = self.contract_words(item)
+        proof_words = self.antt_words(crate, "--antt", "proofs", proofs)
+        own = []
+        if crate.kind == "bin":
+            proof_words += self.antt_words(crate, "--spec", "specs", spec_option)
+        else:
+            library = ["--library-crates", ",".join(item["library"])] if item["library"] else []
+            status, out, err = self.step(
+                ["contracts", "--crate-name", name] + feats + library + ["--output", pc.contracts]
+                + self.common(item) + iface + deps
+                + self.antt_words(crate, "--antt", "specs", spec_option) + ["--untracked", crate.root])
+            if status != 0:
+                return status, out + err
+            own = ["--contracts", pc.contracts]
+        if not theorem:
+            return 0, ""
+        words = (["theorem", "--crate-name", name, "--output", pc.theorem] + feats + self.common(item) + iface + deps
+                 + own + proof_words + ["--trial"] + [w for full in only for w in ("--only", full)]
+                 + ["--no-callees", "--untracked", crate.root])
+        status, out, err = self.step(words)
+        # A newer compiler proves a library's theorem only for a caller that says that its statics get typed.
+        # No answer here says that the code keeps its contract, and so none hangs on them: `prove` types them.
+        if status != 0 and "give this step `--then-typing`" in out + err:
+            status, out, err = self.step(words[:1] + ["--then-typing"] + words[1:])
+        return status, out + err
+
+    def write(self, name, helpers):
+        """Puts `helpers` [(helper name, file, offset, text, the compiler's name)] into the copy of the crate. Returns the lines
+        that each takes: {helper name: (file, first, last)}."""
+        where = {}
+        files = {h[1] for h in helpers}
+        for (crate, path), text in self.pristine.items():
+            if crate != name:
+                continue
+            mine = sorted((h for h in helpers if h[1] == path), key=lambda h: h[2])
+            out, at = [], 0
+            lines = 0
+
+            def add(piece):
+                nonlocal lines
+                out.append(piece)
+                lines += piece.count("\n")
+
+            for helper, _, offset, source, _ in mine:
+                add(text[at:offset])
+                at = offset
+                add("\n")
+                first = lines + 1
+                add(source)
+                where[helper] = (path, first, lines + 1)
+            add(text[at:])
+            if path.is_file():
+                path.write_bytes("".join(out).encode("utf-8"))
+        if files - {p for c, p in self.pristine if c == name}:
+            raise Refused("a helper has no file to go into")
+        return where
+
+    def passes(self, name, helpers):
+        """Whether the trial proof of just these helpers succeeds. This, and no list of errors, is what
+        says that they are proved."""
+        self.write(name, helpers)
+        status, text = self.check_crate(name, True, [h[4] for h in helpers])
+        return status == 0 and not re.search(r"^error\b", text, re.M)
+
+    def judge(self, name, helpers):
+        """Which of the helpers are proved: ({proved names}, {name: why not}, {name: its goals})."""
+        helpers = list(helpers)
+        failed, goals = {}, {}
+        for _ in range(len(helpers) + 2):
+            if not helpers:
+                return set(), failed, goals
+            where = self.write(name, helpers)
+            status, text = self.check_crate(name, True, [h[4] for h in helpers])
+            if status not in (0, 1):
+                if len(helpers) == 1:
+                    failed[helpers[0][0]] = "the compiler stopped (%s)" % exit_text(status)
+                    return set(), failed, goals
+                half = len(helpers) // 2
+                parts = [self.judge(name, helpers[:half]), self.judge(name, helpers[half:])]
+                return (parts[0][0] | parts[1][0], dict(failed, **parts[0][1], **parts[1][1]),
+                        dict(goals, **parts[0][2], **parts[1][2]))
+            blocks = [_parse_block(b) for b in _blocks_of(text)[0]]
+            # The compiler prints only the first errors of many. A helper that it didn't name is proved
+            # only by a run whose errors are all printed.
+            total = re.search(r"^found (\d+) errors?\b", text, re.M)
+            if status == 1 and not total:
+                raise Refused("the compiler doesn't say how many errors it found:\n%s" % self.shown(text).strip()[:4000])
+            hidden = bool(total) and int(total.group(1)) > sum(b["severity"] == "error" for b in blocks)
+            refused, broken, unknown = {}, {}, []
+            for block in blocks:
+                heading = _GOALS_HEAD.match(block["message"])
+                mine = re.search(r"strength_\w+", heading.group(1)) if heading else None
+                if mine:
+                    refused[mine.group(0)] = _parse_goals(block["body"], heading.group(1))
+                    continue
+                if block["severity"] != "error" or heading:
+                    continue
+                missing = [h[0] for h in helpers if "`%s`" % h[4] in block["message"]]
+                if missing:
+                    broken.update((h, "the compiler has no function `%s`: the file is not a module of the crate, "
+                                      "or the function is named otherwise" % block["message"].split("`")[1])
+                                  for h in missing)
+                    continue
+                place = block["place"]
+                hit = [h for h, (path, first, last) in where.items()
+                       if place and str(path).endswith(place[0].split("/in/", 1)[-1]) and first <= place[1] <= last]
+                if hit:
+                    broken[hit[0]] = block["message"]
+                else:
+                    unknown.append(block["rendered"])
+            if hidden and not broken:  # the list is cut: nothing of this run counts
+                planted = [h for h in helpers if h[0] == "strength_canary_det"]
+                rest = [h for h in helpers if h[0] != "strength_canary_det"]
+                if len(rest) <= _ST_PORTION:
+                    failed.update((h[0], "the compiler left errors out, so it says nothing of this") for h in rest)
+                    goals.update(refused)  # what it did print is refused
+                    return set(), failed, goals
+                proved = set()
+                for at in range(0, len(rest), _ST_PORTION):
+                    some, why, open_ = self.judge(name, planted + rest[at:at + _ST_PORTION])
+                    proved |= some
+                    failed.update(why)
+                    goals.update(open_)
+                return proved, failed, goals
+            if not broken:
+                if unknown or (status == 1 and not refused):
+                    raise Refused("the compiler refuses the package, so nothing can be said of it:\n%s"
+                                  % self.shown("".join(unknown) or text).strip()[:4000])
+                for h, g in refused.items():
+                    goals[h] = g
+                    failed[h] = "its goals are not proved"
+                return {h[0] for h in helpers if h[0] not in refused}, failed, goals
+            failed.update(broken)  # a helper that doesn't compile hides what the others do: again without it
+            helpers = [h for h in helpers if h[0] not in broken]
+        raise Refused("the compiler refuses helpers again and again")
+
+
+class _StVerdict:
+    def __init__(self, f, verdict, why="", witness=None, seconds=None):
+        self.f, self.verdict, self.why, self.witness, self.seconds = f, verdict, why, witness, seconds
+
+
+def _st_canary(path, size):
+    """A function with a lax contract and its `det`, which has to be refused: else no `fixed` counts."""
+    lax = ("#[allow(unused)]\npub fn strength_canary(a: u32) -> u32\n    ensures { a ≤ result }\n{\n    a\n}\n")
+    twice = ("#[allow(unused)]\npub fn strength_canary_det(a: u32) -> (u32, u32)\n{\n    let r1 = strength_canary(a);\n"
+             "    let r2 = strength_canary(a);\n    prove! { r1 ≡ r2 };\n    (r1, r2)\n}\n")
+    return [("strength_canary", path, size, lax, "strength_canary"),
+            ("strength_canary_det", path, size, twice, "strength_canary_det")]
+
+
+def _st_control(helper):
+    """The helper with `False` to prove at the start of its body. A run that refuses it has checked it."""
+    name, path, at, source, full = helper
+    head, brace, body = source.partition("\n{\n")
+    head = head.replace("fn %s(" % name, "fn %s_c(" % name).replace("fn %s<" % name, "fn %s_c<" % name)
+    return (name + "_c", path, at, head + brace + "    prove! { ⊥ };\n" + body, full + "_c")
+
+
+def _st_marked(f, name):
+    return name in f.marks
+
+
+def _st_one_crate(job, name, functions, types):
+    """The verdicts for these functions of one crate."""
+    item = job.items[name]
+    root = item["crate"].root
+    canary = _st_canary(root, len(job.pristine[name, root]))
+    out = {}
+    first, made = [], {}
+    for f in functions:
+        if f.unsupported:
+            out[f] = _StVerdict(f, "open", f.unsupported)
+        elif "&mut" in f.returns or "impl " in f.returns:
+            out[f] = _StVerdict(f, "open", "it returns `%s`" % f.returns)
+        elif re.search(r"\bGhost\s*<", f.returns):
+            out[f] = _StVerdict(f, "open", "its result is ghost: no code compares it")
+        elif any("impl " in kind or "dyn " in kind for _, kind, _ in f.params):
+            out[f] = _StVerdict(f, "open", "a parameter is `impl` or `dyn`")
+        elif _st_marked(f, "unconfined"):
+            out[f] = _StVerdict(f, "open", "it is `#[unconfined]`")
+        elif types.not_compared(f):
+            out[f] = _StVerdict(f, "open", types.not_compared(f))
+        elif f.returns in ("", "()") and not any(how == "mut" for _, _, how in f.params):
+            out[f] = _StVerdict(f, "open", "it returns nothing and changes no `&mut` parameter")
+        else:
+            made[f] = _StHelpers(f, types)
+            for kind in ("det", "no"):
+                helper = "strength_%d_%s" % (f.number, kind)
+                first.append((helper, f.path, f.at, made[f].twice(helper, kind == "no"), f.prefix + helper))
+    if not made:
+        return [out[f] for f in functions]
+    proved, failed, goals = job.judge(name, canary + first)
+    sent = {h[0]: h for h in first}  # every helper, for its control
+    rests = {}  # {function: the helpers that its answer rests on}
+    if "strength_canary_det" not in goals:
+        raise Refused("the planted lax contract was not refused (%s), so no verdict of this run means anything"
+                      % failed.get("strength_canary_det", "it was proved"))
+
+    loose, needs_input = [], []
+    for f in made:
+        det, no = "strength_%d_det" % f.number, "strength_%d_no" % f.number
+        if det not in proved and det not in goals:
+            out[f] = _StVerdict(f, "open", "the helper is refused: %s" % failed.get(det))
+        elif no in proved:
+            out[f] = _StVerdict(f, "open", "`requires` and `ensures` together prove False, so no input or no "
+                                "result meets them")
+        elif no not in goals:
+            out[f] = _StVerdict(f, "open", "could not check that the contract isn't contradictory: %s" % failed.get(no))
+        elif det in proved:
+            if f.texts("requires"):
+                needs_input.append(f)
+            else:
+                out[f] = _StVerdict(f, "fixed")
+                rests[f] = [det]
+        else:
+            other = [g["name"] for g in goals[det] if not g["name"].startswith(("prove", "returns"))]
+            if other:
+                out[f] = _StVerdict(f, "open", "the helper's goal `%s` is not proved" % other[0])
+            else:
+                loose.append(f)
+
+    def candidates(f, counter):
+        """[(inputs, [outcomes])] to try for one function."""
+        helpers = made[f]
+        kinds = [helpers.concrete(k) for _, k, _ in f.params]
+        domains = [types.values(k) for k in kinds]
+        result_kind = helpers.concrete(f.returns)
+        finals = [types.values(k) for (_, _, how), k in zip(f.params, kinds) if how == "mut"]
+        shown = {}
+        for g in counter:
+            for term, value in _BB_PAIR.findall(" ".join(g["notes"])):
+                number = _bb_value(value)
+                if number is None and value.strip("`") in ("true", "false"):
+                    number = value.strip("`") == "true"
+                if number is not None:
+                    shown[term.strip()] = number
+        inputs = _StTypes.product(domains, most=60)
+        hinted = tuple(shown.get("known.args.%s" % p, shown.get("known.args.%s.%s" % (p, "old" if how == "mut" else "now")))
+                       for p, _, how in f.params)
+        if all(h is not None for h in hinted) and all(type(h) is type(d[0]) for h, d in zip(hinted, domains)):
+            inputs = [hinted] + inputs
+        picked = []
+        for values in inputs:
+            if _st_hopeless(f, "requires", _st_env(f, values)):
+                continue
+            returns = types.values(result_kind)
+            own = [v for v, k in zip(values, kinds) if k == result_kind]
+            hints = [v for t, v in shown.items() if t.endswith(".result")
+                     and result_kind not in ("", "()") and type(v) is type(returns[0])]
+            returns = hints + [v for v in own] + returns
+            if result_kind in _ST_UINTS or result_kind in _ST_SINTS:
+                every = types.values(result_kind)
+                returns += [v + d for v in own for d in (1, -1) if min(every) <= v + d <= max(every)]
+            outcomes, seen = [], set()
+            for both in _StTypes.product([returns] + finals, most=60) if finals else [(r,) for r in returns]:
+                outcome = (both[0], both[1:])
+                key = _st_show(both)
+                if key not in seen and not _st_hopeless(f, "ensures", _st_env(f, values, outcome)):
+                    seen.add(key)
+                    outcomes.append(outcome)
+                if len(outcomes) == _ST_OUTPUTS:
+                    break
+            if len(outcomes) > 1 and values not in [p[0] for p in picked]:
+                picked.append((values, outcomes))
+            if len(picked) == _ST_INPUTS:
+                break
+        return picked
+
+    second, tries, asked = [], {}, {}
+    for f in loose:
+        if any(word in ("spec", "always") for word, _ in f.clauses):
+            out[f] = _StVerdict(f, "open", "not proved fixed, and a `spec` or `always` clause is not in a twin's "
+                                "contract, so no counterexample is checked")
+            continue
+        try:
+            tries[f] = candidates(f, goals["strength_%d_det" % f.number])
+            for n, (values, outcomes) in enumerate(tries[f]):
+                helper = "strength_%d_in%d" % (f.number, n)
+                second.append((helper, f.path, f.at, made[f].inputs(helper, values), f.prefix + helper))
+                for m, outcome in enumerate(outcomes):
+                    helper = "strength_%d_w%d_%d" % (f.number, n, m)
+                    second.append((helper, f.path, f.at, made[f].twin(helper, values, outcome), f.prefix + helper))
+        except _StNoValues as why:
+            out[f] = _StVerdict(f, "open", "not proved fixed, and no values of `%s` can be made yet for a "
+                                "counterexample" % why)
+            continue
+        if not tries[f]:
+            out[f] = _StVerdict(f, "open", "not proved fixed, and no candidate for a counterexample was found")
+    for f in needs_input:
+        try:
+            helpers = made[f]
+            domains = [types.values(helpers.concrete(k)) for _, k, _ in f.params]
+            asked[f] = [v for v in _StTypes.product(domains, most=200)
+                        if not _st_hopeless(f, "requires", _st_env(f, v))][:8]
+            for n, values in enumerate(asked[f]):
+                helper = "strength_%d_in%d" % (f.number, n)
+                second.append((helper, f.path, f.at, helpers.inputs(helper, values), f.prefix + helper))
+        except _StNoValues as why:
+            out[f] = _StVerdict(f, "open", "proved equal under its `requires`, but no values of `%s` can be made "
+                                "yet to show that an input meets them" % why)
+
+    sent.update((h[0], h) for h in second)
+    proved, failed, _ = job.judge(name, canary + second) if second else (set(), {}, {})
+    for f in needs_input:
+        if f not in out:
+            ok = next(("strength_%d_in%d" % (f.number, n) for n in range(len(asked[f]))
+                       if "strength_%d_in%d" % (f.number, n) in proved), None)
+            if ok:
+                rests[f] = ["strength_%d_det" % f.number, ok]
+            out[f] = (_StVerdict(f, "fixed") if ok else
+                      _StVerdict(f, "open", "proved equal under its `requires`, but no input that meets them was found "
+                                 "(they may contradict each other)"))
+    for f in loose:
+        if f in out:
+            continue
+        witness = None
+        for n, (values, outcomes) in enumerate(tries[f]):
+            good = [m for m in range(len(outcomes)) if "strength_%d_w%d_%d" % (f.number, n, m) in proved]
+            if "strength_%d_in%d" % (f.number, n) in proved and len(good) > 1:
+                witness = (values, outcomes[good[0]], outcomes[good[1]])
+                rests[f] = (["strength_%d_in%d" % (f.number, n)]
+                            + ["strength_%d_w%d_%d" % (f.number, n, m) for m in good[:2]])
+                break
+        # a value that a constructor made is one that a program can make
+        closed = next(filter(None, (types.hidden(made[f].concrete(k)) for n, (_, k, _) in enumerate(f.params)
+                                    if not (witness and isinstance(witness[0][n], dict) and "made" in witness[0][n]))),
+                      None)
+        if witness and closed:
+            out[f] = _StVerdict(f, "open", "two outcomes keep the contract, but only an input written field by field "
+                                "shows it, and `%s` has private fields: it may be a value that no program can make"
+                                % closed, witness=witness)
+        else:
+            out[f] = (_StVerdict(f, "loose", witness=witness) if witness else
+                      _StVerdict(f, "open", "no proof that it is fixed, and no checked counterexample"))
+    controls = [_st_control(sent[h]) for f in rests for h in rests[f] if out[f].verdict != "open"]
+    if controls:
+        _, _, checked = job.judge(name, canary + controls)
+        for f, helpers in rests.items():
+            if out[f].verdict != "open" and not all(h + "_c" in checked for h in helpers):
+                out[f] = _StVerdict(f, "open", "a false claim put into a helper of this answer was not refused: "
+                                    "the compiler may not have checked it")
+    sure = [f for f in rests if out[f].verdict != "open"]
+    if sure and not job.passes(name, [sent[h] for f in sure for h in rests[f]]):
+        for f in sure:  # which of them it is
+            if len(sure) == 1 or not job.passes(name, [sent[h] for h in rests[f]]):
+                out[f] = _StVerdict(f, "open", "a trial proof of just the helpers of this answer doesn't succeed")
+    return [out[f] for f in functions]
+
+
+def _st_witness(v):
+    values, a, b = v.witness
+    inputs = ", ".join("%s = %s" % (p, _st_show(x)) for (p, _, _), x in zip(v.f.params, values))
+    mutable = [p for p, _, how in v.f.params if how == "mut"]
+
+    def say_one(outcome):
+        parts = [] if v.f.returns in ("", "()") else ["result = %s" % _st_show(outcome[0])]
+        parts += ["%s becomes %s" % (p, _st_show(x)) for p, x in zip(mutable, outcome[1])]
+        return ", ".join(parts)
+
+    return {"inputs": inputs, "first": say_one(a), "second": say_one(b)}
+
+
+def cmd_strength(args):
+    _safe_streams()
+    work = Path(tempfile.mkdtemp(prefix="rattle-strength-"))
+    try:
+        _st_run(args, work)
+    except Refused as why:
+        print("error: %s" % why, file=sys.stderr)
+        sys.exit(why.code)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _st_run(args, work):
+    started = time.monotonic()
+    job = _Strength(args, work)
+    wanted = pick_targets(job.project, args, "prove")
+    order = crate_order(job.project, wanted)
+    for name in order:
+        job.prepare(job.project.crates[name])
+    found, passed_over, number = {}, 0, 0
+    defs, models = {}, set()  # of every package, as one crate's function may take another's type
+    consts, aliases, enums = {}, {}, {}
+    for name in order:
+        crate = job.items[name]["crate"]
+        functions, structs, numbers, closed, own = [], {}, [], set(), {}
+        for path in sorted((crate.folder / "src").rglob("*")):
+            if path.suffix not in (".rt", ".rs") or not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8")
+            job.pristine[name, path] = text
+            consts.update((c, int(n)) for c, n in re.findall(r"\bconst\s+(\w+)\s*:\s*usize\s*=\s*(\d+)\s*;", text))
+            aliases.update(re.findall(r"\bconst\s+(\w+)\s*:\s*usize\s*=\s*(?:\w+::)+(\w+)\s*;", text))
+            consts.update((c, consts[other]) for c, other in aliases.items() if other in consts)
+            try:
+                _st_enums(text, found=own)
+                _st_definitions(text, defs=defs, models=models)
+            except _StUnreadable as why:
+                die("%s: %s" % (path.relative_to(crate.folder), why))
+            if name not in wanted:
+                continue
+            try:
+                parts = list(path.relative_to(crate.folder / "src").with_suffix("").parts)
+                if parts in (["lib"], ["main"]):
+                    parts = []
+                elif parts[-1] == "mod":
+                    parts = parts[:-1]
+                more, skipped = _st_functions(text, path, prefix="".join(p + "-" for p in parts))
+                _st_structs(text, found=structs, closed=closed)
+            except _StUnreadable as why:
+                die("%s: %s" % (path.relative_to(crate.folder), why))
+            passed_over += skipped
+            total = re.search(r"#!\[\s*total\b", job.pristine[name, path])
+            for f in more:
+                if total and "partial" not in f.marks:
+                    f.marks.append("total")
+            functions += more
+        for f in functions:
+            f.number, number = number, number + 1
+            for _, clause in f.clauses:
+                numbers += [int(x) for x in re.findall(r"(?<![\w.^])\d{1,20}(?![\w.^])", clause)]
+        ctors = _st_constructors(functions)
+        if args.function:
+            functions = [f for f in functions if f.name in args.function or f.title in args.function]
+        twins = [(f.prefix, f.name) for f in functions]
+        for f in functions:
+            if twins.count((f.prefix, f.name)) > 1:
+                f.unsupported = f.unsupported or "two functions have this name (`cfg`?): which one a call means isn't read"
+        found[name] = (functions, _StTypes(structs, list(dict.fromkeys(numbers))[:6], consts, closed, defs, models,
+                                        _st_merge_enums(enums, own), ctors))
+    if args.list:
+        for name, (functions, _) in found.items():
+            for f in functions:
+                print("%s  %s:%d" % (f.title, f.path.relative_to(job.items[name]["crate"].folder).as_posix(), f.line))
+        return
+    verdicts = []
+    for name in order:
+        job.interfaces(name)
+        functions, types = found.get(name, ([], None))
+        if functions:
+            job.say("Asking", "%d public function%s of %s" % (len(functions), "s" * (len(functions) != 1), name))
+            if args.each:
+                for f in functions:
+                    at = time.monotonic()
+                    verdicts += [(name, v) for v in _st_one_crate(job, name, [f], types)]
+                    verdicts[-1][1].seconds = time.monotonic() - at
+            else:
+                verdicts += [(name, v) for v in _st_one_crate(job, name, functions, types)]
+        job.write(name, [])
+        if any(name in job.items[other]["deps"] for other in order):
+            status, text = job.check_crate(name, False)
+            if status != 0:
+                raise Refused("the contracts of `%s` failed:\n%s" % (name, job.shown(text).strip()))
+    _st_report(args, job, verdicts, passed_over, time.monotonic() - started)
+    if args.deny_loose and any(v.verdict == "loose" and not v.f.reason for _, v in verdicts):
+        sys.exit(FAILED)
+
+
+def _st_report(args, job, verdicts, passed_over, seconds):
+    count = {"fixed": 0, "loose": 0, "open": 0}
+    on_purpose = 0
+    for name, v in verdicts:
+        f = v.f
+        count[v.verdict] += 1
+        on_purpose += v.verdict == "loose" and bool(f.reason)
+        place = "%s:%d" % (f.path.relative_to(job.items[name]["crate"].folder).as_posix(), f.line)
+        partial = not _st_marked(f, "total")
+        if args.message_format == "json":
+            entry = {"crate": name, "function": f.title, "place": place, "verdict": v.verdict, "why": v.why or None,
+                     "witness": _st_witness(v) if v.witness else None, "on_purpose": f.reason,
+                     "total": not partial, "seconds": v.seconds and round(v.seconds, 2)}
+            print(json.dumps(entry, ensure_ascii=True))
+            continue
+        print("%-6s %s  %s:%s%s%s" % (v.verdict, f.title, name, place,
+                                       "  (not #[total]: nothing on a panic or no end)" if partial and v.verdict != "open" else "",
+                                       "  %.1fs" % v.seconds if v.seconds is not None else ""))
+        if v.witness:
+            w = _st_witness(v)
+            print("       %s\n       keeps the contract: %s\n       keeps it too:       %s"
+                  % (w["inputs"] or "no inputs", w["first"], w["second"]))
+        if v.witness and any(isinstance(x, dict) and "made" in x for x in v.witness[0]):
+            print("       (an input made by a public constructor, whose `ensures` is taken at its word: "
+                  "`prove` checks it)")
+        if v.why:
+            print("       " + v.why.replace("\n", "\n       "))
+        if f.reason:
+            print("       marked loose on purpose: %s%s" % (f.reason, "" if v.verdict != "fixed" else
+                                                           "  (but it is fixed: the mark can go)"))
+    if args.message_format == "json":
+        return
+    print("\n%d fixed, %d loose (%d on purpose), %d open, in %.1fs." % (
+        count["fixed"], count["loose"], on_purpose, count["open"], seconds))
+    print("fixed: the contract allows one outcome for each input. It doesn't say that it is the right one.")
+    print("       An outcome is the result and what is left in `&mut` arguments, as clauses see them.")
+    print("loose: two outcomes keep the contract; the compiler checked both. open: neither was shown.")
+    if passed_over:
+        print("Not looked at: %d method%s of traits and trait impls." % (passed_over, "s" * (passed_over != 1)))
+    print("Nothing here says that the code keeps its contract: that is `cargo rattle prove`.")
 
 
 # --- check and watch: is what I just typed right? -----------------------------------------------
@@ -18247,6 +19688,26 @@ def main():
                    "of a refused goal, to say what it returns. This starts the package's own code: use it on "
                    "a package that you wrote or have read")
     p.set_defaults(fn=cmd_prove)
+
+    p = sub.add_parser(
+        "strength", help="say for each public function whether its contract fixes the result (Linux only)",
+        description="A proof says that the code keeps its contract, and a contract that says too little is "
+                    "kept by wrong code too. For each public function this asks, in a copy of the package, whether "
+                    "two calls with the same inputs must give the same result: fixed (they must), loose (with a "
+                    "counterexample that the compiler checked) or open (neither, with the reason). An outcome is the "
+                    "result and what is left in `&mut` arguments, as clauses see them; a function that may change "
+                    "something else is open. A contract that "
+                    "is loose on purpose is marked with a line `// strength: loose: REASON` above the function.")
+    build_flags(p)
+    p.add_argument("--function", action="append", default=[], metavar="NAME",
+                   help="only this function (or TYPE::NAME); may be given again")
+    p.add_argument("--list", action="store_true", help="only list the functions that would be asked about")
+    p.add_argument("--each", action="store_true", help="ask about one function at a time and time each (slower)")
+    p.add_argument("--deny-loose", action="store_true",
+                   help="end with status 101 if a function is loose and is not marked so")
+    p.add_argument("--message-format", choices=("human", "json"), default="human",
+                   help="json: one JSON object per line on standard output for each function")
+    p.set_defaults(fn=cmd_strength)
 
     p = sub.add_parser(
         "clean", help="remove the target folder",

@@ -79,6 +79,8 @@ pub struct Report {
     pub others: Vec<Other>,
     /// The `verdict` and `message` of the last line, if the report has one.
     pub end: Option<(String, Option<String>)>,
+    /// The errors that the compiler counted and those that it printed, if it printed only some.
+    pub cut: Option<(usize, usize)>,
     /// How many lines were not read: not JSON, or of a version or a reason that is not known.
     pub skipped: usize,
 }
@@ -108,6 +110,7 @@ pub fn read(report: &str) -> Report {
                 let verdict = line.get("verdict").and_then(Value::as_str);
                 let message = line.get("message").and_then(Value::as_str).map(str::to_owned);
                 read.end = verdict.map(|verdict| (verdict.to_owned(), message));
+                read.cut = number(&line, "errors_found").zip(number(&line, "errors_listed"));
             }
             _ => read.skipped += 1,
         }

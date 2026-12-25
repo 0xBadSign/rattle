@@ -12,6 +12,8 @@ place and its facts are read from the text and not guessed, and the last line sa
 Run: python3 -m unittest discover -s tests -v
 """
 
+import contextlib
+import io
 import json
 import re
 import unittest
@@ -305,6 +307,26 @@ class Other(JsonBase):
         status, out, err = self.prove(self.pkg)
         self.assertEqual(out, "")
         self.assertIn("has goals that proofs/ doesn't answer", err)  # without the flag, as it was
+
+
+class Cut(unittest.TestCase):
+    """The compiler counts more errors than it prints: the last line says both numbers."""
+
+    def last_line(self, count):
+        out = io.StringIO()
+        report = cargo_rattle.JsonReport(None, str, out)
+        report.error_line = lambda block: None
+        with contextlib.redirect_stderr(io.StringIO()):
+            report.take("error: a\n\nerror: b\n\nfound %d errors\n" % count)
+        report.finish("refused", 101)
+        return json.loads(out.getvalue().splitlines()[-1])
+
+    def test_a_cut_list_is_said(self):
+        line = self.last_line(316)
+        self.assertEqual((line["errors_found"], line["errors_listed"]), (316, 2))
+
+    def test_a_whole_list_adds_no_key(self):
+        self.assertNotIn("errors_found", self.last_line(2))
 
 
 class Ending(JsonBase):
