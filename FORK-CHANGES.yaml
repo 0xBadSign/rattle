@@ -1724,3 +1724,5 @@ files:
   - {"path": "rattle/library/core/src/lang/rust/slices.rt", "change": "edited", "why": "`strip_circumfix` says what it returns (#17)"}
   - {"path": "rattle/library/core/src/char/convert.rt", "change": "edited", "why": "`ParseCharError::was_empty` says what it returns (#17)"}
   - {"path": "rattle/library/third_party/rust/core/src/panicking.rt", "change": "edited", "why": "`LocationText::as_bytes` says how long its result is (#17)"}
+  - {"path": "rattle/compiler/interpreter/src/machine/statics.rt", "change": "edited", "why": "A lazy static that is a packed array of bytes fills its memory from the bytes, with no value for each (#451)"}
+  - {"path": "rattle/compiler/interpreter/tests/src/computed.rt", "change": "edited", "why": "Tests for that shortcut (#451)"}
