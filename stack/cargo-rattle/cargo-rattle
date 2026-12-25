@@ -324,6 +324,9 @@ def explain_os_error(error):
         return ("the path %s is %d characters long, which is too long%s. Use a shorter folder, such as %s"
                 % (full, len(full), " (Windows stops most programs at 259)" if os.name == "nt" else "",
                    "C:\\work" if os.name == "nt" else "~/work"))
+    if isinstance(error, PermissionError) and os.name == "nt" and path.lower().endswith(".exe"):
+        return ("cannot write %s: permission denied. If the program is still running, stop it and run "
+                "the command again" % full)  # Windows lets nobody remove a program that runs
     if isinstance(error, PermissionError):
         return ("cannot write %s: permission denied. The folder or file is read-only or locked (a folder of "
                 "OneDrive, a virus scanner or another program can do this). Use a folder that you may write "
@@ -7746,11 +7749,16 @@ def say(verb, text, quiet=False):
 
 
 def _safe_streams():
-    """Text that the console's code page cannot show (a path in Chinese) must not stop a command."""
+    """Text that the console's code page cannot show (a path in Chinese) must not stop a command. On Windows,
+    what goes to a pipe or a file is UTF-8, as what Cargo writes and what the compiler and the programs write
+    is: Python would take the system's code page, so that an editor or an agent read `J\xf6rg` as broken."""
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             try:
-                stream.reconfigure(errors="backslashreplace")
+                how = {"errors": "backslashreplace"}
+                if IS_WINDOWS and not stream.isatty() and not os.environ.get("PYTHONIOENCODING"):
+                    how["encoding"] = "utf-8"
+                stream.reconfigure(**how)
             except (OSError, ValueError):
                 pass
 
@@ -8270,7 +8278,11 @@ class Build:
 
     def fail(self, crate):
         print("error: could not compile `%s`" % crate.name, file=sys.stderr)
-        line = cargo_dependency_help(self.project.folder, "\n".join(getattr(self, "seen_output", [])))
+        said = "\n".join(getattr(self, "seen_output", []))
+        if IS_WINDOWS and " isn't UTF-8" in said:  # the compiler names the file; this is how it got so
+            print("help: the `>` of Windows PowerShell 5.1 writes UTF-16: save that file as UTF-8",
+                  file=sys.stderr)
+        line = cargo_dependency_help(self.project.folder, said)
         if line:
             print(line, file=sys.stderr)
 
@@ -12685,6 +12697,10 @@ def cmd_run(args):
     try:
         proc = subprocess.Popen([str(program)] + list(args.rest))
     except OSError as e:
+        if getattr(e, "winerror", None) == 206:  # Windows starts no program by a path of 260 characters or more
+            die("could not start %s: its path is %d characters long, which is too long. Move the project to a "
+                "shorter folder, such as C:\\work, or name a short one with --target-dir"
+                % (program, len(str(program))))
         die("could not start %s: %s" % (program, e))
     while True:
         try:  # Ctrl+C reaches the program as well; it decides what to do, and so do we after it
@@ -13736,8 +13752,14 @@ def _fmt_run(formatter, texts):
     return results
 
 
+_UTF16 = ("it is UTF-16, which the `>` of Windows PowerShell 5.1 writes: save it as UTF-8, then run this "
+          "again")
+
+
 def _fmt_decide(data):
     """(LF text for the formatter, how to give the line ends back) or (None, why) for a file that is left as it is."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):  # its line ends would be counted as mixed
+        return None, _UTF16
     kind, counts = line_ends(data)
     if kind == "mixed":
         return None, "its line ends are mixed (%s), so it is left as it is: make them all LF or all CRLF to format it" % counts
