@@ -5,6 +5,7 @@
 
 pub mod carried;
 pub mod limits;
+pub mod made;
 
 #[derive(Drop)]
 pub struct Pair { pub low: u32, pub high: u32 }

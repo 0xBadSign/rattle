@@ -12221,8 +12221,10 @@ def _st_type_name(subject):
     return "-".join(x for x in re.split(r"[<>,\s]+", subject) if x and not x.startswith("'"))
 
 
-def _st_functions(text, path, items=None, block_end=None, impl=None, found=None, skipped=None, prefix=""):
+def _st_functions(text, path, items=None, block_end=None, impl=None, found=None, skipped=None, prefix="",
+                  impls=None):
     """Every `pub fn` of a file, with the number of methods of trait impls that are passed over."""
+    impls = {} if impls is None else impls  # {a type's `impl-NAME` with its modules: how many blocks so far}
     items = _st_read(text) if items is None else items
     block_end = len(text) if block_end is None else block_end
     found = [] if found is None else found
@@ -12264,8 +12266,12 @@ def _st_functions(text, path, items=None, block_end=None, impl=None, found=None,
                     skipped[0] += sum(x.is_("fn") for x in items[j].items)
                 else:
                     where = text[head[stop].start:head[-1].end] if stop < len(head) else ""
+                    named = "%simpl-%s" % (prefix, _st_type_name(subject))
+                    impls[named] = impls.get(named, 0) + 1  # the compiler numbers the second block and on
+                    if impls[named] > 1:
+                        named = "%s-%d" % (named, impls[named])
                     _st_functions(text, path, items[j].items, items[j].end - 1, (generics, subject, where),
-                                  found, skipped, "%simpl-%s-" % (prefix, _st_type_name(subject)))
+                                  found, skipped, named + "-", impls)
             i = start = j + 1
             continue
         if it.is_("fn") and i + 1 < len(items) and items[i + 1].kind == "word":
@@ -12283,7 +12289,8 @@ def _st_functions(text, path, items=None, block_end=None, impl=None, found=None,
         if it.group("{"):  # an inline module
             back = items[max(i - 2, 0):i]
             if len(back) == 2 and back[0].is_("mod"):
-                _st_functions(text, path, it.items, it.end - 1, impl, found, skipped, prefix + back[1].text + "-")
+                _st_functions(text, path, it.items, it.end - 1, impl, found, skipped, prefix + back[1].text + "-",
+                              impls)
         i += 1
     return found, skipped[0]
 
@@ -12426,11 +12433,50 @@ def _st_definitions(text, items=None, defs=None, models=None):
     return defs, models
 
 
+def _st_enums(text, items=None, found=None):
+    """{name: [the variants without data]} of the enums that have one."""
+    items = _st_read(text) if items is None else items
+    found = {} if found is None else found
+    for i, it in enumerate(items):
+        if it.is_("enum") and i + 2 < len(items) and items[i + 1].kind == "word" and items[i + 2].group("{"):
+            parts = [re.sub(r"^(?:#\[[^\]]*\]\s*|//[^\n]*\n\s*)+", "", p)
+                     for p in _st_split(text, items[i + 2].items)]
+            plain = [p for p in parts if re.match(r"^\w+$", p)]
+            if plain:
+                found[items[i + 1].text] = plain
+        elif it.group("{"):
+            _st_enums(text, it.items, found)
+    return found
+
+
+def _st_merge_enums(others, own):
+    """The enums that a crate can name: its own, and those of the crates before it whose name only one has.
+    `others` is brought up to date; a name with two meanings there is None."""
+    merged = {**{name: v for name, v in others.items() if v}, **own}
+    for name, variants in own.items():
+        others[name] = variants if others.get(name, variants) == variants else None
+    return merged
+
+
+def _st_constructors(functions):
+    """{type: [constructors]}: public, total functions without `self` that return the type and say something
+    of it in an `ensures`. They are how a program makes a value of a type with private fields."""
+    found = {}
+    for f in functions:
+        if (f.type and not f.generics and not f.unsupported and "total" in f.marks
+                and f.returns in ("Self", f.type, f.impl_at_type) and f.texts("ensures")
+                and not any(p == "self" or how == "mut" for p, _, how in f.params)
+                and not any(re.match(r"^\w+(\*|\s+io\b)", c) for _, c in f.clauses)):
+            found.setdefault(f.type, []).append(f)
+    return found
+
+
 class _StTypes:
-    def __init__(self, structs, numbers, consts=None, closed=(), defs=None, models=()):
+    def __init__(self, structs, numbers, consts=None, closed=(), defs=None, models=(), enums=None, ctors=None):
         self.structs, self.numbers, self.consts = structs, numbers, consts or {}
         self.closed = set(closed)  # structs with a field that is not `pub`
         self.defs, self.models = defs or {}, set(models)
+        self.enums, self.ctors = enums or {}, ctors or {}
 
     def carries(self, kind, seen=()):
         """What in a value of this type can be changed without the value being compared, or None."""
@@ -12540,6 +12586,26 @@ class _StTypes:
                 named = [n for n in self.numbers if n in each]
                 out += [named[:2], named[:2][::-1]] if len(named) > 1 else []
             return [x for i, x in enumerate(out) if x not in out[:i]]
+        result = re.match(r"^Result\s*<(.+)>$", kind)
+        if result and len(_st_type_args(result.group(1))) == 2:
+            ok, err = _st_type_args(result.group(1))
+            return ([("Ok", v) for v in self.values(ok, depth + 1)[:3]]
+                    + [("Err", v) for v in self.values(err, depth + 1)[:3]])
+        if kind in self.enums:
+            return [("variant", kind, v) for v in self.enums[kind][:6]]
+        if kind in self.ctors and (kind in self.closed or kind not in self.structs):
+            made = []
+            for f in self.ctors[kind][:3]:
+                try:
+                    args = self.product([self.values(k, depth + 1) for _, k, _ in f.params], most=3)
+                    for values in args:
+                        value = {"made": kind, "by": f, "args": values}
+                        self.facts("x", kind, value)  # a clause that can't be said of these arguments raises
+                        made.append(value)
+                except _StNoValues:
+                    continue
+            if made:
+                return made
         if kind in self.structs:
             fields = self.structs[kind]
             return [{"struct": kind, "fields": list(zip([n for n, _ in fields], values))}
@@ -12570,6 +12636,15 @@ class _StTypes:
         option = re.match(r"^Option\s*<(.+)>$", kind)
         if option:
             return "None" if value == ("None",) else "Some(%s)" % self.code(option.group(1), value[1])
+        result = re.match(r"^Result\s*<(.+)>$", kind)
+        if result:
+            return "%s(%s)" % (value[0], self.code(_st_type_args(result.group(1))[value[0] == "Err"], value[1]))
+        if isinstance(value, tuple) and value[:1] == ("variant",):
+            return "%s::%s" % value[1:]
+        if isinstance(value, dict) and "made" in value:
+            return "%s::%s(%s)" % (value["made"], value["by"].name, ", ".join(
+                {"own": "", "ref": "&"}[how] + self.code(k, v)
+                for (_, k, how), v in zip(value["by"].params, value["args"])))
         array = re.match(r"^\[(.+);\s*(\w+)\]$", kind)
         if array:
             return "[%s]" % ", ".join(self.code(array.group(1), v) for v in value)
@@ -12585,8 +12660,13 @@ class _StTypes:
                                              for (n, t), (_, v) in zip(self.structs[kind], value["fields"])))
 
     def facts(self, path, kind, value):
-        """[(a term of the logic, the value that it has)] for a term `path` of this type."""
+        """[(a term of the logic, the value that it has)] for a term `path` of this type. For a value that a
+        constructor makes, [(None, what its `ensures` says of the value at `path`)]."""
         kind = re.sub(r"^&\s*(?:'\w+\s+)?", "", kind)
+        if isinstance(value, dict) and "made" in value:
+            return [(None, text) for text in self.said(path, value)]
+        if re.match(r"^Result\s*<", kind) or kind in self.enums:
+            raise _StNoValues(kind)
         if kind in _ST_UINTS:
             return [(path, str(value))]
         if kind in _ST_SINTS:
@@ -12603,7 +12683,23 @@ class _StTypes:
                     for fact in self.facts("%s.%s" % (path, n), t, v)]
         return [(path, self.term(kind, value))]
 
+    def said(self, path, value):
+        """The bodies of a constructor's `ensures`, with `result` as `path` and its parameters as their values."""
+        f = value["by"]
+        words = {"result": path}
+        for (p, kind, how), v in zip(f.params, value["args"]):
+            kind = re.sub(r"^&\s*(?:'\w+\s+)?", "", kind)
+            words[p + (".now" if how == "ref" else "")] = "(%s)" % self.term(kind, v)
+        out = []
+        for text in f.texts("ensures"):
+            body = re.sub(r"--[^\n]*", "", text[text.index("{") + 1:text.rindex("}")]).strip()
+            names = "|".join(re.escape(n) for n in sorted(words, key=len, reverse=True))
+            out.append(re.sub(r"(?<![\w.\-«])(?:%s)(?![\w\-'»])" % names, lambda m: words[m.group(0)], body))
+        return out
+
     def term(self, kind, value):
+        if isinstance(value, dict) and "made" in value:
+            raise _StNoValues(kind)
         option = re.match(r"^Option\s*<(.+)>$", kind)
         if option:
             return "None" if value == ("None",) else "(Some %s)" % self.term(option.group(1), value[1])
@@ -12621,6 +12717,10 @@ def _st_show(value):
     """A value as the output says it."""
     if value is True or value is False:
         return "true" if value else "false"
+    if isinstance(value, dict) and "made" in value:
+        return "%s::%s(%s)" % (value["made"], value["by"].name, ", ".join(map(_st_show, value["args"])))
+    if isinstance(value, tuple) and value[:1] == ("variant",):
+        return "%s::%s" % value[1:]
     if isinstance(value, dict):
         return "%s { %s }" % (value["struct"], ", ".join("%s: %s" % (n, _st_show(v)) for n, v in value["fields"]))
     if isinstance(value, list):
@@ -12628,8 +12728,8 @@ def _st_show(value):
     if value == ("None",):
         return "None"
     if isinstance(value, tuple):
-        if len(value) == 2 and value[0] == "Some":
-            return "Some(%s)" % _st_show(value[1])
+        if len(value) == 2 and value[0] in ("Some", "Ok", "Err"):
+            return "%s(%s)" % (value[0], _st_show(value[1]))
         return "(%s)" % ", ".join(map(_st_show, value))
     return str(value)
 
@@ -12736,7 +12836,8 @@ class _StHelpers:
             kind = self.concrete(kind)
             params.append(self.param(p, kind, how))
             path = _st_term_name(p) + {"own": "", "ref": ".now", "mut": ".old"}[how]
-            extra += ["requires { %s ≡ %s }" % fact for fact in self.types.facts(path, kind, v)]
+            extra += ["requires {\n        %s\n    }" % said if term is None else "requires { %s ≡ %s }" % (term, said)
+                      for term, said in self.types.facts(path, kind, v)]
             if how == "mut":
                 body.append("*%s = %s;" % (p, self.types.code(kind, next(mutable))))
         returns = self.concrete(self.f.returns)
@@ -12754,7 +12855,7 @@ def _st_env(f, values, outcome=None):
         if isinstance(value, int):
             env[name] = value
         elif isinstance(value, dict):
-            for n, v in value["fields"]:
+            for n, v in value.get("fields", ()):
                 put("%s.%s" % (name, n), v)
 
     finals = iter(outcome[1]) if outcome else iter(())
@@ -12848,10 +12949,14 @@ class _Strength(Prove):
             own = ["--contracts", pc.contracts]
         if not theorem:
             return 0, ""
-        status, out, err = self.step(
-            ["theorem", "--crate-name", name, "--output", pc.theorem] + feats + self.common(item) + iface + deps
-            + own + proof_words + ["--trial"] + [w for full in only for w in ("--only", full)]
-            + ["--no-callees", "--untracked", crate.root])
+        words = (["theorem", "--crate-name", name, "--output", pc.theorem] + feats + self.common(item) + iface + deps
+                 + own + proof_words + ["--trial"] + [w for full in only for w in ("--only", full)]
+                 + ["--no-callees", "--untracked", crate.root])
+        status, out, err = self.step(words)
+        # A newer compiler proves a library's theorem only for a caller that says that its statics get typed.
+        # No answer here says that the code keeps its contract, and so none hangs on them: `prove` types them.
+        if status != 0 and "give this step `--then-typing`" in out + err:
+            status, out, err = self.step(words[:1] + ["--then-typing"] + words[1:])
         return status, out + err
 
     def write(self, name, helpers):
@@ -13152,7 +13257,10 @@ def _st_one_crate(job, name, functions, types):
                 rests[f] = (["strength_%d_in%d" % (f.number, n)]
                             + ["strength_%d_w%d_%d" % (f.number, n, m) for m in good[:2]])
                 break
-        closed = next(filter(None, (types.hidden(made[f].concrete(k)) for _, k, _ in f.params)), None)
+        # a value that a constructor made is one that a program can make
+        closed = next(filter(None, (types.hidden(made[f].concrete(k)) for n, (_, k, _) in enumerate(f.params)
+                                    if not (witness and isinstance(witness[0][n], dict) and "made" in witness[0][n]))),
+                      None)
         if witness and closed:
             out[f] = _StVerdict(f, "open", "two outcomes keep the contract, but only an input written field by field "
                                 "shows it, and `%s` has private fields: it may be a value that no program can make"
@@ -13209,15 +13317,20 @@ def _st_run(args, work):
         job.prepare(job.project.crates[name])
     found, passed_over, number = {}, 0, 0
     defs, models = {}, set()  # of every package, as one crate's function may take another's type
+    consts, aliases, enums = {}, {}, {}
     for name in order:
         crate = job.items[name]["crate"]
-        functions, structs, numbers, consts, closed = [], {}, [], {}, set()
+        functions, structs, numbers, closed, own = [], {}, [], set(), {}
         for path in sorted((crate.folder / "src").rglob("*")):
             if path.suffix not in (".rt", ".rs") or not path.is_file():
                 continue
             text = path.read_text(encoding="utf-8")
             job.pristine[name, path] = text
+            consts.update((c, int(n)) for c, n in re.findall(r"\bconst\s+(\w+)\s*:\s*usize\s*=\s*(\d+)\s*;", text))
+            aliases.update(re.findall(r"\bconst\s+(\w+)\s*:\s*usize\s*=\s*(?:\w+::)+(\w+)\s*;", text))
+            consts.update((c, consts[other]) for c, other in aliases.items() if other in consts)
             try:
+                _st_enums(text, found=own)
                 _st_definitions(text, defs=defs, models=models)
             except _StUnreadable as why:
                 die("%s: %s" % (path.relative_to(crate.folder), why))
@@ -13231,7 +13344,6 @@ def _st_run(args, work):
                     parts = parts[:-1]
                 more, skipped = _st_functions(text, path, prefix="".join(p + "-" for p in parts))
                 _st_structs(text, found=structs, closed=closed)
-                consts.update((c, int(n)) for c, n in re.findall(r"\bconst\s+(\w+)\s*:\s*usize\s*=\s*(\d+)\s*;", text))
             except _StUnreadable as why:
                 die("%s: %s" % (path.relative_to(crate.folder), why))
             passed_over += skipped
@@ -13244,13 +13356,15 @@ def _st_run(args, work):
             f.number, number = number, number + 1
             for _, clause in f.clauses:
                 numbers += [int(x) for x in re.findall(r"(?<![\w.^])\d{1,20}(?![\w.^])", clause)]
+        ctors = _st_constructors(functions)
         if args.function:
             functions = [f for f in functions if f.name in args.function or f.title in args.function]
         twins = [(f.prefix, f.name) for f in functions]
         for f in functions:
             if twins.count((f.prefix, f.name)) > 1:
                 f.unsupported = f.unsupported or "two functions have this name (`cfg`?): which one a call means isn't read"
-        found[name] = (functions, _StTypes(structs, list(dict.fromkeys(numbers))[:6], consts, closed, defs, models))
+        found[name] = (functions, _StTypes(structs, list(dict.fromkeys(numbers))[:6], consts, closed, defs, models,
+                                        _st_merge_enums(enums, own), ctors))
     if args.list:
         for name, (functions, _) in found.items():
             for f in functions:
@@ -13301,6 +13415,9 @@ def _st_report(args, job, verdicts, passed_over, seconds):
             w = _st_witness(v)
             print("       %s\n       keeps the contract: %s\n       keeps it too:       %s"
                   % (w["inputs"] or "no inputs", w["first"], w["second"]))
+        if v.witness and any(isinstance(x, dict) and "made" in x for x in v.witness[0]):
+            print("       (an input made by a public constructor, whose `ensures` is taken at its word: "
+                  "`prove` checks it)")
         if v.why:
             print("       " + v.why.replace("\n", "\n       "))
         if f.reason:

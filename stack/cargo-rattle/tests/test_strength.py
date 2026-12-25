@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -103,6 +104,13 @@ class Reading(unittest.TestCase):
         functions, _ = cargo_rattle._st_functions("mod g { impl<'a, C: X> Gcm<'a, C> { pub fn f(&self) {} } }",
                                                   Path("lib.rt"))
         self.assertEqual(functions[0].prefix, "g-impl-Gcm-C-")
+
+    def test_a_later_block_of_a_type_has_its_number(self):
+        source = ("impl S { pub fn a(&self) {} }\nimpl T { pub fn b(&self) {} }\nimpl S { pub fn c(&self) {} }\n"
+                  "mod m { impl S { pub fn d(&self) {} } }\nimpl S { pub fn e(&self) {} }")
+        functions, _ = cargo_rattle._st_functions(source, Path("lib.rt"))
+        self.assertEqual([f.prefix for f in functions],
+                         ["impl-S-", "impl-T-", "impl-S-2-", "m-impl-S-", "impl-S-3-"])
 
     def test_the_structs(self):
         self.assertEqual(cargo_rattle._st_structs(SOURCE), {"Pair": [("low", "u32"), ("high", "u32")]})
@@ -332,6 +340,70 @@ class Hidden(unittest.TestCase):
         self.assertIn("fn strength_1_det_c(a: u32)\n{\n    prove! { ⊥ };", source)
 
 
+class Made(unittest.TestCase):
+    """Values of a type with private fields come from its constructors."""
+    SOURCE = ("pub struct C { n: u32 }\nimpl C {\n    #[total]\n    pub fn new(start: u32) -> C\n"
+              "        ensures { result.n ≡ start }\n    { C { n: start } }\n"
+              "    pub fn get(&self) -> u32\n        ensures { result ≤ self.now.n } { 0 }\n}\n")
+
+    def test_the_value_is_the_call_and_the_twin_has_what_the_constructor_says(self):
+        functions, _ = cargo_rattle._st_functions(self.SOURCE, Path("lib.rt"))
+        types = cargo_rattle._StTypes({"C": [("n", "u32")]}, [], closed={"C"},
+                                      ctors=cargo_rattle._st_constructors(functions))
+        value = types.values("C")[1]
+        self.assertEqual(types.code("C", value), "C::new(1u32)")
+        twin = cargo_rattle._StHelpers(functions[1], types).twin("w", (value,), (1, ()))
+        self.assertIn("self.now.n ≡ (1)", twin)
+        self.assertNotIn("result.n", twin)
+
+    def test_a_constructor_that_may_not_end_or_says_nothing_is_none(self):
+        for source in ("impl C { pub fn new() -> C\n    ensures { result.n ≡ 0 } { x } }",
+                       "impl C { #[total]\n    pub fn new() -> C { x } }"):
+            functions, _ = cargo_rattle._st_functions(source, Path("lib.rt"))
+            self.assertEqual(cargo_rattle._st_constructors(functions), {}, source)
+
+    def test_results_and_enums(self):
+        types = cargo_rattle._StTypes({}, [], enums=cargo_rattle._st_enums("enum E { A, B }\nenum F { C(u32) }\nenum G { D, H(u8) }"))
+        self.assertEqual(types.enums, {"E": ["A", "B"], "G": ["D"]})
+        values = types.values("Result<u32, E>")
+        self.assertEqual(types.code("Result<u32, E>", values[0]), "Ok(0u32)")
+        self.assertEqual(types.code("Result<u32, E>", values[-1]), "Err(E::B)")
+
+
+class Enums(unittest.TestCase):
+    def test_a_crate_reads_its_own_enum_and_no_name_with_two_meanings(self):
+        others = {}
+        merge = cargo_rattle._st_merge_enums
+        self.assertEqual(merge(others, {"Error": ["Long"], "Kind": ["A"]}), {"Error": ["Long"], "Kind": ["A"]})
+        self.assertEqual(merge(others, {"Error": ["Other"]}), {"Error": ["Other"], "Kind": ["A"]})
+        self.assertEqual(merge(others, {}), {"Kind": ["A"]})
+
+
+class TrialProof(unittest.TestCase):
+    def test_a_compiler_that_asks_for_then_typing_gets_it_and_no_other_does(self):
+        """Preview 4 refuses a library's theorem without it; preview 2 doesn't know the word."""
+        for asks in (True, False):
+            job = object.__new__(cargo_rattle._Strength)
+            crate = types.SimpleNamespace(kind="lib", root="lib.rt")
+            job.items = {"c": {"crate": crate, "pc": types.SimpleNamespace(contracts="c.rtk", theorem="c.rth"),
+                               "library": []}}
+            job.groups = lambda crate: ([], [], [])
+            job.feature_flags = job.common = job.contract_words = lambda *a: []
+            job.interface_words = job.antt_words = lambda *a, **k: []
+            seen = []
+
+            def step(words):
+                seen.append(words)
+                if asks and words[0] == "theorem" and "--then-typing" not in words:
+                    return 1, "", "error: ... and give this step `--then-typing` to say so"
+                return 0, "", ""
+
+            job.step = step
+            self.assertEqual(job.check_crate("c", True), (0, ""))
+            self.assertEqual([("--then-typing" in w) for w in seen],
+                             [False, False, True] if asks else [False, False])
+
+
 class NotCompared(unittest.TestCase):
     """What a helper's equality says nothing of."""
 
@@ -434,6 +506,9 @@ class RealCompiler(unittest.TestCase):
                 if name.startswith("carried_"):
                     self.assertEqual(entry["verdict"], "open", (name, entry))
             self.assertEqual(sum(n.startswith("carried_") for n in found), 7)
+            self.assertEqual(found["Counter::made_lax"]["verdict"], "loose", found["Counter::made_lax"])
+            self.assertIn("Counter::new(", found["Counter::made_lax"]["witness"]["inputs"])
+            self.assertEqual(found["Counter::made_fixed"]["verdict"], "fixed", found["Counter::made_fixed"])
             after = sorted((p.relative_to(package).as_posix(), p.read_bytes())
                            for p in package.rglob("*") if p.is_file())
             self.assertEqual(before, after, "strength changed the package")

@@ -575,12 +575,17 @@ pub fn halve(a: u32) -> u32
 `--deny-loose` ends with status 101 if a function is loose with no such line; `--message-format json` gives one object
 for each function.
 
+**Inputs of a type with private fields** are made by calling its public constructors (`#[total]`, with an `ensures`),
+as a program would. What the constructor's `ensures` says of the value is taken at its word: `prove` checks it.
+
+**Time.** A contract over a heavy spec (a cipher, say) can make one crate take minutes.
+
 **Not handled yet** (each comes out `open` or is not listed):
 
 - methods of traits and trait impls (not listed), `unsafe`, `async`, `#[unconfined]`, `impl`/`dyn` parameters, `&mut` and `Ghost` results;
-- a counterexample for floats, strings, `char`, `HashMap`, enums of your own, generic structs, or a `spec` or `always` clause;
-- a counterexample that needs an input with private fields: it is printed, and the function stays `open`, since no
-  program may be able to make that value;
+- a counterexample for floats, strings, `char`, `HashMap`, enum variants with data, generic structs, or a `spec` or `always` clause;
+- a counterexample that needs an input with private fields written field by field, where no public constructor makes
+  the value: it is printed, and the function stays `open`, since no program may be able to make that value;
 - a function is `open`, with the reason, if what comes out has an `impl Model`, or if it takes a nested `&mut`, a raw
   pointer, a `Cell`, an `FnMut` or another value that a call may change unseen, or has `always`, `requires*`,
   `ensures*`, a ghost parameter or a clause about IO;
