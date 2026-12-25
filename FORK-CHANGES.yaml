@@ -1716,3 +1716,5 @@ files:
   - {"path": "rattle/compiler/backend/build/src/generate.rt", "change": "edited", "why": "Adds that note (#140)"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`--opt-functions` and `--opt-passes`, which hold the MIR optimizer to part of a program to find what broke it (#140)"}
   - {"path": "rattle/compiler/cli/rattle/src/config.rt", "change": "edited", "why": "Gives those limits to the backend (#140)"}
+  - {"path": "rattle/compiler/interpreter/src/machine/statics.rt", "change": "edited", "why": "A lazy static that is a packed array of bytes fills its memory from the bytes, with no value for each (#451)"}
+  - {"path": "rattle/compiler/interpreter/tests/src/computed.rt", "change": "edited", "why": "Tests for that shortcut (#451)"}
