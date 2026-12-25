@@ -467,13 +467,15 @@ A step that fails, or ends with no output, stops the proof; `Proved` is printed 
 `--check-kit` only checks the kit's files.
 
 **Loop invariants that you don't write.** `cargo rattle prove --fill` helps where a proof stops at a loop and
-`proofs/` still holds only the default tactic's line. It runs `prove` on copies of the package with guessed invariants
-(what the loop has left of its list, the contract's clauses said of the items behind it, counters and their bounds),
-keeps the guesses that hold at entry and after a turn, and writes `proofs/Invariants.antt` and `proofs/Lib.antt` if
-together they prove the package. Then it proves once more, as usual, and only that run says "Proved". A guess is
+`proofs/` is still one `Lib.antt` with the line that `new` writes (with any other line, a comment too, it writes
+nothing). It runs `prove` on copies of the package with guessed invariants (what the loop has left of its list, the
+contract's clauses said of the items behind it, counters and their bounds), keeps the guesses that hold at entry and
+after a turn, and writes `proofs/Invariants.antt` and `proofs/Lib.antt` if together they prove the package. Then it
+proves once more, as usual, and only that run says "Proved"; if it does not, `proofs/` is put back. A guess is
 checked like text that you wrote, so a wrong one is refused; your code and contracts are not touched. It takes a few
-to a few dozen extra runs, finds nothing for many loops, and does nothing for a package that is proved as it is.
-It needs `fill.py` beside `cargo-rattle`, and it does not go with `--message-format json`.
+to a few dozen extra runs, gives up after 300 seconds (`--fill-seconds`), finds nothing for many loops, and does
+nothing for a package that is proved as it is. It needs `fill.py` beside `cargo-rattle`, it copies no package that
+holds a link, and it does not go with `--message-format json`.
 
 If AnTT reaches its step limit, use `cargo rattle prove --step-limit COUNT` to change the budget for
 each proof task. `COUNT` is a positive integer less than 2^64. Without the option, each task has

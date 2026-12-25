@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Guess the loop invariants of a package that has none, and keep only what the checker accepts.
 
-    python3 fill.py PACKAGE --cargo-rattle PATH
+This is `cargo rattle prove --fill`; cargo-rattle loads it and calls `fill`, which writes nothing in the package.
 
 A guess is text: a record in proofs/Invariants.antt and a few lemmas in proofs/Lib.antt. It is checked by the same
 `cargo rattle prove` that checks a text written by hand, so a wrong guess can only fail. Nothing here is trusted, and
@@ -13,7 +13,6 @@ are never written.
 The search is Houdini's: each candidate clause is tried alone beside the clauses that hold at any loop over a list;
 those that hold at entry and after a turn are kept, and then all of them together have to prove the function.
 """
-import argparse
 import json
 import os
 import re
@@ -21,11 +20,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 # The line that `cargo rattle new` writes. A package whose proofs/ says more is its author's, and is left alone.
 DEFAULT = "pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic"
+# The one comment that may stand above it: the one that `new` writes. Any other line is somebody's, and is kept.
+TEMPLATE = "-- Turns on the default tactic, which tries to prove every goal that your contracts leave open."
+SECONDS = 300  # for one whole search. The slowest of 50 packages of one function took under 90.
 MOST_CANDIDATES = 24  # for one loop: each is a run of the prover
 
 # Facts about what a loop over a list has left: `drop k list` is the list from its k-th element on.
@@ -439,22 +442,46 @@ def record(crate, source, ghosts, chosen):
     return "\n".join(text) + "\n"
 
 
+class OutOfTime(Exception):
+    pass
+
+
 class Prover:
-    def __init__(self, package, cargo_rattle, work, threads, compiler=None):
+    def __init__(self, package, cargo_rattle, work, threads, compiler=None, options=(), seconds=SECONDS):
         self.package, self.cargo_rattle, self.work, self.threads = package, cargo_rattle, work, threads
-        self.env = dict(os.environ, RATTLE_COMPILER=compiler) if compiler else None
+        # A trial's folder is new each time, so antt's cache of it would never be read again, only fill the disk.
+        self.env = dict(os.environ, CARGO_RATTLE_PROVE_CACHE="0")
+        if compiler:
+            self.env["RATTLE_COMPILER"] = compiler
+        self.options = list(options)
+        self.deadline = time.monotonic() + seconds
         self.runs = 0
+
+    def left(self):
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise OutOfTime
+        return left
+
+    def copy(self, source, to):
+        self.left()
+        return shutil.copy2(source, to)
 
     def prove(self, files):
         """(proved, names of the open goals as (function, goal), whether it stopped at an error) with FILES in proofs/."""
         self.runs += 1
         folder = Path(tempfile.mkdtemp(dir=self.work))
-        shutil.copytree(self.package, folder / "p", ignore=shutil.ignore_patterns("target"))
+        shutil.copytree(self.package, folder / "p", ignore=shutil.ignore_patterns("target", ".git"),
+                        copy_function=self.copy)
         for name, text in files.items():
             (folder / "p/proofs" / name).write_text(text, encoding="utf-8", newline="\n")
-        ran = subprocess.run([sys.executable, "-B", str(self.cargo_rattle), "prove", "--message-format", "json",
-                              "--no-values", "--no-unfold", "--jobs", str(self.threads)],
-                             cwd=folder / "p", env=self.env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        try:
+            ran = subprocess.run([sys.executable, "-B", str(self.cargo_rattle), "prove", "--message-format", "json",
+                                  "--no-values", "--no-unfold", "--jobs", str(self.threads)] + self.options,
+                                 cwd=folder / "p", env=self.env, capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", timeout=self.left())  # a killed `prove` takes its compiler with it
+        except subprocess.TimeoutExpired:
+            raise OutOfTime from None
         proved, goals, broken = False, set(), False
         for line in ran.stdout.splitlines():
             try:
@@ -472,26 +499,59 @@ class Prover:
         return proved, goals, broken or not (proved or goals)
 
 
-def fill(package, cargo_rattle, parallel=4, threads=2, log=lambda line: None, compiler=None):
-    """The files to write into proofs/ so that PACKAGE is proved, or None with the reason."""
+def holds(proofs):
+    """name -> bytes of what is in proofs/; None for what is not a plain file."""
+    if not proofs.is_dir():
+        return {}
+    return {p.name: p.read_bytes() if p.is_file() and not p.is_symlink() else None for p in proofs.iterdir()}
+
+
+def first_link(package):
+    for folder, folders, files in os.walk(package):
+        folders[:] = [f for f in folders if f not in ("target", ".git")]
+        for name in folders + files:
+            if os.path.islink(os.path.join(folder, name)):
+                return os.path.join(folder, name)
+    return None
+
+
+def fill(package, cargo_rattle, parallel=4, threads=2, log=lambda line: None, compiler=None, options=(),
+         seconds=SECONDS):
+    """(files to write into proofs/ so that PACKAGE is proved, number of runs), or (None, the reason). Each trial
+    runs on a copy, with OPTIONS added to `prove`; the whole search ends after SECONDS."""
     package = Path(package)
     proofs = package / "proofs"
-    there = sorted(p.name for p in proofs.iterdir()) if proofs.is_dir() else []
-    lib = (proofs / "Lib.antt").read_text(encoding="utf-8") if "Lib.antt" in there else ""
-    said = [line.strip() for line in lib.splitlines() if line.strip() and not line.strip().startswith("--")]
-    if there != ["Lib.antt"] or said != [DEFAULT]:
-        return None, "proofs/ holds more than the default tactic's line, and nothing of yours is changed"
-    crate = json.loads((package / "Rattle.json").read_text(encoding="utf-8"))["name"].replace("-", "_")
-    source = (package / "src/lib.rt").read_text(encoding="utf-8") if (package / "src/lib.rt").is_file() else None
-    if source is None:
-        source = (package / "src/main.rt").read_text(encoding="utf-8")
+    before = holds(proofs)
+    lib = before.get("Lib.antt") if list(before) == ["Lib.antt"] else None
+    said = [line.strip() for line in (lib or b"").decode("utf-8-sig", "replace").splitlines() if line.strip()]
+    if said not in ([DEFAULT], [TEMPLATE, DEFAULT]):
+        return None, ("--fill writes only where proofs/ is one Lib.antt with the line that `new` writes, "
+                      "and nothing of yours is changed")
+    # A copy would follow a link, to a folder of any size or to a device without an end.
+    link = first_link(package)
+    if link:
+        return None, "%s is a link, and --fill does not copy a package with one" % link
+    prover = Prover(package, cargo_rattle, None, threads, compiler, options, seconds)
+    try:
+        files, why = search(package, prover, parallel, log)
+    except OutOfTime:
+        return None, "no answer within %d seconds (%d runs); --fill-seconds gives it longer" % (seconds, prover.runs)
+    if files is not None and holds(proofs) != before:
+        return None, "proofs/ changed while --fill ran, so nothing is written over it"
+    return files, why
+
+
+def search(package, prover, parallel, log):
+    crate = json.loads((package / "Rattle.json").read_text(encoding="utf-8-sig"))["name"].replace("-", "_")
+    root = package / "src/lib.rt"
+    source = (root if root.is_file() else package / "src/main.rt").read_text(encoding="utf-8-sig")
     ghosts = [g.strip() for g in re.findall(r"ghost\s*\{\s*(from [^;}]+?)\s*;?\s*\}\s*;", strip_comments(source))]
     specs_file = package / "specs/Lib.antt"
-    specs_text = specs_file.read_text(encoding="utf-8") if specs_file.is_file() else ""
+    specs_text = specs_file.read_text(encoding="utf-8-sig") if specs_file.is_file() else ""
     specs = spec_bodies(specs_text)
 
     with tempfile.TemporaryDirectory(prefix="fill-") as work:
-        prover = Prover(package, cargo_rattle, work, threads, compiler)
+        prover.work = work
         first = prover.prove({})
         if first[0]:
             return None, "the package is proved as it is"
@@ -556,25 +616,3 @@ def fill(package, cargo_rattle, parallel=4, threads=2, log=lambda line: None, co
         if proved:
             return files, prover.runs
         return None, "no guess is enough; %d runs, and %s" % (prover.runs, ", ".join(sorted(g[1] for g in goals)) or "an error")
-
-
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("package")
-    ap.add_argument("--cargo-rattle", required=True)
-    ap.add_argument("--write", action="store_true", help="write the files into proofs/ if they prove the package")
-    ap.add_argument("--verbose", action="store_true")
-    args = ap.parse_args(argv)
-    files, why = fill(args.package, args.cargo_rattle, log=print if args.verbose else lambda line: None)
-    if files is None:
-        print("not filled: %s" % why)
-        return 1
-    for name, text in files.items():
-        if args.write:
-            (Path(args.package) / "proofs" / name).write_text(text, encoding="utf-8", newline="\n")
-    print("filled after %d runs" % why)
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

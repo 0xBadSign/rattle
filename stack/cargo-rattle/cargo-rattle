@@ -12719,29 +12719,77 @@ def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed
     report.finish(verdict, exit_status, message, assumed=assumed, may_lack=may_lack, alone=alone)
 
 
-def _prove_fill(args):
-    """`prove --fill`: write guessed loop invariants into proofs/ if they prove the package. fill.py, beside this
-    file, does the guessing by running `prove` on copies; what follows is an ordinary `prove` of what it wrote,
-    and that alone says whether the package is proved."""
-    folder = next((f for f in [Path.cwd(), *Path.cwd().parents] if (f / "Rattle.json").is_file()), None)
+def _prove_fill(args, job):
+    """The guessing of `prove --fill`: (files, what each replaces) if guessed loop invariants prove the package of
+    JOB, else None. fill.py, beside this file, runs `prove` on copies; nothing of the package is written here."""
+    folder = job.project.folder
     source = Path(__file__).resolve().with_name("fill.py")
-    if folder is None or not source.is_file():
-        print("note: --fill found no %s, so it guesses nothing" % ("Rattle.json" if folder is None else source),
+    proofs = folder / "proofs"
+    if not source.is_file():
+        print("note: --fill found no %s, so it guesses nothing" % source, file=sys.stderr)
+        return None
+    if is_link(proofs) or (proofs.is_dir() and any(is_link(p) for p in proofs.iterdir())):
+        print("note: --fill writes nothing where proofs/ is or holds a link", file=sys.stderr)
+        return None
+    options = ["--features=%s" % f for f in getattr(args, "features", None) or []]
+    options += ["--" + flag.replace("_", "-") for flag in ("all_features", "no_default_features", "offline", "locked")
+                if getattr(args, flag, False)]
+    if getattr(args, "step_limit", None) is not None:
+        options += ["--step-limit", str(args.step_limit)]
+    try:
+        module = types.ModuleType("fill")
+        module.__file__ = str(source)
+        exec(compile(source.read_bytes(), str(source), "exec"), module.__dict__)
+        files, why = module.fill(folder, os.path.abspath(__file__), compiler=str(job.compiler.exe.parent),
+                                 options=options, threads=min(2, job.threads),
+                                 parallel=max(1, min(4, job.threads // 2)),
+                                 seconds=getattr(args, "fill_seconds", None) or module.SECONDS)
+        if files is None:
+            print("note: --fill wrote nothing: %s" % why, file=sys.stderr)
+            return None
+        old = {name: (proofs / name).read_bytes() if (proofs / name).is_file() else None for name in files}
+    except Exception as e:  # a source that fill.py misreads must not hide what `prove` had to say
+        print("note: --fill wrote nothing: fill.py failed (%s: %s)" % (type(e).__name__, e), file=sys.stderr)
+        return None
+    print("note: --fill found a guess after %d trial runs" % why, file=sys.stderr)
+    return files, old
+
+
+def _prove_filled(args, proofs, files, old):
+    """Write FILES into PROOFS and prove as usual. That run alone says whether the package is proved; if it does
+    not end so, each file is again as OLD has it."""
+    new = {name: text.encode("utf-8") for name, text in files.items()}
+    proved = False
+    try:
+        for name in sorted(new):
+            try:
+                write_plain(proofs / name, new[name])
+            except OSError as e:
+                die("--fill could not write %s: %s" % (proofs / name, e.strerror or e))
+        cmd_prove(args)
+        proved = True
+        print("note: --fill wrote proofs/%s; they are yours to read and keep" % " and proofs/".join(sorted(new)),
               file=sys.stderr)
-        return False
-    module = types.ModuleType("fill")
-    module.__file__ = str(source)
-    exec(compile(source.read_bytes(), str(source), "exec"), module.__dict__)
-    compiler = compiler_or_die(getattr(args, "compiler", None))
-    files, why = module.fill(folder, os.path.abspath(__file__), compiler=str(compiler.exe.parent))
-    if files is None:
-        print("note: --fill wrote nothing: %s" % why, file=sys.stderr)
-        return False
-    for name, text in files.items():
-        write_plain(folder / "proofs" / name, text.encode("utf-8"))
-    print("note: --fill wrote proofs/%s after %d trial runs; they are yours to read and keep"
-          % (" and proofs/".join(sorted(files)), why), file=sys.stderr)
-    return True
+    finally:
+        if not proved:
+            _prove_unfill(proofs, new, old)
+
+
+def _prove_unfill(proofs, new, old):
+    for name, data in old.items():
+        path = proofs / name
+        try:
+            now = path.read_bytes() if path.is_file() else None
+            if now == data:
+                continue
+            if now is None or not new[name].startswith(now):  # not ours, whole or cut short: somebody's edit
+                print("note: %s changed while --fill ran, so it is left as it is" % path, file=sys.stderr)
+            elif data is None:
+                path.unlink()
+            else:
+                path.write_bytes(data)
+        except OSError as e:
+            print("warning: %s could not be put back: %s" % (path, e.strerror or e), file=sys.stderr)
 
 
 def cmd_prove(args):
@@ -12763,6 +12811,9 @@ def cmd_prove(args):
     wants_json = getattr(args, "message_format", "human") == "json"
     if getattr(args, "fill", False) and wants_json:
         die("--fill does not go with --message-format json")
+    seconds = getattr(args, "fill_seconds", None)
+    if seconds is not None and seconds <= 0:
+        die("--fill-seconds must be a positive number")
     try:
         job = Prove(args)
         order, results = job.run()
@@ -12776,9 +12827,14 @@ def cmd_prove(args):
                 if lock is not None:
                     lock.close()
             job.lock = job.outer_lock = None
-            if _prove_fill(args):
+            try:
+                filled = _prove_fill(args, job)
+            except KeyboardInterrupt:
+                print("\ninterrupted", file=sys.stderr)
+                sys.exit(_BUILD_INTERRUPTED)
+            if filled:
                 args.fill = False  # the run that counts is an ordinary one
-                return cmd_prove(args)
+                return _prove_filled(args, job.project.folder / "proofs", *filled)
         print("error: %s, so nothing is proved" % why, file=sys.stderr)
         if job is not None and job.step_failed and job.json is None and not job.older_compiler:
             print("help: change the code, its contract or proofs/, then run `cargo rattle prove` again",
@@ -19796,6 +19852,8 @@ def main():
                    "default tactic's line, try guessed ones and write those that prove the package into proofs/. "
                    "A guess is checked like a proof written by hand, so a wrong one is refused; your contracts "
                    "are never changed. It costs several runs of the prover")
+    p.add_argument("--fill-seconds", type=int, metavar="SECONDS",
+                   help="how long --fill may search before it gives up (default: 300)")
     p.add_argument("--run-values", action="store_true", help="also build the function and run it on the values "
                    "of a refused goal, to say what it returns. This starts the package's own code: use it on "
                    "a package that you wrote or have read")
