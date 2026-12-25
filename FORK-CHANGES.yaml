@@ -1779,3 +1779,4 @@ files:
   - {"path": "antt/tools/debug-only-places/places.py", "change": "edited", "why": "reads Rust sources by regular expression, so it takes a quarter of the time"}
   - {"path": "antt/tools/american/american.py", "change": "edited", "why": "skips the texts that no rule can turn, so it takes a fraction of the time"}
   - {"path": "antt/tools/no-default-stack/rewrite.py", "change": "deleted", "why": "a finished one-off rewrite, which nothing runs and which would damage the sources of today"}
+  - {"path": "antt/tools/recursion-audit/audit.sh", "change": "edited", "why": "one cargo check of all audited crates makes their LLVM IR (through emit-ir.sh), in place of thirteen full builds"}
