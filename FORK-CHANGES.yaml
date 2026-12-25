@@ -1774,3 +1774,5 @@ files:
   - {"path": "antt/crates/antt-values/src/globals/reads.rs", "change": "edited", "why": "Without what nothing calls: `is_loaded`"}
   - {"path": "antt/crates/antt/tests/common/mod.rs", "change": "edited", "why": "Windows: helpers that write the paths in antt's output with `/`, and an editor's URI (#289); without the module `consumer`, which nothing called"}
   - {"path": "antt/docs/elaborator/s7-report-and-formatter.md", "change": "edited", "why": "Names `lines_spelling` in the place of `lines_placing`, which is gone"}
+  - {"path": "antt/Cargo.toml", "change": "edited", "why": "the cfg name antt_kept_types_probe, which nothing uses, is no longer allowed"}
+  - {"path": "antt/bench/measure.sh", "change": "edited", "why": "no longer speaks of an antt/.cargo/config.toml that is not there"}
