@@ -784,6 +784,9 @@ def cmd_add(args):
     name, version = manifest.get("name"), manifest.get("version")
     if not name or not version:
         die("the manifest inside has no name/version")
+    problem = _entry_problem(name, version)
+    if problem:
+        die("the manifest inside names %s %s, and %s" % (q(name), q(version), problem))
 
     prog = Path.cwd() / PROGRAM_MANIFEST
     prog_manifest = _json_object(prog) if prog.exists() else {"packages": {}}
@@ -1043,6 +1046,15 @@ def _archive_manifest(path, sha256):
     if type(manifest) is not dict:
         return None, "unreadable", "the %s is not a JSON object" % MANIFEST
     return manifest, "archive", None
+
+
+def _entry_problem(name, version):
+    """Why a build cannot use a package of this name and version, or None. Both go into the
+    name of its folder and its archive."""
+    if type(name) is str and type(version) is str and _NAME_OK.match(name) and _VERS.fullmatch(version):
+        return None
+    return ("a name has only lowercase letters and digits, underscores and dashes, starting with "
+            "a letter, and a version three numbers, as in 1.2.3")
 
 
 def _load_dependency(name, entry, base, archives, problems):

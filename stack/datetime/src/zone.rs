@@ -180,12 +180,25 @@ impl Rule {
     fn at(&self, t: i64) -> Local {
         let Some((daylight, start, end)) = &self.daylight else { return self.standard.clone() };
         let standard = i64::from(self.standard.offset.0);
-        let year = Date::from_days((t + standard).div_euclid(86_400)).year();
+        // Work in the year of t's local standard time. A rule whose daylight
+        // time spans New Year has a change in the year before or after that
+        // one, so pair each start with its own end across all three years.
+        // Checked arithmetic keeps an extreme t from overflowing here.
+        let Some(local) = t.checked_add(standard) else { return self.standard.clone() };
+        let year = Date::from_days(local.div_euclid(86_400)).year();
         // Each change is at a local time: the start in standard time, the end in daylight time.
-        let instant = |change: &Change, offset: i64| change.day.days(year) * 86_400 + i64::from(change.at) - offset;
-        let starts = instant(start, standard);
-        let ends = instant(end, i64::from(daylight.offset.0));
-        let in_daylight = if starts < ends { starts <= t && t < ends } else { !(ends <= t && t < starts) };
+        let instant = |year: i64, change: &Change, offset: i64| {
+            change.day.days(year).checked_mul(86_400)?.checked_add(i64::from(change.at))?.checked_sub(offset)
+        };
+        let daylight_offset = i64::from(daylight.offset.0);
+        let in_daylight = [year - 1, year, year + 1].into_iter().any(|year| {
+            let Some(starts) = instant(year, start, standard) else { return false };
+            // An end that is not after the start belongs to the next year.
+            let ends = instant(year, end, daylight_offset)
+                .filter(|&ends| ends > starts)
+                .or_else(|| instant(year + 1, end, daylight_offset));
+            starts <= t && ends.is_some_and(|ends| t < ends)
+        });
         if in_daylight { daylight.clone() } else { self.standard.clone() }
     }
 }
