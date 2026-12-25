@@ -15,7 +15,8 @@ $ cargo rattle pack [FOLDER]    # make NAME-VERSION.zip; print its sha256
 $ cargo rattle add URL          # download, check sha256, write the dependency entry
 $ cargo rattle add NAME[@VERSION] # write the entry that the index has for a package
 $ cargo rattle remove NAME...    # take dependencies out of Rattle.json, as cargo remove does
-$ cargo rattle add --path DIR   # use a package's folder, in place of the entry of that name
+$ cargo rattle add --path DIR   # use a package's folder, in place of the entry of that name,
+                                # and add the folders that its `packages` name by path
 $ cargo rattle proof-status     # render the verdict table: what proved what
 $ cargo rattle status           # list each function: proved, unproved, no contract, or foreign and assumed
 $ cargo rattle contracts        # each function's signature and contract (--message-format json for tools)

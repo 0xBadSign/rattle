@@ -742,18 +742,50 @@ def add_folder(given):
             % (name, clash[0], prog, clash[2]))
     old = program["packages"].get(name)
     new = {"version": version, "path": path}
-    if old == new:
+    needed = _path_packages_needed(folder, manifest, here, set(program["packages"]) | {name, program.get("name")})
+    program["packages"][name] = new
+    for other, entry in needed:
+        program["packages"][other] = entry
+    if old == new and not needed:
         print("cargo rattle: %s %s is %s already" % (name, visible(version), visible(path)))
         return
-    program["packages"][name] = new
     write_plain(prog, json.dumps(program, indent=2) + "\n")
     print("cargo rattle: added %s %s (%s)" % (name, visible(version), visible(path)))
-    if type(old) is dict:
+    for other, entry in needed:
+        print("cargo rattle: added %s %s (%s), which %s needs"
+              % (visible(other), visible(entry["version"]), visible(entry["path"]), name))
+    if type(old) is dict and old != new:
         print("  it replaces %s %s (%s) for every package that uses it"
               % (name, visible(old.get("version")), visible(old.get("path") or old.get("url"))))
         if "url" in old:
             print("  to go back: cargo rattle add %s" % visible(old["url"]))
     print("  a build reads the folder as it is: there is no sha256 to check")
+
+
+def _path_packages_needed(folder, manifest, here, have):
+    """[(name, entry)] for the packages that the manifest of `folder` takes by path, and those they take,
+    less the names in `have`: a build reads `packages` from the program's manifest only. What cannot be read
+    is left out, and the build then names it."""
+    found, todo, have = [], [(folder, manifest)], set(have)
+    while todo:
+        folder, manifest = todo.pop(0)
+        packages = manifest.get("packages")
+        for name, entry in (packages.items() if type(packages) is dict else ()):
+            if name in have or type(entry) is not dict or type(entry.get("path")) is not str:
+                continue
+            try:
+                other = (folder / entry["path"]).resolve()
+                theirs = read_json(other / MANIFEST)
+                path = Path(os.path.relpath(other, here)).as_posix()
+            except (OSError, ValueError):
+                continue
+            version = theirs.get("version") if type(theirs) is dict else None
+            if type(version) is not str or theirs.get("name") != name or not _NAME_OK.match(name):
+                continue
+            have.add(name)
+            found.append((name, {"version": version, "path": path}))
+            todo.append((other, theirs))
+    return found
 
 
 def cmd_add(args):
