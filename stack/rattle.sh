@@ -58,9 +58,6 @@ KNOWN_LIBRARY=(
 # The library builds, but its tests do not.
 KNOWN_TESTS_DO_NOT_BUILD=(
   "foreign|it has no tests, and Rattle's test-list refuses that"
-  "crypto|include_str! of a file outside the folder of the crate's root"
-  "tls|include_str! of a file outside the folder of the crate's root"
-  "deploy|include_str! of a file outside the folder of the crate's root"
 )
 
 # The test builds and runs, and fails.
@@ -219,11 +216,28 @@ for spec in "${CRATES[@]}"; do
   fi
 done
 
+# Rattle's `include_str!` reads nothing outside the folder of the crate's root, and the tests of these crates read
+# files beside src/ (tls: the proved texts of crypto/tls). Their tests are built from a copy, whose root is lib.rs
+# with a `#[path]` for each module, one folder above the crate: from there, what they read is inside.
+copied_test_root() {
+  local folder=$1 root=$out/roots/$1/test_root.rs
+  mkdir -p "$out/roots/$folder/$folder"
+  cp -R "$here/$folder/." "$out/roots/$folder/$folder/"
+  if [ "$folder" = tls ]; then
+    mkdir -p "$out/roots/tls/crypto"
+    cp -R "$here/crypto/tls" "$out/roots/tls/crypto/"
+  fi
+  awk -v dir="$folder/src" '/^(pub(\(crate\))? )?mod [a-z0-9_]+;/ { name = $NF; sub(";", "", name)
+    printf "#[path = \"%s/%s.rs\"]\n", dir, name } { print }' "$here/$folder/src/lib.rs" > "$root"
+  echo "$root"
+}
+
 # ---- one crate's tests: build with --tests, list, build the harness, run each test -----------------------
 run_crate() {
   local folder=$1 name=$2 deps=$3 id test expected text status reason passed=0 failed=0
   local log=$out/log/$name root=$here/$folder/src/lib.rs
   [ "$folder" != http ] || root=$here/http/test_root.rs
+  case $folder in crypto|tls|deploy) root=$(copied_test_root "$folder") ;; esac
   [ "$(cat "$out/log/$name.lib")" = ok ] || { echo "no library" > "$log.tests"; return; }
   if ! build_crate "$name" "$root" "$out/tests" --tests > "$log.tests.log" 2>&1; then
     echo "failed to build" > "$log.tests"; first_error "$log.tests.log" >> "$log.tests"; return
