@@ -295,11 +295,27 @@ impl<'src> Checker<'src> {
             }));
         }
 
+        // The library implements some traits for `&[T]` that Rust has on `[T]`, such as `Ord`. rustc finds
+        // those at the shared borrow of the slice, before a unique one. A trait of the program's own that
+        // is implemented for `&[T]` is not found there by rustc, so it stays after the unique borrow.
+        let late = self.probe_all_but_clone(ty, in_scope)?;
+        if let Some((method, self_ty)) = late
+            && method.item.is_in_library()
+        {
+            self.share_array_under(place);
+            let receiver = self.borrow(Access::Shared, shared);
+            return Ok(Some(Pick {
+                method,
+                self_ty,
+                receiver,
+            }));
+        }
+
         if let Some(pick) = self.search_lent_uniquely(span, place, name, in_scope)? {
             return Ok(Some(pick));
         }
 
-        match self.probe_all_but_clone(ty, in_scope)? {
+        match late {
             Some((method, self_ty)) => {
                 self.share_array_under(place);
                 let receiver = self.borrow(Access::Shared, shared);
