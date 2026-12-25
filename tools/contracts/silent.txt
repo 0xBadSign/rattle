@@ -94,7 +94,6 @@ core::cell::traits::<OnceCell<T> as From<T>>::from: result
 core::cell::traits::<RefCell<T> as Default>::default: result
 core::cell::traits::<RefCell<T> as From<T>>::from: result
 core::char::char::encode_utf8: buffer
-core::char::convert::ParseCharError::was_empty: result
 core::char::unicode::<CaseMapping as ExactSizeIterator>::len: result
 core::char::unicode::is_escaped: result
 core::char::unicode::is_final_sigma: result
@@ -169,7 +168,6 @@ core::object::unproved::address_of_hidden: result
 core::ops::index::DerefUnsizedMut::deref_mut: result, self
 core::option::deref::to_targets!::<$outer as $crate::option::ToTarget>::to_target: result
 core::panicking::Location::text: result
-core::panicking::LocationText::as_bytes: result
 core::panicking::caller: result
 core::patterns::discriminant_with: result
 core::patterns::open: room

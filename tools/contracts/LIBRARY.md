@@ -61,7 +61,7 @@ Written by `python3 -B tools/contracts/library.py --write`.
 | `core::cell::traits` | none |
 | `core::char` | some |
 | `core::char::ascii` | all |
-| `core::char::convert` | none |
+| `core::char::convert` | all |
 | `core::char::escape` | all |
 | `core::char::escape::ascii` | all |
 | `core::char::unicode` | some |
@@ -181,7 +181,7 @@ Written by `python3 -B tools/contracts/library.py --write`.
 | `core::option::iter` | all |
 | `core::option::slices` | all |
 | `core::option::unchecked` | all |
-| `core::panicking` | none |
+| `core::panicking` | some |
 | `core::patterns` | some |
 | `core::ptr` | some |
 | `core::ptr::accesses` | all |

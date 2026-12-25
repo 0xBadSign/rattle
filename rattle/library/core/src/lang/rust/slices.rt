@@ -76,6 +76,13 @@ impl<'a, T> RefSlice<'a, T> {
     pub fn strip_circumfix(self, prefix: &[T], suffix: &[T]) -> Option<&'a [T]>
     where
         T: LoosePartialEq,
+        ensures {
+            elim result [
+              | Some rest ↦ (length prefix.now + length suffix.now ≤ length self.now)
+                  × (rest.now ≡ take (length self.now - length prefix.now - length suffix.now) (drop (length prefix.now) self.now))
+              | None ↦ ⊤
+            ]
+        }
     {
         before(after(self, prefix)?, suffix)
     }
