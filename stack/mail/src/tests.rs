@@ -849,7 +849,7 @@ fn a_reply_to_auth_other_than_235_is_not_a_sign_in() {
 fn a_connection_whose_reply_was_not_understood_is_not_used_again() {
     // The reply to MAIL FROM is a line over 512 bytes: the client stops reading in the middle of it. What is
     // left of the line would be read as the answer to the next command, so the next send must not go out.
-    let long: &'static str = Box::leak(format!("250 {}", "x".repeat(600)).into_boxed_str());
+    let long: &'static str = format!("250 {}", "x".repeat(600)).leak();
     let (addr, handle) = fake_server("220 ready", vec!["250 hello", long]);
     let mut client = Client::connect("127.0.0.1", addr.port(), Options::default()).unwrap();
     let to = ["bob@example.com".to_string()];

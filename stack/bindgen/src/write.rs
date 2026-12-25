@@ -503,7 +503,8 @@ pub fn module(source: &Source, wanted: &(dyn Fn(&str) -> bool + Sync), title: &s
     });
     match spawned {
         Ok(Ok(written)) => written,
-        Ok(Err(panic)) => std::panic::resume_unwind(panic),
+        // The panic was already reported. Not `resume_unwind`, which Rattle cannot type: a panic aborts there.
+        Ok(Err(_)) => panic!("bindgen: writing the module panicked"),
         // No address space for the stack: the thread of the caller will have to do.
         Err(_) => module_here(source, wanted, title),
     }

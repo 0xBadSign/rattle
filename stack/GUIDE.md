@@ -1,13 +1,13 @@
 # Build an app with the stack
 
-This guide takes you from an empty folder to a small web app that runs: a page, a JSON API, a form, a login with a session, and data in PostgreSQL. It needs about an hour, most of it reading. Everything is plain Rust with the standard library only, built by `rustc` or by the Rattle compiler. There is no Cargo, no crates.io and no other dependency.
+This guide takes you from an empty folder to a small web app that runs: a page, a JSON API, a form, a login with a session, and data in PostgreSQL. It needs about an hour, most of it reading. Everything is plain Rust with the standard library only, built by `rustc` (part 7 builds it with the Rattle compiler). There is no Cargo, no crates.io and no other dependency.
 
 You need:
 
-- A Unix system (Linux or macOS): the commands of this guide are for its shell. On Windows, use WSL, or build and test the stack with `stack\test.ps1` (see the [stack README](README.md)).
+- A Unix system (Linux or macOS): the commands of this guide are for its shell. On Windows, build and test the stack with `stack\test.ps1` (see the [stack README](README.md)); this guide has not been tried in WSL 2.
 - A `rustc` that knows edition 2024 (1.85 or newer), `git`, `curl` and Python 3. Check with `rustc --version`.
 - For part 4 only, Docker, or an account with a hosted PostgreSQL 14 or newer (part 4 shows both).
-- For part 6 only, a folder with the Rattle compiler (see the [stack README](README.md)).
+- For part 7 only, a folder with the Rattle compiler and a C compiler (see the [stack README](README.md)).
 
 A word on words. A **crate** is one unit of Rust code that compiles on its own. An **rlib** is a compiled crate that other crates link to. **The stack** is the crates in this folder. Each one has a README with the details; the last part of this guide lists them.
 
@@ -18,6 +18,7 @@ Clone the repository, and build the crates that the app uses. The script builds 
 ```sh
 git clone https://github.com/rattle-foundation/rattle
 cd rattle
+git checkout v0.1.0-preview.3    # the release that you installed: `ls ~/.rattle/versions`
 export REPO="$PWD" STACK_OUT="$PWD/out"
 STACK_RUSTFLAGS="-C opt-level=3" stack/test.sh guide
 ```
@@ -1192,20 +1193,15 @@ fn a_wrong_password_and_an_unknown_name_get_the_same_answer() {
 
 ## 7. Run it with Rattle
 
-The stack is plain Rust that the Rattle compiler takes as it is. `rattle.sh` builds crates with Rattle in place of `rustc`, runs their tests, and builds the program:
+`rattle.sh` builds crates with Rattle in place of `rustc`, runs their tests, and builds the program. `PACKAGE` is a folder with `rattle` and its built `std/`:
 
-```text
-$ stack/rattle.sh PACKAGE guide
-== tests
-== programs
-  guide: built
-== results
-crate          library   tests                      passed/failed
-guide          ok        ran                        23/0
-rattle.sh: everything is as listed (outputs: /tmp/w/rt)
+```sh
+stack/rattle.sh PACKAGE guide
 ```
 
-`PACKAGE` is a folder with `rattle` and its built `std/`. The program is `$STACK_OUT/programs/guide_main`, and it takes the same address and variables as before. Run the steps of part 4 against it: they work the same, with PostgreSQL too. Nothing is proved: every build is `--unproved`, so do not treat what runs as a theorem.
+It needs a C compiler, `cc`: the server's event loop calls `epoll`, so programs that stand on `server` are linked with libc.
+
+The guide's app builds and its tests pass, and so do `server` and the other crates below it. Seven of the crates in `stack/` do not build with Rattle yet: `ui-state`, the five `ui-` crates that stand on it (`ui-terminal`, `ui-web`, `ui-desktop`, `ui-server`, `ui-live`) and `lsp`. Some tests are listed in `rattle.sh` as not passing, each with its reason; most need a panic to be caught, which Rattle does not do, since a panic ends the process. **The compiler of Preview 3 does not build `server`, so not this app either: build one from the current source, or take a later release.** Nothing is proved by `rattle.sh`: every build is `--unproved`, so do not treat what runs as a theorem.
 
 ## 8. Make it your own
 

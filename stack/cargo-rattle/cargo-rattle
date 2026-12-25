@@ -15743,9 +15743,9 @@ def _doctor_check_arch():
 
 
 _INSTALL_URL = "https://rattle-foundation.github.io/install/"
-# Proofs run on Linux only; on Windows the way there is WSL.
-_WSL_FIX = ("proofs need Linux: run `wsl --install` in PowerShell, unpack the Linux compiler package "
-            "from %s inside it, and run cargo rattle there" % _INSTALL_URL)
+# Proofs run on Linux only. rattle/docs/FIRST-PROOF.md says the same about WSL 2: it has not been tried.
+_WSL_FIX = ("proofs need Linux: unpack the Linux compiler package from %s on a Linux computer and run "
+            "cargo rattle there; whether it works inside WSL 2 has not been tried" % _INSTALL_URL)
 _FOLDER_FIX = "run this from a folder that exists and that you can read, and check that your home folder is there"
 _DOCTOR_SECONDS = 180  # one step of the trial package; a step that takes longer is a hang
 _MIN_FREE_MEMORY = 1536 << 20  # the proof of the smallest package peaks at about 1.15 GiB
@@ -18980,11 +18980,37 @@ def _remove_stale_installs(parent):
         pass
 
 
+def _install_script_folder(tag, sha256):
+    """The folder in which the site's install.sh put the release TAG, if the record that it
+    left there names the archive with SHA256, the release's. Otherwise None."""
+    if type(tag) is not str or not _TOOLCHAIN_NAME.fullmatch(tag):
+        return None
+    home = os.environ.get("RATTLE_HOME")
+    folder = (Path(home) if home else _toolchains_home()) / "versions" / tag
+    try:
+        data = read_json(folder / TOOLCHAIN_RECORD)
+    except (OSError, ValueError):
+        return None
+    if type(data) is not dict or data.get("format_version") != TOOLCHAIN_FORMAT_VERSION \
+            or data.get("sha256") != sha256 or _compiler_problem(folder):
+        return None
+    return folder
+
+
+def _link_or_copy(source, dest):
+    """A second name for the file, or a copy where the disk does not allow that."""
+    try:
+        os.link(source, dest)
+    except OSError:
+        shutil.copy2(source, dest)
+
+
 def install_toolchain(name, source, sha256, force, size=None, sha512=None, record=None,
-                      need_free=None, may_be_default=True):
+                      need_free=None, may_be_default=True, unpacked=False):
     """Install the archive `source` (a path or an https:// URL) as `name`. `size`, `sha512`
     and `need_free` (bytes of free disk that it takes) come from a published release; `record`
-    is added to the toolchain's record."""
+    is added to the toolchain's record. With `unpacked`, `source` is a folder that already
+    holds the unpacked archive with that sha256, and its files are taken over."""
     dest = toolchain_folder(name)
     if os.path.lexists(dest) and not force:
         die("the toolchain %s is installed already; --force replaces it" % name)
@@ -18998,7 +19024,11 @@ def install_toolchain(name, source, sha256, force, size=None, sha512=None, recor
                 % (dest.parent, _human_bytes(need_free), _human_bytes(free)))
     with tempfile.TemporaryDirectory(dir=str(dest.parent), prefix=".install-") as work:
         work = Path(work)
-        if _toolchain_url_ok(source):
+        if unpacked:
+            folder = work / "new"
+            shutil.copytree(source, folder, symlinks=True, copy_function=_link_or_copy)
+            (folder / TOOLCHAIN_RECORD).unlink()  # not written through the second name
+        elif _toolchain_url_ok(source):
             archive = work / "archive"
             print("cargo rattle: downloading %s%s" % (
                 source, "" if size is None else " (%s)" % _human_bytes(size)), file=sys.stderr)
@@ -19007,22 +19037,23 @@ def install_toolchain(name, source, sha256, force, size=None, sha512=None, recor
             archive = Path(source)
             if not archive.is_file():
                 die("%s is not a file, and an address has to start with https://" % q(source, 200))
-        if size is not None and archive.stat().st_size != size:
-            die("the download has %d bytes, not the %d that the release lists; nothing was "
-                "installed" % (archive.stat().st_size, size))
-        have = sha256_file(archive)
-        if have != sha256:
-            die("the archive has the sha256 %s, not %s; nothing was installed" % (have, sha256))
-        if sha512 is not None:
-            digest = hashlib.sha512()
-            with open(archive, "rb") as f:
-                for chunk in iter(lambda: f.read(1 << 20), b""):
-                    digest.update(chunk)
-            if digest.hexdigest() != sha512:
-                die("the archive has the sha512 %s, not %s; nothing was installed"
-                    % (digest.hexdigest(), sha512))
-        (work / "new").mkdir()
-        folder = unpack_toolchain(archive, work / "new")
+        if not unpacked:
+            if size is not None and archive.stat().st_size != size:
+                die("the download has %d bytes, not the %d that the release lists; nothing was "
+                    "installed" % (archive.stat().st_size, size))
+            have = sha256_file(archive)
+            if have != sha256:
+                die("the archive has the sha256 %s, not %s; nothing was installed" % (have, sha256))
+            if sha512 is not None:
+                digest = hashlib.sha512()
+                with open(archive, "rb") as f:
+                    for chunk in iter(lambda: f.read(1 << 20), b""):
+                        digest.update(chunk)
+                if digest.hexdigest() != sha512:
+                    die("the archive has the sha512 %s, not %s; nothing was installed"
+                        % (digest.hexdigest(), sha512))
+            (work / "new").mkdir()
+            folder = unpack_toolchain(archive, work / "new")
         (folder / TOOLCHAIN_RECORD).write_text(json.dumps(
             {**(record or {}), "format_version": TOOLCHAIN_FORMAT_VERSION, "sha256": sha256,
              "source": source}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -19248,6 +19279,13 @@ def install_published(spec, force, may_be_default=True):
     if listed != got["sha256"]:
         die("the sha256 of %s differs between the site (%s) and the release (%s). Nothing was "
             "downloaded." % (got["file"], got["sha256"], listed))
+    there = _install_script_folder(release["tag"], got["sha256"])
+    if there is not None:
+        print("cargo rattle: the install script put Rattle %s in %s, from the archive with the "
+              "release's sha256; it is taken from there and not downloaded" % (name, there))
+        install_toolchain(name, str(there), got["sha256"], force, unpacked=True,
+                          record={"version": name, "tag": release["tag"]}, may_be_default=may_be_default)
+        return name
     install_toolchain(
         name, "%s/%s/%s" % (base, release["tag"], got["file"]), got["sha256"], force,
         size=got["bytes"], sha512=got["sha512"], need_free=got["bytes"] + got["unpacked"],

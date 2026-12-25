@@ -485,7 +485,7 @@ fn copy_folder(from: &Path, to: &Path) -> Result<(), String> {
 /// an app before it will notarise it: the hardened runtime and a timestamp.
 /// `entitlements` is the property list of what the app may ask for.
 fn sign(path: &Path, identity: Option<&str>, entitlements: Option<&Path>) -> Result<(), String> {
-    let mut args: Vec<&OsStr> = vec!["--force".as_ref(), "--sign".as_ref(), identity.unwrap_or("-").as_ref()];
+    let mut args: Vec<&OsStr> = vec![OsStr::new("--force"), OsStr::new("--sign"), OsStr::new(identity.unwrap_or("-"))];
     if identity.is_some() {
         args.extend(["--options", "runtime", "--timestamp"].map(OsStr::new));
     }

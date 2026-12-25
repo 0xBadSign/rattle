@@ -11,7 +11,7 @@
 # PACKAGE is a folder with rattle (the compiler) and std/ (the standard library, built: core.rti,
 # core.rtc, core.rtg and core.rts for each of its seven crates), as the unofficial packages of the compiler
 # ship them. Nothing is proved: every build is --unproved, so run this in a sandbox and trust no result as a
-# theorem. No Bazel and no network. STACK_OUT names the folder for the outputs (default: a new one).
+# theorem. No Bazel and no network. A program that calls C (`runtime` does, on Linux) needs a C compiler, `cc`. STACK_OUT names the folder for the outputs (default: a new one).
 # STACK_JOBS (a positive integer, default 4) is how many crates run their tests side by side, STACK_TEST_TIMEOUT (default 60)
 # the seconds that one test may take.
 #
@@ -51,14 +51,41 @@ cd "$(dirname "$0")"
 
 # The library does not build. Its dependents are not built either, and are not listed.
 KNOWN_LIBRARY=(
+  "ui_state|a function item is not Any under Rattle, which Tree::render asks for"
+  "lsp|Rattle's std has no std::os::unix::process::CommandExt"
 )
 
 # The library builds, but its tests do not.
 KNOWN_TESTS_DO_NOT_BUILD=(
+  "foreign|it has no tests, and Rattle's test-list refuses that"
+  "crypto|include_str! of a file outside the folder of the crate's root"
+  "tls|include_str! of a file outside the folder of the crate's root"
+  "deploy|include_str! of a file outside the folder of the crate's root"
 )
 
 # The test builds and runs, and fails.
 KNOWN_TEST_FAILS=(
+  "runtime::tests::executor::a_panic_fails_only_its_task|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "runtime::tests::executor::block_on_inside_block_on_is_refused|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "runtime::tests::net::more_waits_than_files_the_process_may_open_do_not_spin|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
+  "runtime::tests::net::ten_thousand_connections_one_after_another_leave_no_descriptor_open_and_each_wait_works|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
+  "client::pool::tests::a_poisoned_idle_lock_is_recovered|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "server::tests::head_errors_send_no_body|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "server::tests::h2::the_server_answers_errors_as_over_http_1|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "server::tests::asynch::a_streamed_response_gets_the_answer_of_the_thread_mode|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "server::tests::asynch::a_head_request_gets_no_body_after_a_failure_past_the_head|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "server::tests::asynch::a_panicking_handler_gets_500_and_the_server_keeps_serving|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "server::tests::asynch::a_101_hands_the_socket_over_and_a_switch_that_cannot_be_served_is_refused|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "server::tests::asynch::switched_connections_have_their_own_limit_and_do_not_count_in_the_connection_limit|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
+  "server::tests::asynch::a_stop_ends_every_waiting_connection_whatever_their_number|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
+  "server::tests::asynch::two_thousand_idle_connections_and_active_requests_are_served_by_a_fixed_number_of_threads|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read; run directly it also fails, since a Rattle thread's name does not reach the system"
+  "server::tests::transport::a_connection_that_fails_to_set_up_is_closed_unanswered_counted_and_leaves_its_place|a panic aborts the process under Rattle, so catch_unwind catches nothing"
+  "db::crash_tests::a_kill_leaves_the_old_or_the_new_tables|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
+  "db::crash_tests::a_commit_whose_folder_cant_be_flushed_is_an_error|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
+  "jobs::durable_tests::a_queue_left_by_a_dead_process_can_be_opened|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
+  "jobs::durable_tests::a_kill_loses_no_job_that_was_added|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
+  "app::tests::a_packaged_app_has_the_program_its_icon_and_its_files|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
+  "app::tests::deb::dpkg_reads_the_package_and_its_program_runs|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
   "jobs::tests::a_queue_retries_failures_with_doubling_waits_and_shuts_down_gracefully|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "log::tests::a_writer_that_panics_is_a_lost_line_and_the_sink_goes_on|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "log::tests::a_5xx_is_an_error_line_and_a_panic_is_500_and_goes_on_to_the_server|a panic aborts the process under Rattle, so catch_unwind catches nothing"
@@ -165,7 +192,22 @@ link_program() {
   "$rattle" interface "${common[@]}" --output "$out/programs/$name.rti" --codegen-output "$out/programs/$name.rtc" "${opts[@]}" "$root" &&
   "$rattle" bodies "${common[@]}" --output "$out/programs/$name.rtb" --export-output "$out/programs/$name.rtg" "${opts[@]}" "$root" &&
   "$rattle" object "${common[@]}" --output "$out/programs/$name.rto" "$out/programs/$name.rtb" "${exports[@]}" &&
-  "$rattle" link --unproved "${common[@]}" --output "$out/programs/$name" "${objects[@]}" "$out/programs/$name.rto"
+  link_objects "$name" "${objects[@]}" "$out/programs/$name.rto"
+}
+
+# link_objects NAME OBJECTS...: the program. One that calls C (runtime's epoll) is refused without an image, so
+# for that one the C compiler first links an image with libc, as rattle/compiler/backend/abi/ffi/README.md says.
+link_objects() {
+  local name=$1 said; shift
+  local link=("$rattle" link --unproved --library-crates "$libraries" --crate-name "$name" --output "$out/programs/$name")
+  said=$("${link[@]}" "$@" 2>&1) && return 0
+  case $said in
+    *'needs an `--image`'*) ;;
+    *) printf '%s\n' "$said"; return 1 ;;
+  esac
+  "$rattle" imports --crate-name "$name" --output "$out/programs/$name.imports.o" "$@" &&
+  cc "$out/programs/$name.imports.o" -o "$out/programs/$name.image" &&
+  "${link[@]}" --image "$out/programs/$name.image" "$@"
 }
 
 first_error() { grep -m1 '^error' "$1" | cut -c1-200; }
@@ -290,6 +332,15 @@ for spec in "${CRATES[@]}"; do
   else
     # a crate that is blocked by one that does not build is no news: the one below is judged on its own
     [ "$lib" = failed ] && problem "$name: the library does not build and is not listed: $(first_error "$out/log/$name.lib.log")"
+  fi
+  # The one below is not judged when it was not asked for. Without this, `rattle.sh PACKAGE guide` passed with
+  # nothing of the guide built.
+  below_failed=$name
+  while [[ $(cat "$out/log/$below_failed.lib") == blocked:* ]]; do
+    below_failed=$(cat "$out/log/$below_failed.lib"); below_failed=${below_failed#blocked:}
+  done
+  if [ "$below_failed" != "$name" ] && ! selected "${folder_of[$below_failed]}" && ! listed "$below_failed" "${KNOWN_LIBRARY[@]}" > /dev/null; then
+    problem "$name: not built, since ${folder_of[$below_failed]} does not build: $(first_error "$out/log/$below_failed.lib.log")"
   fi
   if [ "$lib" = ok ]; then
     if reason=$(listed "$name" "${KNOWN_TESTS_DO_NOT_BUILD[@]}"); then

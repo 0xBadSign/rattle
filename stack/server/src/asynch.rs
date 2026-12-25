@@ -33,6 +33,7 @@ use runtime::net::TcpStream;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::Future;
+use std::pin::Pin;
 use std::io::{self, ErrorKind, Write};
 use std::net::{Shutdown as How, SocketAddr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -291,7 +292,7 @@ enum Stop {
 /// stopping, first.
 async fn guarded<T>(gate: &Gate, stopping: Option<&AtomicBool>, until: Option<Instant>, fut: impl Future<Output = T>) -> Result<T, Stop> {
     let mut fut = std::pin::pin!(fut);
-    let mut timer = std::pin::pin!(until.map(runtime::sleep_until));
+    let mut timer = until.map(runtime::sleep_until);
     std::future::poll_fn(move |cx| {
         // The waker first, then the flags: a cut that comes in between has set its flag before it wakes.
         gate.register(cx.waker());
@@ -304,8 +305,9 @@ async fn guarded<T>(gate: &Gate, stopping: Option<&AtomicBool>, until: Option<In
         if stopping.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
             return Poll::Ready(Err(Stop::Stopping));
         }
-        if let Some(timer) = timer.as_mut().as_pin_mut() {
-            if timer.poll(cx).is_ready() {
+        if let Some(timer) = timer.as_mut() {
+            // Not `as_pin_mut`, which Rattle's standard library does not have: `Sleep` is `Unpin`.
+            if Pin::new(timer).poll(cx).is_ready() {
                 return Poll::Ready(Err(Stop::Timeout));
             }
         }
