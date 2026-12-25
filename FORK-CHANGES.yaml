@@ -1547,3 +1547,17 @@ files:
   - {"path": "rattle/tests/unproved/refusals.sh", "change": "edited", "why": "Include the ARM64 target spellings in the target-list assertion"}
   - {"path": "rattle/tests/unproved/BUILD.bazel", "change": "edited", "why": "Run `arm64_linker_test`, which compares the ARM64 linker at O3 with the same linker at the dev level"}
   - {"path": "antt/crates/antt-formats/src/rows.rs", "change": "edited", "why": "Refuse an interface number past u32::MAX and an unknown fixity word (anthropics/rattle#1560, #244)"}
+  - {"path": "rattle/library/std/src/fs/path.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/std/src/fs/status.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/std/src/fs/working.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/std/src/net/dns/exchange.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/std/src/os/linux/fs.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/std/src/thread/parallelism.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/third_party/rust/std/src/fs/control.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/third_party/rust/std/src/fs/directory.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/third_party/rust/std/src/fs/links.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/third_party/rust/std/src/fs/tree.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/third_party/rust/std/src/io/error.rt", "change": "edited", "why": "`Error::from_linux` and `linux_error`, which `std` itself uses"}
+  - {"path": "rattle/library/third_party/rust/std/src/net/socket/options.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/third_party/rust/std/src/os/fd/owned.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/third_party/rust/std/src/os/unix/net/address.rt", "change": "edited", "why": "The length of a socket's path is in `os.rt`"}

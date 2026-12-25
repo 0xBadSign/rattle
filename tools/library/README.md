@@ -32,3 +32,9 @@ what they are made from, and rustdoc writes them in a minute:
 What it doesn't ask: an impl for `str`, a slice, a `dyn` or every type, an unstable item, a method whose types have no plain
 text, and the items of other systems and processors. A type parameter is `u8` or what its bound needs, so an impl that holds only
 of other types is asked about at one of them. `table.json` has each line, its answer and how many items were left out.
+
+## The names that std uses inside
+
+`test_own_names.py` reads the text of `std` and fails where `std`'s own code uses a name that is for programs and that takes or
+gives the system's numbers: `from_raw_os_error`, `raw_os_error`, `from_wait`, `ExitStatusExt`, `custom_flags`, `dev` and `rdev`.
+`std` has names of its own for them, and the test says which.
