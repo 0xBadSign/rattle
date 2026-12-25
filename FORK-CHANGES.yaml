@@ -1727,3 +1727,10 @@ files:
   - {"path": "rattle/compiler/interpreter/src/machine/statics.rt", "change": "edited", "why": "A lazy static that is a packed array of bytes fills its memory from the bytes, with no value for each (#451)"}
   - {"path": "rattle/compiler/interpreter/tests/src/computed.rt", "change": "edited", "why": "Tests for that shortcut (#451)"}
   - {"path": "rattle/library/third_party/rust/std/src/thread/current.rt", "change": "edited", "why": "Name the main thread main on Linux, whoever asks first, as Rust does"}
+  - {"path": "rattle/library/alloc/src/vec/bounds.rt", "change": "edited", "why": "`Vec`'s `Index` and `IndexMut` say what they give (#17)"}
+  - {"path": "rattle/library/core/proofs/Invariants/Str.antt", "change": "edited", "why": "`encode_utf8`'s loop keeps the rest of the buffer (#17)"}
+  - {"path": "rattle/library/core/proofs/Values/Text/Str.antt", "change": "edited", "why": "Proves that `encode_utf8` leaves the rest of the buffer (#17)"}
+  - {"path": "rattle/library/std/src/path/boxed.rt", "change": "edited", "why": "The borrow by `DerefUnsized` says that it has the same bytes (#17)"}
+  - {"path": "rattle/library/std/src/path/cow.rt", "change": "edited", "why": "The borrow by `DerefUnsized` says that it has the same bytes (#17)"}
+  - {"path": "rattle/library/std/src/path/shared.rt", "change": "edited", "why": "The borrow by `DerefUnsized` says that it has the same bytes (#17)"}
+  - {"path": "rattle/library/third_party/rust/std/src/path/buffer.rt", "change": "edited", "why": "The borrow by `DerefUnsized` says that it has the same bytes (#17)"}
