@@ -1783,3 +1783,4 @@ files:
   - {"path": "antt/tools/own-library-paths/own_library_paths.py", "change": "edited", "why": "jumps to the next comment or quote, not letter by letter: the same result, faster"}
   - {"path": "antt/devloop.sh", "change": "edited", "why": "the checks that only read files run side by side"}
   - {"path": "antt/devloop.sh", "change": "edited", "why": "the release profile is compiled once, by clippy, which denies warnings in every crate it reads"}
+  - {"path": "antt/devloop.sh", "change": "edited", "why": "with DEVLOOP_SERIAL=1 the running lane is ended with the script"}

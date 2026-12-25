@@ -1601,8 +1601,10 @@ CONTROLS = [
     (".github/scripts/contracts.py", "while j < n and (starts_clause(toks, j) or other_clause(toks, j)):", "while j < n and starts_clause(toks, j):",
      "test_contracts", ("test_the_clauses_after_a_ghost_or_a_for_clause_are_read", "test_a_ghost_clause_first_in_the_list")),
     # --- devloop.sh: a lane run one at a time fails when a step in its middle fails
-    ("antt/devloop.sh", '    wait "$pid" || status=$?\n    LANE_STATUS[$1]=$status\n', '    wait "$pid" || true\n    LANE_STATUS[$1]=0\n',
+    ("antt/devloop.sh", '    unset "LANE_PID[$1]"\n    LANE_STATUS[$1]=$status\n', '    unset "LANE_PID[$1]"\n    LANE_STATUS[$1]=0\n',
      "test_serial_lane", ("test_a_step_that_fails_in_the_middle_of_a_lane_fails_the_lane", "test_the_status_of_the_failing_step_is_kept")),
+    ("antt/devloop.sh", '    LANE_PID[$1]=$!\n    wait "${LANE_PID[$1]}" || status=$?\n    unset "LANE_PID[$1]"\n', '    wait "$!" || status=$?\n',
+     "test_serial_lane", "test_a_run_that_is_ended_early_ends_the_lane_with_it"),
 ]
 
 COPY = [CI.rstrip("/"), "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", ".github/rulesets", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/bazel/step_cache.sh", "rattle/bazel/step_cache_test.sh", "rattle/bazel/test_step_cache.py", "rattle/tests/windows/build"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]

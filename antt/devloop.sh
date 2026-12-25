@@ -116,10 +116,12 @@ lane() {
   if [[ -n "${DEVLOOP_SERIAL:-}" ]]; then
     # Bash ignores `set -e` in a command that stands left of `||`, so `( ... ) || status=$?` would let a
     # step in the middle of a lane fail unseen. The lane is a background job that is waited for here.
-    local status=0 pid
+    # Its process id is noted while it runs, so that `end_lanes` ends it if this script is ended early.
+    local status=0
     ( set -euo pipefail; LANE=$1; "$2" ) >"$ISOLATED/lane-$1.out" 2>&1 </dev/null &
-    pid=$!
-    wait "$pid" || status=$?
+    LANE_PID[$1]=$!
+    wait "${LANE_PID[$1]}" || status=$?
+    unset "LANE_PID[$1]"
     LANE_STATUS[$1]=$status
     return 0
   fi
