@@ -467,6 +467,9 @@ mod tests {
     /// A wrong step of the product is seen here in microseconds, before the slow checks against big numbers: `a * one`
     /// is `a` in Montgomery form (`one` is `R mod m`), the product is commutative and below `m`, and `n0` is what it
     /// should be. A fault in `n0` or in a round breaks one of them for nearly every input.
+    /// (`controls.py` has no row for a wrong `n0` in `round`: it breaks about thirty tests of `p256` and `ecdh_p256`, and
+    /// some of those never end, since the signing loop retries for ever, so the harness cannot describe the outcome.
+    /// This test fails on it in 0.01 s, and the Rattle proof refuses the same change.)
     fn the_product_is_seen_wrong_at_once() {
         for (name, m) in moduli() {
             assert_eq!(m.m[0].wrapping_mul(m.n0).wrapping_add(1), 0, "{name}: n0");
