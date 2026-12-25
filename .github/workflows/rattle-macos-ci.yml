@@ -25,6 +25,8 @@ on:
       # What reads the target's name, for `cfg` and for a module's file
       - "rattle/compiler/driver/**"
       - "rattle/compiler/syntax/expand/**"
+      - "rattle/library/**/*.arm64-macos.rt"
+      - "rattle/library/std/src/os/darwin.rt"
       - "rattle/tests/**/*.arm64-macos.*"
       - "rattle/tests/dialect/conditions/targets/**"
       - "tools/library/test_darwin_numbers.py"

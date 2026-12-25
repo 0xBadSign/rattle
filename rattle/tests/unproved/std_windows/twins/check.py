@@ -4,8 +4,8 @@
 
 """check.py STD_SRC [--write]
 
-A hand-written Windows twin (`NAME.windows.rt`) is a copy of its original (`NAME.rt`) with a few lines changed. For each
-pair named in `PAIRS` this checks two things.
+A hand-written Windows twin (`NAME.windows.rt`) or Mac twin (`NAME.arm64-macos.rt`) is a copy of its original (`NAME.rt`)
+with a few lines changed. For each pair named in `PAIRS` this checks two things.
 
 1. The public interface is the same. The interface of a file is its text with every function body cut out: the item
    headers and their contracts (`requires`, `ensures`, `spec`, `always`, `ghost`, `panics_only_if`, ...) stay. The two
@@ -13,7 +13,10 @@ pair named in `PAIRS` this checks two things.
    exactly those.
 2. Every other difference is listed. The unified diff between the original and the twin is kept in `twins/NAME.diff`;
    a change of the original (new lines, a changed contract) or of the twin that is not in that file fails the check, so
-   that whoever changes `env.rt` reads the twin next to it. `--write` writes the files again."""
+   that whoever changes `env.rt` reads the twin next to it. `--write` writes the files again.
+
+And no file `NAME.arm64-macos.rt` may be missing from `PAIRS`, except `env/consts`, which
+`tests/dialect/conditions/targets` compares with rustc."""
 import difflib
 import os
 import re
@@ -30,6 +33,12 @@ PAIRS = {
     "control": ("fs/control.rt", "fs/control.windows.rt"),
     "process": ("process.rt", "process.windows.rt"),
     "status": ("process/status.rt", "process/status.windows.rt"),
+    "macos-error": ("io/error.rt", "io/error.arm64-macos.rt"),
+    "macos-error-texts": ("third_party/llvm_libc/error_texts.rt", "third_party/llvm_libc/error_texts.arm64-macos.rt"),
+    "macos-metadata": ("fs/status.rt", "fs/status.arm64-macos.rt"),
+    "macos-options": ("fs/options.rt", "fs/options.arm64-macos.rt"),
+    "macos-os": ("os.rt", "os.arm64-macos.rt"),
+    "macos-status": ("process/status.rt", "process/status.arm64-macos.rt"),
 }
 
 # What the interfaces of a pair may differ in: (pair, a line of the original, its line in the twin, the reason).
@@ -54,13 +63,10 @@ INTERFACE_DIFFERENCES = {
         ("pub struct ExitStatus(i32);", "pub struct ExitStatus(u32);", "an exit code has 32 bits and no sign"),
         ("use core::marker::Model;\nimpl Model for ExitStatus {\n    ghost Value = { ℤ };\n    ghost ExitStatus = { λ word. word };\n}", "", "the model is the word of `wait4`, and an exit code isn't one"),
         ("        ensures { result ≡ specs.exit_status.is_success self.now }\n    {\n        ensures { result ≡ specs.exit_status.code self.now }\n    {", "", "`specs.exit_status` reads the bits of that word: `code` is the byte in bits 8 to 15 there, and all 32 bits on Windows"),
-        ("    pub(crate) fn from_wait(raw: i32) -> ExitStatus\n        ensures { result ≡ raw }\n    {\n        ExitStatus(raw)", "    pub(crate) fn from_wait(raw: i32) -> ExitStatus {\n        ExitStatus(raw.cast_unsigned())", "takes the code; no contract without the model"),
-        ("    pub(crate) fn wait_word(self) -> i32\n        ensures { result ≡ self }\n    {\n        self.0", "    pub(crate) fn wait_word(self) -> i32 {\n        self.0.cast_signed()", "gives the code; no contract without the model"),
-        ("    pub(crate) fn from_linux_wait(word: i32) -> ExitStatus\n        ensures { result ≡ word }\n    {\n        ExitStatus(word)", "", "there is no `wait4` on Windows, and `child.windows.rt` uses `from_code`"),
-        ("", "    pub(crate) fn from_code(code: u32) -> ExitStatus {\n        ExitStatus(code)", "`child.windows.rt` makes a status from a code"),
+        ("        ensures { result ≡ raw }\n    {\n        ensures { result ≡ self }\n    {", "", "`from_wait` and `wait_word` take and give the code; no contract without the model"),
+        ("    pub(crate) fn from_linux_wait(word: i32) -> ExitStatus\n        ensures { result ≡ word }\n    {", "", "there is no `wait4` on Windows, and `child.windows.rt` uses `from_code`"),
+        ("", "    pub(crate) fn from_code(code: u32) -> ExitStatus", "`child.windows.rt` makes a status from a code"),
         ("    fn exited(self) -> bool\n        ensures { result ≡ specs.exit_status.has_exited self }\n    {\n    fn signaled(self) -> bool\nfn signal_name(signal: i32) -> &'static str", "", "private; a child on Windows always exits, and no signal ends it"),
-        ("        if self.signaled() {\n            Some(self.0 & 0x7f)\n        } else {\n            None\n        }\n        if self.0 & 0xff == 0x7f {\n            Some((self.0 >> 8) & 0xff)\n        } else {\n            None\n        }", "        None\n        None", "no signal ends or stops a child"),
-        ("        self.signaled() && self.0 & 0x80 != 0\n        self.0 == 0xffff", "        false\n        false", "no core dump, and nothing to continue"),
         ("struct Raw(i32);\nimpl Debug for Raw {", "struct Inner(u32);\nimpl Debug for Inner {", "private; Rust prints another name around the number"),
     ],
     "consts": [
@@ -122,8 +128,9 @@ INTERFACE_DIFFERENCES = {
          "the clauses say that a colon splits a list of paths, which is false on Windows"),
     ],
 }
-KEYWORD = re.compile(r"^\s*(pub\s+)?(const\s+)?(unsafe\s+)?(extern\s+\"[^\"]*\"\s+)?fn\b")
+KEYWORD = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?(const\s+)?(unsafe\s+)?(extern\s+\"[^\"]*\"\s+)?fn\b")
 
+CLAUSE = re.compile(r"^\s*(requires|ensures|always|panics_only_if|spec|ghost)\b")
 
 def read(path):
     with open(path, encoding="utf-8") as f:
@@ -139,9 +146,16 @@ def interface(text):
         line = lines[i]
         if KEYWORD.match(line):
             # The header runs to the line that opens the body: a `{` that nothing closes on its line.
+            # The braces of a clause over several lines are not the body's.
+            clause = 0
             while True:
                 out.append(lines[i])
-                if lines[i].count("{") > lines[i].count("}"):
+                opened = lines[i].count("{") - lines[i].count("}")
+                if clause or CLAUSE.match(lines[i]):
+                    clause += opened
+                    i += 1
+                    continue
+                if opened > 0:
                     break
                 if lines[i].rstrip().endswith(";"):
                     # A function without a body (`fn drop(&mut self);`): its header ends here.
@@ -164,11 +178,16 @@ def main():
     write = "--write" in sys.argv
     here = os.path.dirname(os.path.abspath(__file__))
     bad = []
+    for folder, _, files in os.walk(std):
+        for file in files:
+            path = os.path.relpath(os.path.join(folder, file), std).replace(os.sep, "/")
+            if path.endswith(".arm64-macos.rt") and path != "env/consts.arm64-macos.rt" and path not in [twin for _, twin in PAIRS.values()]:
+                bad.append(f"{path} isn't in PAIRS")
     for name, (original, twin) in PAIRS.items():
         a, b = read(os.path.join(std, original)), read(os.path.join(std, twin))
         # 1. The interface.
         ia, ib = interface(a), interface(b)
-        allowed = INTERFACE_DIFFERENCES[name]
+        allowed = INTERFACE_DIFFERENCES.get(name, [])
         differ = [l for l in difflib.unified_diff(ia, ib, lineterm="", n=0)
                   if l[:1] in "+-" and l[:3] not in ("+++", "---")]
         expected = []
