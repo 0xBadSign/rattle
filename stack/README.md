@@ -94,7 +94,7 @@ Every crate below has a README. The table lists each one with the crates it uses
 
 | Rule | Why |
 |---|---|
-| Rattle's Rust dialect (`.rs`), standard library only | rustc and the Rattle compiler (`stack/rattle.sh`) build it today, unproved; with contracts added, Rattle can prove it later |
+| Rattle's Rust dialect (`.rs`), standard library only | rustc builds it today. The Rattle compiler builds part of it, unproved: `stack/rattle.sh` says which crates it refuses. With contracts added, Rattle can prove them later |
 | A crate uses only the crates listed before it in `test.sh` | Dependencies go one way, with no cycles |
 | Pure code apart from I/O, and I/O kept in its own crate | Pure code can be proved; I/O is stated as trusted |
 | Each claim in a module's doc has a test in `tests.rs` | Tests now, contracts later |

@@ -291,6 +291,15 @@ for spec in "${CRATES[@]}"; do
     # a crate that is blocked by one that does not build is no news: the one below is judged on its own
     [ "$lib" = failed ] && problem "$name: the library does not build and is not listed: $(first_error "$out/log/$name.lib.log")"
   fi
+  # The one below is not judged when it was not asked for. Without this, `rattle.sh PACKAGE guide` passed with
+  # nothing of the guide built.
+  below_failed=$name
+  while [[ $(cat "$out/log/$below_failed.lib") == blocked:* ]]; do
+    below_failed=$(cat "$out/log/$below_failed.lib"); below_failed=${below_failed#blocked:}
+  done
+  if [ "$below_failed" != "$name" ] && ! selected "${folder_of[$below_failed]}" && ! listed "$below_failed" "${KNOWN_LIBRARY[@]}" > /dev/null; then
+    problem "$name: not built, since ${folder_of[$below_failed]} does not build: $(first_error "$out/log/$below_failed.lib.log")"
+  fi
   if [ "$lib" = ok ]; then
     if reason=$(listed "$name" "${KNOWN_TESTS_DO_NOT_BUILD[@]}"); then
       [ "$tests" = ran ] && problem "$name: the tests build and run now: delete it from KNOWN_TESTS_DO_NOT_BUILD ($reason)"
