@@ -15,7 +15,8 @@ $ cargo rattle pack [FOLDER]    # make NAME-VERSION.zip; print its sha256
 $ cargo rattle add URL          # download, check sha256, write the dependency entry
 $ cargo rattle add NAME[@VERSION] # write the entry that the index has for a package
 $ cargo rattle remove NAME...    # take dependencies out of Rattle.json, as cargo remove does
-$ cargo rattle add --path DIR   # use a package's folder, in place of the entry of that name
+$ cargo rattle add --path DIR   # use a package's folder, in place of the entry of that name,
+                                # and add the folders that its `packages` name by path
 $ cargo rattle proof-status     # render the verdict table: what proved what
 $ cargo rattle status           # list each function: proved, unproved, no contract, or foreign and assumed
 $ cargo rattle contracts        # each function's signature and contract (--message-format json for tools)
@@ -419,6 +420,10 @@ $ cargo rattle prove
 note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard
 library's proofs, which are taken from the proof kit, which was checked when it was made.
 ```
+
+`prove` runs no tests. A `#[test]` that fails does not stop a proof, since a proof speaks of the stated contracts
+only; run `cargo rattle test`. Where the package has tests, `prove` says how many `#[test]` functions it did not
+run (`tests_not_run` in the last line of `--message-format json`).
 
 A package that `cargo rattle new` made proves as it is. If a proof stops because the package has no default
 tactic (a `proofs/Lib.antt` with `pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic`), or because
@@ -1289,6 +1294,10 @@ $ cargo rattle test [FILTER] [-r] [--lib] [--bin NAME] [--test NAME] [--no-run] 
 - **Each test has a process of its own**, since a panic ends a Rattle program. So a crash (a stack
   overflow, a bad pointer) fails that test with its exit status, and the others run. A test that runs
   for over 60 seconds is named, and waited for.
+- **A test can start its own program again** (`std::env::current_exe`), with arguments of rustc's harness: a
+  filter, `--exact`, `--ignored`, `--include-ignored`, `--list`, `--nocapture` and `--test-threads`. The tests that
+  were chosen then run one after the other in that process, which prints how many passed. A `#[should_panic]` test
+  cannot run that way.
 - **Do not end a test with `std::process::exit`.** The harness says by the statuses 50, 51 and 52 that a
   test returned, returned an error, or was not found, so a test that exits with 50 counts as passed.
 - **With `--nocapture`** what a test prints comes out as it runs. A `#[should_panic(expected = ..)]` test

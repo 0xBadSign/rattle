@@ -348,6 +348,24 @@ class Ending(JsonBase):
             status, out, err = self.prove(self.pkg)
         self.assertIn("proved up to assumptions: 2 foreign functions (getpid, write) are taken on trust", err)
 
+    def test_a_proof_says_how_many_tests_it_did_not_run(self):
+        status, out, err = self.json()
+        self.assertEqual(status, 0, err)
+        self.assertNotIn("tests_not_run", lines_of(out)[-1])
+        status, out, err = self.prove(self.pkg)
+        self.assertNotIn("ran no tests", err)
+        main = next(p for p in self.pkg.rglob("*.r[st]") if "target" not in p.parts)
+        with main.open("a", encoding="utf-8") as f:
+            f.write("#[cfg(test)]\nmod tests {\n    fn helper() {}\n\n    #[test]\n    fn fails() {\n"
+                    "        assert!(false);\n    }\n}\n")
+        (self.pkg / "tests").mkdir()
+        (self.pkg / "tests" / "outer.rt").write_text("#[test]\nfn also_fails() { assert!(false); }\n", encoding="utf-8")
+        status, out, err = self.json()
+        self.assertEqual(status, 0, err)
+        self.assertEqual(lines_of(out)[-1]["tests_not_run"], 2)
+        status, out, err = self.prove(self.pkg)
+        self.assertIn("`prove` ran no tests, and this package has 2 `#[test]` functions", err)
+
     def test_a_proof_with_no_foreign_function_says_nothing_of_assumptions(self):
         status, out, err = self.json()
         self.assertNotIn("assumed", lines_of(out)[-1])
