@@ -332,7 +332,7 @@ fn read_code(
             Ok(Compiled::Built(versions, object, Some(export)))
         }
         Level::O3 => {
-            let (versions, bodies) = read_own(&format!("{stem}.rtb"), limits)?;
+            let (_, versions, bodies) = read_own(&format!("{stem}.rtb"), limits)?;
             Ok(Compiled::BuiltBodies(versions, bodies))
         }
     }

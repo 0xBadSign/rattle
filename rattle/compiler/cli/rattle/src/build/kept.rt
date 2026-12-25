@@ -339,7 +339,7 @@ impl Kept {
                 Ok(())
             }
             Origin::Built(files) => {
-                let (mut versions, bodies) =
+                let (_, mut versions, bodies) =
                     crate::bodies::read_own(&format!("{}.rtb", files.stem), files.limits)?;
                 if let Some(interfaces) = &self.interfaces {
                     interfaces.add_to(&mut versions);

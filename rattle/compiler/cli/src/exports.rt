@@ -4,7 +4,7 @@
 //! Files of bodies. An export ends with a directory, by which a build reads only what it reaches.
 
 use crate::disk::{self, Opened};
-use crate::header::{self, Kind};
+use crate::header::{self, Kind, MadeFor};
 use base::ItemId;
 use limits::{CompilationConfig, MAX_SKIPPED_BYTES};
 use link_versions::Versions;
@@ -14,12 +14,13 @@ use mir_library::{Bodies, Choice, Directory, Excerpt, FOOTER_BYTES, Piece, Store
 #[unconfined]
 pub fn write(
     path: &str,
+    made: MadeFor,
     versions: Versions,
     limits: CompilationConfig,
     (bodies, directory, footer): (Vec<u8>, Vec<u8>, Vec<u8>),
 ) -> Result<(), String> {
     let (header, limits) = (
-        header::new(Kind::Bodies, versions),
+        header::for_target(Kind::Bodies, made, versions),
         encoding::to_bytes(&limits),
     );
     disk::write_chunks(path, &[header, limits, bodies, directory, footer])

@@ -472,10 +472,7 @@ impl<'a> Arguments<'a> {
             return Err(String::from("error: only -O3 takes a `--profile`"));
         }
         check_unproved(arguments.step, allows_unproved)?;
-        let checks_proofs = matches!(
-            arguments.step,
-            Step::Logic | Step::Contracts | Step::Theorem | Step::Typing | Step::Verdict
-        );
+        let checks_proofs = arguments.checks_proofs();
         if arguments.proof_step_limit.is_some() && !checks_proofs {
             return Err(String::from("error: only proof steps take `--step-limit`"));
         }
@@ -758,10 +755,7 @@ impl<'a> Arguments<'a> {
         if !self.is_windows || reads_source || matches!(self.step, Step::Link) {
             return Ok(());
         }
-        if matches!(
-            self.step,
-            Step::Logic | Step::Contracts | Step::Theorem | Step::Typing | Step::Verdict
-        ) {
+        if self.checks_proofs() {
             return Err(String::from(
                 "error: this step makes or checks a proof, and no model of Windows or proof of how it relates to Rattle exists yet, so it refuses `--target x86_64-windows`",
             ));
@@ -796,6 +790,14 @@ impl<'a> Arguments<'a> {
             ));
         }
         Ok(())
+    }
+
+    /// Whether the step makes or checks a proof.
+    pub fn checks_proofs(&self) -> bool {
+        matches!(
+            self.step,
+            Step::Logic | Step::Contracts | Step::Theorem | Step::Typing | Step::Verdict
+        )
     }
 
     fn check_processor(&self) -> Result<(), String> {

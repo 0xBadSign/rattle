@@ -5,7 +5,7 @@
 
 use crate::stored;
 use encoding::catalog::{Catalog, Run};
-use crate::header::{self, Kind};
+use crate::header::{self, Kind, MadeFor};
 use crate::messages;
 use base::Name;
 use encoding::Encode;
@@ -40,8 +40,14 @@ pub(crate) fn layouts_in(path: &str, file: Vec<u8>) -> Result<(Versions, Layouts
 }
 
 #[unconfined]
-pub fn write_layouts(path: &str, versions: Versions, file: Vec<u8>) -> Result<(), String> {
-    write_chunks(path, &[header::new(Kind::CodegenInterface, versions), file])
+pub fn write_layouts(
+    path: &str,
+    made: MadeFor,
+    versions: Versions,
+    file: Vec<u8>,
+) -> Result<(), String> {
+    let header = header::for_target(Kind::CodegenInterface, made, versions);
+    write_chunks(path, &[header, file])
 }
 
 /// Reads what [`write_with_limits`] or `exports::write` wrote, and fails unless that was given the same
@@ -52,7 +58,15 @@ pub fn read_with_limits<T: Encode>(
     kind: Kind,
     limits: CompilationConfig,
 ) -> Result<(Versions, T), String> {
-    let mut file = read(path)?;
+    with_limits_in(path, read(path)?, kind, limits)
+}
+
+pub fn with_limits_in<T: Encode>(
+    path: &str,
+    mut file: Vec<u8>,
+    kind: Kind,
+    limits: CompilationConfig,
+) -> Result<(Versions, T), String> {
     if let Kind::Bodies = kind
         && let Some(len) = mir_library::without_directory(&file)
     {
@@ -112,7 +126,7 @@ pub fn read_interface(path: &str) -> Result<(Versions, Interface), String> {
     interface_in(path, read(path)?)
 }
 
-pub(crate) fn interface_in(path: &str, file: Vec<u8>) -> Result<(Versions, Interface), String> {
+pub fn interface_in(path: &str, file: Vec<u8>) -> Result<(Versions, Interface), String> {
     let (versions, rest) = header::check(path, &file, Kind::Interface)?;
     let start = file.len().saturating_sub(rest.len());
     match Interface::from_bytes_at(file, start) {
@@ -145,10 +159,15 @@ impl Summed {
 
 /// It takes what `to_bytes` gave.
 #[unconfined]
-pub fn write_interface(path: &str, interface: &Interface, file: Vec<u8>) -> Result<(), String> {
+pub fn write_interface(
+    path: &str,
+    made: MadeFor,
+    interface: &Interface,
+    file: Vec<u8>,
+) -> Result<(), String> {
     let mut versions = Versions::none();
     versions.add_interface(interface);
-    write_chunks(path, &[header::new(Kind::Interface, versions), file])
+    write_chunks(path, &[header::for_target(Kind::Interface, made, versions), file])
 }
 
 #[unconfined]

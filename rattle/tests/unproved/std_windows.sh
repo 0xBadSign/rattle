@@ -143,7 +143,8 @@ for output in interface codegen-interface object; do
 done
 # Windows reads them.
 for output in interface codegen-interface object; do
-    if cmp -s full.linux.$output full.windows.$output; then echo "the Windows target read the same files as Linux (std's $output)"; exit 1; fi
+    # The first line of an interface says its target, so it isn't compared.
+    if cmp -s <(tail -n +2 full.linux.$output) <(tail -n +2 full.windows.$output); then echo "the Windows target read the same files as Linux (std's $output)"; exit 1; fi
 done
 grep -aq ProcessPrng full.windows.object || { echo "std for Windows does not hold the Windows imports"; exit 1; }
 ! grep -aq ProcessPrng full.linux.object || { echo "std for Linux holds a Windows import"; exit 1; }
