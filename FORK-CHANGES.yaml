@@ -1846,3 +1846,9 @@ files:
   - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "The note on an AVX-512 verdict says that it needs IFMA too"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The help on `--processor` says that the AVX-512 processor has IFMA too"}
   - {"path": "rattle/compiler/backend/refinement/linux/tests/lemmas/Avx512.antt", "change": "edited", "why": "The processor with AVX-512 in this test reports IFMA too"}
+  - {"path": "rattle/tests/library/raw_memory/unchecked.rs", "change": "edited", "why": "Run `into_raw_parts`, the unchecked chunks and `get_disjoint_unchecked_mut` (#21)"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Say that `{:?}` of a `PhantomData` lacks the type's name (test added); say why `Option::as_pin_ref` and `as_pin_mut` are left out (#21)"}
+  - {"path": "rattle/library/core/proofs/Sequences/Slice/Disjoint.antt", "change": "edited", "why": "Proof that the abort in get_disjoint_unchecked_mut is unreachable under its requires"}
+  - {"path": "rattle/library/core/tests/sequences/disjoint/src/lib.rt", "change": "edited", "why": "Caller ends_unchecked exercising get_disjoint_unchecked_mut beside ends"}
+  - {"path": "rattle/library/third_party/rust/core/src/slice/disjoint.rt", "change": "edited", "why": "Adds slice get_disjoint_unchecked_mut with a contract; it still checks indices and its abort is proved out of reach"}
+  - {"path": "rattle/library/core/tests/sequences/disjoint/proofs/Lib.antt", "change": "edited", "why": "Prove the lent clause of `ends_unchecked`"}
