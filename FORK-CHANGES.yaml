@@ -1814,3 +1814,6 @@ files:
   - {"path": "rattle/README.md", "change": "edited", "why": "Less disk: the step caches are removed by default, and how to keep them"}
   - {"path": "rattle/bootstrap/recheck/caches.sh", "change": "edited", "why": "Name --config=keep-caches when no cache was kept"}
   - {"path": "rattle/bootstrap/recheck/README.md", "change": "edited", "why": "Build what is rechecked with --config=keep-caches"}
+  - {"path": "rattle/library/core/src/slice/moves.rt", "change": "edited", "why": "Panics of copy_within, clone_from_slice and swap_with_slice in Rust's words"}
+  - {"path": "rattle/library/third_party/rust/alloc/src/vec/growing.rt", "change": "edited", "why": "into_flattened panics with Rust's words"}
+  - {"path": "rattle/library/third_party/rust/core/src/slice/sort/unstable.rt", "change": "edited", "why": "select_nth_unstable panics with Rust's words"}
