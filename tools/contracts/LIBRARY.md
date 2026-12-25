@@ -279,7 +279,7 @@ Written by `python3 -B tools/contracts/library.py --write`.
 | `std::collections::binary_heap` | some |
 | `std::collections::binary_heap::drain` | none |
 | `std::collections::binary_heap::extending` | all |
-| `std::collections::binary_heap::methods` | some |
+| `std::collections::binary_heap::methods` | all |
 | `std::collections::btree_map` | some |
 | `std::collections::btree_map::entry` | all |
 | `std::collections::btree_map::extracting` | all |
@@ -339,7 +339,7 @@ Written by `python3 -B tools/contracts/library.py --write`.
 | `std::fs::attributes` | none |
 | `std::fs::control` | none |
 | `std::fs::create` | all |
-| `std::fs::directory` | none |
+| `std::fs::directory` | some |
 | `std::fs::file` | some |
 | `std::fs::file::offsets` | none |
 | `std::fs::file::shared` | none |
@@ -409,7 +409,7 @@ Written by `python3 -B tools/contracts/library.py --write`.
 | `std::path::shared` | none |
 | `std::process` | some |
 | `std::process::child` | none |
-| `std::process::command` | none |
+| `std::process::command` | some |
 | `std::process::launch` | none |
 | `std::process::status` | some |
 | `std::rc` | all |
@@ -446,6 +446,7 @@ Written by `python3 -B tools/contracts/library.py --write`.
 | `std::sync::mutex` | some |
 | `std::sync::mutex::at_once` | none |
 | `std::sync::mutex::condvar` | some |
+| `std::sync::mutex::condvar::timed` | all |
 | `std::sync::mutex::object` | none |
 | `std::sync::once` | none |
 | `std::sync::once_lock` | some |
@@ -457,7 +458,7 @@ Written by `python3 -B tools/contracts/library.py --write`.
 | `std::task::raw` | none |
 | `std::third_party::equivalent::traits` | none |
 | `std::thread` | some |
-| `std::thread::builder` | some |
+| `std::thread::builder` | all |
 | `std::thread::current` | none |
 | `std::thread::local_key` | none |
 | `std::thread::parallelism` | none |
