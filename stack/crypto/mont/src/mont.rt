@@ -8,7 +8,8 @@ pub type Limbs = [u64; 4];
 
 /// `a + b*c + d` as (low limb, high limb). It never overflows: at most `2^128 - 1`.
 #[total]
-pub fn mac(a: u64, b: u64, c: u64, d: u64) -> (u64, u64)
+#[inline(always)]
+pub const fn mac(a: u64, b: u64, c: u64, d: u64) -> (u64, u64)
     ensures { result.0 + 2 ^ 64 * result.1 ≡ a + b * c + d }
 {
     let t = a as u128 + (b as u128) * (c as u128) + d as u128;
@@ -17,7 +18,8 @@ pub fn mac(a: u64, b: u64, c: u64, d: u64) -> (u64, u64)
 
 /// `a + b + carry` as (low limb, carry out).
 #[total]
-pub fn adc(a: u64, b: u64, carry: u64) -> (u64, u64)
+#[inline(always)]
+pub const fn adc(a: u64, b: u64, carry: u64) -> (u64, u64)
     ensures { result.0 + 2 ^ 64 * result.1 ≡ a + b + carry }
     ensures bit { carry ≤ 1 → result.1 ≤ 1 }
 {
@@ -27,7 +29,8 @@ pub fn adc(a: u64, b: u64, carry: u64) -> (u64, u64)
 
 /// `a - b - borrow` as (low limb, borrow out).
 #[total]
-pub fn sbb(a: u64, b: u64, borrow: u64) -> (u64, u64)
+#[inline(always)]
+pub const fn sbb(a: u64, b: u64, borrow: u64) -> (u64, u64)
     requires { borrow ≤ 1 }
     ensures { result.0 + b + borrow ≡ a + 2 ^ 64 * result.1 }
     ensures bit { result.1 ≤ 1 }
@@ -38,7 +41,7 @@ pub fn sbb(a: u64, b: u64, borrow: u64) -> (u64, u64)
 
 /// `a + b` as (four limbs, carry out).
 #[total]
-pub fn add_raw(a: &Limbs, b: &Limbs) -> (Limbs, u64)
+pub const fn add_raw(a: &Limbs, b: &Limbs) -> (Limbs, u64)
     ensures { specs.value result.0 + 2 ^ 256 * result.1 ≡ specs.value a.now + specs.value b.now }
     ensures bit { result.1 ≤ 1 }
 {
@@ -51,7 +54,7 @@ pub fn add_raw(a: &Limbs, b: &Limbs) -> (Limbs, u64)
 
 /// `a - b` as (four limbs, borrow out): the borrow is 1 exactly when `a < b`.
 #[total]
-pub fn sub_raw(a: &Limbs, b: &Limbs) -> (Limbs, u64)
+pub const fn sub_raw(a: &Limbs, b: &Limbs) -> (Limbs, u64)
     ensures { specs.value result.0 + specs.value b.now ≡ specs.value a.now + 2 ^ 256 * result.1 }
     ensures bit { result.1 ≤ 1 }
 {
@@ -64,7 +67,7 @@ pub fn sub_raw(a: &Limbs, b: &Limbs) -> (Limbs, u64)
 
 /// All ones if `bit` is 1, all zeros if it is 0.
 #[total]
-pub fn mask(bit: u64) -> u64
+pub const fn mask(bit: u64) -> u64
     requires { bit ≤ 1 }
     ensures { (bit ≡ 0 → result ≡ 0) × (bit ≡ 1 → result ≡ 2 ^ 64 - 1) }
 {
@@ -73,7 +76,7 @@ pub fn mask(bit: u64) -> u64
 
 /// `a` where `mask` is all ones, `b` where it is all zeros, limb by limb.
 #[total]
-pub fn select(mask: u64, a: &Limbs, b: &Limbs) -> Limbs
+pub const fn select(mask: u64, a: &Limbs, b: &Limbs) -> Limbs
     requires { (mask ≡ 0) ⊎ (mask ≡ 2 ^ 64 - 1) }
     ensures {
         (mask ≡ 2 ^ 64 - 1 → specs.value result ≡ specs.value a.now)
@@ -90,7 +93,7 @@ pub fn select(mask: u64, a: &Limbs, b: &Limbs) -> Limbs
 
 /// The number `x` (below `2m`, as four limbs and a top limb of 0 or 1) minus `m` if it is at least `m`, else `x`.
 #[total]
-pub fn final_subtract(x: &Limbs, top: u64, m: &Limbs) -> Limbs
+pub const fn final_subtract(x: &Limbs, top: u64, m: &Limbs) -> Limbs
     requires { top ≤ 1 }
     requires below { specs.value x.now + 2 ^ 256 * top < 2 * specs.value m.now }
     ensures { specs.value result ≡ (specs.value x.now + 2 ^ 256 * top) % specs.value m.now }
@@ -103,7 +106,7 @@ pub fn final_subtract(x: &Limbs, top: u64, m: &Limbs) -> Limbs
 
 /// `a + b` for `a, b < m`.
 #[total]
-pub fn add(a: &Limbs, b: &Limbs, m: &Limbs) -> Limbs
+pub const fn add(a: &Limbs, b: &Limbs, m: &Limbs) -> Limbs
     requires { specs.value a.now < specs.value m.now }
     requires b_below { specs.value b.now < specs.value m.now }
     ensures { specs.value result ≡ (specs.value a.now + specs.value b.now) % specs.value m.now }
@@ -115,7 +118,7 @@ pub fn add(a: &Limbs, b: &Limbs, m: &Limbs) -> Limbs
 
 /// `a - b` for `a, b < m`.
 #[total]
-pub fn sub(a: &Limbs, b: &Limbs, m: &Limbs) -> Limbs
+pub const fn sub(a: &Limbs, b: &Limbs, m: &Limbs) -> Limbs
     requires { specs.value a.now < specs.value m.now }
     requires b_below { specs.value b.now < specs.value m.now }
     ensures {
@@ -135,7 +138,8 @@ pub type Wide = [u64; 5];
 /// One round of the Montgomery product: `t + a * bi`, plus the multiple `q * m` of `m` that makes its lowest limb
 /// zero, divided by `2^64`. `n0 * m[0] = -1 mod 2^64`.
 #[total]
-pub fn round(t: &Wide, a: &Limbs, bi: u64, m: &Limbs, n0: u64) -> Wide
+#[inline(always)]
+pub const fn round(t: &Wide, a: &Limbs, bi: u64, m: &Limbs, n0: u64) -> Wide
     requires { specs.value5 t.now < 2 * specs.value m.now }
     requires a_below { specs.value a.now < specs.value m.now }
     requires n0_is { (get_or m.now 0 0 * n0 + 1) % 2 ^ 64 ≡ 0 }
@@ -165,7 +169,8 @@ pub fn round(t: &Wide, a: &Limbs, bi: u64, m: &Limbs, n0: u64) -> Wide
 /// limb of `b`, and a last subtraction. `n0 * m[0] = -1 mod 2^64`; `m` is below `2^256 - 2^192`, which is what keeps
 /// the sum of a round inside five limbs.
 #[total]
-pub fn mul(a: &Limbs, b: &Limbs, m: &Limbs, n0: u64) -> Limbs
+#[inline(always)]
+pub const fn mul(a: &Limbs, b: &Limbs, m: &Limbs, n0: u64) -> Limbs
     requires { specs.value a.now < specs.value m.now }
     requires n0_is { (get_or m.now 0 0 * n0 + 1) % 2 ^ 64 ≡ 0 }
     requires m_big { specs.value m.now + 2 ^ 192 < 2 ^ 256 }
