@@ -5784,6 +5784,10 @@ CONTROLS = [
      "    [u0, u1, u2, u3, u4]\n",
      "    [u0, u1, u2, u3, u4 & 0]\n",
      ("arithmetic_mod_p_and_mod_n_agrees_with_big_numbers", "text_is_that_of_mont_rt")),
+    ("crypto", "crypto/src/mont.rs",
+     "    let q = s0.wrapping_mul(n0);",
+     "    let q = s0.wrapping_mul(n0 ^ 1);",
+     ("arithmetic_mod_p_and_mod_n_agrees_with_big_numbers", "text_is_that_of_mont_rt")),
     # A change that keeps what the code does but not its text: only the check against mont/src/mont.rt sees it.
     ("crypto", "crypto/src/mont.rs",
      "    let (s4, _) = adc(t[4], c, 0);",

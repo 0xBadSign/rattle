@@ -464,6 +464,20 @@ mod tests {
         out
     }
 
+    /// A wrong step of the product is seen here in microseconds, before the slow checks against big numbers: `a * one`
+    /// is `a` in Montgomery form (`one` is `R mod m`), the product is commutative and below `m`, and `n0` is what it
+    /// should be. A fault in `n0` or in a round breaks one of them for nearly every input.
+    fn the_product_is_seen_wrong_at_once() {
+        for (name, m) in moduli() {
+            assert_eq!(m.m[0].wrapping_mul(m.n0).wrapping_add(1), 0, "{name}: n0");
+            for (n, (a, b)) in pairs(m, 20, 5).into_iter().enumerate() {
+                assert_eq!(m.mul(&a, &m.one), a, "{name}: a * one, case {n}");
+                assert_eq!(m.mul(&a, &b), m.mul(&b, &a), "{name}: commutes, case {n}");
+                assert!(lt(&m.mul(&a, &b), &m.m) == 1, "{name}: below m, case {n}");
+            }
+        }
+    }
+
     fn the_constants_of_both_moduli_are_what_they_say() {
         for (name, m) in moduli() {
             let (mb, r) = (big(&m.m), shl(&vec![1], 256));
@@ -616,6 +630,7 @@ mod tests {
     /// (the product is used by the power, the conversions by all of them).
     #[test]
     fn arithmetic_mod_p_and_mod_n_agrees_with_big_numbers() {
+        the_product_is_seen_wrong_at_once();
         the_constants_of_both_moduli_are_what_they_say();
         add_sub_and_neg_agree_with_big_numbers_on_random_and_edge_limbs();
         the_montgomery_product_and_the_conversions_agree_with_big_numbers();

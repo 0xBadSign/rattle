@@ -597,7 +597,7 @@ Every function of the record text that has a contract ends and never panics (`#[
 ## The Montgomery arithmetic of P-256 is proved
 
 Rattle proves the arithmetic under the P-256 field and the group order: the Montgomery product, the sum, the
-difference and the final subtraction on four 64-bit limbs, for a modulus `m` of 256 bits (#1037, point 3). It is
+difference and the final subtraction on four 64-bit limbs, for a modulus `m` of 256 bits. It is
 a crate of its own, `mont/`, which uses only Rattle's `std`:
 
 - `mont/specs/Lib.antt`: `value` is the number that four limbs write, `l0 + l1·2^64 + l2·2^128 + l3·2^192`, and
@@ -634,6 +634,10 @@ Check the proof with:
 
 What the proof does not say:
 
+- **The proof is about `mont/src/mont.rt`, not about the Rust the server runs.** The server compiles
+  `src/mont.rs` with `rustc`, and a test holds the two texts equal but for the contracts. So the step from the
+  Rust text to the Rattle text rests on both languages meaning the same by it (wrapping `u64` arithmetic, shifts,
+  array indexing), not on a theorem.
 - **Only these functions.** `pow`, `inv`, the conversions, the bytes, the points of `p256` and ECDSA have no
   proof yet. `p256`'s own use of `Modulus` is tested, not proved.
 - **Nothing about time.** That the code has no branch and no index that depends on a value is shown by reading
