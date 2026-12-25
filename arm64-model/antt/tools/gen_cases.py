@@ -83,7 +83,7 @@ def generate():
         out.append("")
     if skipped:
         out.append(f"-- Rows not replayed here yet ({len(skipped)}): " + " ".join(skipped))
-    return "\n".join(out) + "\n"
+    return "\n".join(out).rstrip("\n") + "\n"
 
 
 if __name__ == "__main__":
