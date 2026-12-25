@@ -200,7 +200,7 @@ class TwoAtOnce(ProveBase):
         self.assertEqual(self.exec.steps(), ["interface", "bodies", "theorem", "theorem", "verdict"])
 
     def test_room_needs_two_processors_and_memory(self):
-        for threads, left, room in ((4, 8 << 30, True), (1, 8 << 30, False), (4, 1 << 30, False), (4, None, False)):
+        for threads, left, room in ((4, 8 << 30, True), (1, 8 << 30, False), (4, 6 << 30, False), (4, None, False)):
             with self.subTest(threads=threads, left=left), \
                     mock.patch.object(cargo_rattle, "_default_threads", lambda: threads), \
                     mock.patch.object(cargo_rattle, "_memory_left", lambda: left):
@@ -1020,6 +1020,7 @@ class ChangedAndPutBack(ProveBase):
 
         self.run_with(change)
 
+    @unittest.skipIf(os.name == "nt", "Windows keeps a folder's times when it is renamed; `prove` runs on Linux")
     def test_the_folder_itself(self):
         def change(out):
             os.rename(out, out.parent / "aside")

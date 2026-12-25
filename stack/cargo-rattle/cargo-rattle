@@ -9908,8 +9908,8 @@ def _default_threads():
     return max(1, min(n, limit) if limit else n)
 
 
-# Two steps at once take the memory of both. A step of a small crate takes about 1 GB.
-_TWO_STEPS_MEMORY = 4 * 1024**3
+# Two steps at once take the memory of both. The most that one proof took, of 627 packages, was 3.1 GB.
+_TWO_STEPS_MEMORY = 7 * 1024**3
 
 
 def _memory_left():
