@@ -1803,3 +1803,6 @@ files:
   - {"path": "antt/devloop.sh", "change": "edited", "why": "the checks that only read files run side by side"}
   - {"path": "antt/devloop.sh", "change": "edited", "why": "the release profile is compiled once, by clippy, which denies warnings in every crate it reads"}
   - {"path": "antt/devloop.sh", "change": "edited", "why": "with DEVLOOP_SERIAL=1 the running lane is ended with the script"}
+  - {"path": "antt/crates/antt-elab/src/scope.rs", "change": "edited", "why": "A header glob's name covers no library below the header (R111, Open Rattle #1915)"}
+  - {"path": "antt/crates/antt-elab/src/scope/late_lines.rs", "change": "edited", "why": "A constructor through a type's name must be that type's own (R101), and a glob's name covers no library (R111); Open Rattle #1913, #1915"}
+  - {"path": "antt/docs/elaborator/codes/Scope-d-l.md", "change": "edited", "why": "The code glob-covers-a-library (R111, Open Rattle #1915)"}
