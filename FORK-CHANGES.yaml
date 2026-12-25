@@ -1716,3 +1716,4 @@ files:
   - {"path": "rattle/compiler/backend/build/src/generate.rt", "change": "edited", "why": "Adds that note (#140)"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`--opt-functions` and `--opt-passes`, which hold the MIR optimizer to part of a program to find what broke it (#140)"}
   - {"path": "rattle/compiler/cli/rattle/src/config.rt", "change": "edited", "why": "Gives those limits to the backend (#140)"}
+  - {"path": "rattle/library/third_party/rust/std/src/thread/current.rt", "change": "edited", "why": "Name the main thread main on Linux, whoever asks first, as Rust does"}

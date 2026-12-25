@@ -1,9 +1,16 @@
 // Modified by Anthropic, 2026-12-14
+// Modified by the Open Rattle contributors, 2026.
 
 //! Naming a thread, and parking it.
+//!
+//! The main thread is named `main`, as Rust's is, and the Windows twin (`current.windows.rt`) does the same in the same
+//! way. A thread that `spawn` started has its own `Thread` in `CURRENT` from its first instruction, named or not, and
+//! keeps it, also in a child after `fork`. So `current` finds none only in the main thread and in a thread that foreign
+//! code made, and the first one to ask is taken for the main thread. That is wrong only if a foreign thread asks before
+//! the main thread ever did: std cannot tell the two apart without a system call, and the main thread then stays unnamed.
 
 use core::sync::atomic::Ordering::AcqRel;
-use core::sync::atomic::AtomicUsize;
+use core::sync::atomic::{AtomicBool, AtomicUsize};
 use core::time::Duration;
 use crate::alloc::Global;
 use crate::fmt::{self, Debug, Formatter};
@@ -26,6 +33,9 @@ struct State {
 pub struct ThreadId(usize);
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
+
+/// Whether a thread that no `spawn` started has asked for its handle: the first to do so is the main thread.
+static MAIN_ASKED: AtomicBool = AtomicBool::new(false);
 
 impl Thread {
     pub(crate) fn new(name: Option<String>) -> Thread {
@@ -74,6 +84,7 @@ access::thread_local! {
 pub fn current() -> Thread {
     let thread = match CURRENT.replace(None) {
         Some(thread) => thread,
+        None if !MAIN_ASKED.swap(true, AcqRel) => Thread::new(Some(String::from("main"))),
         None => Thread::new(None),
     };
     CURRENT.replace(Some(thread.clone()));
