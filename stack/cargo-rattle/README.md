@@ -1293,6 +1293,10 @@ $ cargo rattle test [FILTER] [-r] [--lib] [--bin NAME] [--test NAME] [--no-run] 
 - **Each test has a process of its own**, since a panic ends a Rattle program. So a crash (a stack
   overflow, a bad pointer) fails that test with its exit status, and the others run. A test that runs
   for over 60 seconds is named, and waited for.
+- **A test can start its own program again** (`std::env::current_exe`), with arguments of rustc's harness: a
+  filter, `--exact`, `--ignored`, `--include-ignored`, `--list`, `--nocapture` and `--test-threads`. The tests that
+  were chosen then run one after the other in that process, which prints how many passed. A `#[should_panic]` test
+  cannot run that way.
 - **Do not end a test with `std::process::exit`.** The harness says by the statuses 50, 51 and 52 that a
   test returned, returned an error, or was not found, so a test that exits with 50 counts as passed.
 - **With `--nocapture`** what a test prints comes out as it runs. A `#[should_panic(expected = ..)]` test

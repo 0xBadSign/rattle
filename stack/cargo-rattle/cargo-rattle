@@ -3757,14 +3757,9 @@ macro_rules! run_requested {
     ($($id:literal => $test:path,)*) => {
         match requested() {
             $(Some($id) => Outcome::status($test()),)*
-            _ => %d,
+            _ => %(none)d,
         }
     };
-}
-
-fn requested() -> Option<u64> {
-    let argument = std::env::args().nth(1)?;
-    u64::from_str_radix(&argument, 16).ok()
 }
 
 trait Outcome {
@@ -3773,31 +3768,132 @@ trait Outcome {
 
 impl Outcome for () {
     fn status(self) -> u8 {
-        %d
+        %(passed)d
     }
 }
 
 impl Outcome for u8 {
     fn status(self) -> u8 {
-        if self == 0 { %d } else { %d }
+        if self == 0 { %(passed)d } else { %(returned)d }
     }
 }
 
 macro_rules! harness_tests {
-    ($callback:ident) => { builtin # %s };
+    ($callback:ident) => { builtin # %(builtin)s };
 }
 
-fn main() -> u8%s
+/// The id of the test that runs: a macro's `match` can name a function of this crate, not a local of another one.
+static REQUESTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn requested() -> Option<u64> {
+    Some(REQUESTED.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+fn run(id: u64) -> u8%(io)s
 {
+    REQUESTED.store(id, std::sync::atomic::Ordering::SeqCst);
     harness_tests!(run_requested)
+}
+
+/// The id, the name and the kind of each test: 0 returns, 1 is ignored, 2 should panic.
+const TESTS: &[(u64, &str, u8)] = &[
+%(tests)s];
+
+/// What rustc's test harness reads of its command line, as far as a test that starts its own program again
+/// needs it. The tests that were chosen run one after the other in this process, so a panic ends them all.
+fn libtest(arguments: &[String]) -> u8%(io)s
+{
+    let (mut exact, mut list, mut ignored, mut include) = (false, false, false, false);
+    let mut filters: Vec<&str> = Vec::new();
+    let mut at = 0;
+    while at < arguments.len() {
+        match arguments[at].as_str() {
+            "--exact" => exact = true,
+            "--list" => list = true,
+            "--ignored" => ignored = true,
+            "--include-ignored" => include = true,
+            "--nocapture" | "--show-output" | "--quiet" | "-q" => {}
+            "--test-threads" => at += 1,
+            other => {
+                if other.starts_with("--test-threads=") {
+                } else if other.starts_with("-") {
+                    eprintln!("error: this test program does not read `{}`", other);
+                    return 101;
+                } else {
+                    filters.push(other);
+                }
+            }
+        }
+        at += 1;
+    }
+    let mut chosen: Vec<(u64, &str, u8)> = Vec::new();
+    for &(id, name, kind) in TESTS {
+        let named = filters.is_empty()
+            || filters.iter().any(|filter| if exact { name == *filter } else { name.contains(*filter) });
+        if named && (!ignored || kind == 1) {
+            chosen.push((id, name, kind));
+        }
+    }
+    if list {
+        for &(_, name, _) in &chosen {
+            println!("{}: test", name);
+        }
+        return 0;
+    }
+    println!("\\nrunning {} test{}", chosen.len(), if chosen.len() == 1 { "" } else { "s" });
+    let (mut passed, mut failed, mut left) = (0, 0, 0);
+    for &(id, name, kind) in &chosen {
+        if kind == 1 && !ignored && !include {
+            println!("test {} ... ignored", name);
+            left += 1;
+            continue;
+        }
+        if kind == 2 {
+            eprintln!("error: `{}` should panic, which only `cargo rattle test` can tell", name);
+            return 101;
+        }
+        println!("test {} ...", name);
+        if run(id) == %(passed)d {
+            println!("test {} ... ok", name);
+            passed += 1;
+        } else {
+            println!("test {} ... FAILED", name);
+            failed += 1;
+        }
+    }
+    println!(
+        "\\ntest result: {}. {} passed; {} failed; {} ignored; 0 measured; {} filtered out\\n",
+        if failed == 0 { "ok" } else { "FAILED" },
+        passed,
+        failed,
+        left,
+        TESTS.len() - chosen.len()
+    );
+    if failed == 0 { 0 } else { 101 }
+}
+
+fn main() -> u8%(io)s
+{
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.len() == 1 && arguments[0].len() == 16 {
+        if let Ok(id) = u64::from_str_radix(&arguments[0], 16) {
+            return run(id);
+        }
+    }
+    libtest(&arguments)
 }
 """
 
 
-def _harness_text(io):
-    """The program that runs one test: those with no `io` clause, or (with `io`) those that have one."""
-    return _HARNESS % (_NO_SUCH_TEST, _TEST_PASSED, _TEST_PASSED, _TEST_RETURNED_AN_ERROR,
-                       "with_io_tests" if io else "with_tests", "\n    always io { ⊤ }" if io else "")
+def _harness_text(io, tests=()):
+    """The program that runs one test, named by its id: those with no `io` clause, or (with `io`) those that have
+    one. TESTS, as `parse_test_list` gives them, is what it knows of them when it is started with the arguments
+    of rustc's test harness instead."""
+    kinds = {"ignored": 1, "panics": 2}
+    table = "".join('    (0x%s, "%s", %d),\n' % (t[0], t[1], kinds.get(t[2], 0)) for t in tests)
+    return _HARNESS % {"none": _NO_SUCH_TEST, "passed": _TEST_PASSED, "returned": _TEST_RETURNED_AN_ERROR,
+                       "builtin": "with_io_tests" if io else "with_tests", "tests": table,
+                       "io": "\n    always io { ⊤ }" if io else ""}
 
 
 def parse_test_list(text):
@@ -4032,7 +4128,7 @@ def link_harness(job, target, io):
     guard(project, source.parent)
     source.parent.mkdir(parents=True, exist_ok=True)
     drop_links_in(source.parent)
-    text = _harness_text(io)
+    text = _harness_text(io, target.tests)
     if read_regular(source, len(text.encode("utf-8"))) != text.encode("utf-8"):
         if source.exists():
             source.unlink()

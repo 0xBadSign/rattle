@@ -11,12 +11,12 @@
 # PACKAGE is a folder with rattle (the compiler) and std/ (the standard library, built: core.rti,
 # core.rtc, core.rtg and core.rts for each of its seven crates), as the unofficial packages of the compiler
 # ship them. Nothing is proved: every build is --unproved, so run this in a sandbox and trust no result as a
-# theorem. No Bazel and no network. A program that calls C (`runtime` does, on Linux) needs a C compiler, `cc`. STACK_OUT names the folder for the outputs (default: a new one).
+# theorem. No Bazel and no network; Python 3.11 or newer writes each crate's test harness. A program that calls C (`runtime` does, on Linux) needs a C compiler, `cc`. STACK_OUT names the folder for the outputs (default: a new one).
 # STACK_JOBS (a positive integer, default 4) is how many crates run their tests side by side, STACK_TEST_TIMEOUT (default 60)
 # the seconds that one test may take.
 #
 # For each crate, in the order of test.sh: its library, then its tests, then each test in a process of its
-# own (the harness of rattle/bazel/harness, as the Bazel rule rattle_test runs it), and the programs
+# own (by the harness of `cargo rattle test`, so that a test can start itself again), and the programs
 # (src/main.rs) of the crates that have one. notes is also started and asked for /health.
 # HTTP tests also read the proved texts outside src/. See http/test_root.rs.
 #
@@ -67,8 +67,6 @@ KNOWN_TESTS_DO_NOT_BUILD=(
 KNOWN_TEST_FAILS=(
   "runtime::tests::executor::a_panic_fails_only_its_task|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "runtime::tests::executor::block_on_inside_block_on_is_refused|a panic aborts the process under Rattle, so catch_unwind catches nothing"
-  "runtime::tests::net::more_waits_than_files_the_process_may_open_do_not_spin|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
-  "runtime::tests::net::ten_thousand_connections_one_after_another_leave_no_descriptor_open_and_each_wait_works|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
   "client::pool::tests::a_poisoned_idle_lock_is_recovered|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "server::tests::head_errors_send_no_body|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "server::tests::h2::the_server_answers_errors_as_over_http_1|a panic aborts the process under Rattle, so catch_unwind catches nothing"
@@ -76,16 +74,8 @@ KNOWN_TEST_FAILS=(
   "server::tests::asynch::a_head_request_gets_no_body_after_a_failure_past_the_head|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "server::tests::asynch::a_panicking_handler_gets_500_and_the_server_keeps_serving|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "server::tests::asynch::a_101_hands_the_socket_over_and_a_switch_that_cannot_be_served_is_refused|a panic aborts the process under Rattle, so catch_unwind catches nothing"
-  "server::tests::asynch::switched_connections_have_their_own_limit_and_do_not_count_in_the_connection_limit|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
-  "server::tests::asynch::a_stop_ends_every_waiting_connection_whatever_their_number|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
-  "server::tests::asynch::two_thousand_idle_connections_and_active_requests_are_served_by_a_fixed_number_of_threads|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read; run directly it also fails, since a Rattle thread's name does not reach the system"
+  "server::tests::asynch::two_thousand_idle_connections_and_active_requests_are_served_by_a_fixed_number_of_threads|a Rattle thread's name does not reach the system, and the test counts threads by it"
   "server::tests::transport::a_connection_that_fails_to_set_up_is_closed_unanswered_counted_and_leaves_its_place|a panic aborts the process under Rattle, so catch_unwind catches nothing"
-  "db::crash_tests::a_kill_leaves_the_old_or_the_new_tables|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
-  "db::crash_tests::a_commit_whose_folder_cant_be_flushed_is_an_error|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
-  "jobs::durable_tests::a_queue_left_by_a_dead_process_can_be_opened|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
-  "jobs::durable_tests::a_kill_loses_no_job_that_was_added|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
-  "app::tests::a_packaged_app_has_the_program_its_icon_and_its_files|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
-  "app::tests::deb::dpkg_reads_the_package_and_its_program_runs|the test starts itself again with arguments of rustc's test harness, which Rattle's does not read"
   "jobs::tests::a_queue_retries_failures_with_doubling_waits_and_shuts_down_gracefully|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "log::tests::a_writer_that_panics_is_a_lost_line_and_the_sink_goes_on|a panic aborts the process under Rattle, so catch_unwind catches nothing"
   "log::tests::a_5xx_is_an_error_line_and_a_panic_is_500_and_goes_on_to_the_server|a panic aborts the process under Rattle, so catch_unwind catches nothing"
@@ -130,10 +120,8 @@ fi
 rattle=$package/rattle
 std=$package/std
 libraries=core,os,access,heap,global,alloc,std
-harness_source=$(cd ../rattle/bazel/harness && pwd)
 out=$(realpath -m "${STACK_OUT:-$(mktemp -d)}")
 mkdir -p "$out"/{lib,tests,run,log,harness,programs}
-cp "$harness_source/plain.rt" "$harness_source/protocol.rt" "$out/harness/"
 here=$(pwd)
 
 declare -A folder_of deps_of
@@ -244,7 +232,13 @@ run_crate() {
   if ! "$rattle" test-list --library-crates "$libraries" --crate-name "$name" --tests --output "$log.list" "${opts[@]}" "$root" > "$log.list.log" 2>&1; then
     echo "failed to list" > "$log.tests"; first_error "$log.list.log" >> "$log.tests"; return
   fi
-  if ! link_program "${name}_tests" "$out/harness/plain.rt" "$name" "$name" > "$log.harness.log" 2>&1; then
+  # The harness of `cargo rattle test`, which also reads the arguments that a test starting itself gives.
+  if ! python3 -c 'import importlib.machinery as m, sys
+rattle = m.SourceFileLoader("cargo_rattle", "cargo-rattle/cargo-rattle").load_module()
+tests = rattle.parse_test_list(open(sys.argv[1], encoding="utf-8").read())
+open(sys.argv[2], "w", encoding="utf-8", newline="\n").write(rattle._harness_text(False, tests))' \
+      "$log.list" "$out/harness/$name.rt" 2> "$log.harness.log" ||
+    ! link_program "${name}_tests" "$out/harness/$name.rt" "$name" "$name" > "$log.harness.log" 2>&1; then
     echo "failed to link the harness" > "$log.tests"; first_error "$log.harness.log" >> "$log.tests"; return
   fi
   : > "$log.results"
