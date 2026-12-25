@@ -19,6 +19,7 @@ $ cargo rattle add --path DIR   # use a package's folder, in place of the entry 
 $ cargo rattle proof-status     # render the verdict table: what proved what
 $ cargo rattle status           # list each function: proved, unproved, no contract, or foreign and assumed
 $ cargo rattle contracts        # each function's signature and contract (--message-format json for tools)
+$ cargo rattle strength         # say for each public function whether its contract fixes the result
 $ cargo rattle metadata [FOLDER] # the package and its dependencies, as JSON
 $ cargo rattle tree [FOLDER]     # print the dependency graph, as cargo tree does
 $ cargo rattle lock [FOLDER]     # write Rattle.lock.json; --locked checks that it is current
@@ -533,6 +534,57 @@ one (also when the package has another program), and `-q` does not hide it.
 is what a constant of a type from another crate needs.)
 Programs that call foreign code, and Windows (nothing models it), are refused too. A crate of the library other
 than `core`, `os`, `access`, `global`, `alloc`, `heap` and `std` is not in the kit.
+
+## How much a contract says
+
+`cargo rattle strength` answers, for each `pub fn`, whether its contract fixes the result. A proof says that the code
+keeps its contract; a contract that says too little is kept by wrong code too (a `max` that promises only "at least `a`
+and `b`" may return 4294967295).
+
+```sh
+cargo rattle strength                          # all your crates
+cargo rattle strength --function max --each    # one function, with its time
+```
+
+| Verdict | Means |
+|---|---|
+| `fixed` | Proved: the contract allows one outcome (result and `&mut` values) for each input. It doesn't say that it is the right one |
+| `loose` | Two outcomes keep the contract for the same input. The compiler checked both, and that the input meets every `requires` |
+| `open` | Neither was shown, or the command can't handle it yet. The reason is printed |
+
+It works in a copy of the package in a temporary folder, so your package is not written to. It needs the compiler
+package with its proof kit (Linux only), and it does not prove your code: run `prove` for that.
+
+**How.** To each copy it adds a function that calls yours twice with equal inputs and has to prove that both outcomes
+are equal. A caller knows nothing of a call but the callee's contract, so this is proved only if the contract fixes the
+outcome. For `loose`, a caller with literal inputs has to be proved (they meet `requires`), and so have two twins of
+your function: the same contract, those inputs, and a body that returns a value of its own. A failed proof alone is
+never `loose`. Every run also plants a function with a lax contract, and if that were accepted, the run stops.
+
+**Loose on purpose.** Say so above the function, with a reason that the output shows:
+
+```rust
+// strength: loose: the caller only needs a bound
+pub fn halve(a: u32) -> u32
+    ensures { result ≤ a }
+```
+
+`--deny-loose` ends with status 101 if a function is loose with no such line; `--message-format json` gives one object
+for each function.
+
+**Not handled yet** (each comes out `open` or is not listed):
+
+- methods of traits and trait impls (not listed), `unsafe`, `async`, `#[unconfined]`, `impl`/`dyn` parameters, `&mut` and `Ghost` results;
+- a counterexample for floats, strings, `char`, `HashMap`, enums of your own, generic structs, or a `spec` or `always` clause;
+- a counterexample that needs an input with private fields: it is printed, and the function stays `open`, since no
+  program may be able to make that value;
+- two outcomes that are equal in every clause but differ in the code are not looked for, and what a function writes to
+  the outside world is no part of its outcome;
+- a function that isn't `#[total]` is marked: its contract says nothing of a run that panics or doesn't end.
+
+The same question is asked by [Couplet](https://github.com/notrabbits/rattle-couplet) (Apache 2.0) and, for Dafny, by
+[DafnyCert](https://arxiv.org/abs/2611.15548). `stack/proof_controls.py` asks the other half: it changes the code and
+sees whether the proof notices.
 
 ## Add
 

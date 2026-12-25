@@ -1,0 +1,329 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tests for `strength`: how it reads a function, what it writes into the copy, and above all which
+answers it takes from the compiler. The compiler is a stand-in (`_Strength.check_crate`, the step that
+proves the helpers), so no compiler package is needed. A last layer runs the real one, over the twenty
+contracts of tests/fixtures/strength (ten lax, ten that fix their result), and only when
+$RATTLE_COMPILER names a compiler package that has a `prove/` folder.
+
+The rules that these tests keep: `loose` needs a caller and two twins that are proved; `fixed` needs a
+run in which the planted lax contract was refused; and a helper that the compiler did not check is
+never counted as proved.
+
+Run: python3 -m unittest discover -s tests -p test_strength.py -v
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from test_cargo_rattle import cargo_rattle
+
+HERE = Path(__file__).resolve().parent
+TOOL = HERE.parent / "cargo-rattle"
+CASES = HERE / "fixtures" / "strength"
+
+SOURCE = '''#![targets("x86_64-linux")]
+
+#[derive(Drop)]
+pub struct Pair { pub low: u32, high: u32 }
+
+// strength: loose: a bound is all that callers need
+/// Says little.
+#[total]
+pub fn bound(a: u32) -> u32
+    ensures {
+        result ≤ a -- a comment } with a brace
+    }
+{
+    a / 2
+}
+
+impl<T: Drop + Copy> Stack<T> {
+    pub fn top(&self) -> Option<T>
+    { None }
+
+    pub(crate) fn hidden(&self) {}
+}
+
+impl Drop for Pair {
+    fn drop(&mut self) {}
+}
+
+mod inner {
+    pub unsafe fn raw(p: *const u8) -> u8 { *p }
+}
+
+#[cfg(test)]
+pub fn only_in_tests() {}
+
+fn private(a: u32) -> u32 { a }
+'''
+
+
+def read_one(source, name):
+    functions, _ = cargo_rattle._st_functions(source, Path("lib.rt"))
+    return next(f for f in functions if f.name == name)
+
+
+class Reading(unittest.TestCase):
+    def test_the_public_functions_and_no_others(self):
+        functions, skipped = cargo_rattle._st_functions(SOURCE, Path("lib.rt"))
+        self.assertEqual([(f.title, f.prefix) for f in functions],
+                         [("bound", ""), ("Stack::top", "impl-Stack-T-"), ("raw", "inner-")])
+        self.assertEqual(skipped, 1)  # `drop` of the trait impl
+        self.assertEqual(functions[2].unsupported, "it is `unsafe`")
+
+    def test_the_contract_the_marks_and_the_reason(self):
+        f = read_one(SOURCE, "bound")
+        self.assertEqual([word for word, _ in f.clauses], ["ensures"])
+        self.assertEqual(f.marks, ["total"])
+        self.assertEqual(f.reason, "a bound is all that callers need")
+        self.assertEqual(f.params, [("a", "u32", "own")])
+        self.assertEqual(f.returns, "u32")
+
+    def test_a_mark_without_a_reason_marks_nothing(self):
+        self.assertIsNone(read_one("// strength: loose:\npub fn f() -> u32 { 1 }\n", "f").reason)
+
+    def test_parameters(self):
+        param = cargo_rattle._st_param
+        self.assertEqual(param("&mut self"), ("self", "Self", "mut"))
+        self.assertEqual(param("v: &mut Vec<u32>"), ("v", "Vec<u32>", "mut"))
+        self.assertEqual(param("mut x: &'a [u8]"), ("x", "[u8]", "ref"))
+        self.assertIsNone(param("(a, b): (u32, u32)"))
+
+    def test_the_name_that_the_compiler_gives_a_method(self):
+        functions, _ = cargo_rattle._st_functions("mod g { impl<'a, C: X> Gcm<'a, C> { pub fn f(&self) {} } }",
+                                                  Path("lib.rt"))
+        self.assertEqual(functions[0].prefix, "g-impl-Gcm-C-")
+
+    def test_the_structs(self):
+        self.assertEqual(cargo_rattle._st_structs(SOURCE), {"Pair": [("low", "u32"), ("high", "u32")]})
+
+
+class Values(unittest.TestCase):
+    def setUp(self):
+        self.types = cargo_rattle._StTypes({"Pair": [("low", "u32"), ("high", "u32")]}, [7])
+
+    def test_values_stay_in_their_type(self):
+        self.assertEqual(self.types.values("u8"), [0, 1, 2, 7, 6, 8, 255])
+        self.assertIn(-128, self.types.values("i8"))
+        self.assertNotIn(-1, self.types.values("u64"))
+        self.assertEqual(self.types.values("bool"), [False, True])
+        with self.assertRaises(cargo_rattle._StNoValues):
+            self.types.values("f64")
+
+    def test_code_and_facts(self):
+        types = self.types
+        self.assertEqual(types.code("i32", -3), "-3i32")
+        self.assertEqual(types.code("Vec<u32>", []), "Vec::new()")
+        self.assertIn("list.push(1u32);", types.code("Vec<u32>", [1]))
+        pair = types.values("Pair")[0]
+        self.assertEqual(types.code("Pair", pair), "Pair { low: 0u32, high: 0u32 }")
+        self.assertEqual(types.facts("p.now", "Pair", pair), [("p.now.low", "0"), ("p.now.high", "0")])
+        self.assertEqual(types.facts("a", "i32", -3), [("a", "(pos 0 -ℤ pos 3)")])
+        self.assertEqual(types.facts("x.now", "[u32]", [1, 2]), [("x.now", "(1 ∷ 2 ∷ [])")])
+
+    def test_a_clause_that_is_false_drops_a_candidate_and_an_unknown_one_does_not(self):
+        f = read_one("pub fn f(a: u32) -> u32\n    requires { a < 3 }\n    ensures { specs.odd result } { a }", "f")
+        self.assertTrue(cargo_rattle._st_hopeless(f, "requires", {"a": 5}))
+        self.assertFalse(cargo_rattle._st_hopeless(f, "requires", {"a": 1}))
+        self.assertFalse(cargo_rattle._st_hopeless(f, "ensures", {"a": 1, "result": 2}))
+
+
+class Helpers(unittest.TestCase):
+    def helpers(self, source, name="f"):
+        f = read_one(source, name)
+        return cargo_rattle._StHelpers(f, cargo_rattle._StTypes({}, []))
+
+    def test_two_calls_with_their_own_copies(self):
+        text = self.helpers("pub fn f(a: u32, v: &mut u32, s: &[u8]) -> u32\n    requires { a < v.old }\n"
+                            "    ensures { v.new ≡ a } { a }").twice("d")
+        self.assertIn("a__2: u32, v: &mut u32, v__2: &mut u32, s: &[u8]", text)
+        self.assertIn("requires { a__2 ≡ a }", text)
+        self.assertIn("requires { v__2.old ≡ v.old }", text)
+        self.assertIn("ensures { v.new ≡ v__2.new }", text)
+        self.assertIn("requires { a < v.old }", text)
+        self.assertIn("f(a, v, s);", text)
+        self.assertIn("f(a__2, v__2, s);", text)
+        self.assertIn("prove! { r1 ≡ r2 };", text)
+        self.assertNotIn("ensures { v.new ≡ a }", text)  # a helper gets nothing from the callee but by the call
+
+    def test_a_twin_has_the_contract_the_inputs_and_another_body(self):
+        source = "pub fn f(a: u32) -> u32\n    requires { a < 3 }\n    ensures { a ≤ result } { a }"
+        twin = self.helpers(source).twin("w", (2,), (9, ()))
+        for line in ("requires { a < 3 }", "requires { a ≡ 2 }", "ensures { a ≤ result }", "    9u32"):
+            self.assertIn(line, twin)
+        caller = self.helpers(source).inputs("i", (2,))
+        self.assertNotIn("requires", caller)  # a caller with no precondition proves the callee's at these values
+        self.assertIn("let a0: u32 = 2u32;", caller)
+
+
+def fake_checker(refused=(), broken=None, status=None, extra=""):
+    """A `check_crate` that answers with the text that the compiler would print. It reads which helpers were
+    asked for from `only`, refuses those whose name has one of `refused` in it, and for `broken` (a name)
+    says once that the compiler has no such function."""
+    asked = []
+
+    def check(self, name, theorem, only=()):
+        asked.append(list(only))
+        if broken and broken in only:
+            return 1, "error: no function `%s` to prove\n\nfound 1 error\n" % broken
+        text = "".join("error: `%s` has goals that its tactic doesn't prove\n  --> src/lib.rt:1:1\n\n" % helper
+                       for helper in only if any(word in helper for word in refused)) + extra
+        return (status if status is not None else 1 if text else 0), text
+
+    check.asked = asked
+    return check
+
+
+def job_for(source):
+    """A `_Strength` with one crate whose root holds `source`, and no compiler."""
+    job = cargo_rattle._Strength.__new__(cargo_rattle._Strength)
+    root = Path(tempfile.mkdtemp()) / "lib.rt"
+    root.write_bytes(source.encode("utf-8"))
+    job.pristine = {("c", root): source}
+    crate = mock.Mock(root=root)
+    job.items = {"c": {"crate": crate}}
+    job.unsnapped = []
+    return job, root
+
+
+LAX = "#![targets(\"x86_64-linux\")]\n\npub fn f(a: u32) -> u32\n    ensures { a ≤ result }\n{\n    a\n}\n"
+
+
+class Verdicts(unittest.TestCase):
+    """Which answers of the compiler count, through `_st_one_crate` with the stand-in."""
+
+    def ask(self, checker, source=LAX):
+        job, root = job_for(source)
+        self.addCleanup(shutil.rmtree, root.parent, True)
+        functions, _ = cargo_rattle._st_functions(source, root)
+        for n, f in enumerate(functions):
+            f.number = n
+        with mock.patch.object(cargo_rattle._Strength, "check_crate", checker):
+            return cargo_rattle._st_one_crate(job, "c", functions, cargo_rattle._StTypes({}, []))
+
+    CANARY = "strength_canary_det"
+
+    def test_a_refused_det_without_a_checked_counterexample_is_open(self):
+        [v] = self.ask(fake_checker(refused=(self.CANARY, "_det", "_no", "_w")))
+        self.assertEqual((v.verdict, v.witness), ("open", None))
+
+    def test_loose_needs_the_caller_and_two_twins(self):
+        [v] = self.ask(fake_checker(refused=(self.CANARY, "_det", "_no")))
+        self.assertEqual(v.verdict, "loose")
+        self.assertNotEqual(v.witness[1], v.witness[2])
+        [v] = self.ask(fake_checker(refused=(self.CANARY, "_det", "_no", "_in")))
+        self.assertEqual(v.verdict, "open")
+
+    def test_one_proved_twin_is_no_counterexample(self):
+        def refused_but_the_first_twin(self, name, theorem, only=()):
+            text = "".join("error: `%s` has goals that its tactic doesn't prove\n  --> src/lib.rt:1:1\n\n" % h
+                           for h in only if h == "strength_canary_det" or h.endswith(("_det", "_no"))
+                           or "_w" in h and not h.endswith("_0"))
+            return (1 if text else 0), text
+        [v] = self.ask(refused_but_the_first_twin)
+        self.assertEqual(v.verdict, "open")
+
+    def test_an_input_with_private_fields_is_no_counterexample(self):
+        source = "pub struct S { x: u32 }\nimpl S {\n    pub fn f(&self) -> u32 { 1 }\n}\n"
+        job, root = job_for(source)
+        self.addCleanup(shutil.rmtree, root.parent, True)
+        [f], _ = cargo_rattle._st_functions(source, root)
+        closed = set()
+        structs = cargo_rattle._st_structs(source, closed=closed)
+        self.assertEqual(closed, {"S"})
+        for hidden, wanted in ((closed, "open"), ((), "loose")):
+            types = cargo_rattle._StTypes(structs, [], closed=hidden)
+            with mock.patch.object(cargo_rattle._Strength, "check_crate", fake_checker(refused=(self.CANARY, "_det", "_no"))):
+                [v] = cargo_rattle._st_one_crate(job, "c", [f], types)
+            self.assertEqual(v.verdict, wanted, v.why)
+
+    def test_fixed_is_a_proved_det(self):
+        [v] = self.ask(fake_checker(refused=(self.CANARY, "_no")))
+        self.assertEqual(v.verdict, "fixed")
+
+    def test_a_contract_that_proves_false_is_not_fixed(self):
+        [v] = self.ask(fake_checker(refused=(self.CANARY,)))
+        self.assertEqual(v.verdict, "open")
+        self.assertIn("False", v.why)
+
+    def test_a_run_that_accepts_the_planted_lax_contract_says_nothing(self):
+        with self.assertRaisesRegex(cargo_rattle.Refused, "planted lax contract"):
+            self.ask(fake_checker(refused=("_no",)))
+
+    def test_a_helper_that_the_compiler_does_not_have_is_not_proved(self):
+        [v] = self.ask(fake_checker(refused=(self.CANARY, "_no"), broken="strength_0_det"))
+        self.assertEqual(v.verdict, "open")
+        self.assertIn("is refused", v.why)
+
+    def test_without_the_check_for_contradiction_nothing_is_fixed(self):
+        [v] = self.ask(fake_checker(refused=(self.CANARY,), broken="strength_0_no"))
+        self.assertEqual(v.verdict, "open")
+        self.assertIn("contradictory", v.why)
+
+    def test_an_error_that_belongs_to_no_helper_refuses_the_run(self):
+        with self.assertRaisesRegex(cargo_rattle.Refused, "refuses the package"):
+            self.ask(fake_checker(extra="error: something else\n\n", status=1))
+
+    def test_the_helpers_are_asked_for_by_their_whole_names_and_the_copy_is_put_back(self):
+        source = "mod m {\n    impl P {\n        pub fn f(&self) -> u32 { 1 }\n    }\n}\n"
+        checker = fake_checker(refused=(self.CANARY, "_no"))
+        self.ask(checker, source)
+        self.assertIn("m-impl-P-strength_0_det", checker.asked[0])
+
+
+class Command(unittest.TestCase):
+    def test_the_help_names_the_three_answers(self):
+        out = subprocess.run([sys.executable, str(TOOL), "strength", "--help"], capture_output=True, text=True,
+                             encoding="utf-8").stdout
+        for word in ("fixed", "loose", "open"):
+            self.assertIn(word, out)
+
+
+def real_compiler():
+    named = os.environ.get("RATTLE_COMPILER")
+    if not named or sys.platform == "win32":
+        return None
+    folder = Path(named) if Path(named).is_dir() else Path(named).parent
+    return named if (folder / "prove" / "KIT.json").is_file() else None
+
+
+@unittest.skipUnless(real_compiler(), "no compiler package with a proof kit in $RATTLE_COMPILER")
+class RealCompiler(unittest.TestCase):
+    def test_ten_lax_and_ten_fixed_contracts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp) / "cases"
+            shutil.copytree(CASES, package)
+            before = sorted((p.relative_to(package).as_posix(), p.read_bytes())
+                            for p in package.rglob("*") if p.is_file())
+            run = subprocess.run([sys.executable, str(TOOL), "strength", "--message-format", "json",
+                                  "--compiler", real_compiler()], cwd=package, capture_output=True, text=True,
+                                 encoding="utf-8", timeout=1800)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            found = {e["function"]: e for e in map(json.loads, run.stdout.splitlines())}
+            for name, entry in found.items():
+                short = name.split("::")[-1]
+                wanted = {"lax": "loose", "fix": "fixed"}.get(short[:3])
+                if wanted:
+                    self.assertEqual(entry["verdict"], wanted, (name, entry))
+            self.assertEqual(sum(n.split("::")[-1].startswith("lax_") for n in found), 10)
+            self.assertEqual(sum(n.split("::")[-1].startswith("fixed_") for n in found), 10)
+            self.assertEqual(found["odd_contradiction"]["verdict"], "open")
+            self.assertEqual(found["odd_on_purpose"]["on_purpose"], "the caller only needs a bound")
+            self.assertFalse(found["odd_partial"]["total"])
+            after = sorted((p.relative_to(package).as_posix(), p.read_bytes())
+                           for p in package.rglob("*") if p.is_file())
+            self.assertEqual(before, after, "strength changed the package")
+
+
+if __name__ == "__main__":
+    unittest.main()
