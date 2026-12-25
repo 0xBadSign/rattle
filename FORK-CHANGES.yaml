@@ -1803,3 +1803,6 @@ files:
   - {"path": "antt/devloop.sh", "change": "edited", "why": "the checks that only read files run side by side"}
   - {"path": "antt/devloop.sh", "change": "edited", "why": "the release profile is compiled once, by clippy, which denies warnings in every crate it reads"}
   - {"path": "antt/devloop.sh", "change": "edited", "why": "with DEVLOOP_SERIAL=1 the running lane is ended with the script"}
+  - {"path": "rattle/library/third_party/rust/core/src/macros.rt", "change": "edited", "why": "`r#try!`, which crates of older editions write"}
+  - {"path": "rattle/library/core/src/prelude.rt", "change": "edited", "why": "Export `r#try!` from the prelude"}
+  - {"path": "rattle/library/std/src/lib.rt", "change": "edited", "why": "Re-export `r#try!`"}
