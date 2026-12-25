@@ -1758,3 +1758,4 @@ files:
   - {"path": "antt/kernels/judge/src/run.rs", "change": "edited", "why": "A borrow of the machine's stack covers committed words only"}
   - {"path": "rattle/compiler/proving/prover/src/theorem/misread.rt", "change": "edited", "why": "Comments in clauses are read as antt reads them"}
   - {"path": "rattle/compiler/proving/descriptions/src/clauses/misread.rt", "change": "edited", "why": "Comments in clauses are read as antt reads them"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/door.rs", "change": "edited", "why": "The table keyed by an id has groups of pages, so one far id takes little memory"}
