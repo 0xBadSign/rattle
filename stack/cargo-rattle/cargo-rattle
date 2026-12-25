@@ -5983,12 +5983,11 @@ class Compiler:
 
     def identity(self, project=None):
         """What makes a build out of date when it changes: the compiler and its library. What they are (the
-        version line that the compiler prints of itself, and the SHA-256 of `rattle` and of `std.rti`), and the
-        path, size and time as before. PROJECT only keeps the memory of the sums out of the project."""
-        rti = self.std / "std.rti"
-        facts = _compiler_facts(self.exe, rti, project)
+        version line that the compiler prints of itself, the SHA-256 of `rattle` and one of every file of `std/`), and
+        the path, size and time as before. PROJECT only keeps the memory of the sums out of the project."""
+        facts = _compiler_facts(self.exe, self.std, project)
         parts = []
-        for file in (self.exe, rti):
+        for file in (self.exe, self.std / "std.rti"):
             try:
                 info = file.stat()
                 parts.append("%s %d %d" % (file, info.st_size, info.st_mtime_ns))
@@ -6001,34 +6000,61 @@ class Compiler:
 
 # What the compiler is, by what it holds. Path, size and time say nothing between two builds of a package that
 # is reproducible (its files have fixed times) and that is unpacked to the same path with the same size. So the
-# key of a build holds the sum of `rattle` and of `std/std.rti` and the line of `rattle --version` (the
-# version and the commit, which the compiler knows from its own build: that line belongs to the program that
-# prints it, as a file beside it, BUILD-INFO.md, may not). Hashing a compiler takes a while, so the sums are
-# kept in the user's folder by what the file system says of the two files (as for the proof kit, see
-# `_KitSeal`): size, modification time, change time, inode and device. A file that is young is never kept,
-# nor remembered in this process: a write in the same tick could leave all of them as they were.
+# key of a build holds the sum of `rattle`, one sum over every file of `std/` and the line of `rattle --version`
+# (the version and the commit, which the compiler knows from its own build: that line belongs to the program that
+# prints it, as a file beside it, BUILD-INFO.md, may not). Every file, because a build reads of `std/` the
+# interfaces, bodies and objects of each library crate, and which of them depends on what is built. Hashing
+# takes a while, so the sums are kept in the user's folder by what the file system says of each file (as for the
+# proof kit, see `_KitSeal`): name, size, modification time, change time, inode and device. While one of the
+# files is young, nothing is kept or remembered in this process: a write in the same tick could leave all of
+# them as they were.
 
-COMPILER_FACTS_FORMAT = 1
+COMPILER_FACTS_FORMAT = 2
 COMPILER_FACTS_LEAF = "compiler-facts"
-_COMPILER_FACTS_TEXT = 1 << 14
+_COMPILER_FACTS_TEXT = 1 << 16
 _COMPILER_FACTS_AGE_NS = 3 * 10**9
 _compiler_facts_memory = {}
 
 
-def _facts_keys(exe, rti):
-    """([stat key of each file or None], whether both are old and have inodes)."""
-    keys, old = [], True
-    for file in (exe, rti):
+def _std_files(std):
+    """The files of the compiler's folder STD, in the order of their names."""
+    try:
+        return sorted(path for path in std.iterdir() if path.is_file())
+    except OSError:
+        return []
+
+
+def _facts_keys(exe, std):
+    """([[name, stat key or None] of the compiler and of each file of STD], whether STD has a file and all are old
+    and have inodes)."""
+    files = _std_files(std)
+    keys, old = [], bool(files)
+    for file in [exe] + files:
         try:
             key = _stat_key(os.stat(file))
         except OSError:
-            keys.append(None)
+            keys.append([file.name, None])
             old = False
             continue
-        keys.append(list(key))
+        keys.append([file.name, list(key)])
         if key[3] == 0 or max(key[1:3]) >= time.time_ns() - _COMPILER_FACTS_AGE_NS:
             old = False
     return keys, old
+
+
+def _std_sum(std):
+    """One SHA-256 over the name and the SHA-256 of each file of STD; "" for a folder with no file."""
+    files = _std_files(std)
+    if not files:
+        return ""
+    h = hashlib.sha256()
+    for file in files:
+        try:
+            digest = _hash_file(file)
+        except OSError:
+            digest = "unreadable"
+        h.update(("%s\0%s\n" % (file.name, digest)).encode("utf-8", "surrogateescape"))
+    return h.hexdigest()
 
 
 def _compiler_version(exe):
@@ -6042,10 +6068,10 @@ def _compiler_version(exe):
     return line[0][:300] if done.returncode == 0 and line else ""
 
 
-def _compiler_facts(exe, rti, project=None):
-    """{"version", "exe", "std"} of the compiler EXE and its library file RTI: see above."""
-    keys, old = _facts_keys(exe, rti)
-    memory_key = (str(exe), str(rti), json.dumps(keys))
+def _compiler_facts(exe, std, project=None):
+    """{"version", "exe", "std"} of the compiler EXE and its library folder STD: see above."""
+    keys, old = _facts_keys(exe, std)
+    memory_key = (str(exe), str(std), json.dumps(keys))
     if old and memory_key in _compiler_facts_memory:
         return _compiler_facts_memory[memory_key]
     file = None
@@ -6053,7 +6079,7 @@ def _compiler_facts(exe, rti, project=None):
         where, _ = _record_folder(project if project is not None else types.SimpleNamespace(folder=os.sep + "-"),
                                   leaf=COMPILER_FACTS_LEAF)
         if where is not None:
-            file = where / (hashlib.sha256(("%s\0%s" % (exe, rti)).encode("utf-8", "surrogateescape"))
+            file = where / (hashlib.sha256(("%s\0%s" % (exe, std)).encode("utf-8", "surrogateescape"))
                             .hexdigest()[:40] + ".json")
             try:
                 if not _own_folder_problem(file, "the sums of the compiler", "file"):
@@ -6066,18 +6092,18 @@ def _compiler_facts(exe, rti, project=None):
             except (OSError, ValueError, KeyError, TypeError, AttributeError, UnicodeError, RecursionError):
                 pass
     facts = {"version": _compiler_version(exe)}
-    for name, path in (("exe", exe), ("std", rti)):
-        try:
-            facts[name] = _hash_file(path)
-        except OSError:
-            facts[name] = ""
-    if old and _facts_keys(exe, rti)[0] == keys:
+    try:
+        facts["exe"] = _hash_file(exe)
+    except OSError:
+        facts["exe"] = ""
+    facts["std"] = _std_sum(std)
+    if old and _facts_keys(exe, std)[0] == keys:
         _compiler_facts_memory[memory_key] = facts
         if file is None:
             where, _ = _record_folder(project if project is not None else types.SimpleNamespace(folder=os.sep + "-"),
                                       make=True, leaf=COMPILER_FACTS_LEAF)
             if where is not None and not os.environ.get("CARGO_RATTLE_FACTS") == "0":
-                file = where / (hashlib.sha256(("%s\0%s" % (exe, rti)).encode("utf-8", "surrogateescape"))
+                file = where / (hashlib.sha256(("%s\0%s" % (exe, std)).encode("utf-8", "surrogateescape"))
                                 .hexdigest()[:40] + ".json")
         if file is not None:
             tmp = Path("%s.tmp-%d" % (file, os.getpid()))
