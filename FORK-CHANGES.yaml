@@ -1809,3 +1809,8 @@ files:
   - {"path": "rattle/library/third_party/rust/core/src/macros.rt", "change": "edited", "why": "`r#try!`, which crates of older editions write"}
   - {"path": "rattle/library/core/src/prelude.rt", "change": "edited", "why": "Export `r#try!` from the prelude"}
   - {"path": "rattle/library/std/src/lib.rt", "change": "edited", "why": "Re-export `r#try!`"}
+  - {"path": "rattle/bazel/proofs.bzl", "change": "edited", "why": "A step removes antt's cache by default; --config=keep-caches keeps it for the recheck (#464)"}
+  - {"path": "rattle/.bazelrc", "change": "edited", "why": "Add --config=keep-caches, for what the recheck of the proved compiler reads (#464)"}
+  - {"path": "rattle/README.md", "change": "edited", "why": "Less disk: the step caches are removed by default, and how to keep them"}
+  - {"path": "rattle/bootstrap/recheck/caches.sh", "change": "edited", "why": "Name --config=keep-caches when no cache was kept"}
+  - {"path": "rattle/bootstrap/recheck/README.md", "change": "edited", "why": "Build what is rechecked with --config=keep-caches"}

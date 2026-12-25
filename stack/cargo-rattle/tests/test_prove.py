@@ -912,6 +912,24 @@ class Packer(unittest.TestCase):
                 self.assertIn("holds only the results of proved crates", done.stderr)
                 self.assertIn(word, done.stderr)
 
+    def test_a_step_that_step_cache_runs_is_packed_as_the_compiler_s(self):
+        def wrapped(command):
+            query = self.root / "aquery.json"
+            data = json.loads(query.read_text())
+            action = data["actions"][0]
+            action["arguments"] = ["/bin/bash", "-c", command, ""] + action["arguments"][1:]
+            query.write_text(json.dumps(data))
+        command = 'exec bash bazel/step_cache.sh bazel-out/k8-fastbuild/bin/rattle "$@"'
+        done, out = self.pack(before=lambda: wrapped(command))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        recipe = json.loads((out / "recipe.json").read_text())
+        self.assertEqual({s["args"][0] for s in recipe}, {"interface", "logic"})
+        for other in ('exec bash other.sh bazel-out/k8-fastbuild/bin/rattle "$@"', command + " --unproved"):
+            with self.subTest(command=other):
+                done, out = self.pack(before=lambda: wrapped(other))
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertIn("does not start with the compiler", done.stderr)
+
     def test_a_recipe_without_a_crate_of_the_library_is_refused(self):
         done, out = self.pack(leave_out="heap")
         self.assertEqual(done.returncode, 1, done.stdout)

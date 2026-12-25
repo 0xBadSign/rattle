@@ -67,13 +67,15 @@ This builds AnTT with Cargo, uses AnTT to build a first compiler, and then rebui
 
 ### Less disk
 
-A proof run keeps, for each step, the cache that AnTT builds it with, and no step reads it again. On a whole run these caches were 79 of 155 GB, as measured on the machine that builds the release. `--config=small-disk` does not keep them: each step starts with an empty cache and removes it when it ends, so a step never meets a cache that another wrote.
+Each proof step builds with a cache of AnTT's, which no later step reads, so the step removes it when it ends. Each step starts with an empty cache, so it never meets one that another wrote. Kept, these caches were 79 of the 155 GB of a whole run, as measured on the machine that builds the release.
+
+The one thing that reads them afterwards is [the recheck of the proved compiler](bootstrap/recheck/README.md), so build what you recheck with `--config=keep-caches`:
 
 ```sh
-bazel build --config=small-disk //library/core:core
+bazel build --config=keep-caches //compiler/cli/verified
 ```
 
-The results are the same files, byte for byte, and take the same processor time. In trials of `//library/core:core` the output went from 4.02 to 1.85 GB (54 % less), and a program with its verdict from 7.77 to 3.47 GB. The one thing that needs those caches is [the recheck of the proved compiler](bootstrap/recheck/README.md), so build what you recheck without this option.
+The other results are the same files, byte for byte, and take the same processor time. In trials of `//library/core:core` the output went from 4.02 GB with the caches to 1.85 GB without them, and a program with its verdict from 7.77 to 3.47 GB.
 
 ## Testing
 
