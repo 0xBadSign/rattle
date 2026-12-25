@@ -445,3 +445,16 @@ fn a_line_marker_can_name_the_last_line() {
     // a line that is no marker, and a directive, after it
     has("# 18446744073709551615 \"a.h\"\n#define A 1\nint f(void);\n# 1 \"a.h\"\nint g(void);\n", "pub fn g() -> c_int;");
 }
+
+#[test]
+fn text_from_the_header_cannot_leave_its_comment() {
+    // A label is read with its escapes, and the reason why `f` is left out repeats it.
+    let header = "int f(void) __asm__(\"a\\n\\rpub fn planted() {}\\n\");";
+    let text = format!("# 1 \"a.h\"\n{header}\n");
+    let written = write::module(&lex::read(&text), &|file: &str| file == "a.h", "a.h\npub fn titled() {}\u{202e}");
+    assert!(written.left_out.iter().any(|(name, reason)| name == "f" && reason.contains("planted")), "{:?}", written.left_out);
+    for line in written.rattle.lines().filter(|line| line.contains("planted") || line.contains("titled")) {
+        assert!(line.starts_with("//!"), "{line}");
+    }
+    assert!(!written.rattle.contains('\r') && !written.rattle.contains('\u{202e}'), "{:?}", written.rattle);
+}

@@ -260,6 +260,7 @@ impl<'a> Writer<'a> {
                 Body::Unknown => "The header doesn't define it".to_string(),
                 _ => format!("Rattle can't lay it out, since {reason}"),
             };
+            let reason = in_comment(&reason);
             self.types.push_str(&format!("/// {reason}, so only pointers to it are of use.\n#[repr(C)]\npub struct {name} {{\n    _private: [u8; 0],\n}}\n\n"));
             return;
         }
@@ -491,6 +492,22 @@ fn expand<'a>(body: &[Token], bodies: &BTreeMap<&'a str, &'a Vec<Token>>, inside
     Some(out)
 }
 
+/// Text from the header, or its name, for a `//` comment. A line break would end the comment, and what
+/// follows would be code of the module. rustc also refuses a bare `\r` in a comment, and the marks that
+/// turn the direction of text. Each of them is written as its escape.
+fn in_comment(text: &str) -> String {
+    let mut out = String::new();
+    for letter in text.chars() {
+        let turns = matches!(letter, '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        if (letter.is_control() && letter != '\t') || turns {
+            out.extend(letter.escape_unicode());
+        } else {
+            out.push(letter);
+        }
+    }
+    out
+}
+
 /// The stack for reading and writing a header. The types are walked by recursion, as deep as a header
 /// links them (a struct that holds a pointer to the next one, a hundred thousand times), and this is
 /// address space that is only used when it is needed.
@@ -580,11 +597,11 @@ fn module_here(source: &Source, wanted: &dyn Fn(&str) -> bool, title: &str) -> W
         writer.check.push_str(check);
     }
 
-    let mut rattle = format!("//! Made by bindgen from `{title}`. Change the header, and not this file.\n");
+    let mut rattle = format!("//! Made by bindgen from `{}`. Change the header, and not this file.\n", in_comment(title));
     if !left_out.is_empty() {
         rattle.push_str("//!\n//! Left out:\n");
         for (name, reason) in &left_out {
-            rattle.push_str(&format!("//! - `{name}`: {reason}.\n"));
+            rattle.push_str(&format!("//! - `{}`: {}.\n", in_comment(name), in_comment(reason)));
         }
     }
     rattle.push_str("\n#![allow(dead_code, non_camel_case_types, non_snake_case, non_upper_case_globals)]\n\n");

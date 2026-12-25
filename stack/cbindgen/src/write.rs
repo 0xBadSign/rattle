@@ -488,9 +488,18 @@ fn declared(ty: &CType, constant: bool, inside: &str, names: &BTreeMap<usize, St
     }
 }
 
+/// One line of a comment's text, which can't end the comment or start another. C ends a line at a `\r`
+/// too, and a `\` before the end of a line joins it to the next, so `*\`, `\r`, `/` would end the comment:
+/// no line break stays in the text. The lines that are written start with a space, so a `\` at the end of
+/// one joins nothing that counts.
+fn in_comment(text: &str) -> String {
+    let text: String = text.chars().map(|letter| if letter.is_control() && letter != '\t' { ' ' } else { letter }).collect();
+    text.replace("*/", "* /").replace("/*", "/ *").trim_end().to_string()
+}
+
 /// A comment, whose text can't end it or start another.
 fn comment(docs: &[String], indent: &str, out: &mut String) {
-    let mut lines: Vec<String> = docs.iter().map(|line| line.replace("*/", "* /").replace("/*", "/ *").trim_end().to_string()).collect();
+    let mut lines: Vec<String> = docs.iter().map(|line| in_comment(line)).collect();
     while lines.last().is_some_and(|line| line.is_empty()) {
         lines.pop();
     }
@@ -708,11 +717,11 @@ pub fn header(all: &Crate, title: &str) -> Written {
     }
 
     let guard: String = title.to_ascii_uppercase().chars().map(|letter| if letter.is_ascii_alphanumeric() { letter } else { '_' }).collect();
-    let mut out = format!("/* Written by cbindgen from the crate `{title}`. Don't change it by hand. */\n");
+    let mut out = format!("/* Written by cbindgen from the crate `{}`. Don't change it by hand. */\n", in_comment(title));
     if !left_out.is_empty() {
         out.push_str("\n/*\n * Left out:\n");
         for (name, reason) in &left_out {
-            let line = format!("`{name}`: {reason}").replace("*/", "* /").replace("/*", "/ *").replace('\n', " ");
+            let line = in_comment(&format!("`{name}`: {reason}"));
             out.push_str(&format!(" * - {line}\n"));
         }
         out.push_str(" */\n");

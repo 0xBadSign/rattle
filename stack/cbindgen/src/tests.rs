@@ -569,3 +569,19 @@ fn a_file_that_ends_in_the_middle_is_read_to_its_end() {
     }
     assert!(read(&[("src/lib.rs", "h!=5,")]).is_ok());
 }
+
+#[test]
+fn text_from_the_crate_cannot_leave_its_comment() {
+    // To C a `\r` ends a line, and a `\` before it joins that line to the next: `*`, `\`, `\r`, `/` ends a comment.
+    let source = "/// a *\\\r/ int planted; /\\\r* b\n#[unsafe(no_mangle)]\npub extern \"C\" fn f() {}";
+    let all = read(&[("src/lib.rs", source)]).unwrap();
+    let text = write::header(&all, "x */ int titled; /*\r\ny").header;
+    assert!(!text.contains('\r'), "{text:?}");
+    assert!(text.contains("planted") && text.contains("titled"), "{text}");
+    // Each of the two is between the start and the end of one comment.
+    for word in ["planted", "titled"] {
+        let at = text.find(word).unwrap();
+        let start = text[..at].rfind("/*").unwrap();
+        assert!(!text[start..at].contains("*/"), "{word}:\n{text}");
+    }
+}
