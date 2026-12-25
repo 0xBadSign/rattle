@@ -46,7 +46,7 @@ Nobody has audited these proofs or the checker.
 - `println!` and `eprintln!` panic when the line cannot be written. A full log disk or a closed log pipe can therefore stop your service. Write logs with `writeln!` and ignore the error.
 - A build without proofs stops at a bad index or an overflow (from Preview 3 on). `--unchecked` removes those checks, and then even safe code can corrupt memory.
 
-**The web stack does not all build with the Preview 3 compiler.** `stack/runtime` uses parts of Rust that it refuses, and `server` uses `runtime`. So `server`, `session`, `auth`, `log`, `middleware`, `metrics`, `client` and the crates above them build with `rustc` and not with Rattle. `http`, `json`, `toml`, `crypto`, `tls`, `x509`, `postgres` and `redis` do build. A service in Rattle today writes its own accept loop on `std::net`, or builds with `rustc` and proves its core apart.
+**Most of the web stack builds with Rattle, not all of it.** With a compiler built from the current source, `server`, `session`, `auth`, `log`, `middleware`, `metrics`, `client` and `postgres` build, and so does the app of the [guide](../stack/GUIDE.md); a program that uses `server` needs a C compiler to link. `ui-state`, `ui-terminal`, `ui-web`, `ui-desktop`, `ui-server`, `ui-live` and `lsp` do not build. The tests that do not pass are listed in `stack/rattle.sh`, each with its reason. The compiler of Preview 3 does not build `server` or what stands on it. None of this is proved.
 
 **Tools.**
 
@@ -65,7 +65,7 @@ So: pin the version, read the release notes before you move, and build and prove
 ## Pin a version, check the download, build it again
 
 ```sh
-curl -fsSL https://rattle-foundation.github.io/install.sh | sh -s -- --version v0.1.0-preview.3
+curl -fsSL https://rattlefoundation.org/install.sh | sh -s -- --version v0.1.0-preview.3
 ```
 
 The script checks the download against the release's `SHA256SUMS`. By hand:
