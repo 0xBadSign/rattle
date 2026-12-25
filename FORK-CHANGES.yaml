@@ -1755,3 +1755,7 @@ files:
   - {"path": "rattle/library/std/proofs/Invariants/Sync.antt", "change": "edited", "why": "Condvar::wait_timeout and wait_timeout_while"}
   - {"path": "rattle/library/third_party/rust/std/src/sync/mutex.rt", "change": "edited", "why": "Condvar::wait_timeout and wait_timeout_while"}
   - {"path": "rattle/library/third_party/rust/std/src/sync/mutex/condvar.rt", "change": "edited", "why": "Condvar::wait_timeout and wait_timeout_while"}
+  - {"path": "antt/crates/antt-elab/src/session/checks.rs", "change": "edited", "why": "From `-j 2` on the built-in modules are opened on a thread beside the first load"}
+  - {"path": "antt/crates/antt-elab/src/session/prelude.rs", "change": "edited", "why": "`prelude_over` in two halves, of which the second can run on a thread of its own"}
+  - {"path": "antt/crates/antt-elab/src/tests/native_children.rs", "change": "edited", "why": "A test that the session is the same with the built-in modules opened beside the rest, on a thread of their own"}
+  - {"path": "antt/docs/parallelism.md", "change": "edited", "why": "What runs side by side at the start of a check"}
