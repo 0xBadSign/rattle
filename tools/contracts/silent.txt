@@ -17,8 +17,6 @@ alloc::object::unproved::downcast!::<Box<dyn Any + $bound + 'b>>::downcast: resu
 alloc::object::unproved::into_parts: result
 alloc::vec::<Vec<T, A> as Extend<T>>::extend: self
 alloc::vec::<Vec<T, A>>::allocator: result
-alloc::vec::bounds::<Vec<T> as Index<usize>>::index: result
-alloc::vec::bounds::<Vec<T> as IndexMut<usize>>::index_mut: result, self
 alloc::vec::extending::<Vec<T, A> as Extend<&'a T>>::extend: self
 alloc::vec::growing::<Vec<[T; N]>>::into_flattened: result
 alloc::vec::unproved::<Vec<T, A>>::spare_capacity_mut: result, self
@@ -93,7 +91,6 @@ core::cell::traits::<OnceCell<T> as Default>::default: result
 core::cell::traits::<OnceCell<T> as From<T>>::from: result
 core::cell::traits::<RefCell<T> as Default>::default: result
 core::cell::traits::<RefCell<T> as From<T>>::from: result
-core::char::char::encode_utf8: buffer
 core::char::unicode::<CaseMapping as ExactSizeIterator>::len: result
 core::char::unicode::is_escaped: result
 core::char::unicode::is_final_sigma: result
@@ -322,8 +319,6 @@ std::error::unproved::DowncastMut::downcast_mut: result
 std::error::unproved::DowncastRef::downcast_ref: result
 std::error::unproved::DowncastRef::is: result
 std::ffi::c_string::<CString as Debug>::fmt: result, f
-std::ffi::c_string::<CString as DerefUnsized<'a>>::deref: result
-std::ffi::c_string::<CowCStr<'b> as DerefUnsized<'a>>::deref: result
 std::ffi::c_string::<FromVecWithNulError as Debug>::fmt: result, f
 std::ffi::c_string::<IntoStringError as Debug>::fmt: result, f
 std::ffi::c_string::<RefCStr<'_> as Debug>::fmt: result, f
@@ -332,7 +327,6 @@ std::ffi::c_string::<RefCStr<'b> as DerefUnsized<'a>>::deref: result
 std::ffi::c_string::<crate::io::Error as From<NulError>>::from: result
 std::ffi::os_string::<Display<'_> as Debug>::fmt: result, f
 std::ffi::os_string::<OsString as Debug>::fmt: result, f
-std::ffi::os_string::<OsString as DerefUnsized<'a>>::deref: result
 std::ffi::os_string::<RefOsStr<'_> as Debug>::fmt: result, f
 std::ffi::os_string::<RefOsStr<'a>>::display: result
 std::ffi::os_string::<RefOsStr<'b> as DerefUnsized<'a>>::deref: result
@@ -824,16 +818,13 @@ std::path::<RefPath<'a>>::file_prefix: result
 std::path::<RefPath<'a>>::to_string_lossy: result
 std::path::<RefPath<'b> as DerefUnsized<'a>>::deref: result
 std::path::boxed::<BoxPath as Debug>::fmt: result, f
-std::path::boxed::<BoxPath as DerefUnsized<'a>>::deref: result
 std::path::buffer::<PathBuf as Debug>::fmt: result, f
-std::path::buffer::<PathBuf as DerefUnsized<'a>>::deref: result
 std::path::buffer::<PathBuf as Extend<P>>::extend: self
 std::path::buffer::PathBuf::capacity: result
 std::path::components::<Ancestors<'_> as Debug>::fmt: result, f
 std::path::components::<Component<'_> as Debug>::fmt: result, f
 std::path::components::<Components<'_> as Debug>::fmt: result, f
 std::path::components::<Iter<'_> as Debug>::fmt: result, f
-std::path::cow::<CowPath<'b> as DerefUnsized<'a>>::deref: result
 std::path::is_separator: result
 std::path::queries::<RefPath<'_>>::canonicalize: result
 std::path::queries::<RefPath<'_>>::exists: result
@@ -847,7 +838,6 @@ std::path::queries::<RefPath<'_>>::symlink_metadata: result
 std::path::queries::<RefPath<'_>>::try_exists: result
 std::path::queries::absolute: result
 std::path::shared::shared_path!::<$Path as Debug>::fmt: result, f
-std::path::shared::shared_path!::<$Path as DerefUnsized<'a>>::deref: result
 std::path::shared::shared_path!::<$Path>::ptr_eq: result
 std::path::shared::shared_path!::<$Path>::strong_count: result
 std::process::<ExitCode as Debug>::fmt: result, f

@@ -1719,3 +1719,10 @@ files:
   - {"path": "rattle/library/core/src/lang/rust/slices.rt", "change": "edited", "why": "`strip_circumfix` says what it returns (#17)"}
   - {"path": "rattle/library/core/src/char/convert.rt", "change": "edited", "why": "`ParseCharError::was_empty` says what it returns (#17)"}
   - {"path": "rattle/library/third_party/rust/core/src/panicking.rt", "change": "edited", "why": "`LocationText::as_bytes` says how long its result is (#17)"}
+  - {"path": "rattle/library/alloc/src/vec/bounds.rt", "change": "edited", "why": "`Vec`'s `Index` and `IndexMut` say what they give (#17)"}
+  - {"path": "rattle/library/core/proofs/Invariants/Str.antt", "change": "edited", "why": "`encode_utf8`'s loop keeps the rest of the buffer (#17)"}
+  - {"path": "rattle/library/core/proofs/Values/Text/Str.antt", "change": "edited", "why": "Proves that `encode_utf8` leaves the rest of the buffer (#17)"}
+  - {"path": "rattle/library/std/src/path/boxed.rt", "change": "edited", "why": "The borrow by `DerefUnsized` says that it has the same bytes (#17)"}
+  - {"path": "rattle/library/std/src/path/cow.rt", "change": "edited", "why": "The borrow by `DerefUnsized` says that it has the same bytes (#17)"}
+  - {"path": "rattle/library/std/src/path/shared.rt", "change": "edited", "why": "The borrow by `DerefUnsized` says that it has the same bytes (#17)"}
+  - {"path": "rattle/library/third_party/rust/std/src/path/buffer.rt", "change": "edited", "why": "The borrow by `DerefUnsized` says that it has the same bytes (#17)"}

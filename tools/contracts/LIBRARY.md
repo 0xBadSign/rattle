@@ -24,7 +24,6 @@ Written by `python3 -B tools/contracts/library.py --write`.
 | `alloc::pin::object` | all |
 | `alloc::vec` | some |
 | `alloc::vec::block` | all |
-| `alloc::vec::bounds` | none |
 | `alloc::vec::copying` | all |
 | `alloc::vec::drain` | all |
 | `alloc::vec::editing` | all |
@@ -59,7 +58,7 @@ Written by `python3 -B tools/contracts/library.py --write`.
 | `core::cell::ref_cell` | none |
 | `core::cell::ref_cell::object` | none |
 | `core::cell::traits` | none |
-| `core::char` | some |
+| `core::char` | all |
 | `core::char::ascii` | all |
 | `core::char::convert` | all |
 | `core::char::escape` | all |
@@ -406,7 +405,6 @@ Written by `python3 -B tools/contracts/library.py --write`.
 | `std::path::boxed` | some |
 | `std::path::buffer` | some |
 | `std::path::components` | some |
-| `std::path::cow` | none |
 | `std::path::queries` | none |
 | `std::path::shared` | none |
 | `std::process` | some |
