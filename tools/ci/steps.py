@@ -135,7 +135,6 @@ BY_HAND = {
     "rattle/bootstrap/release": "a published release, and up to 4 GB of disk for it",
     "rattle/examples/ptx": "an NVIDIA GPU",
     "rattle/examples/pytorch": "PyTorch and NumPy",
-    "rattle/docs/book": "a released compiler package (BOOK_KIT), Linux and Python 3.11",
     "stack/ui-web": "Chrome, and rustc with its wasm target",
 }
 
