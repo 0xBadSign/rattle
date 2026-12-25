@@ -1817,3 +1817,8 @@ files:
   - {"path": "rattle/library/core/src/slice/moves.rt", "change": "edited", "why": "Panics of copy_within, clone_from_slice and swap_with_slice in Rust's words"}
   - {"path": "rattle/library/third_party/rust/alloc/src/vec/growing.rt", "change": "edited", "why": "into_flattened panics with Rust's words"}
   - {"path": "rattle/library/third_party/rust/core/src/slice/sort/unstable.rt", "change": "edited", "why": "select_nth_unstable panics with Rust's words"}
+  - {"path": "antt/crates/antt-elab/src/session/kernel.rs", "change": "edited", "why": "A host's extension under one of AnTT's names is not bound (record row N3)"}
+  - {"path": "antt/crates/antt-elab/src/tests/carried/by_need.rs", "change": "edited", "why": "Its stand-in for nat says that it comes with AnTT (record row N3)"}
+  - {"path": "antt/docs/native-extensions.md", "change": "edited", "why": "Record row N3 is shut"}
+  - {"path": "antt/docs/soundness-record.md", "change": "edited", "why": "Row N3 is shut"}
+  - {"path": "antt/crates/antt-elab/src/tests/mod.rs", "change": "edited", "why": "The test of record row N3"}
