@@ -252,8 +252,8 @@ outside ASCII is one argument. The compiler splits `NAME=ROOT,DEPENDENCY` at com
 same package, `"dep:PKG"` for an optional dependency, `"PKG/FEAT"` to enable a dependency's
 feature (activating it if optional), or `"PKG?/FEAT"` for a weak dependency feature. An optional
 dependency gets an implicit feature of its own name unless a feature references `"dep:PKG"`.
-`build`, `run`, `check`, `prove` and `test --doc` take `--features` (`-F`, comma or space
-separated, repeatable), `--no-default-features` and `--all-features`; `test` without `--doc`
+`build`, `run`, `check`, `prove` and `test` take `--features` (`-F`, comma or space
+separated, repeatable), `--no-default-features` and `--all-features`; `test` in a Bazel module
 refuses them because Bazel `rattle_test` targets fix `crate_features` in `BUILD.bazel`. When two
 packages ask for different features of a third, the third gets their union, as in Cargo. An
 unknown feature is an error that names it. Enabled features are passed to the compiler as
@@ -1192,6 +1192,46 @@ Where it differs from Cargo, and why:
   `yank` print.
 
 ## Running tests
+
+`cargo rattle test` runs tests; it proves nothing. `cargo rattle prove` proves.
+
+### In a package
+
+In a package (a `Rattle.json` with `crates`, as `new` writes it) it runs the `#[test]` functions as
+`cargo test` does, without Bazel, on Linux and Windows:
+
+```console
+$ cargo rattle test [FILTER] [-r] [--lib] [--bin NAME] [--test NAME] [--no-run] [--json] [-- ARGS]
+```
+
+- **What runs:** the unit tests of the library and of each program (in `src/`, also in
+  `#[cfg(test)] mod tests`, private functions included), then each `tests/NAME.rt` or
+  `tests/NAME/main.rt`, which sees only what the libraries make public, then the doc tests. The tests of
+  other packages do not run. A module that test programs share is `tests/common/mod.rs`.
+- **After `--`:** `FILTER`, `--exact`, `--skip`, `--nocapture`, `--show-output`, `--ignored`,
+  `--include-ignored`, `--list`, `--test-threads N` (default: one for each processor, or
+  `$RUST_TEST_THREADS`) and `--quiet`.
+- **Each test has a process of its own**, since a panic ends a Rattle program. So a crash (a stack
+  overflow, a bad pointer) fails that test with its exit status, and the others run. A test that runs
+  for over 60 seconds is named, and waited for.
+- **Exit status** 101 if a test fails or the package does not compile. The first test program with a
+  failure ends the run; `--no-fail-fast` goes on.
+- **Checks:** as in `build`, each index, sum, division and shift is checked as it runs, so an overflow
+  fails the test with its message and place. `--unchecked` leaves the checks out. A compiler from before
+  23 December 2026 (preview 2) has no checks and prints no panic message, and `test` says so first.
+- **`--release`** builds with every optimization pass. Unlike `cargo test --release`, the checks and
+  `debug_assert!` stay, as with `build --release`. On Windows it needs a compiler package with `std/*.rtg`.
+- **Not supported, and refused:** `--benches`, `--examples`, `--all-targets`, `--workspace`, `-p`, and a
+  test program with its own `main` (Cargo's `harness = false`).
+- **`prove` proves the test functions too**, as every proved build of Rattle does. So a test has to
+  keep the `requires` of what it calls: a `#[should_panic]` test that calls past one passes in `test`
+  and makes `prove` fail. Tests need no contracts of their own.
+
+The compiler does the work: `--tests` keeps a crate's tests (without it they are erased), `test-list`
+names them, and a harness like [the one of the Bazel rules](../../rattle/bazel/harness) calls one.
+What is built is in `target/debug/test/`.
+
+### In a Bazel module
 
 ```console
 $ cargo rattle test [FILTER] [--target LABEL] [--no-run] [-- BAZEL-ARGS]

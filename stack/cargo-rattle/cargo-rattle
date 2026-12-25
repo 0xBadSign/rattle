@@ -3718,10 +3718,639 @@ def _test_lock_folder(root):
     return pkg if pkg is not None else root
 
 
+# --- test: the #[test] functions of a package ----------------------------------------------------
+#
+# As `cargo test`: the tests of each library and program of the package (its unit tests), then each
+# program of tests/ (which sees only what the libraries make public), then the doc tests. The compiler
+# does the work: with `--tests` it keeps a crate's tests (without it, `build` and `prove` erase them),
+# `test-list` names them, and a harness, another crate, calls the one whose id it is given. So each
+# test runs in a process of its own, and a panic, which ends a Rattle program, ends only that test.
+# The harness is the one of rattle/bazel/harness, and the statuses are its own. Nothing is proved.
+
+_TEST_PASSED, _TEST_RETURNED_AN_ERROR, _NO_SUCH_TEST = 50, 51, 52
+_TEST_SLOW_SECONDS = 60  # as `cargo test`: it says that a test is still running, and waits for it
+_TEST_OUTPUT_MOST = 1 << 20  # of one failed test, the last MiB is shown
+_TESTS_RAN_NOTE = ("note: tests ran, and nothing was proved. A test tries the inputs that it names; "
+                   "`cargo rattle prove` proves the contracts for all of them.")
+_NO_CHECKS_NOTE = ("warning: this compiler makes no run-time checks of index, sum, division and shift, "
+                   "and a panic of its programs prints no message: a test can pass although a newer "
+                   "compiler would fail it, and `#[should_panic(expected = ..)]` cannot pass")
+
+_HARNESS = """#![dialect(Rust)]
+
+macro_rules! run_requested {
+    ($($id:literal => $test:path,)*) => {
+        match requested() {
+            $(Some($id) => Outcome::status($test()),)*
+            _ => %d,
+        }
+    };
+}
+
+fn requested() -> Option<u64> {
+    let argument = std::env::args().nth(1)?;
+    u64::from_str_radix(&argument, 16).ok()
+}
+
+trait Outcome {
+    fn status(self) -> u8;
+}
+
+impl Outcome for () {
+    fn status(self) -> u8 {
+        %d
+    }
+}
+
+impl Outcome for u8 {
+    fn status(self) -> u8 {
+        if self == 0 { %d } else { %d }
+    }
+}
+
+macro_rules! harness_tests {
+    ($callback:ident) => { builtin # %s };
+}
+
+fn main() -> u8%s
+{
+    harness_tests!(run_requested)
+}
+"""
+
+
+def _harness_text(io):
+    """The program that runs one test: those with no `io` clause, or (with `io`) those that have one."""
+    return _HARNESS % (_NO_SUCH_TEST, _TEST_PASSED, _TEST_PASSED, _TEST_RETURNED_AN_ERROR,
+                       "with_io_tests" if io else "with_tests", "\n    always io { ⊤ }" if io else "")
+
+
+def parse_test_list(text):
+    """[(id, name, "returns" | "ignored" | "panics", expected bytes)] from `rattle test-list`. The name
+    loses its crate, as `cargo test` names a test."""
+    found = []
+    for line in text.splitlines():
+        words = line.split(" ")
+        if len(words) < 2:
+            continue
+        kind = words[2] if len(words) > 2 else "returns"
+        expected = bytes.fromhex(words[3]) if kind == "panics" and len(words) > 3 else b""
+        found.append((words[0], words[1].partition("::")[2] or words[1], kind, expected))
+    return sorted(found, key=lambda t: t[1])
+
+
+_IGNORE_REASON = re.compile(r'#\s*\[\s*ignore\s*=\s*"((?:[^"\\]|\\.)*)"')
+_PANIC_ATTRIBUTE = re.compile(r'#\s*\[\s*should_panic\b(?:\s*(?:\(\s*expected\s*)?=\s*"((?:[^"\\]|\\.)*)")?')
+
+
+def _ignored_attributes(file, line):
+    """(should_panic?, expected bytes, reason) of the function whose name is in `line` of `file`. The list
+    of the compiler says only `ignored` for such a test, and `--ignored` runs it all the same."""
+    try:
+        lines = file.read_text(encoding="utf-8", errors="replace").split("\n")
+    except OSError:
+        return False, b"", None
+    blanked = _blank("\n".join(lines)).split("\n")
+    at = line - 1
+    while at > 0 and not re.search(r"[;{}]\s*$", blanked[at - 1]):
+        at -= 1
+    text = "\n".join(l for l in lines[at:line] if not l.lstrip().startswith("//"))
+    reason, panics = _IGNORE_REASON.search(text), _PANIC_ATTRIBUTE.search(text)
+    expected = (panics.group(1) or "") if panics else ""
+    expected = re.sub(r'\\(["\\])', r"\1", expected)
+    return panics is not None, expected.encode("utf-8"), reason.group(1) if reason else None
+
+
+def panic_message(output):
+    """What a panic printed: the text after the last "panicked at PLACE:" or "panicked: " that starts a
+    line, or all of the output if there is none."""
+    found = None
+    for found in re.finditer(r"(?m)^(?:thread '.*?' )?panicked(?:: | at .*?:\r?\n)", output):
+        pass
+    return output[found.end():] if found else output
+
+
+def test_outcome(status, kind, expected, output, checks=True):
+    """(passed, what to say of a failure) for a test that ended with `status`."""
+    panicked = status in _PANICKED
+    if kind == "panics":
+        if panicked:
+            if expected.decode("utf-8", "replace") in panic_message(output):
+                return True, ""
+            if not checks and "panicked" not in output:
+                return False, ("note: the test panicked, and this compiler prints no panic message, so "
+                               "`expected` cannot be compared")
+            return False, ('note: panic did not contain expected string\n      panic message: %s\n '
+                           'expected substring: %s' % (q(panic_message(output).strip(), 500),
+                                                       q(expected.decode("utf-8", "replace"), 500)))
+        if status == _TEST_PASSED:
+            return False, "note: test did not panic as expected"
+    if status == _TEST_PASSED:
+        return True, ""
+    if status == _TEST_RETURNED_AN_ERROR:
+        return False, ""  # the `Error: ...` line is in the output
+    if panicked:
+        return False, ("" if "panicked" in output else
+                       "note: the test panicked (%s)" % exit_text(status))
+    if status == 0:
+        return False, "note: the program ended with status 0 before the test returned"
+    return False, ("note: the test crashed (%s): a stack overflow, too little memory or a bad pointer ends a program so"
+                   % exit_text(status))
+
+
+class _TestTarget:
+    """One program of tests: the unit tests of a crate, or a file of tests/."""
+
+    def __init__(self, kind, name, crate):
+        self.kind, self.name, self.crate = kind, name, crate  # kind: "lib", "bin" or "test"
+        self.tests, self.program, self.io_program, self.order = [], None, None, []
+
+    @property
+    def flag(self):
+        return "--lib" if self.kind == "lib" else "--%s %s" % (self.kind, self.name)
+
+
+def _integration_files(folder):
+    """{name: file} for tests/NAME.rt and tests/NAME/main.rt (or .rs), as Cargo finds them."""
+    found = {}
+    tests = folder / "tests"
+    if not tests.is_dir():
+        return found
+    plain_sources(folder, tests)  # refuses a link that leads out of the package, before anything is read
+    for entry in sorted(tests.iterdir()):
+        if entry.is_dir():
+            files = [entry / ("main" + ext) for ext in (".rt", ".rs")]
+            name = entry.name
+        else:
+            files = [entry] if entry.suffix in (".rt", ".rs") else []
+            name = entry.stem
+        for file in files:
+            if file.is_file():
+                if name in found:
+                    die("two test programs are named `%s`: %s and %s" % (name, found[name], file))
+                found[name] = file
+    return found
+
+
+def test_targets(project, args):
+    """The programs of tests that were chosen, in Cargo's order: libraries, programs, tests/."""
+    package = project.package
+    own = sorted((c for c in project.crates.values() if c.package is package), key=lambda c: c.name)
+    libs = [_TestTarget("lib", c.name, c) for c in own if c.kind == "lib"]
+    bins = [_TestTarget("bin", c.program_of or c.name, c) for c in own if c.kind == "bin"]
+    files = _integration_files(package.folder)
+    chosen_by_flag = args.lib or args.bin or args.bins or args.test or args.tests
+    chosen = []
+    if not chosen_by_flag or args.tests or args.lib:
+        if args.lib and not libs:
+            die("no library targets found in package `%s`" % package.name)
+        chosen += libs
+    for name in args.bin:
+        if name not in [t.name for t in bins]:
+            die("no bin target named `%s` (found: %s)" % (name, ", ".join(t.name for t in bins) or "none"))
+    chosen += [t for t in bins if not chosen_by_flag or args.tests or args.bins or t.name in args.bin]
+    for name in args.test:
+        if name not in files:
+            die("no test target named `%s` in tests/ (found: %s)" % (name, ", ".join(files) or "none"))
+    for name, file in sorted(files.items()):
+        if chosen_by_flag and not args.tests and name not in args.test:
+            continue
+        chosen.append(_TestTarget("test", name, _test_crate(project, name, file)))
+    return chosen
+
+
+def _test_crate(project, name, file):
+    """The crate of a file of tests/: a library of its own that sees the package's libraries."""
+    package = project.package
+    crate_name = re.sub(r"\W", "_", name.lower())
+    if not _CRATE_NAME.fullmatch(crate_name) or crate_name in project.crates or crate_name in _DOC_LIBRARIES:
+        crate_name = "test_" + crate_name
+    if not _CRATE_NAME.fullmatch(crate_name) or crate_name in project.crates:
+        die("%s: a test program is a crate, named with lowercase letters, digits and `_`: rename it" % file)
+    deps = []
+    for crate in sorted(project.crates.values(), key=lambda c: c.name):
+        if crate.package is package and crate.kind == "lib":
+            deps.append(crate.name)
+    for crate in list(project.crates.values()):
+        if crate.package is package:
+            deps += [d for d in crate.deps if d not in deps and (
+                d not in project.crates or project.crates[d].kind == "lib")]
+    project.crates[crate_name] = Crate(crate_name, package.folder, file, "lib", deps, package, {})
+    return project.crates[crate_name]
+
+
+def _refuse_own_harness(project, target):
+    """A file of tests/ with a `main` and no test would pass without a line of it run."""
+    try:
+        text = target.crate.root.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    if _FN_MAIN.search(_blank(text)):
+        die("%s has a `fn main` and no `#[test]`: a test program with a harness of its own (Cargo's "
+            "`harness = false`) is not supported. Put the checks in a `#[test]` function"
+            % _rel(target.crate.root, project.folder))
+
+
+def _lacks_checks(job):
+    status, out, err = job.run([str(job.compiler.exe), "interface", "--checks", "x"])
+    return "unknown option `--checks`" in out + err
+
+
+def build_tests(job, target):
+    """Build one program of tests: the crates below as `build` does, the crate under test with its
+    tests, and the harness. Fills `target`; ends the command if the compiler refuses something."""
+    project, crate = job.project, target.crate
+    folder = job.out / "test"
+    folder.mkdir(parents=True, exist_ok=True)
+    guard(project, folder / ".fingerprint")
+    drop_links_in(folder)
+    order = crate_order(project, [crate.name])
+    below = order[:-1]
+    if target.kind == "test":  # the key of a build reads only src/
+        job.extra_sums[crate.name] = _tree_sum(project.package.folder, project.package.folder / "tests")
+    if below and not job.steps(below, "object"):
+        sys.exit(FAILED)
+    libraries = job.libraries()
+    listing = folder / (crate.name + ".tests")
+    command = [str(job.compiler.exe), "test-list", "--library-crates", ",".join(libraries),
+               "--crate-name", crate.name, "--tests"] + job.target_flags() + project.feature_flags([crate.name])
+    for lib in job.visible(crate):
+        command += ["--interface", str(job.compiler.std / (lib + ".rti")),
+                    "--codegen-interface", str(job.compiler.std / (lib + ".rtc"))]
+    for dep in job.own_deps(crate):
+        command += ["--interface", job.path(job.out / (dep + ".rti")),
+                    "--codegen-interface", job.path(job.out / (dep + ".rtc"))]
+    status, out, err = job.run(command + ["--output", job.path(listing), job.path(crate.root)])
+    # the compiler refuses to list the tests of a crate that has none, and Cargo says `running 0 tests`
+    none = status != 0 and re.search(r"(?m)^error: `%s` has no tests$" % crate.name, err) is not None
+    if not none:
+        job.show_output(out, err)
+        if status != 0:
+            job.fail(crate)
+            sys.exit(FAILED)
+    if not job.steps(order[-1:], "object", tested=None if none else crate.name, placed={crate.name}):
+        sys.exit(FAILED)
+    text = "" if none else listing.read_text(encoding="utf-8", errors="replace")
+    target.tests, target.order = parse_test_list(text), order
+    job.extra_sums[crate.name] = job.extra_sums.get(crate.name, "") + text
+    if not target.tests:
+        if target.kind == "test":
+            _refuse_own_harness(project, target)
+        return
+    target.program = link_harness(job, target, io=False)
+
+
+def _tree_sum(package, folder):
+    h = hashlib.sha256()
+    for rel, path in plain_sources(package, folder):
+        h.update(rel.encode("utf-8", "surrogateescape") + b"\0")
+        h.update(b"folder" if path.is_dir() else sha256_file(path).encode("ascii"))
+    return h.hexdigest()
+
+
+def link_harness(job, target, io):
+    """The program that runs one test of `target`, in target/PROFILE/test."""
+    project, tested = job.project, target.crate
+    folder = job.out / "test"
+    name = "%s_%s_%s" % ("io_harness" if io else "harness", target.kind, tested.name)
+    source = folder / (name + "-crate") / "src" / "main.rt"
+    guard(project, source.parent)
+    source.parent.mkdir(parents=True, exist_ok=True)
+    drop_links_in(source.parent)
+    text = _harness_text(io)
+    if read_regular(source, len(text.encode("utf-8"))) != text.encode("utf-8"):
+        if source.exists():
+            source.unlink()
+        source.write_text(text, encoding="utf-8", newline="\n")
+    package = Package(name, "0.0.0", folder / (name + "-crate"), "path")
+    project.crates[name] = Crate(name, folder / (name + "-crate"), source, "bin", target.order[::-1], package, {})
+    if not job.steps([name], "object", placed={tested.name, name}):
+        sys.exit(FAILED)
+    suffix = ".exe" if job.compiler.windows else ""
+    program = folder / (name + suffix)
+    key = job.key(target.order + [name], ["harness"] + (["unchecked"] if job.unchecked else []))
+    if job.is_fresh(name + ".test-program", key, [program]):
+        return program
+    libraries = job.libraries()
+    objects = [str(folder / (name + ".rto")), str(folder / (tested.name + ".rto"))]
+    objects += [str(job.out / (n + ".rto")) for n in reversed(target.order[:-1])]
+    # the library's code: preview 2's package for Windows has it as .rto only
+    for lib in libraries:
+        code = job.compiler.std / (lib + ".rts")
+        objects.append(str(code if code.is_file() else code.with_suffix(".rto")))
+    part = folder / (".%s.part%s" % (name, suffix))
+    common = ["--library-crates", ",".join(libraries), "--crate-name", name]
+    command = [str(job.compiler.exe), "link", "--unproved"] + job.target_flags() + common
+    try:
+        status, out, err = job.run(command + ["--output", job.path(part)] + objects)
+        foreign = next(filter(None, (m.search(err) for m in _NEEDS_IMAGE)), None) if status != 0 else None
+        if foreign is None:
+            job.show_output(out, err)
+            if status != 0:
+                job.fail(tested)
+                sys.exit(FAILED)
+        else:
+            cc = job.image_compiler(name, foreign.group(1).rpartition("::")[2])
+            if cc is None or not job.link_through_image(cc, name, objects, part):
+                job.fail(tested)
+                sys.exit(FAILED)
+        os.replace(part, program)
+    finally:
+        if part.exists():
+            part.unlink()
+    job.remember(name + ".test-program", key, [program])
+    return program
+
+
+def parse_libtest_args(filter_, rest):
+    """What `cargo test FILTER -- ARGS` hands to the test programs."""
+    opts = argparse.Namespace(filters=[filter_] if filter_ else [], skip=[], exact=False, nocapture=False,
+                              show_output=False, ignored=False, include_ignored=False, list=False,
+                              quiet=False, threads=None)
+    flags = {"--exact": "exact", "--nocapture": "nocapture", "--no-capture": "nocapture",
+             "--show-output": "show_output", "--ignored": "ignored", "--include-ignored": "include_ignored",
+             "--list": "list", "-q": "quiet", "--quiet": "quiet"}
+    words = list(rest)
+    while words:
+        word = words.pop(0)
+        name, equals, value = word.partition("=")
+        if word in flags:
+            setattr(opts, flags[word], True)
+        elif name in ("--skip", "--test-threads"):
+            if not equals:
+                if not words:
+                    die("%s needs a value" % name)
+                value = words.pop(0)
+            if name == "--skip":
+                opts.skip.append(value)
+            elif value.isdigit() and int(value) > 0:
+                opts.threads = int(value)
+            else:
+                die("--test-threads takes a number above 0, not %s" % q(value))
+        elif word.startswith("-"):
+            die("%s is not supported: after `--`, `cargo rattle test` takes FILTER, --exact, --skip, "
+                "--nocapture, --show-output, --ignored, --include-ignored, --list, --test-threads "
+                "and --quiet" % q(word))
+        else:
+            opts.filters.append(word)
+    if opts.threads is None:
+        said = os.environ.get("RUST_TEST_THREADS", "")
+        if said.isdigit() and int(said) > 0:
+            opts.threads = int(said)
+        else:
+            usable = getattr(os, "sched_getaffinity", None)
+            opts.threads = len(usable(0)) if usable else (os.cpu_count() or 1)
+    return opts
+
+
+def select_tests(tests, opts):
+    """The tests of `tests` that the filters and --ignored leave."""
+    def hit(name, words):
+        return any(name == w if opts.exact else w in name for w in words)
+    return [t for t in tests
+            if (not opts.filters or hit(t[1], opts.filters)) and not hit(t[1], opts.skip)
+            and not (opts.ignored and t[2] != "ignored")]
+
+
+class _TestRun:
+    """Runs the tests of one program, several at a time."""
+
+    def __init__(self, job, target, opts, checks):
+        import threading  # here, so that no other command pays for it
+        self.job, self.target, self.opts, self.checks = job, target, opts, checks
+        self.lock, self.running, self.stopped = threading.Lock(), set(), False
+
+    def process(self, program, test, sink):
+        """The status of `program` for the test, or None if the run was stopped."""
+        try:
+            with self.lock:
+                if self.stopped:
+                    return None
+                proc = subprocess.Popen([str(program), test[0]], cwd=str(self.job.project.folder),
+                                        stdin=subprocess.DEVNULL, stdout=sink,
+                                        stderr=None if sink is None else subprocess.STDOUT)
+                self.running.add(proc)
+        except OSError as e:
+            die("could not start %s: %s" % (program, e))
+        try:
+            try:
+                return proc.wait(timeout=_TEST_SLOW_SECONDS)
+            except subprocess.TimeoutExpired:
+                with self.lock:
+                    print("test %s has been running for over %d seconds" % (test[1], _TEST_SLOW_SECONDS),
+                          flush=True)
+                return proc.wait()
+        finally:
+            with self.lock:
+                self.running.discard(proc)
+
+    def one(self, test):
+        """(passed, output, note) of one test."""
+        import tempfile
+        kind, expected = test[2], test[3]
+        if kind == "ignored":
+            panics, expected = self.target.ignored[test[1]][:2]
+            kind = "panics" if panics else "returns"
+        with tempfile.TemporaryFile() as sink:
+            status = self.process(self.target.program, test, None if self.opts.nocapture else sink)
+            if status == _NO_SUCH_TEST:  # it has `io` clauses
+                with self.lock:
+                    if self.target.io_program is None:
+                        self.target.io_program = link_harness(self.job, self.target, io=True)
+                status = self.process(self.target.io_program, test, None if self.opts.nocapture else sink)
+            size = sink.seek(0, os.SEEK_END)
+            sink.seek(max(0, size - _TEST_OUTPUT_MOST))
+            output = sink.read().decode("utf-8", "replace").replace("\r\n", "\n")
+        # as `cargo test`, whose threads bear the tests' names
+        output = re.sub(r"(?m)^thread 'main' ", lambda m: "thread '%s' " % test[1], output)
+        if status is None:
+            return False, output, ""
+        passed, note = test_outcome(status, kind, expected, output, self.checks)
+        if self.opts.nocapture and kind == "panics" and expected and status in _PANICKED:
+            passed, note = True, "note: with --nocapture the panic's message is not compared"
+        return passed, output, note
+
+    def run(self, tests):
+        """[(test, passed, output, note)] for those that ran, and prints a line for each as it ends."""
+        import concurrent.futures
+        results = []
+        todo = []
+        for test in tests:
+            if test[2] == "ignored" and not (self.opts.ignored or self.opts.include_ignored):
+                reason = self.target.ignored[test[1]][2]
+                self.line(test, "ignored, %s" % reason if reason else "ignored", "i")
+                results.append((test, None, "", ""))
+            else:
+                todo.append(test)
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=self.opts.threads)
+        futures = {pool.submit(self.one, t): t for t in todo}
+        try:
+            for future in concurrent.futures.as_completed(futures):
+                test = futures[future]
+                passed, output, note = future.result()
+                self.line(test, "ok" if passed else "FAILED", "." if passed else "F")
+                results.append((test, passed, output, note))
+        except BaseException:  # Ctrl+C: end what runs, and start no more
+            with self.lock:
+                self.stopped = True
+                for proc in self.running:
+                    proc.kill()
+            for future in futures:
+                future.cancel()
+            raise
+        finally:
+            pool.shutdown()
+        return results
+
+    def line(self, test, word, mark):
+        with self.lock:
+            if self.opts.quiet:
+                print(mark, end="", flush=True)
+                return
+            note = " - should panic" if test[2] == "panics" else ""
+            print("test %s%s ... %s" % (test[1], note, word), flush=True)
+
+
+def report_tests(results, filtered_out, seconds, opts):
+    """Print what `cargo test` prints after the lines of one program. True when nothing failed."""
+    failed = sorted((r for r in results if r[1] is False), key=lambda r: r[0][1])
+    if opts.quiet:
+        print()
+    shown = sorted((r for r in results if r[1] and r[2] and opts.show_output), key=lambda r: r[0][1])
+    if shown:
+        print("\nsuccesses:\n")
+        for test, _, output, _ in shown:
+            print("---- %s stdout ----\n%s" % (test[1], output))
+        print("\nsuccesses:\n" + "".join("    %s\n" % r[0][1] for r in shown).rstrip("\n"))
+    if failed:
+        print("\nfailures:\n")
+        for test, _, output, note in failed:
+            text = output + (note + "\n" if note else "")
+            if text:
+                print("---- %s stdout ----\n%s" % (test[1], text))
+        print("\nfailures:\n" + "".join("    %s\n" % r[0][1] for r in failed).rstrip("\n"))
+    print("\ntest result: %s. %d passed; %d failed; %d ignored; 0 measured; %d filtered out; finished in %.2fs\n"
+          % ("FAILED" if failed else "ok", sum(r[1] is True for r in results), len(failed),
+             sum(r[1] is None for r in results), filtered_out, seconds), flush=True)
+    return not failed
+
+
+def run_package_tests(args):
+    """`cargo rattle test` for a package of Rattle.json."""
+    for name in ("example", "examples", "bench", "benches", "all_targets"):
+        if getattr(args, name, None):
+            die("--%s is not supported: `test` runs the `#[test]` functions of the libraries, the "
+                "programs and tests/, and the doc tests. `run` runs a program, `bench` times benches/"
+                % name.replace("_", "-"))
+    if args.target:
+        die("--target names a Bazel target, and this package is built without Bazel")
+    if args.workspace or args.exclude or args.package:
+        die("--workspace, --package and --exclude are not supported here: go into the member")
+    opts = parse_libtest_args(args.filter, args.rest)
+    opts.quiet = opts.quiet or args.quiet
+    want_json = args.json
+    _safe_streams()
+    if args.doc:
+        if args.lib or args.bin or args.bins or args.test or args.tests:
+            die("--doc runs only the doc tests, so it takes no --lib, --bin, --test or --tests")
+        args.filter = opts.filters[0] if opts.filters else None
+        return run_doc_command(args)
+    job = Build(args, "test")
+    job.extra_sums = {}
+    targets = test_targets(job.project, args)
+    checks = not _lacks_checks(job)
+    job.has_checks = checks
+    if not checks and not args.unchecked:
+        print(_NO_CHECKS_NOTE, file=sys.stderr)
+    report = []
+    try:
+        for target in targets:
+            build_tests(job, target)
+            if any(t[2] == "ignored" for t in target.tests):
+                target.ignored = _ignored_of(job.project, target)
+        say("Finished", "`test` profile [%s] target(s) in %.2fs"
+            % ("optimized" if job.release else "unoptimized", time.monotonic() - job.started), job.quiet)
+        print(_TESTS_RAN_NOTE, file=sys.stderr)
+        failed = []
+        for target in targets:
+            where = _rel(target.crate.root, job.project.folder)
+            program = _rel(target.program, job.project.folder) if target.program else None
+            if not args.no_run:
+                say("Running", "%s%s%s" % ("" if target.kind == "test" else "unittests ", where,
+                                           " (%s)" % program if program else ""), job.quiet)
+                sys.stderr.flush()
+            if args.no_run:
+                if program:
+                    print("  Executable %s%s (%s)" % ("" if target.kind == "test" else "unittests ", where, program),
+                          file=sys.stderr)
+                continue
+            tests = select_tests(target.tests, opts)
+            filtered = len(target.tests) - len(tests)
+            if opts.list:
+                for test in tests:
+                    print("%s: test" % test[1])
+                print("\n%d test%s, 0 benchmarks" % (len(tests), "" if len(tests) == 1 else "s"), flush=True)
+                continue
+            began = time.monotonic()
+            print("\nrunning %d test%s" % (len(tests), "" if len(tests) == 1 else "s"), flush=True)
+            results = _TestRun(job, target, opts, checks and not job.unchecked).run(tests)
+            report += [{"target": target.name, "kind": target.kind, "name": t[1],
+                        "outcome": {True: "ok", False: "failed", None: "ignored"}[passed],
+                        "output": output if passed is False else "", "note": note}
+                       for t, passed, output, note in sorted(results, key=lambda r: r[0][1])]
+            if not report_tests(results, filtered, time.monotonic() - began, opts):
+                failed.append(target.flag)
+                if not args.no_fail_fast:
+                    break
+    except KeyboardInterrupt:
+        print("\ninterrupted", file=sys.stderr)
+        sys.exit(_BUILD_INTERRUPTED)
+    if want_json:
+        print(json.dumps({"format": 1, "proved": False, "success": not failed, "tests": report}))
+    if failed:
+        sys.stdout.flush()
+        if len(failed) == 1:
+            print("error: test failed, to rerun pass `%s`" % failed[0], file=sys.stderr)
+        else:
+            print("error: %d targets failed:\n%s" % (len(failed), "\n".join("    `%s`" % f for f in failed)),
+                  file=sys.stderr)
+        sys.exit(FAILED)
+    chosen_by_flag = args.lib or args.bin or args.bins or args.test or args.tests
+    if not (chosen_by_flag or args.no_doc or args.no_run):
+        if opts.list or opts.exact or opts.ignored or opts.include_ignored or opts.skip or want_json:
+            print("note: the doc tests were not run: they take no --list, --exact, --skip, --ignored "
+                  "or --json (`cargo rattle test --doc` runs them)", file=sys.stderr)
+        else:
+            args.filter = opts.filters[0] if opts.filters else None
+            run_doc_command(args, only_if_package=True)
+
+
+def _ignored_of(project, target):
+    """{test name: (should_panic?, expected, reason)} for the ignored tests of `target`."""
+    where = {}
+    for fn in _scan_crate(target.crate, project.folder).functions:
+        file = Path(fn.file)
+        where["::".join(fn.path[1:])] = (file if file.is_absolute() else project.folder / file, fn.line)
+    return {t[1]: (_ignored_attributes(*where[t[1]]) if t[1] in where else (False, b"", None))
+            for t in target.tests if t[2] == "ignored"}
+
+
 def cmd_test(args):
-    """`cargo rattle test [FILTER] [--target LABEL] [--no-run] [--doc] [-- BAZEL-ARGS]`."""
+    """`cargo rattle test`: the `#[test]` functions of a package, or the `rattle_test` targets of a
+    Bazel module (`[FILTER] [--target LABEL] [--no-run] [--doc] [-- BAZEL-ARGS]`)."""
+    manifest = getattr(args, "manifest_path", None)
+    here = Path.cwd().resolve()
+    package = package_root(here)
+    if manifest or (bazel_module_root(here) is None and package is not None
+                    and "crates" in _json_object(package / MANIFEST)):
+        return run_package_tests(args)
     if args.doc:
         return run_doc_command(args)
+    for name in ("lib", "bin", "bins", "test", "tests", "json", "release", "unchecked", "no_fail_fast",
+                 "target_dir", "example", "examples", "bench", "benches", "all_targets"):
+        if getattr(args, name, None):
+            die("--%s is for a package with a Rattle.json that lists its crates; the tests of a Bazel "
+                "module are its `rattle_test` targets" % name.replace("_", "-"))
     cli_features, all_features, no_default = _parse_cli_features(args)
     if cli_features or all_features or no_default:
         die("--features, --no-default-features and --all-features cannot be used with Bazel "
@@ -3729,11 +4358,6 @@ def cmd_test(args):
             "with `test --doc`, `build`, `run`, `check` or `prove`")
     root = bazel_module_root(Path.cwd().resolve())
     if root is None:
-        if package_root(Path.cwd().resolve()) is not None:
-            die("`cargo rattle test` runs the tests of a Bazel module, and this package has none: no "
-                "MODULE.bazel in %s or above it. Nothing runs the `#[test]` functions of a package from "
-                "`new` yet. `cargo rattle prove` proves them like every function. To run examples, call "
-                "them from `main` and use `cargo rattle run`" % Path.cwd())
         die("no MODULE.bazel in %s or above it: run this inside a Bazel module with Rattle "
             "crates (the stack/ crates run with stack/rattle.sh instead)" % Path.cwd())
     if getattr(args, "locked", False):
@@ -4272,7 +4896,7 @@ def run_doc_tests(package, args):
         print("\n   Doc-tests %s" % name)
         print("\nrunning %d doc test%s" % (len(chosen), "" if len(chosen) == 1 else "s"))
         with tempfile.TemporaryDirectory(prefix="cargo-rattle-doc-") as scratch:
-            with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            with ThreadPoolExecutor(max_workers=max(1, args.jobs or min(4, os.cpu_count() or 1))) as pool:
                 futures = [pool.submit(run_doc_test, t, compiler, crates, Path(scratch), i,
                                        crate_features)
                            for i, t in enumerate(chosen)]
@@ -7157,6 +7781,7 @@ class Build:
         self.verbose = getattr(args, "verbose", False)
         self.release = getattr(args, "release", False)
         self.unchecked = bool(getattr(args, "unchecked", False))
+        self.has_checks, self.extra_sums = True, {}
         self.project = load_project(args)
         if mode == "check":  # which reads no proof, and is where a person looks first
             for crate in self.project.crates.values():
@@ -7282,7 +7907,8 @@ class Build:
         h = hashlib.sha256()
         crates = [self.listed(name, self.place(self.project.crates[name].root)) for name in order]
         for part in (self.compiler.identity(self.project), self.profile, source_digest(self.project, order),
-                     json.dumps(self.project.feature_flags(order)), json.dumps([self.libraries(), crates, extra])):
+                     json.dumps(self.project.feature_flags(order)), json.dumps([self.libraries(), crates, extra]),
+                     json.dumps([self.extra_sums.get(name, "") for name in order])):
             h.update(part.encode("utf-8") + b"\0")
         return h.hexdigest()
 
@@ -7370,24 +7996,37 @@ class Build:
         for --release), `imports` names the foreign functions, a C compiler links those with libc into
         an image, and `link --image` puts the program's code into it. Only libc is linked: no other C
         library, and no C source file of the project. True when `part` is written."""
+        cc = self.image_compiler(crate.name, function)
+        if cc is None or not self.steps(order, "object"):
+            return False
+        libs, std, name = self.libraries(), self.compiler.std, crate.name
+        objects = [str(self.out / (n + ".rto")) for n in reversed(order)]
+        objects += [str(std / (lib + ".rts")) for lib in libs]
+        ok = self.link_through_image(cc, name, objects, part)
+        if not ok:
+            self.fail(crate)
+        return ok
+
+    def image_compiler(self, name, function):
+        """The C compiler for the image of the program `name`, which calls `function`, or None."""
         asked = "the program calls foreign code through `%s`" % function
         if self.compiler.windows:
             print("error: %s, so it needs an image, and `cargo rattle` makes none for Windows yet"
                   % asked, file=sys.stderr)
-            return False
+            return None
         cc = find_c_compiler()
         if cc is None:
             print("error: %s, so linking it needs a C compiler (`cc`, `gcc` or `clang`), and none "
                   "is in PATH\nhelp: install one (Debian and Ubuntu: `apt install gcc`; Fedora: "
                   "`dnf install gcc`; Alpine: `apk add gcc musl-dev`) and build again"
                   % asked, file=sys.stderr)
-            return False
-        say("Linking", "`%s` with libc through %s (%s)" % (crate.name, cc.name, asked), self.quiet)
-        if not self.steps(order, "object"):
-            return False
-        libs, std, name = self.libraries(), self.compiler.std, crate.name
-        objects = [str(self.out / (n + ".rto")) for n in reversed(order)]
-        objects += [str(std / (lib + ".rts")) for lib in libs]
+            return None
+        say("Linking", "`%s` with libc through %s (%s)" % (name, cc.name, asked), self.quiet)
+        return cc
+
+    def link_through_image(self, cc, name, objects, part):
+        """`imports`, the C compiler `cc` and `link --image` over `objects`. True when `part` is written."""
+        libs = self.libraries()
         missing = [o for o in objects if not Path(o).is_file()]
         if missing:
             print("error: %s is missing from the compiler package" % missing[0], file=sys.stderr)
@@ -7414,8 +8053,6 @@ class Build:
             for file in (imports, image):
                 if file.exists():
                     file.unlink()
-        if not ok:
-            self.fail(crate)
         return ok
 
     def build_shared(self, crate, order):
@@ -7493,9 +8130,10 @@ class Build:
         print("note: no verdict covers `%s`, %s" % (self.path(final), says), file=sys.stderr)
 
     # a library, or a check: the steps of the compiler, each crate after its dependencies
-    def steps(self, order, upto):
+    def steps(self, order, upto, tested=None, placed=()):
         """Run `interface`, `bodies` and (for `upto` == "object") `object` for each crate, or for
-        `upto` == "interface" only that one. True when all succeeded."""
+        `upto` == "interface" only that one. True when all succeeded. For `test`, the crate `tested` keeps
+        its tests, and the crates of `placed` have their files in the folder test/ of the profile."""
         self.out.mkdir(parents=True, exist_ok=True)
         libs = self.libraries()
         std = self.compiler.std
@@ -7507,14 +8145,20 @@ class Build:
                 die("--release of a library for Windows is built at -O3, which reads the exports of the "
                     "standard library, and this package's std folder has no %s: build without --release, "
                     "or use a package that has them" % ", ".join(lacking))
+        def folder_of(name):
+            return self.out / "test" if name in placed else self.out
+
         for name in order:
             crate = self.project.crates[name]
+            out = folder_of(name)
             below = [n for n in crate_order(self.project, [name]) if n != name]
-            outs = {ext: self.out / (name + ext) for ext in (".rti", ".rtc", ".rtb", ".rtg", ".rto")}
-            key = self.key(below + [name], [upto, "steps"] + (["unchecked"] if self.unchecked else []))
+            outs = {ext: out / (name + ext) for ext in (".rti", ".rtc", ".rtb", ".rtg", ".rto")}
+            key = self.key(below + [name], [upto, "steps"] + (["unchecked"] if self.unchecked else [])
+                           + (["tests"] if name == tested else []) + sorted(set(placed) & set(below)))
+            mark = name + ".test" if name in placed else name
             wanted = [path for ext, path in outs.items()
                       if ext in (".rti", ".rtc") or (upto != "interface" and (ext != ".rto" or upto == "object"))]
-            if self.is_fresh(name, key, wanted):
+            if self.is_fresh(mark, key, wanted):
                 continue
             self.announce([name])
             common = ["--library-crates", ",".join(libs), "--crate-name", name] + self.target_flags()
@@ -7524,14 +8168,16 @@ class Build:
                 interfaces += ["--interface", str(std / (lib + ".rti")),
                                "--codegen-interface", str(std / (lib + ".rtc"))]
             for dep in self.own_deps(crate):
-                interfaces += ["--interface", self.path(self.out / (dep + ".rti")),
-                               "--codegen-interface", self.path(self.out / (dep + ".rtc"))]
+                interfaces += ["--interface", self.path(folder_of(dep) / (dep + ".rti")),
+                               "--codegen-interface", self.path(folder_of(dep) / (dep + ".rtc"))]
             root = self.path(crate.root)
             exe = str(self.compiler.exe)
             # `build` turns these on by itself for a crate that is not the library's, and a step only where it is told.
             feats = self.project.feature_flags([name]) + ["--lossy-casts", name]
-            if not self.unchecked:
+            if not self.unchecked and self.has_checks:
                 feats += ["--checks", name]
+            if name == tested:
+                feats += ["--tests"]
             commands = [
                 [exe, "interface"] + common + feats + ["--output", self.path(outs[".rti"]),
                                                        "--codegen-output", self.path(outs[".rtc"])]
@@ -7547,14 +8193,14 @@ class Build:
                                 + ["--output", self.path(outs[".rto"])] + interfaces + [root])
             elif upto == "object":
                 exports = [str(std / (lib + ".rtg")) for lib in libs]
-                exports += [self.path(self.out / (n + ".rtg")) for n in below]
+                exports += [self.path(folder_of(n) / (n + ".rtg")) for n in below]
                 commands.append([exe, "object"] + common + (["-O3"] if self.release else [])
                                 + ["--output", self.path(outs[".rto"]), self.path(outs[".rtb"])] + exports)
             for command in commands:
                 if not self.compile(command):
                     self.fail(crate)
                     return False
-            self.remember(name, key, wanted)
+            self.remember(mark, key, wanted)
         return True
 
     def lint(self, order):
@@ -13759,6 +14405,17 @@ fn double(x: u8) -> u8
 fn main() {
     println!("Hello, Rattle! Twice 21 is {}.", double(21));
 }
+
+// `cargo rattle test` runs this. A test tries one input; the contract speaks for all of them.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doubles() {
+        assert_eq!(double(21), 42);
+    }
+}
 """
 LIB_RT = """\
 // `requires` and `ensures` are the contract of `double`. A build with proofs checks it.
@@ -13769,6 +14426,17 @@ pub fn double(x: u8) -> u8
     ensures { result \u2261 x + x }
 {
     x + x
+}
+
+// `cargo rattle test` runs this. A test tries one input; the contract speaks for all of them.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doubles() {
+        assert_eq!(double(21), 42);
+    }
 }
 """
 # The default tactic: `prove` needs one, or an answer for each goal in proofs/.
@@ -17194,27 +17862,49 @@ def main():
         p.set_defaults(fn=lambda a: run_refusals(cmd_yank, a))
 
     p = sub.add_parser(
-        "test", help="run the tests of the crates in this Bazel module",
-        description="Run the `rattle_test` targets of the Bazel module that you are in, with "
-                    "`bazel test`. Arguments after `--` go to Bazel. Unlike `cargo test`, FILTER "
-                    "picks test targets (a substring of the label), not single tests: Rattle's "
-                    "harness cannot run one test alone.")
-    p.add_argument("filter", nargs="?", help="only the test targets whose label has this text")
+        "test", help="run the `#[test]` functions of the package (it proves nothing)",
+        description="In a package (a Rattle.json that lists its crates), build and run the `#[test]` "
+                    "functions of its libraries, its programs and tests/, then the doc tests, as "
+                    "`cargo test` does. Arguments after `--` are for the tests: FILTER, --exact, "
+                    "--skip, --nocapture, --show-output, --ignored, --include-ignored, --list, "
+                    "--test-threads and --quiet. Tests run; they prove nothing: `cargo rattle prove` "
+                    "proves. In a Bazel module, run its `rattle_test` targets with `bazel test`: "
+                    "FILTER picks targets (a substring of the label), not single tests, and what "
+                    "follows `--` goes to Bazel.")
+    p.add_argument("filter", nargs="?", help="only the tests whose name has this text")
     p.add_argument("--target", action="append", default=[], metavar="LABEL",
-                   help="run this test target (repeatable) instead of looking for them")
-    p.add_argument("--no-run", action="store_true",
-                   help="build the tests (which proves them if the crate is proved), do not run")
+                   help="Bazel module: run this test target (repeatable) instead of looking for them")
+    p.add_argument("--no-run", action="store_true", help="build the tests, do not run them")
     _select_flags(p)
     p.add_argument("--doc", action="store_true",
                    help="run only the doc tests: the examples in the `///` and `//!` comments of "
-                        "the package's libraries (no Bazel)")
-    p.add_argument("--no-doc", action="store_true",
-                   help="do not run the doc tests after the test targets")
-    p.add_argument("--compiler", metavar="DIR",
-                   help="the folder with `rattle` and `std/` that builds the doc tests "
-                        "(default: the active toolchain)")
-    p.add_argument("-j", "--jobs", type=int, default=min(4, os.cpu_count() or 1), metavar="N",
-                   help="build this many doc tests at once (default: %(default)s)")
+                        "the package's libraries")
+    p.add_argument("--no-doc", action="store_true", help="do not run the doc tests")
+    p.add_argument("--lib", action="store_true", help="only the unit tests of the library")
+    p.add_argument("--bin", action="append", default=[], metavar="NAME",
+                   help="only the unit tests of this program (repeatable)")
+    p.add_argument("--bins", action="store_true", help="only the unit tests of the programs")
+    p.add_argument("--test", action="append", default=[], metavar="NAME",
+                   help="only this program of tests/ (repeatable)")
+    p.add_argument("--tests", action="store_true", help="the unit tests and tests/, no doc tests")
+    p.add_argument("--no-fail-fast", action="store_true",
+                   help="run every test program, also after one has failed")
+    p.add_argument("--json", action="store_true",
+                   help="after the run, print one line of JSON with each test and how it ended")
+    p.add_argument("--example", metavar="NAME", help=argparse.SUPPRESS)
+    for unsupported in ("--examples", "--benches", "--all-targets"):
+        p.add_argument(unsupported, action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--bench", metavar="NAME", help=argparse.SUPPRESS)
+    p.add_argument("-r", "--release", action="store_true", help="build the tests with every optimization pass")
+    p.add_argument("--unchecked", action="store_true",
+                   help="leave out the run-time checks of index, sum, division and shift")
+    p.add_argument("--manifest-path", metavar="FILE", help="the Rattle.json to read")
+    p.add_argument("--target-dir", metavar="DIR", help="where the output goes (default: target)")
+    p.add_argument("-q", "--quiet", action="store_true", help="one mark for each test")
+    p.add_argument("-v", "--verbose", action="store_true", help="print each compiler command")
+    p.add_argument("--compiler", metavar="DIR", help="the folder with `rattle` and `std/`, or its `rattle`")
+    p.add_argument("-j", "--jobs", type=int, metavar="N", help="the compiler's threads, and how many doc "
+                   "tests are built at once")
     p.add_argument("--locked", action="store_true",
                    help="fail unless Rattle.lock.json agrees with Rattle.json (see `lock --locked`)")
     p.add_argument("--offline", action="store_true",
@@ -17629,7 +18319,7 @@ def main():
     if argv and not argv[0].startswith("-") and argv[0] not in sub.choices:
         argv = expand_alias(argv, sub.choices, read_config(Path.cwd(), _home())["alias"])
     rest = []
-    if argv[:1] in (["test"], ["install"], ["run"]) and "--" in argv:  # what follows `--` is for Bazel (`run`: the program)
+    if argv[:1] in (["test"], ["install"], ["run"]) and "--" in argv:  # what follows `--` is for the tests, Bazel or the program
         cut = argv.index("--")
         argv, rest = argv[:cut], argv[cut + 1:]
     args = ap.parse_args(argv)
