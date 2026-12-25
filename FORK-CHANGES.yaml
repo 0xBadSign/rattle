@@ -1709,6 +1709,7 @@ files:
   - {"path": "rattle/compiler/backend/passes/quick-specialize/tests/corpus/stdout", "change": "edited", "why": "Lower bounds for the counts of framed functions, which were green at 0 after the prologue changed"}
   - {"path": "rattle/compiler/backend/tests/steps.sh", "change": "edited", "why": "Tests of what `--opt-functions` and `--opt-passes` refuse, and that a limit above every hash changes no byte (#140)"}
   - {"path": "rattle/tests/config/builds.sh", "change": "edited", "why": "A program also runs when `--opt-functions 0` lets the MIR optimizer treat no function (#140)"}
+  - {"path": "rattle/tests/language/maybe_nan/src/main.rt", "change": "edited", "why": "asks for the bits of any NaN, as `to_bits` promises; the interpreter also gives a signaling one, by its seed"}
   - {"path": "rattle/compiler/backend/passes/optimize/src/heuristics/budget.rt", "change": "edited", "why": "The limits on the functions and on the kinds of step (#140)"}
   - {"path": "rattle/compiler/backend/passes/optimize/src/heuristics/advisor.rt", "change": "edited", "why": "No inlining, and no pass, past those limits (#140)"}
   - {"path": "rattle/compiler/backend/passes/optimize/src/worker.rt", "change": "edited", "why": "Each pass has a rank, which the limit counts (#140)"}
