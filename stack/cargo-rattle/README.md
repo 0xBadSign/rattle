@@ -1586,6 +1586,9 @@ sha256 = "988fe8..."                    # optional
   refused. The toolchain appears whole or not at all: a download that stops, or a run that is
   killed, leaves nothing that counts, and two runs at the same time end with one whole toolchain.
   `--force` keeps the old one if the new one is refused. The `._NAME` entries that the `tar` of macOS adds are left out.
+- **What the install script has unpacked.** A published version that is in `~/.rattle/versions/TAG` (or under
+  `$RATTLE_HOME`) with a record `.rattle-toolchain.json` naming the sha256 of the release's archive is taken from
+  there. Without that record, or with another sha256, it is downloaded.
 - **Trust.** The list of releases comes over HTTPS from the project's site, and the files from
   GitHub with a `SHA256SUMS`; a file is used only if both give the same sha256, which protects
   you from a damaged, cut or swapped download and from one of the two places being wrong. Nothing
