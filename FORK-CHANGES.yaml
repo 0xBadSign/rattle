@@ -1721,3 +1721,5 @@ files:
   - {"path": "rattle/compiler/driver/tests/proofs/ForTests/Edits.antt", "change": "edited", "why": "the loops of build are in build_from, so their proofs take that name"}
   - {"path": "rattle/compiler/driver/tests/proofs/Invariants/ForTests.antt", "change": "edited", "why": "the loops of build are in build_from, so their proofs take that name"}
   - {"path": "rattle/compiler/driver/tests/proofs/Invariants/ForTests/Edits.antt", "change": "edited", "why": "the loops of build are in build_from, so their proofs take that name"}
+  - {"path": "rattle/bootstrap.sh", "change": "edited", "why": "build the same antt in any folder"}
+  - {"path": "rattle/bootstrap/for-musl.sh", "change": "edited", "why": "build the same antt in any folder"}
