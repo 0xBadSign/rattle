@@ -10863,6 +10863,7 @@ class JsonReport:
         self.out = out or sys.stdout
         self.ids = self.goals = self.errors = 0
         self.left_out = 0  # the files that were left out of the proof (a `left-out` line has them)
+        self.errors_found = self.errors_listed = 0  # of the steps whose list of errors was cut
         self.crate = None
         self.broken_by = None  # (function, how, goal, block) -> the entry of `broken by`, or None
         self.goal_ids = {}  # (crate, function, goal_name) -> emitted goal id
@@ -10874,6 +10875,10 @@ class JsonReport:
     def take(self, text):
         """Every block of `text` becomes a line. What is not in a block goes on to stderr."""
         blocks, rest = _blocks_of(text)
+        cut = _errors_cut([text])
+        if cut:
+            self.errors_found += cut[0]
+            self.errors_listed += cut[1]
         for lines in blocks:
             block = _parse_block(lines)
             heading = _GOALS_HEAD.match(block["message"])
@@ -10946,6 +10951,8 @@ class JsonReport:
             line["assumed_may_lack"] = True
         if alone:  # `proved` says less of these: no program that was proved uses them
             line["alone"] = alone
+        if self.errors_found:  # the compiler printed only some: the lines above are not all there is
+            line["errors_found"], line["errors_listed"] = self.errors_found, self.errors_listed
         if self.left_out:  # files that no step read: the `left-out` line names them
             line["left_out"] = self.left_out
         self.emit(line)
@@ -11857,16 +11864,28 @@ def _unfold_probe_argv(argv, probe_lib_rel, probe_out):
     return out
 
 
+def _errors_cut(texts):
+    """(found, printed) if the compiler counted more errors than it printed, as it does above 100;
+    None if it printed all that it counted, or counted none."""
+    found = sum(int(n) for t in texts for n in re.findall(r"^found (\d+) errors?\b", t, re.M))
+    printed = sum(_parse_block(lines)["severity"] == "error" for t in texts for lines in _blocks_of(t)[0])
+    return (found, printed) if found > printed else None
+
+
 def _unfold_closed(status, out_text, err_text, function, goal_name):
     """True only when the probe actually proved `(function, goal_name)`: either status 0 without a
-    no-proof compiler note, or a non-zero exit whose ONLY diagnostics are open-goal blocks and
-    `(function, goal_name)` is no longer among them."""
+    no-proof compiler note, or a non-zero exit whose ONLY diagnostics are open-goal blocks, all of
+    them printed (the compiler says how many there are), with `(function, goal_name)` not among them."""
     text = (out_text, err_text)
     if any(_COMPILER_NOTE.match(ln) for t in text for ln in t.splitlines()):
         return False
     if status == 0:
         return True
     if status < 0 or status >= 128 or status in (_STEP_LIMIT, _STEP_EDITED):
+        return False
+    # A goal that isn't printed is not thereby proved: without the compiler's count, or with fewer
+    # errors printed than counted, this says nothing.
+    if _errors_cut(text) or not any(re.search(r"^found \d+ errors?\b", t, re.M) for t in text):
         return False
     saw_goal_block = False
     remaining = set()

@@ -987,6 +987,21 @@ fn finished(verdict: &str) -> String {
 
 const LIB: &str = "fn f(a: u8) -> u8 {\n    a + 1\n}\n";
 
+#[cfg(unix)]
+#[test]
+fn a_cut_list_of_errors_is_named_and_nobody_takes_it_for_all() {
+    let mut editor = Editor::started(&PROVE, &[], &[("src/lib.rt", LIB), ("goals.jsonl", "")], "{}");
+    let cut = finished("refused").replace(r#""message":null"#, r#""message":null,"errors_found":316,"errors_listed":100"#);
+    let goals = format!("{}\n{cut}\n", goal_line("src/lib.rt", 2, 5, "open", "overflow_add-result", true));
+    write(&editor, "goals.jsonl", &goals);
+    editor.open("src/lib.rt", LIB);
+    editor.tell("textDocument/didSave", "src/lib.rt", "}");
+    let messages = run_ends(&mut editor);
+    for method in ["window/logMessage", "window/showMessage"] {
+        assert!(messages.iter().any(|m| m.contains(method) && m.contains("at least 1 open goals") && m.contains("found 316 errors and printed 100")), "{method}: {messages:?}");
+    }
+}
+
 /// A stand-in for `cargo rattle prove --message-format json`: it counts its runs and prints `goals.jsonl`.
 #[cfg(unix)]
 const PROVE: [&str; 3] = ["sh", "-c", "echo run >> ran; cat goals.jsonl"];
