@@ -10665,6 +10665,7 @@ class Prove:
         """Run one step. It has to end with status 0 and leave each of `outputs`, or this stops."""
         command, argv, kept = self.start_step(argv, cwd)
         ended = _prove_exec(command, cwd, self.env(), what)
+        self.note_made(outputs)
         self.keep_cache(kept, ended[0])
         self.end_step(argv, cwd, what, outputs, ended)
 
@@ -10672,7 +10673,9 @@ class Prove:
         """Run two steps of which neither reads what the other writes, each as (argv, cwd, what, outputs), at the
         same time where there are two processors and the memory for it, else one after the other. Only the two
         compilers overlap: all that comes before and after them is done here, for `first` and then for `second`,
-        so a refusal of `first` is told as before and nothing that `second` made counts."""
+        so a refusal of `first` is told as before and nothing that `second` made counts. What a step made is noted
+        as soon as its compiler has ended (`note_made`), not when the other one has: in between it could be
+        written over, and `check_own` would take that for the step's own."""
         if not _room_for_two():
             self.run_step(*first)
             self.run_step(*second)
@@ -10684,7 +10687,9 @@ class Prove:
         def work():  # this thread waits for its step: `_die_with_parent` kills a step whose thread ends
             started.set()
             try:
-                result.append((_prove_exec(command, first[1], env, first[2]), None))
+                ended = _prove_exec(command, first[1], env, first[2])
+                self.note_made(first[3])
+                result.append((ended, None))
             except BaseException as e:  # told on the main thread
                 result.append((None, e))
 
@@ -10694,6 +10699,7 @@ class Prove:
             started.wait()
             other_command, other_argv, other_kept = self.start_step(second[0], second[1])
             other = _prove_exec(other_command, second[1], self.env(), second[2])
+            self.note_made(second[3])
         finally:
             thread.join()
         ended, error = result[0]
@@ -10730,7 +10736,6 @@ class Prove:
     def end_step(self, argv, cwd, what, outputs, ended):
         """What follows a step that has ended with `ended`, as `_prove_exec` gives it."""
         status, out_text, err_text = ended
-        self.note_made(outputs)
         text = out_text, err_text
         if status != 0:
             self.print_text(text)

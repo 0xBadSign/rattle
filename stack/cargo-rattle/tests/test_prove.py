@@ -225,6 +225,33 @@ class TwoAtOnce(ProveBase):
                 self.assertNotIn("Proved", err)
                 self.assertNotIn("verdict", self.exec.steps())
 
+    def test_what_a_step_made_is_noted_before_the_other_one_ends(self):
+        self.beside(True)
+        for pkg, late, early in ((self.program(), "--tests", "app.theorem"),
+                                 (self.package(self.work / "l", {"sift": ("lib", ["std"], {})}), "--tests",
+                                  "sift.contracts")):
+            with self.subTest(early=early):
+                written, ended = threading.Event(), []
+
+                def run(command, cwd, env, what):
+                    result = self.exec(command, cwd, env, what)
+                    if "--output" not in command:
+                        return result
+                    output = Path(command[command.index("--output") + 1])
+                    if output.name == early:
+                        ended.append(output)
+                        written.set()
+                    elif late in command:
+                        self.assertTrue(written.wait(30))
+                        time.sleep(1)  # the other compiler has ended: whoever writes now is not the step
+                        ended[0].write_text("another text", encoding="utf-8")
+                    return result
+                with mock.patch.object(cargo_rattle, "_prove_exec", run):
+                    status, _, err = self.prove(pkg)
+                self.assertEqual(status, 4, err)
+                self.assertIn("is not as this proof left it", err)
+                self.assertNotIn("Proved", err)
+
     def test_an_error_of_the_step_beside_is_not_lost(self):
         self.beside(True)
 
