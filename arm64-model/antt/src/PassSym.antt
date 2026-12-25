@@ -622,4 +622,3 @@ pass0Mem s h x (inr hi) = mm39
     mm38 = mm37
     mm39 : (pass0S39 s).mem x ≡ s.mem x
     mm39 = mm38
-

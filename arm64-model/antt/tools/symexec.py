@@ -395,7 +395,7 @@ def main(argv):
         pre = f"{fn}{npath}"
         npath += 1
         lines += gen_path(pre, fn, name, N, words, steps, final)
-    text_out = "\n".join(lines) + "\n"
+    text_out = "\n".join(lines).rstrip("\n") + "\n"
     if "--check" in argv:
         same = open(out, encoding="utf-8").read() == text_out
         print(("ok: " if same else "DIFFERS: ") + out)

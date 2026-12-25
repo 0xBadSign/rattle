@@ -395,4 +395,3 @@ fixedPro0Mem s h x (inr hi) = mm13
     mm12 = mm11
     mm13 : (fixedPro0S13 s).mem x ≡ s.mem x
     mm13 = mm12
-

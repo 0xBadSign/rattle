@@ -162,4 +162,3 @@ says decides: `all-ignored` puts the same rule in the model for both systems; `n
 only, behind a setting of the state; `mixed` needs one setting for data and one for code. When the rule goes in,
 the five rows with `tagged` in their identifier return to `test/hardware/cases.tsv`, and `inputs.py` makes tagged
 bases again. `.github/workflows/arm64-oracle.yml` runs the probe on both runners and prints its lines.
-

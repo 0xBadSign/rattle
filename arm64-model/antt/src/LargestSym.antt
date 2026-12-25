@@ -777,4 +777,3 @@ largest1Mem s h x (inr hi) = mm18
     mm17 = mm16
     mm18 : (largest1S18 s).mem x ≡ s.mem x
     mm18 = mm17
-
