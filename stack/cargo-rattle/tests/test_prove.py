@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -135,6 +136,13 @@ class ProveBase(Base):
         patcher = mock.patch.object(cargo_rattle, "_prove_exec", self.exec)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # one step after the other, so that the calls come in one order; `TwoAtOnce` runs two
+        self.beside(False)
+
+    def beside(self, yes):
+        patcher = mock.patch.object(cargo_rattle, "_room_for_two", lambda: yes)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def package(self, folder, crates, name="app"):
         """A package: `crates` is {name: (kind, deps, {file: text})}."""
@@ -151,6 +159,84 @@ class ProveBase(Base):
 
     def prove(self, folder, *extra):
         return self.run_in(folder, "prove", "--compiler", str(self.compiler), *extra)
+
+
+class TwoAtOnce(ProveBase):
+    """The theorem of a crate's tests runs beside the next step: see `Prove.run_two`."""
+
+    room_for_two = staticmethod(cargo_rattle._room_for_two)
+
+    def program(self):
+        return self.package(self.work / "p", {"app": ("bin", ["std"], {})})
+
+    def meet(self):
+        """The stand-in, but the step of the tests ends only once the theorem has started (or after 30 s)."""
+        theorem, met = threading.Event(), []
+
+        def run(command, cwd, env, what):
+            made = self.exec(command, cwd, env, what)
+            if "--tests" in command:
+                met.append(theorem.wait(30))
+            elif command[1] == "theorem":
+                theorem.set()
+            return made
+        patcher = mock.patch.object(cargo_rattle, "_prove_exec", run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return met
+
+    def test_the_theorem_starts_while_the_tests_are_proved(self):
+        self.beside(True)
+        met = self.meet()
+        status, _, err = self.prove(self.program())
+        self.assertEqual(status, 0, err)
+        self.assertEqual(met, [True])
+        self.assertEqual(self.exec.steps(), ["interface", "bodies", "theorem", "theorem", "verdict"])
+
+    def test_one_after_the_other_without_room(self):
+        self.beside(False)
+        status, _, err = self.prove(self.program())
+        self.assertEqual(status, 0, err)
+        self.assertEqual(self.exec.steps(), ["interface", "bodies", "theorem", "theorem", "verdict"])
+
+    def test_room_needs_two_processors_and_memory(self):
+        for threads, left, room in ((4, 8 << 30, True), (1, 8 << 30, False), (4, 1 << 30, False), (4, None, False)):
+            with self.subTest(threads=threads, left=left), \
+                    mock.patch.object(cargo_rattle, "_default_threads", lambda: threads), \
+                    mock.patch.object(cargo_rattle, "_memory_left", lambda: left):
+                self.assertEqual(self.room_for_two(), room)
+
+    def test_a_refusal_of_either_step_stops_the_proof_and_the_tests_are_told_first(self):
+        self.beside(True)
+        pkg = self.program()
+        for bad, told in (((True,), "theorem of the tests of `app`"), ((False,), "theorem of `app`"),
+                          ((True, False), "theorem of the tests of `app`")):
+            with self.subTest(bad=bad):
+                def run(command, cwd, env, what, bad=bad):
+                    made = self.exec(command, cwd, env, what)
+                    if command[1] == "theorem" and ("--tests" in command) in bad:
+                        return 1, "", "error: it does not hold\n"
+                    return made
+                self.exec.calls.clear()
+                with mock.patch.object(cargo_rattle, "_prove_exec", run):
+                    status, _, err = self.prove(pkg)
+                self.assertNotEqual(status, 0)
+                self.assertIn("the %s failed" % told, err)
+                self.assertNotIn("Proved", err)
+                self.assertNotIn("verdict", self.exec.steps())
+
+    def test_an_error_of_the_step_beside_is_not_lost(self):
+        self.beside(True)
+
+        def run(command, cwd, env, what):
+            if "--tests" in command:
+                raise cargo_rattle.StepTimedOut("the %s took too long" % what)
+            return self.exec(command, cwd, env, what)
+        with mock.patch.object(cargo_rattle, "_prove_exec", run):
+            status, _, err = self.prove(self.program())
+        self.assertNotEqual(status, 0)
+        self.assertIn("theorem of the tests of `app` took too long", err)
+        self.assertNotIn("Proved", err)
 
 
 class Steps(ProveBase):
