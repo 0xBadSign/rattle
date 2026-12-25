@@ -15,8 +15,9 @@ A crate is a folder with `src/lib.rt` (or `src/main.rt` for a program), `specs/`
     {"name": "sift", "version": "0.1.0", "crates": {"sift": {"path": ".", "deps": ["std"]}}}
 
 `prove` copies your crate's files before the first step and reads only the copies, so saving a file while it runs changes
-nothing. It says `Proved` only after every step has run and passed. A wrong body, a loop invariant that is too weak
-and a hole each give the compiler's message, no `Proved`, and exit status 101.
+nothing. Where there are two processors and 4 GB of memory free, the theorem of a crate's tests is proved beside
+the step after it. It says `Proved` only after every step has run and passed. A wrong body, a loop invariant that is
+too weak and a hole each give the compiler's message, no `Proved`, and exit status 101.
 
 ## What a yes rests on
 

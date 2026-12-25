@@ -9112,12 +9112,29 @@ def _tools_problem(record, option):
     return None
 
 
+def _scan_crates(project):
+    """The scan of each crate's source, by name."""
+    return {name: _scan_crate(c, c.folder if _under(c.root, c.folder) else c.root.parent)
+            for name, c in project.crates.items()}
+
+
+def _assumptions_of(project, scans):
+    """(assumptions, may_lack): the foreign functions that SCANS found, as `status` lists them, and how many places
+    may declare more that the scan does not see: a macro that may write a foreign function, a file that was not read."""
+    found = []
+    for name in crate_order(project, list(project.crates)):
+        for fn in sorted(scans[name].functions, key=lambda f: (f.file, f.line)):
+            if fn.kind == "foreign":
+                found.append({"kind": "foreign", "crate": name, "name": "::".join(fn.path),
+                              "file": fn.file, "line": fn.line, "abi": fn.abi})
+    return found, sum(s.macros_with_extern + len(s.problems) for s in scans.values())
+
+
 def status_report(project, target, everything=False, compiler=None):
     """The report of PROJECT as a dictionary (the JSON of `status`). TARGET is the target folder;
     COMPILER is the --compiler option, to find the compiler that a record names."""
     crates = project.crates
-    scans = {name: _scan_crate(c, c.folder if _under(c.root, c.folder) else c.root.parent)
-             for name, c in crates.items()}
+    scans = _scan_crates(project)
     own = project.package
 
     def closure(name):
@@ -9181,12 +9198,7 @@ def status_report(project, target, everything=False, compiler=None):
             if why_not[name] is None:
                 covered.setdefault(b, []).append(name)
 
-    assumptions = []
-    for name in crate_order(project, list(crates)):
-        for fn in sorted(scans[name].functions, key=lambda f: (f.file, f.line)):
-            if fn.kind == "foreign":
-                assumptions.append({"kind": "foreign", "crate": name, "name": "::".join(fn.path),
-                                    "file": fn.file, "line": fn.line, "abi": fn.abi})
+    assumptions, may_lack = _assumptions_of(project, scans)
 
     report_crates, counts = [], {k: 0 for k in ("proved", "proved-up-to", "unproved", "no-contract",
                                                 "foreign", "not-compiled", "tests")}
@@ -9256,8 +9268,7 @@ def status_report(project, target, everything=False, compiler=None):
                               "functions": functions})
     report = {"format": STATUS_FORMAT, "package": {"name": own.name, "version": own.version},
               "summary": counts, "assumptions": assumptions, "rests_on": _RESTS_ON,
-              # what the list of assumptions may lack: a macro that may write a foreign function, a file that was not read
-              "assumptions_may_lack": sum(s.macros_with_extern + len(s.problems) for s in scans.values()),
+              "assumptions_may_lack": may_lack,
               "crates": report_crates}
     kept = (shared["record"][0] or {}).get("reused", 0) if "record" in shared else 0
     if kept:
@@ -9895,6 +9906,36 @@ def _default_threads():
         n = os.cpu_count() or 1
     limit = _cpu_limit()
     return max(1, min(n, limit) if limit else n)
+
+
+# Two steps at once take the memory of both. A step of a small crate takes about 1 GB.
+_TWO_STEPS_MEMORY = 4 * 1024**3
+
+
+def _memory_left():
+    """The bytes that can still be had: what Linux says is available, and no more than the control group (a
+    container) leaves. None where neither can be read."""
+    left = []
+    try:
+        with open("/proc/meminfo", "rb") as f:
+            left += [int(line.split()[1]) * 1024 for line in f if line.startswith(b"MemAvailable:")]
+    except (OSError, ValueError, IndexError):
+        pass
+    for most, used in (("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
+                       ("/sys/fs/cgroup/memory/memory.limit_in_bytes",
+                        "/sys/fs/cgroup/memory/memory.usage_in_bytes")):
+        try:
+            with open(most, "rb") as f, open(used, "rb") as g:
+                left.append(int(f.read()) - int(g.read()))
+        except (OSError, ValueError):  # no such file, or `max`
+            pass
+    return min(left) if left else None
+
+
+def _room_for_two():
+    """Whether `prove` may run two steps at once: two processors, and memory for both."""
+    left = _memory_left()
+    return _default_threads() >= 2 and left is not None and left >= _TWO_STEPS_MEMORY
 
 
 def _die_with_parent():
@@ -10621,6 +10662,50 @@ class Prove:
 
     def run_step(self, argv, cwd, what, outputs):
         """Run one step. It has to end with status 0 and leave each of `outputs`, or this stops."""
+        command, argv, kept = self.start_step(argv, cwd)
+        ended = _prove_exec(command, cwd, self.env(), what)
+        self.keep_cache(kept, ended[0])
+        self.end_step(argv, cwd, what, outputs, ended)
+
+    def run_two(self, first, second):
+        """Run two steps of which neither reads what the other writes, each as (argv, cwd, what, outputs), at the
+        same time where there are two processors and the memory for it, else one after the other. Only the two
+        compilers overlap: all that comes before and after them is done here, for `first` and then for `second`,
+        so a refusal of `first` is told as before and nothing that `second` made counts."""
+        if not _room_for_two():
+            self.run_step(*first)
+            self.run_step(*second)
+            return
+        import threading
+        command, argv, kept = self.start_step(first[0], first[1])
+        env, started, result = self.env(), threading.Event(), []
+
+        def work():  # this thread waits for its step: `_die_with_parent` kills a step whose thread ends
+            started.set()
+            try:
+                result.append((_prove_exec(command, first[1], env, first[2]), None))
+            except BaseException as e:  # told on the main thread
+                result.append((None, e))
+
+        thread = threading.Thread(target=work)
+        thread.start()
+        try:
+            started.wait()
+            other_command, other_argv, other_kept = self.start_step(second[0], second[1])
+            other = _prove_exec(other_command, second[1], self.env(), second[2])
+        finally:
+            thread.join()
+        ended, error = result[0]
+        if error is not None:
+            raise error
+        # both caches first: a refusal of `first` must not lose what `second` has left behind
+        self.keep_cache(kept, ended[0])
+        self.keep_cache(other_kept, other[0])
+        self.end_step(argv, first[1], first[2], first[3], ended)
+        self.end_step(other_argv, second[1], second[2], second[3], other)
+
+    def start_step(self, argv, cwd):
+        """(command, argv, what `cache_before` returns) of a step that is about to run."""
         self.planned += 1
         self.check_lock()
         step_limit = getattr(self.args, "step_limit", None)
@@ -10629,15 +10714,22 @@ class Prove:
         command = [str(self.compiler.exe)] + [str(a) for a in argv]
         if self.verbose:
             print("     Running `%s`" % " ".join(command), file=sys.stderr)
-        kept = self.cache_before(argv, cwd)
-        status, out_text, err_text = _prove_exec(command, cwd, self.env(), what)
-        self.note_made(outputs)
+        return command, argv, self.cache_before(argv, cwd)
+
+    def keep_cache(self, kept, status):
+        """Once a step has ended with `status`: keeps the cache that it left, `kept` as `cache_before` gave it."""
         self.check_lock()
-        if kept is not None:
-            if status < 0 or status >= 128:
-                self.cache.drop(self.cache.entry(kept[0], kept[1]))  # cut off: its files may be half written
-            else:
-                self.cache.keep(*kept)  # a step that ended, well or refused, has left a cache that is whole
+        if kept is None:
+            return
+        if status < 0 or status >= 128:
+            self.cache.drop(self.cache.entry(kept[0], kept[1]))  # cut off: its files may be half written
+        else:
+            self.cache.keep(*kept)  # a step that ended, well or refused, has left a cache that is whole
+
+    def end_step(self, argv, cwd, what, outputs, ended):
+        """What follows a step that has ended with `ended`, as `_prove_exec` gives it."""
+        status, out_text, err_text = ended
+        self.note_made(outputs)
         text = out_text, err_text
         if status != 0:
             self.print_text(text)
@@ -11191,21 +11283,21 @@ class Prove:
                           self.project.folder, "bodies of `%s`" % name, [pc.rtb, pc.rtg])
         # the tests: every proved build proves them too
         alone = proof_words + self.antt_words(crate, "--spec", "specs", spec_option)
-        self.run_step(["theorem", "--crate-name", name, "--tests", "--output", pc.tests]
-                      + feats + self.common(item) + iface + contract_words + alone + ["--untracked", root],
-                      self.project.folder, "theorem of the tests of `%s`" % name, [pc.tests])
+        tests = (["theorem", "--crate-name", name, "--tests", "--output", pc.tests]
+                 + feats + self.common(item) + iface + contract_words + alone + ["--untracked", root],
+                 self.project.folder, "theorem of the tests of `%s`" % name, [pc.tests])
         if crate.kind == "bin":
-            self.run_step(["theorem", "--crate-name", name, "--output", pc.theorem]
-                          + feats + self.common(item) + iface + contract_words + alone + ["--untracked", root],
-                          self.project.folder, "theorem of `%s`" % name, [pc.theorem])
+            self.run_two(tests, (["theorem", "--crate-name", name, "--output", pc.theorem]
+                                 + feats + self.common(item) + iface + contract_words + alone + ["--untracked", root],
+                                 self.project.folder, "theorem of `%s`" % name, [pc.theorem]))
             return
         lib_words = (["--library-crates", ",".join(library)] if library else [])
-        self.run_step(["contracts", "--crate-name", name] + feats + lib_words + ["--output", pc.contracts]
-                      + self.common(item) + iface + contract_words
-                      + self.antt_words(crate, "--antt", "specs", spec_option) + ["--untracked", root],
-                      self.project.folder, "contracts of `%s`" % name,
-                      [pc.contracts, Path(str(pc.contracts) + ".below"), Path(str(pc.contracts) + ".layouts"),
-                       Path(str(pc.contracts) + ".records")])
+        self.run_two(tests, (["contracts", "--crate-name", name] + feats + lib_words + ["--output", pc.contracts]
+                             + self.common(item) + iface + contract_words
+                             + self.antt_words(crate, "--antt", "specs", spec_option) + ["--untracked", root],
+                             self.project.folder, "contracts of `%s`" % name,
+                             [pc.contracts, Path(str(pc.contracts) + ".below"), Path(str(pc.contracts) + ".layouts"),
+                              Path(str(pc.contracts) + ".records")]))
         own = contract_words + ["--contracts", pc.contracts]
         self.run_step(["theorem", "--crate-name", name, "--then-typing", "--output", pc.theorem]
                       + feats + self.common(item) + iface + own + proof_words + ["--untracked", root],
@@ -12701,10 +12793,11 @@ def _unfold_closed(status, out_text, err_text, function, goal_name):
 
 def _foreign_assumed(project, args):
     """(names, places): the foreign functions that a proof of PROJECT takes on trust (what `status` lists as
-    `assumed, not proved`), and how many places may declare more that a scan of the source does not see."""
+    `assumed, not proved`), and how many places may declare more that a scan of the source does not see. It reads
+    the source and nothing else: whether a proof still counts is `status`'s question, and would load the kit again."""
     try:
-        report = status_report(project, target_dir(project, args), compiler=getattr(args, "compiler", None))
-        return [a["name"] for a in report["assumptions"]], report["assumptions_may_lack"]
+        found, may_lack = _assumptions_of(project, _scan_crates(project))
+        return [a["name"] for a in found], may_lack
     except (OSError, ValueError, KeyError, IndexError, SystemExit):
         return [], 1  # the source could not be read, so nothing says that there are none
 
