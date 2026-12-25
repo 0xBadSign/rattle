@@ -3,8 +3,8 @@
 
 //! Naming a thread, and parking it.
 //!
-//! The main thread is named `main`, as Rust's is, and the Windows twin (`current.windows.rt`) does the same in the same
-//! way. A thread that `spawn` started has its own `Thread` in `CURRENT` from its first instruction, named or not, and
+//! The main thread is named `main`, as Rust's is. (The Windows twin, `current.windows.rt`, has it marked before `main`
+//! runs instead.) A thread that `spawn` started has its own `Thread` in `CURRENT` from its first instruction, named or not, and
 //! keeps it, also in a child after `fork`. So `current` finds none only in the main thread and in a thread that foreign
 //! code made, and the first one to ask is taken for the main thread. That is wrong only if a foreign thread asks before
 //! the main thread ever did: std cannot tell the two apart without a system call, and the main thread then stays unnamed.

@@ -296,8 +296,9 @@ wide_instr (W.rotate is_left w to from count) = Instr.simdInt (
 wide_instr (W.rotate_by is_left w to a b) = Instr.simdInt (
     S.SimdInt.binary (S.PackedOp.shiftv (turning is_left)) (of_size (size_of w))
       (O.OrMmx.vec (two to a (source b))))
-wide_instr (W.funnel_shift is_left w to a b count) = Instr.simdInt (
-    S.SimdInt.doubleShiftImm (toward is_left) (su (to_size w)) (two to a (source b)) (byte count))
+wide_instr (W.funnel_shift is_left w to a b count) =
+    Instr.simdInt (
+      S.SimdInt.doubleShiftImm (toward is_left) (su (to_size w)) (two to a (source b)) (byte count))
 wide_instr (W.funnel_shift_by is_left w to a b) =
     Instr.simdInt (S.SimdInt.doubleShift (toward is_left) (su (to_size w)) (two to a (source b)))
 wide_instr (W.add_product_52 is_high to a b) =

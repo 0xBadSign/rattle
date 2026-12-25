@@ -153,14 +153,12 @@ mod _ (c : CpuModel) (apx : Bool) where
       all2 ⦃l = l⦄ (λ i z. at (f i z b))
         (from_either (λ x. each ⦃l = l⦄ λ i. each λ z. at (f i z x)) b both) k size
 
-  from_pair :
-      {A B : Type 0} ⦃l : Listed A⦄ ⦃m : Listed B⦄ (f : A → B → V.Source → W.Wide) (k : A) (w : B)
-      (b : V.Source)
-      → FromBoth (λ x. each ⦃l = l⦄ λ i. each ⦃l = m⦄ λ z. at (f i z x))
-      → Holds (at (f k w b))
-  from_pair ⦃l⦄ ⦃m⦄ f k w b both =
-      all2 ⦃l = l⦄ ⦃m = m⦄ (λ i z. at (f i z b))
-        (from_either (λ x. each ⦃l = l⦄ λ i. each ⦃l = m⦄ λ z. at (f i z x)) b both) k w
+  on_sides : (f : Bool → Width → V.Source → W.Wide) (is_left : Bool) (w : Width) (b : V.Source)
+      → FromBoth (λ x. each λ i. each λ z. at (f i z x))
+      → Holds (at (f is_left w b))
+  on_sides f is_left w b both =
+      all2 (λ i z. at (f i z b)) (from_either (λ x. each λ i. each λ z. at (f i z x)) b both)
+        is_left w
 
   under_mask : (f : Size → ℕ → W.Wide) (size : Size) (mask : ℕ)
       → ltb 0 mask && ltb mask 8 ≡ true
@@ -249,19 +247,6 @@ mod _ (c : CpuModel) (apx : Bool) where
       from0 (W.add_byte_products to a) b (λ _. holds refl, λ _. holds refl)
   is_read (W.ternary w to a b table) _ =
       from1 (λ i x. W.ternary i to a x table) w b (λ _. holds refl, λ _. holds refl)
-  is_read (W.rotate is_left w to from count) _ =
-      all2 (λ i z. at (W.rotate i z to from count)) (holds refl) is_left w
-  is_read (W.rotate_by is_left w to a b) _ =
-      from_pair (λ i z. W.rotate_by i z to a) is_left w b (λ _. holds refl, λ _. holds refl)
-  is_read (W.funnel_shift is_left w to a b count) _ =
-      from_pair (λ i z x. W.funnel_shift i z to a x count) is_left w b
-        (λ _. holds refl, λ _. holds refl)
-  is_read (W.funnel_shift_by is_left w to a b) _ =
-      from_pair (λ i z. W.funnel_shift_by i z to a) is_left w b (λ _. holds refl, λ _. holds refl)
-  is_read (W.add_product_52 is_high to a b) _ =
-      from1 (λ i x. W.add_product_52 i to a x) is_high b (λ _. holds refl, λ _. holds refl)
-  is_read (W.pick_bytes to a b) _ =
-      from0 (λ x. W.pick_bytes to a x) b (λ _. holds refl, λ _. holds refl)
   is_read (W.slide w to a b count) _ =
       from1 (λ i x. W.slide i to a x count) w b (λ _. holds refl, λ _. holds refl)
   is_read (W.pick_blocks to a b order) _ =
@@ -275,6 +260,18 @@ mod _ (c : CpuModel) (apx : Bool) where
   is_read (W.count_bits of_trailing_zeros _ _ _) never = absurd (cc only never)
   is_read (W.count_bits o w to b) _ =
       from1 (λ i. W.count_bits o i to) w b (λ _. holds refl, λ _. holds refl)
+  is_read (W.rotate is_left w to from count) _ =
+      all2 (λ i z. at (W.rotate i z to from count)) (holds refl) is_left w
+  is_read (W.rotate_by is_left w to a b) _ =
+      on_sides (λ i z. W.rotate_by i z to a) is_left w b (λ _. holds refl, λ _. holds refl)
+  is_read (W.funnel_shift is_left w to a b count) _ =
+      on_sides (λ i z x. W.funnel_shift i z to a x count) is_left w b
+        (λ _. holds refl, λ _. holds refl)
+  is_read (W.funnel_shift_by is_left w to a b) _ =
+      on_sides (λ i z. W.funnel_shift_by i z to a) is_left w b (λ _. holds refl, λ _. holds refl)
+  is_read (W.add_product_52 is_high to a b) _ =
+      from1 (λ i. W.add_product_52 i to a) is_high b (λ _. holds refl, λ _. holds refl)
+  is_read (W.pick_bytes to a b) _ = from0 (W.pick_bytes to a) b (λ _. holds refl, λ _. holds refl)
   is_read (W.broadcast size to b) _ =
       from1 (λ z. W.broadcast z to) size b (λ _. holds refl, λ _. holds refl)
   is_read (W.broadcast_general size to r) _ =

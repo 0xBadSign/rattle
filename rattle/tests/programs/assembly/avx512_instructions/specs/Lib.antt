@@ -17,8 +17,8 @@ from RattleAssembly.Wide use after, before, different, not_after, not_before, sa
 from RattleAssembly.WideNotation use
     kand, kandn, kmovq, kmovq_out, kor, kortest, kshiftl, kshiftr, kxor, valignd, valignq,
     vextract_low, vextracti32x4, vinserti32x4, vpblendm, vpbroadcast_general, vpcmp, vpcmpu,
-    vpcompress, vpdpbusd, vperm, vpermi2, vpermt2, vplzcntd, vplzcntq, vpmov, vpmov2m, vpmovm2,
-    vpmadd52huq, vpmadd52luq, vpmultishiftqb, vpopcntd, vpopcntq, vprol, vprolv, vpror, vprorv,
+    vpcompress, vpdpbusd, vperm, vpermi2, vpermt2, vplzcntd, vplzcntq, vpmadd52huq, vpmadd52luq,
+    vpmov, vpmov2m, vpmovm2, vpmultishiftqb, vpopcntd, vpopcntq, vprol, vprolv, vpror, vprorv,
     vpshld, vpshldv, vpshrd, vpshrdv, vpternlogd, vpternlogq, vptestm, vshufi64x2, wide
 from std.List use List, [], ◌++◌, ◌∷◌
 
