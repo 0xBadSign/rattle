@@ -1054,6 +1054,6 @@ fn a_quoted_display_name_is_encoded_without_its_syntax() {
         "J\u{f6}rg <jorg@example.com>".to_string(),
     ];
     let text = String::from_utf8(msg.build().unwrap()).unwrap();
-    let expected = "To: =?UTF-8?B?TcO8bGxlciwgSsO2cmc=?= <j@example.com>, =?UTF-8?B?SsO2cmc=?= <jorg@example.com>\r\n";
+    let expected = "To: =?UTF-8?B?TcO8bGxlciwgSsO2cmc=?= <j@example.com>, =?UTF-8?B?SsO2cmc=?=\r\n <jorg@example.com>\r\n";
     assert!(text.contains(expected), "got: {text}");
 }
