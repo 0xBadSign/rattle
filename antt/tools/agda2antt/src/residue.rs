@@ -25,7 +25,7 @@ fn modules_under(src: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> R<
     entries.sort_by_key(|e| e.path());
     for e in entries {
         let p = e.path();
-        if p.is_dir() {
+        if crate::files::is_folder(&e)? {
             modules_under(src, &p, out)?;
         } else if p.extension().is_some_and(|x| x == "antt") {
             // (a file that holds 'mod' lines alone declares nothing: it is the tree's, tree.rs)
@@ -426,6 +426,7 @@ fn prune_with(root: &Path, report: impl Fn(&Path) -> R<Admitted>) -> R<(usize, u
             }
         }
         for (module, (path, ..)) in texts.iter().filter(|(m, _)| removed.contains(*m)) {
+            crate::files::refuse_links(&src, path)?;
             std::fs::remove_file(path)?;
             // and the directories that held only it, up to src/
             let mut dir = path.parent();
@@ -531,7 +532,7 @@ fn prune_with(root: &Path, report: impl Fn(&Path) -> R<Admitted>) -> R<(usize, u
                 kept_total += 1;
                 let _ = write!(out, "{}{name}\n{block}", crate::emit::MARKER);
             }
-            std::fs::write(path, out)?;
+            crate::files::write(&src, path, out)?;
         }
         crate::tree::lay(&src)?;
         if !changed {
@@ -585,12 +586,7 @@ mod tests {
 
     /// A throwaway tree root: a project file that names the library 'l', and 'files' under src/.
     fn tree(tag: &str, files: &[(&str, &str)]) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "agda2antt-prune-{tag}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = crate::files::fresh_dir(&format!("agda2antt-prune-{tag}"));
         std::fs::create_dir_all(&root).unwrap();
         let project = r#"{"name": "l"}"#;
         std::fs::write(root.join("antt-project.json"), project).unwrap();

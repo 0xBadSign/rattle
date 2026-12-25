@@ -418,14 +418,23 @@ pub fn copied_libraries(libraries: &[AgdaLib], work: &Path) -> R<(CopyDirectory,
             .unwrap_or(Path::new("."))
     }
 
-    fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    // (`top`, the library's directory: a link that leads out of it would put a file that the
+    // library does not hold into the copy)
+    fn copy_dir(top: &Path, from: &Path, to: &Path) -> std::io::Result<()> {
         fs::create_dir(to)?;
         for entry in fs::read_dir(from)? {
             let entry = entry?;
             let (src, dst) = (entry.path(), to.join(entry.file_name()));
-            if entry.file_type()?.is_dir() {
-                copy_dir(&src, &dst)?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                copy_dir(top, &src, &dst)?;
             } else {
+                if kind.is_symlink() && !src.canonicalize()?.starts_with(top) {
+                    return Err(std::io::Error::other(format!(
+                        "{} is a link that leads outside the library's directory",
+                        src.display()
+                    )));
+                }
                 fs::copy(&src, &dst)?;
             }
         }
@@ -461,10 +470,28 @@ pub fn copied_libraries(libraries: &[AgdaLib], work: &Path) -> R<(CopyDirectory,
             })
             .collect();
         let to = copies.0.join(format!("{k}-{plain}"));
-        copy_dir(dir, &to)
+        dir.canonicalize()
+            .and_then(|top| copy_dir(&top, dir, &to))
             .map_err(|e| format!("copying {} to {}: {e}", dir.display(), to.display()))?;
         let file = to.join(lib.file.file_name().unwrap_or_default());
-        out.push(AgdaLib::read(&file)?);
+        let copy = AgdaLib::read(&file)?;
+        // Agda writes interface files beside what it reads: every include must be in the copy
+        let top = to.canonicalize()?;
+        for include in &copy.include {
+            match include.canonicalize() {
+                Ok(at) if !at.starts_with(&top) => {
+                    return Err(format!(
+                        "--library {} includes {}, outside its own directory: 'sample' cannot copy it, and Agda would write beside its sources",
+                        lib.file.display(),
+                        at.display()
+                    )
+                    .into());
+                }
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        out.push(copy);
     }
     Ok((copies, out))
 }
@@ -761,6 +788,37 @@ mod tests {
         assert!(!b[0].file.exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_library_copy_holds_the_library_s_own_files_only() {
+        use std::os::unix::fs::symlink;
+        let dir = crate::files::fresh_dir("agda2antt-sample-links");
+        let (source, work) = (dir.join("source"), dir.join("work"));
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir_all(dir.join("outside")).unwrap();
+        fs::write(dir.join("outside/secret"), "secret").unwrap();
+        let file = source.join("test.agda-lib");
+        let copy = || {
+            let lib = AgdaLib::read(&file).unwrap();
+            copied_libraries(&[lib], &work).map(|_| ())
+        };
+        fs::write(&file, "name: test\ninclude: .\n").unwrap();
+        fs::write(source.join("M.agda"), "module M where\n").unwrap();
+        symlink("M.agda", source.join("Same.agda")).unwrap();
+        copy().unwrap();
+        symlink(dir.join("outside/secret"), source.join("N.agda")).unwrap();
+        let said = copy().unwrap_err().to_string();
+        assert!(said.contains("leads outside"), "{said}");
+        fs::remove_file(source.join("N.agda")).unwrap();
+        for include in [dir.join("outside").display().to_string(), "../../..".into()] {
+            fs::write(&file, format!("name: test\ninclude: {include}\n")).unwrap();
+            let said = copy().unwrap_err().to_string();
+            assert!(said.contains("outside its own directory"), "{said}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn sha256_of_the_standard_vectors() {
         let hex = |parts: Vec<Vec<u8>>| -> String {
@@ -821,7 +879,7 @@ mod tests {
 "#
         );
         let lib = crate::emit::Library::parse(&dump).unwrap();
-        let root = std::env::temp_dir().join(format!("agda2antt-sample-{}", std::process::id()));
+        let root = crate::files::fresh_dir("agda2antt-sample");
         for module in [
             "M",
             "Agda/Builtin/Nat",
