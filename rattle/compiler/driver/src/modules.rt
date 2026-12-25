@@ -494,10 +494,12 @@ impl Session {
 
     fn note_edit(&mut self, module: ItemId) {
         self.has_news = true;
-        if self
-            .modules
-            .iter()
-            .any(|it| it.id() == module && !it.is_certain())
+        // With nothing listed there is nothing to drop, and a first load notes every module.
+        if self.edited.is_some()
+            && self
+                .modules
+                .iter()
+                .any(|it| it.id() == module && !it.is_certain())
         {
             self.edited = None;
         }
