@@ -225,9 +225,13 @@ fn connecting() {
     println!("# connecting");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     say("bind to a port in use", TcpListener::bind(listener.local_addr().unwrap()));
-    // The near end of a connection that stays open: nothing listens there, and no other program can get the port.
-    let held = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    // The accepted end of a connection whose listener is gone: nothing listens there, and no other program can get
+    // the port. (A call that is given the near end's port would reach itself.)
+    let quiet = TcpListener::bind("127.0.0.1:0").unwrap();
+    let _calling = TcpStream::connect(quiet.local_addr().unwrap()).unwrap();
+    let held = quiet.accept().unwrap().0;
     let address = held.local_addr().unwrap();
+    drop(quiet);
     say("connect to a closed port", TcpStream::connect(address));
     say("connect_timeout to a closed port, 300 ms", TcpStream::connect_timeout(&address, Duration::from_millis(300)));
     say("connect_timeout of 0", TcpStream::connect_timeout(&address, Duration::ZERO));

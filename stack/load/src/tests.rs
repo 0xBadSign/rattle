@@ -522,10 +522,13 @@ fn a_server_that_resets_the_connection_is_a_reset() {
 
 #[test]
 fn a_port_with_nothing_behind_it_is_refused() {
-    // The local port of a connection held open: nothing listens there, and no other test is given it.
+    // The local port of an accepted connection whose listener is gone: nothing listens there, and neither another
+    // test nor an outgoing call is given it.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let held = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let _calling = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let held = listener.accept().unwrap().0;
     let address = held.local_addr().unwrap();
+    drop(listener);
     let mut c = config(address, "GET", "/ok", 1, requests(2));
     c.timeout = Duration::from_secs(10);
     only(&run(c).unwrap(), Failure::Refused, 2);
