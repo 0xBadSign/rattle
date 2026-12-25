@@ -421,8 +421,8 @@ note: this rests on this compiler's own checker, which is not itself verified, a
 library's proofs, which are taken from the proof kit, which was checked when it was made.
 ```
 
-`prove` runs no tests. A `#[test]` that fails does not stop a proof, since a proof speaks of the stated contracts
-only; run `cargo rattle test`. Where the package has tests, `prove` says how many `#[test]` functions it did not
+`prove` runs no tests, and a `#[test]` that fails need not stop a proof, since a proof speaks of the stated
+contracts; run `cargo rattle test`. (A `#[total]` test in `src/` is proved not to panic; one in `tests/` is not.) Where the package has tests, `prove` says how many `#[test]` functions it did not
 run (`tests_not_run` in the last line of `--message-format json`).
 
 A package that `cargo rattle new` made proves as it is. If a proof stops because the package has no default

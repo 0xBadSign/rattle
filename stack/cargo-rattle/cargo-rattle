@@ -11758,7 +11758,7 @@ class Prove:
             print(RUST_DIALECT_NOTE, file=sys.stderr)
         self.tests_not_run = _tests_not_run(self.project)
         if self.tests_not_run:
-            print("note: `prove` ran no tests, and this package has %d `#[test]` function%s: a test that fails does "
+            print("note: `prove` ran no tests, and this package has %d `#[test]` function%s: a test that fails need "
                   "not stop a proof. Run them with `cargo rattle test`."
                   % (self.tests_not_run, "" if self.tests_not_run == 1 else "s"), file=sys.stderr)
         self.assumed, self.assumed_may_lack = _foreign_assumed(self.project, self.args)
@@ -12011,7 +12011,7 @@ class JsonReport:
             line["assumed_may_lack"] = True
         if alone:  # `proved` says less of these: no program that was proved uses them
             line["alone"] = alone
-        if tests_not_run:  # `proved` says nothing of them
+        if tests_not_run:  # none of them was run
             line["tests_not_run"] = tests_not_run
         if self.errors_found:  # the compiler printed only some: the lines above are not all there is
             line["errors_found"], line["errors_listed"] = self.errors_found, self.errors_listed
@@ -12980,7 +12980,8 @@ def _foreign_assumed(project, args):
 
 def _tests_not_run(project):
     """How many `#[test]` functions the package's own crates and its tests/ have, as the source shows them; None if
-    the source could not be read. `prove` runs none of them, and a proof says nothing of a test that fails."""
+    the source could not be read. `prove` runs none of them. It proves that a `#[total]` one of the package's own crates does not panic, and of
+    the others a proof need not say anything."""
     try:
         own = [c for c in project.crates.values() if c.package is project.package]
         scans = [_scan_crate(c, c.folder if _under(c.root, c.folder) else c.root.parent) for c in own]

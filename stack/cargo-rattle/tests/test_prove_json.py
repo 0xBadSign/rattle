@@ -364,7 +364,8 @@ class Ending(JsonBase):
         self.assertEqual(status, 0, err)
         self.assertEqual(lines_of(out)[-1]["tests_not_run"], 2)
         status, out, err = self.prove(self.pkg)
-        self.assertIn("`prove` ran no tests, and this package has 2 `#[test]` functions", err)
+        self.assertIn("`prove` ran no tests, and this package has 2 `#[test]` functions: a test that fails need not "
+                      "stop a proof.", err)
 
     def test_a_proof_with_no_foreign_function_says_nothing_of_assumptions(self):
         status, out, err = self.json()
