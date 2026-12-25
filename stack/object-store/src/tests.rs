@@ -46,11 +46,14 @@ fn bind() -> (TcpListener, SocketAddr) {
 }
 
 /// An address where nobody listens and that nobody else is given while the second part lives: it is the local port of
-/// an open connection. A port read from a listener that was then dropped is free for the next test that binds port 0.
-fn closed_address() -> (SocketAddr, (TcpListener, std::net::TcpStream)) {
+/// an accepted connection whose listener is gone. A port read from a listener that was then dropped is free for the
+/// next test that binds port 0, and the calling end's port may be given to a second outgoing call, which then
+/// reaches itself.
+fn closed_address() -> (SocketAddr, (std::net::TcpStream, std::net::TcpStream)) {
     let quiet = TcpListener::bind("127.0.0.1:0").unwrap();
-    let held = std::net::TcpStream::connect(quiet.local_addr().unwrap()).unwrap();
-    (held.local_addr().unwrap(), (quiet, held))
+    let calling = std::net::TcpStream::connect(quiet.local_addr().unwrap()).unwrap();
+    let held = quiet.accept().unwrap().0;
+    (held.local_addr().unwrap(), (calling, held))
 }
 
 /// Accepts one connection, reads the request (head and body), then sends
