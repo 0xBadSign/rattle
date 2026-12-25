@@ -11,8 +11,9 @@ use std::sync::Mutex;
 // Both start as `None`: the reference front end, which builds the first compiler, can't compute an empty map or
 // `Vec` for a static.
 
-/// What each path held when it was first read (`None` if it wasn't there), as two 64-bit hashes and the length.
-static READ: Mutex<Option<BTreeMap<String, Option<(u64, u64, usize)>>>> = Mutex::new(None);
+/// What each path held when it was first read (`None` if it wasn't there). The bytes themselves are kept: they are
+/// compared many times faster than a digest of them is computed, and no other text passes for them.
+static READ: Mutex<Option<BTreeMap<String, Option<Vec<u8>>>>> = Mutex::new(None);
 
 /// The paths that two reads saw differently.
 static CHANGED: Mutex<Option<Vec<String>>> = Mutex::new(None);
@@ -38,22 +39,11 @@ impl Files for Disk {
     }
 }
 
-#[unconfined]
-fn sums(bytes: &[u8]) -> (u64, u64, usize) {
-    // FNV-1a from two starting points: this catches an edit, and doesn't stand against a forger.
-    let (mut first, mut second) = (0xcbf2_9ce4_8422_2325_u64, 0x8422_2325_cbf2_9ce4_u64);
-    for byte in bytes {
-        first = (first ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
-        second = (second ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(5);
-    }
-    (first, second, bytes.len())
-}
-
 #[partial]
 #[unconfined]
 fn note(path: &str, outcome: &io::Result<Vec<u8>>) {
     let seen = match outcome {
-        Ok(bytes) => Some(sums(bytes)),
+        Ok(bytes) => Some(bytes.clone()),
         Err(error) if error.kind() == ErrorKind::NotFound => None,
         Err(_) => return,
     };
@@ -108,7 +98,7 @@ pub fn edited() -> Option<String> {
         } else {
             let now = fs::read(path.as_str()).map_err(simplify);
             let same = match (&now, seen) {
-                (Ok(bytes), Some(sum)) => sums(bytes) == *sum,
+                (Ok(bytes), Some(kept)) => bytes == kept,
                 (Err(error), None) => error.kind() == ErrorKind::NotFound,
                 // A file that can't be read now, as a folder or by its mode, was another one then.
                 _ => false,
