@@ -1776,3 +1776,4 @@ files:
   - {"path": "antt/docs/elaborator/s7-report-and-formatter.md", "change": "edited", "why": "Names `lines_spelling` in the place of `lines_placing`, which is gone"}
   - {"path": "antt/Cargo.toml", "change": "edited", "why": "the cfg name antt_kept_types_probe, which nothing uses, is no longer allowed"}
   - {"path": "antt/bench/measure.sh", "change": "edited", "why": "no longer speaks of an antt/.cargo/config.toml that is not there"}
+  - {"path": "antt/tools/debug-only-places/places.py", "change": "edited", "why": "reads Rust sources by regular expression, so it takes a quarter of the time"}
