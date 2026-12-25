@@ -43,6 +43,14 @@ Borrowed from Rust's target tiers: a tier is a promise about what CI checks.
 
 macOS, Windows, iOS and Android have no stable system-call ABI, so their models describe library calls (`libSystem`, `ntdll`, `kernel32`). That is why they stop at A2.
 
+## Linux distributions
+
+The x86-64 package of Preview 2 was installed and tried on 25 December 2026 in containers of Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Fedora, openSUSE Leap 15.6 and 16.1, Arch, AlmaLinux 8 and 9, Amazon Linux 2023, Alpine and NixOS. In each of them `cargo-rattle new`, `build`, `run`, `check` and `prove` worked on a new package, with no C compiler and no git.
+
+- `rattle` and `rattle_format` are static programs, so they need no particular C library.
+- `antt` and `antt-core`, in that package and in `antt-x86_64-linux.tar.gz`, need glibc 2.34 or newer. They don't start on Debian 11, Ubuntu 20.04, RHEL 8, Alpine or NixOS. `cargo-rattle prove` does not use them.
+- The installer needs `curl` or GNU Wget, `tar`, `sed`, `awk`, `grep` and Python 3.11 or newer. Some container images lack `tar` or `python3`, and on NixOS all of these have to be installed first.
+
 ## GPUs and AI chips
 
 No free runner has a GPU, so none of this can be tested in CI yet beyond CPU Vulkan (lavapipe) and the StableHLO reference interpreter.
