@@ -61,6 +61,15 @@ class TheList(unittest.TestCase):
             self.assertEqual("always io" in text, io)
 
 
+    def test_the_harness_knows_each_test_by_name_for_one_that_starts_itself(self):
+        tests = cargo_rattle.parse_test_list(
+            "0b demo::tests::late\n0a demo::early ignored\n0c demo::tests::boom panics 626f6f6d\n")
+        text = cargo_rattle._harness_text(False, tests)
+        self.assertIn('    (0x0a, "early", 1),\n    (0x0c, "tests::boom", 2),\n    (0x0b, "tests::late", 0),\n', text)
+        for argument in ("--exact", "--nocapture", "--ignored", "--include-ignored", "--list", "--test-threads"):
+            self.assertIn('"%s"' % argument, text)
+
+
 class Outcomes(unittest.TestCase):
     def outcome(self, status, kind="returns", expected=b"", output="", checks=True):
         return cargo_rattle.test_outcome(status, kind, expected, output, checks)
@@ -356,6 +365,30 @@ class WithTheRealCompiler(unittest.TestCase):
         if "no run-time checks" not in err:
             self.assertEqual(code, 0, out + err)
             self.assertIn("1 passed", out)
+
+    def test_a_test_can_start_its_own_program_again(self):
+        write(self.package, {"tests/again.rt": """\
+            #[test]
+            fn runs_itself() {
+                if std::env::var_os("AGAIN").is_none() {
+                    let program = std::env::current_exe().unwrap();
+                    let out = std::process::Command::new(program)
+                        .args(["--exact", "runs_itself", "--nocapture", "--test-threads", "1"])
+                        .env("AGAIN", "1")
+                        .output()
+                        .unwrap();
+                    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+                    let said = String::from_utf8_lossy(&out.stdout);
+                    assert!(said.contains("1 passed") && said.contains("1 filtered out"));
+                }
+            }
+
+            #[test]
+            fn not_named() {}
+            """})
+        code, out, err = self.run_tests("--test", "again")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("2 passed", out)
 
     def test_an_error_in_a_test_points_into_the_file(self):
         with (self.package / "tests" / "api.rt").open("a", encoding="utf-8") as file:
