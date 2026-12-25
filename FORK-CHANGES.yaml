@@ -1762,3 +1762,13 @@ files:
   - {"path": "rattle/compiler/driver/files/BUILD.bazel", "change": "edited", "why": "Exports `src/disk.rt` to the test of what a step keeps of the files that it read"}
   - {"path": "rattle/compiler/driver/files/tests/BUILD.bazel", "change": "edited", "why": "Adds `record_test`: a step keeps the bytes of its inputs and computes no digest of them"}
   - {"path": "rattle/compiler/driver/files/tests/src/lib.rt", "change": "edited", "why": "Tests that a read which failed with another error than not found is an edit if the path reads otherwise later"}
+  - {"path": "rattle/library/core/src/str/parse/radix/wide.rt", "change": "edited", "why": "More methods are `const`, as in Rust; the readers say which error they give"}
+  - {"path": "rattle/library/third_party/abseil/core/src/str/parse/radix.rt", "change": "edited", "why": "More methods are `const`, as in Rust; the readers say which error they give"}
+  - {"path": "rattle/library/core/src/str/parse.rt", "change": "edited", "why": "More methods are `const`, as in Rust; `kind` says what it lends (#17); `parse` says which kind of error an unsigned type gives; every integer type says which error it gives"}
+  - {"path": "rattle/library/core/src/str/parse_float.rt", "change": "edited", "why": "`kind` says what it lends (#17); `parse` of a float says which error it gives"}
+  - {"path": "rattle/library/core/src/char/convert.rt", "change": "edited", "why": "`ParseCharError::was_empty` says what it returns (#17); `parse` of a `char` says which error it gives"}
+  - {"path": "rattle/library/core/proofs/Values/Text/Str.antt", "change": "edited", "why": "Proves that `encode_utf8` leaves the rest of the buffer (#17); `from_str` of `char` also answers the clause about errors"}
+  - {"path": "rattle/library/core/specs/Numbers/Decimal.antt", "change": "edited", "why": "`RejectsNatural`, which kind of error an unsigned type gives; `RejectsInteger`, the same for signed types, both as exact functions of the text"}
+  - {"path": "rattle/library/std/tests/text/src/lib.rt", "change": "edited", "why": "Uses the clause about the kind of `parse`'s error"}
+  - {"path": "rattle/library/core/proofs/Values/Radix/Answers.antt", "change": "edited", "why": "`from_str` of `u128` and `i128` also answers the clause about errors"}
+  - {"path": "rattle/library/core/proofs/Values/Parse.antt", "change": "edited", "why": "Which error a signed type gives, from its two readers"}
