@@ -1782,3 +1782,4 @@ files:
   - {"path": "antt/tools/recursion-audit/audit.sh", "change": "edited", "why": "one cargo check of all audited crates makes their LLVM IR (through emit-ir.sh), in place of thirteen full builds"}
   - {"path": "antt/tools/own-library-paths/own_library_paths.py", "change": "edited", "why": "jumps to the next comment or quote, not letter by letter: the same result, faster"}
   - {"path": "antt/devloop.sh", "change": "edited", "why": "the checks that only read files run side by side"}
+  - {"path": "antt/devloop.sh", "change": "edited", "why": "the release profile is compiled once, by clippy, which denies warnings in every crate it reads"}

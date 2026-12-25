@@ -339,19 +339,16 @@ the_judges_builds() {
 }
 # (in the main directories: cargo locks each profile by itself, and the foreground builds no release profile)
 the_release_profile() {
-  echo "== the release profile compiles (cargo check --release)"
   # clippy and the tests compile with debug assertions on, and what people run and time is a release build.
-  cargo check "${SCOPE[@]}" --release
-
-  if [[ -n "$OF_THE_ELABORATOR" ]]; then
-    # Rattle's build compiles these libraries with the
-    # release profile's debug assertions and overflow checks; -D warnings is antt's own.
-    # No other step denies warnings with debug assertions off.
-    AS_RATTLE=(cargo clippy --release -p antt-appendvec -p antt-bytes -p antt-formats -p antt-ide -p antt-judge -p antt-terms -p antt-matches -p antt-text
-      -p antt-tree -p antt-values -p antt-refiner -p antt-tactics -p antt-elab --lib -- -D warnings)
-    echo "== the crates that Rattle links compile as Rattle builds them, without a warning (${AS_RATTLE[*]})"
-    "${AS_RATTLE[@]}"
+  # Rattle's build compiles the libraries below with the release profile's debug assertions and overflow checks, so a run
+  # for one of the elaborator's crates reads them all; -D warnings is antt's own. No other step denies warnings with debug assertions off.
+  local released=("${SCOPE[@]}")
+  if [[ -n "$CRATE" && -n "$OF_THE_ELABORATOR" ]]; then
+    released=(-p antt-appendvec -p antt-bytes -p antt-formats -p antt-ide -p antt-judge -p antt-terms -p antt-matches -p antt-text
+      -p antt-tree -p antt-values -p antt-refiner -p antt-tactics -p antt-elab)
   fi
+  echo "== the release profile compiles, and the crates that Rattle links compile as Rattle builds them, without a warning (cargo clippy --release ${released[*]} -- -D warnings)"
+  cargo clippy --release "${released[@]}" -- -D warnings
 
   if [[ -n "$API_MISUSE" ]]; then
     echo "== the tests of API misuse again, with debug assertions off (cargo test --release)"

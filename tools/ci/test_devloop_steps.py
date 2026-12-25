@@ -1,6 +1,7 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""antt/devloop.sh: the static checks that run side by side each fail the script. Stand-ins answer for python3 and cargo: nothing is compiled."""
+"""antt/devloop.sh: the static checks that run side by side each fail the script, and the release step reads
+the crates that Rattle links with warnings denied. Stand-ins answer for python3 and cargo: nothing is compiled."""
 import os
 import shutil
 import subprocess
@@ -32,6 +33,9 @@ for _ in $(seq 100); do
 done
 touch "$MARKS/late"
 """
+
+LINKED = "appendvec bytes formats ide judge terms matches text tree values refiner tactics elab".split()
+
 
 def bash_has_associative_arrays():
     bash = shutil.which("bash")
@@ -73,6 +77,32 @@ class StaticChecks(unittest.TestCase):
             for serial in ("", "1"):
                 with self.subTest(plant=plant, serial=serial), tempfile.TemporaryDirectory() as folder:
                     self.assertNotEqual(self.run_checks(folder, plant=plant, serial=serial).returncode, 0)
+
+
+@unittest.skipUnless(bash_has_associative_arrays() and sys.platform != "win32", "devloop.sh needs bash 4 on Linux or a Mac")
+class ReleaseStep(unittest.TestCase):
+    def calls(self, crate, scope):
+        text = SCRIPT.read_text(encoding="utf-8")
+        start = text.index("\nthe_release_profile() {")
+        function = text[start:text.index("\n}\n", start) + 3]
+        script = "\n".join([
+            "set -euo pipefail", function, 'cargo() { echo "cargo $*" >>"$CALLS"; }',
+            f"CRATE={crate!r} SCOPE=({scope}) OF_THE_ELABORATOR=1 API_MISUSE=", "the_release_profile >/dev/null"])
+        with tempfile.TemporaryDirectory() as folder:
+            calls = Path(folder, "calls")
+            subprocess.run([shutil.which("bash"), "-c", script], env=dict(os.environ, CALLS=str(calls)), check=True)
+            return [line.split() for line in calls.read_text().splitlines()]
+
+    def test_one_call_of_clippy_denies_warnings_in_every_crate_that_rattle_links(self):
+        for crate, scope in (("", "--workspace"), ("antt-tree", "-p antt-tree")):
+            with self.subTest(crate=crate):
+                calls = self.calls(crate, scope)
+                self.assertEqual(len(calls), 1)
+                words = calls[0]
+                self.assertEqual((words[1], words[-3:]), ("clippy", ["--", "-D", "warnings"]))
+                self.assertIn("--release", words)
+                if "--workspace" not in words:
+                    self.assertLessEqual({f"antt-{c}" for c in LINKED}, set(words))
 
 
 if __name__ == "__main__":
