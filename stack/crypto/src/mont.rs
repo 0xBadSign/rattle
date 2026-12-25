@@ -105,31 +105,27 @@ pub type Limbs = [u64; 4];
 
 /// `a + b*c + d` as (low limb, high limb). It never overflows: at most `2^128 - 1`.
 #[inline(always)]
-pub const fn mac(a: u64, b: u64, c: u64, d: u64) -> (u64, u64)
-{
+pub const fn mac(a: u64, b: u64, c: u64, d: u64) -> (u64, u64) {
     let t = a as u128 + (b as u128) * (c as u128) + d as u128;
     (t as u64, (t >> 64) as u64)
 }
 
 /// `a + b + carry` as (low limb, carry out).
 #[inline(always)]
-pub const fn adc(a: u64, b: u64, carry: u64) -> (u64, u64)
-{
+pub const fn adc(a: u64, b: u64, carry: u64) -> (u64, u64) {
     let t = a as u128 + b as u128 + carry as u128;
     (t as u64, (t >> 64) as u64)
 }
 
 /// `a - b - borrow` as (low limb, borrow out).
 #[inline(always)]
-pub const fn sbb(a: u64, b: u64, borrow: u64) -> (u64, u64)
-{
+pub const fn sbb(a: u64, b: u64, borrow: u64) -> (u64, u64) {
     let t = (a as u128).wrapping_sub(b as u128 + borrow as u128);
     (t as u64, (t >> 127) as u64)
 }
 
 /// `a + b` as (four limbs, carry out).
-pub const fn add_raw(a: &Limbs, b: &Limbs) -> (Limbs, u64)
-{
+pub const fn add_raw(a: &Limbs, b: &Limbs) -> (Limbs, u64) {
     let (r0, c) = adc(a[0], b[0], 0);
     let (r1, c) = adc(a[1], b[1], c);
     let (r2, c) = adc(a[2], b[2], c);
@@ -138,8 +134,7 @@ pub const fn add_raw(a: &Limbs, b: &Limbs) -> (Limbs, u64)
 }
 
 /// `a - b` as (four limbs, borrow out): the borrow is 1 exactly when `a < b`.
-pub const fn sub_raw(a: &Limbs, b: &Limbs) -> (Limbs, u64)
-{
+pub const fn sub_raw(a: &Limbs, b: &Limbs) -> (Limbs, u64) {
     let (r0, c) = sbb(a[0], b[0], 0);
     let (r1, c) = sbb(a[1], b[1], c);
     let (r2, c) = sbb(a[2], b[2], c);
@@ -148,14 +143,12 @@ pub const fn sub_raw(a: &Limbs, b: &Limbs) -> (Limbs, u64)
 }
 
 /// All ones if `bit` is 1, all zeros if it is 0.
-pub const fn mask(bit: u64) -> u64
-{
+pub const fn mask(bit: u64) -> u64 {
     0u64.wrapping_sub(bit)
 }
 
 /// `a` where `mask` is all ones, `b` where it is all zeros, limb by limb.
-pub const fn select(mask: u64, a: &Limbs, b: &Limbs) -> Limbs
-{
+pub const fn select(mask: u64, a: &Limbs, b: &Limbs) -> Limbs {
     [
         (a[0] & mask) | (b[0] & !mask),
         (a[1] & mask) | (b[1] & !mask),
@@ -165,23 +158,20 @@ pub const fn select(mask: u64, a: &Limbs, b: &Limbs) -> Limbs
 }
 
 /// The number `x` (below `2m`, as four limbs and a top limb of 0 or 1) minus `m` if it is at least `m`, else `x`.
-pub const fn final_subtract(x: &Limbs, top: u64, m: &Limbs) -> Limbs
-{
+pub const fn final_subtract(x: &Limbs, top: u64, m: &Limbs) -> Limbs {
     let (d, borrow) = sub_raw(x, m);
     // x + top*2^256 >= m  exactly when top is 1 or the subtraction did not borrow.
     select(mask(top | (borrow ^ 1)), &d, x)
 }
 
 /// `a + b` for `a, b < m`.
-pub const fn add(a: &Limbs, b: &Limbs, m: &Limbs) -> Limbs
-{
+pub const fn add(a: &Limbs, b: &Limbs, m: &Limbs) -> Limbs {
     let (s, c) = add_raw(a, b);
     final_subtract(&s, c, m)
 }
 
 /// `a - b` for `a, b < m`.
-pub const fn sub(a: &Limbs, b: &Limbs, m: &Limbs) -> Limbs
-{
+pub const fn sub(a: &Limbs, b: &Limbs, m: &Limbs) -> Limbs {
     let (d, borrow) = sub_raw(a, b);
     let (e, _) = add_raw(&d, m);
     select(mask(borrow), &e, &d)
@@ -193,8 +183,7 @@ pub type Wide = [u64; 5];
 /// One round of the Montgomery product: `t + a * bi`, plus the multiple `q * m` of `m` that makes its lowest limb
 /// zero, divided by `2^64`. `n0 * m[0] = -1 mod 2^64`.
 #[inline(always)]
-pub const fn round(t: &Wide, a: &Limbs, bi: u64, m: &Limbs, n0: u64) -> Wide
-{
+pub const fn round(t: &Wide, a: &Limbs, bi: u64, m: &Limbs, n0: u64) -> Wide {
     // t += a * bi. The sum is below `m * 2^64 + m < 2^320`: no carry out of limb 4.
     let (s0, c) = mac(t[0], a[0], bi, 0);
     let (s1, c) = mac(t[1], a[1], bi, c);
@@ -215,8 +204,7 @@ pub const fn round(t: &Wide, a: &Limbs, bi: u64, m: &Limbs, n0: u64) -> Wide
 /// limb of `b`, and a last subtraction. `n0 * m[0] = -1 mod 2^64`; `m` is below `2^256 - 2^192`, which is what keeps
 /// the sum of a round inside five limbs.
 #[inline(always)]
-pub const fn mul(a: &Limbs, b: &Limbs, m: &Limbs, n0: u64) -> Limbs
-{
+pub const fn mul(a: &Limbs, b: &Limbs, m: &Limbs, n0: u64) -> Limbs {
     let t = [0u64; 5];
     let t = round(&t, a, b[0], m, n0);
     let t = round(&t, a, b[1], m, n0);
