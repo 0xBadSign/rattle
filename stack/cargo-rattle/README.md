@@ -442,7 +442,7 @@ $ cargo rattle prove
       Proving sift v0.1.0 (.)
 error: `small` has goals that its tactic doesn't prove
 ...
-error: the theorem of `sift` failed, so nothing is proved
+error: the proof of `sift` with its tests failed, so nothing is proved
 ```
 
 What `prove` does, in order, for each crate (the crates it needs come first): the interface, the theorem of the

@@ -108,7 +108,7 @@ $ cargo rattle prove
      Proving the program `hello` as a whole
       Proved `hello` (5 steps, 4.0s)
         Made the proved program target/prove/bin/hello
-note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (specs/), and nothing about whether they say enough: read them.
+note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (`requires`, `ensures`, and specs/ if there is one), and nothing about whether they say enough: read them.
 $ target/prove/bin/hello
 Hello, Rattle! Twice 21 is 42.
 ```
@@ -157,7 +157,7 @@ error: the function around this uses `std::fmt::printing::output::impl-Arguments
 found 2 errors
 help: make proofs/Lib.antt with the line `pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic`
 help: put `#[unconfined]` above the function that the error names (a package from `cargo rattle new` marks `main` so): it may then print, and no contract speaks for it
-error: the theorem of `hello` failed, so nothing is proved
+error: the proof of `hello` with its tests failed, so nothing is proved
 ```
 
 That is a refusal, and the normal answer to a package that lacks something. Read the first error. The lines of symbols in it (`ThisCall`, `⟦ ⟧`, `κ` and so on) are the checker's notes of what it knows. You can skip them for now.
@@ -256,7 +256,7 @@ error: `midpoint` has goals that its tactic doesn't prove
       midpoint-overflow_add-result known = grind_qf
 
 found 1 error
-error: the theorem of `mid` failed, so nothing is proved
+error: the proof of `mid` failed, so nothing is proved
 ```
 
 Line by line:
@@ -283,7 +283,7 @@ $ cargo rattle prove
      Proving the program `mid` as a whole
       Proved `mid` (5 steps, 4.4s)
         Made the proved program target/prove/bin/mid
-note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (specs/), and nothing about whether they say enough: read them.
+note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (`requires`, `ensures`, and specs/ if there is one), and nothing about whether they say enough: read them.
 $ target/prove/bin/mid
 15
 50
@@ -372,7 +372,7 @@ error: `count_above` has goals that its tactic doesn't prove
       count_above = record { loop-x = ..; }
 ...
 found 1 error
-error: the theorem of `spikes` failed, so nothing is proved
+error: the proof of `spikes` failed, so nothing is proved
 ```
 
 These are open goals:
@@ -422,7 +422,7 @@ $ cargo rattle prove
      Proving the program `spikes` as a whole
       Proved `spikes` (5 steps, 6.2s)
         Made the proved program target/prove/bin/spikes
-note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (specs/), and nothing about whether they say enough: read them.
+note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (`requires`, `ensures`, and specs/ if there is one), and nothing about whether they say enough: read them.
 $ target/prove/bin/spikes
 3 readings are above 5.
 ```
@@ -464,7 +464,7 @@ $ cargo rattle prove
      Proving the program `mid` as a whole
       Proved `mid` (5 steps, 4.4s)
         Made the proved program target/prove/bin/mid
-note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (specs/), and nothing about whether they say enough: read them.
+note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (`requires`, `ensures`, and specs/ if there is one), and nothing about whether they say enough: read them.
 $ target/prove/bin/mid
 10
 0

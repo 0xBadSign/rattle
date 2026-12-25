@@ -188,7 +188,7 @@ class StatusTests(ProveBase):
         text = self.status()
         for name in ("from_a_doc", "from_a_comment", "from_a_string", "it_runs"):
             self.assertNotIn(name, text)
-        self.assertIn("1 #[test] functions are not counted", text)
+        self.assertIn("1 #[test] function is not counted", text)
 
     def test_the_listing_never_says_a_function_was_only_tested(self):
         self.program()
