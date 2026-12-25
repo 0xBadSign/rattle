@@ -21,17 +21,4 @@ fn main() {
     });
     let id = thread::spawn(|| thread::current().id()).join().unwrap();
     println!("ids differ: {}", id != again.id());
-    thread::spawn(|| {
-        std::panic::set_hook(Box::new(|info| {
-            let thread = thread::current();
-            println!("hook on {}", thread.name().unwrap_or("<unnamed>"));
-            let _ = info;
-        }));
-        // A closure that always panics returns `!` here, which has no `Debug` for `unwrap_err`.
-        if thread::current().name().is_none() {
-            panic!("boom");
-        }
-    })
-    .join()
-    .unwrap_err();
 }

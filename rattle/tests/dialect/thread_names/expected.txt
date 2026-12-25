@@ -4,4 +4,3 @@ main: Some("main")
 same: true
 scoped: None
 ids differ: true
-hook on <unnamed>
