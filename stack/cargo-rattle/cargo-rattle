@@ -830,7 +830,8 @@ def _removal_manifest(args):
 
 def cmd_remove(args):
     """Take packages out of `packages` and `requires`, or change nothing at all. An entry
-    that another listed package needs stays, since a build would stop without it."""
+    that another listed package needs stays, since a build would stop without it, and so does
+    one that another member of the workspace needs and does not list: they have one lock."""
     path, ws = _removal_manifest(args)
     data = _json_object(path)
     packages, requires = data.get("packages", {}), data.get("requires", {})
@@ -850,25 +851,36 @@ def cmd_remove(args):
     old = _read_lock(lock_folder(path.parent) / LOCK_FILE)
     known = {p["name"]: p for p in old["packages"]} if old else None
     graph = _lock_from_graph(read_graph(path.parent, archives), known, False)[0]
-    needs = {p["name"]: p["requires"] for p in graph["packages"] if p["name"] in packages}
+    needs = {p["name"]: p["requires"] for p in graph["packages"]}
+    others = [m for m in ws.members if m.manifest_path != path] if ws else []
+    elsewhere = {n for m in others for n in m.data.get("packages", {})}  # listed there too
+
+    def users(name):
+        """What still needs the entry `name` of this manifest when the entries `gone` are out."""
+        found = sorted(p for p in packages if p not in gone and p != name
+                       and name in (needs.get(p) or {}))
+        for member in others if name not in elsewhere else ():
+            if name in (member.data.get("requires") or {}):
+                found.append("the member %s" % q(member.path))
+            found += ["%s (which the member %s lists)" % (p, q(member.path))
+                      for p in sorted(member.data.get("packages", {}))
+                      if (p not in packages or p in gone) and name in (needs.get(p) or {})]
+        return found
 
     # An entry stays while a package that stays needs it. Keeping one can keep another.
     gone = {n for n in names if n in packages}
     while True:
-        kept = {n for n in gone if any(n in (needs.get(p) or {}) for p in packages
-                                       if p not in gone)}
+        kept = {n for n in gone if users(n)}
         if not kept:
             break
         gone -= kept
-    users = {n: sorted(p for p in packages if p not in gone and p != n
-                       and n in (needs.get(p) or {})) for n in names}
     # Only `requires` can lose a name that is still needed; with no such line there is
     # nothing to take away.
     stuck = [n for n in names if n not in gone and n not in requires]
     if stuck:
-        die("other packages still need %d of these; remove them too, or keep it. Nothing "
+        die("%d of these are still needed; remove what needs them too, or keep them. Nothing "
             "was changed:\n%s" % (len(stuck), "\n".join(
-                "  %s is required by %s" % (n, ", ".join(users[n])) for n in stuck)))
+                "  %s is required by %s" % (n, ", ".join(users(n))) for n in stuck)))
 
     lines = []
     for name in names:
@@ -877,19 +889,19 @@ def cmd_remove(args):
         lines.append("cargo rattle: removing %s from %s"
                      % (name, " and ".join("`%s`" % k for k in where)))
         if name in packages and name not in gone:
-            lines.append("  it stays in `packages`: %s requires it" % ", ".join(users[name]))
+            lines.append("  it stays in `packages`: %s requires it" % ", ".join(users(name)))
     for name in gone:
         del packages[name]
     for name in names:
         requires.pop(name, None)
-    unknown = sorted(p for p in packages if needs.get(p) is None)
+    freed = {d for n in gone for d in (needs.get(n) or {}) if d in packages}
+    unknown = sorted(p for p in set(packages) | (elsewhere if (gone | freed) - elsewhere else set())
+                     if needs.get(p) is None)
     if gone and unknown:
         lines.append("cargo rattle: warning: what %s requires is not known here, so it may "
                      "still need what was removed; --archives or `cargo rattle lock` can tell"
                      % ", ".join(unknown))
-    freed = {d for n in gone for d in (needs.get(n) or {}) if d in packages}
-    unused = sorted(d for d in freed if d not in requires
-                    and not any(d in (needs.get(p) or {}) for p in packages))
+    unused = sorted(d for d in freed if d not in requires and not users(d))
     if unused and not unknown:
         lines.append("cargo rattle: note: no listed package requires %s any more; if you do "
                      "not use it either, remove it too" % ", ".join(unused))
@@ -7197,6 +7209,11 @@ class Build:
     def own_deps(self, crate):
         return [d for d in crate.deps if d in self.project.crates]
 
+    def listed(self, name, root):
+        """A crate as `rattle build` reads it: its name, its root and the crates that it may name."""
+        crate = self.project.crates[name]
+        return "%s=%s" % (name, ",".join([root] + self.visible(crate) + self.own_deps(crate)))
+
     def show(self, command):
         if self.verbose:
             print("     Running `%s`" % " ".join(command), file=sys.stderr)
@@ -7224,6 +7241,11 @@ class Build:
 
     def path(self, path):
         return _rel(path, self.project.folder)
+
+    def place(self, path):
+        """`path` as text for a key: from the root of the workspace, if there is one, so that a crate
+        has one key whichever member it is built for."""
+        return _rel(path, find_workspace_root(self.project.folder) or self.project.folder)
 
     def key_file(self, name):
         return self.out / ".fingerprint" / name
@@ -7255,9 +7277,12 @@ class Build:
         file.write_bytes(self.made(key, outputs))
 
     def key(self, order, extra):
+        """What a step is made from: the compiler, the sources of the crates `order` and which of them
+        may name which, their features, and `extra`."""
         h = hashlib.sha256()
+        crates = [self.listed(name, self.place(self.project.crates[name].root)) for name in order]
         for part in (self.compiler.identity(self.project), self.profile, source_digest(self.project, order),
-                     json.dumps(self.project.feature_flags(order)), json.dumps(extra)):
+                     json.dumps(self.project.feature_flags(order)), json.dumps([self.libraries(), crates, extra])):
             h.update(part.encode("utf-8") + b"\0")
         return h.hexdigest()
 
@@ -7494,7 +7519,8 @@ class Build:
             self.announce([name])
             common = ["--library-crates", ",".join(libs), "--crate-name", name] + self.target_flags()
             interfaces = []
-            for lib in [l for l in _STD_NEEDED if l in libs]:
+            # what `crate` may name, as `rattle build` is told: crates of the standard library, and its own
+            for lib in self.visible(crate):
                 interfaces += ["--interface", str(std / (lib + ".rti")),
                                "--codegen-interface", str(std / (lib + ".rtc"))]
             for dep in self.own_deps(crate):
