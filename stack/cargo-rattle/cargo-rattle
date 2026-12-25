@@ -12719,6 +12719,31 @@ def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed
     report.finish(verdict, exit_status, message, assumed=assumed, may_lack=may_lack, alone=alone)
 
 
+def _prove_fill(args):
+    """`prove --fill`: write guessed loop invariants into proofs/ if they prove the package. fill.py, beside this
+    file, does the guessing by running `prove` on copies; what follows is an ordinary `prove` of what it wrote,
+    and that alone says whether the package is proved."""
+    folder = next((f for f in [Path.cwd(), *Path.cwd().parents] if (f / "Rattle.json").is_file()), None)
+    source = Path(__file__).resolve().with_name("fill.py")
+    if folder is None or not source.is_file():
+        print("note: --fill found no %s, so it guesses nothing" % ("Rattle.json" if folder is None else source),
+              file=sys.stderr)
+        return False
+    module = types.ModuleType("fill")
+    module.__file__ = str(source)
+    exec(compile(source.read_bytes(), str(source), "exec"), module.__dict__)
+    compiler = compiler_or_die(getattr(args, "compiler", None))
+    files, why = module.fill(folder, os.path.abspath(__file__), compiler=str(compiler.exe.parent))
+    if files is None:
+        print("note: --fill wrote nothing: %s" % why, file=sys.stderr)
+        return False
+    for name, text in files.items():
+        write_plain(folder / "proofs" / name, text.encode("utf-8"))
+    print("note: --fill wrote proofs/%s after %d trial runs; they are yours to read and keep"
+          % (" and proofs/".join(sorted(files)), why), file=sys.stderr)
+    return True
+
+
 def cmd_prove(args):
     _safe_streams()
     step_limit = getattr(args, "step_limit", None)
@@ -12736,6 +12761,8 @@ def cmd_prove(args):
         return
     job = None
     wants_json = getattr(args, "message_format", "human") == "json"
+    if getattr(args, "fill", False) and wants_json:
+        die("--fill does not go with --message-format json")
     try:
         job = Prove(args)
         order, results = job.run()
@@ -12744,6 +12771,14 @@ def cmd_prove(args):
         _prove_json_end(job, wants_json, "failed", _BUILD_INTERRUPTED, "interrupted")
         sys.exit(_BUILD_INTERRUPTED)
     except Refused as why:
+        if getattr(args, "fill", False) and job is not None and job.step_failed:
+            for lock in (job.lock, job.outer_lock):
+                if lock is not None:
+                    lock.close()
+            job.lock = job.outer_lock = None
+            if _prove_fill(args):
+                args.fill = False  # the run that counts is an ordinary one
+                return cmd_prove(args)
         print("error: %s, so nothing is proved" % why, file=sys.stderr)
         if job is not None and job.step_failed and job.json is None and not job.older_compiler:
             print("help: change the code, its contract or proofs/, then run `cargo rattle prove` again",
@@ -19757,6 +19792,10 @@ def main():
     p.add_argument("--unfold-seconds", type=float, metavar="SECONDS", default=_UNFOLD_SECONDS,
                    help="time budget in seconds for unfolding suggestions after a refusal (default: %g)"
                    % _UNFOLD_SECONDS)
+    p.add_argument("--fill", action="store_true", help="where a loop has no invariant and proofs/ holds only the "
+                   "default tactic's line, try guessed ones and write those that prove the package into proofs/. "
+                   "A guess is checked like a proof written by hand, so a wrong one is refused; your contracts "
+                   "are never changed. It costs several runs of the prover")
     p.add_argument("--run-values", action="store_true", help="also build the function and run it on the values "
                    "of a refused goal, to say what it returns. This starts the package's own code: use it on "
                    "a package that you wrote or have read")
