@@ -1734,3 +1734,5 @@ files:
   - {"path": "rattle/library/std/src/path/cow.rt", "change": "edited", "why": "The borrow by `DerefUnsized` says that it has the same bytes (#17)"}
   - {"path": "rattle/library/std/src/path/shared.rt", "change": "edited", "why": "The borrow by `DerefUnsized` says that it has the same bytes (#17)"}
   - {"path": "rattle/library/third_party/rust/std/src/path/buffer.rt", "change": "edited", "why": "The borrow by `DerefUnsized` says that it has the same bytes (#17)"}
+  - {"path": "rattle/compiler/typeck/src/checker/methods/search.rt", "change": "edited", "why": "Library methods on the shared borrow of a slice come before the unique borrow, and a *mut T finds the methods of *const T, as rustc does"}
+  - {"path": "rattle/compiler/typeck/src/checker/methods/pinned.rt", "change": "edited", "why": "A trait's &self method on the pinned pointer comes before as_mut and set, as rustc does"}
