@@ -11,9 +11,9 @@ use crate::runtime::{is_word_type, rt_key};
 use base::ItemId;
 use layout::{Concrete, Environment, Types, View};
 use mir::{
-    AbortKind, BinaryOp, Body, BulkOp, Declaration, Entry, Format, Function, FunctionRef,
-    GenericArg, Generics, ImplConstant, IntTy, Intrinsic, Local, Mask, Operand, Place, Projection, Rvalue,
-    Statement, Ty, UnaryOp, VectorOp,
+    AbortKind, Arm, BinaryOp, Body, BulkOp, Declaration, Entry, Format, Function, FunctionRef,
+    GenericArg, Generics, ImplConstant, IntTy, Intrinsic, Local, Mask, Operand, Place, Preorder, Projection, Rvalue,
+    Statement, Ty, UnaryOp, VectorOp, Walk,
 };
 use std::cell::Cell;
 use std::cmp::Reverse;
@@ -370,22 +370,105 @@ fn argument_below(types: &mut Types<'_>, env: &Environment, argument: Operand, d
     Some(slot_below(depth, size, 16))
 }
 
-/// Measure peak stack usage of `WithStorage`s and of calls' constants, and maximum outgoing call stack args in a
-/// MIR body.
+/// What `measure_body` still has to do where a body ends.
+#[derive(Drop)]
+enum Measuring<'a> {
+    Nothing,
+    /// The depth outside a `WithStorage`.
+    Storage(u64),
+    /// The other side of a `Cond`.
+    Then(Body<'a>),
+    /// The arms left of a `Switch`, and what it does otherwise.
+    Arms(mir::List<'a, Arm<'a>>, Body<'a>),
+    /// Boxed: a body nests thousands deep in a long function, and most frames are small.
+    Witnesses(Box<Witnesses<'a>>),
+}
+
+/// A `WithWitness` whose body is measured once for each witness its table can have.
+#[derive(Drop)]
+struct Witnesses<'a> {
+    witnesses: Vec<Concrete>,
+    at: usize,
+    terms: mir::List<'a, mir::Term<'a>>,
+    variables: mir::List<'a, Ty>,
+    inner: Body<'a>,
+    /// The depth outside it.
+    depth: u64,
+}
+
+/// Enters the body of an opening for its next witness that has an environment. `opened` has the environments of
+/// the openings around it.
 #[partial]
-fn measure_body(
+fn measure_next_witness<'a>(
+    types: &mut Types<'_>,
+    env: &Environment,
+    opened: &mut Vec<Environment>,
+    mut of: Box<Witnesses<'a>>,
+    walk: &mut Walk<'a, Measuring<'a>>,
+    cur_depth: &mut u64,
+    max_depth: &mut u64,
+) {
+    while let Some(&witness) = of.witnesses.get(of.at) {
+        of.at = of.at.wrapping_add(1);
+        let around = opened.last().unwrap_or(env);
+        let Ok(inside) = open_environment(types, around, witness, &of.terms) else {
+            continue;
+        };
+        let mut depth = of.depth;
+        let mut homes = Vec::new();
+        if add_homes(types, &inside, &of.variables, &mut homes, &mut depth).is_err() {
+            continue;
+        }
+        if depth > *max_depth {
+            *max_depth = depth;
+        }
+        opened.push(inside);
+        *cur_depth = depth;
+        let inner = of.inner.clone();
+        walk.enter(inner, Measuring::Witnesses(of));
+        return;
+    }
+    *cur_depth = of.depth;
+}
+
+/// Measure peak stack usage of `WithStorage`s and of calls' constants, and maximum outgoing call stack args in a
+/// MIR body. It keeps its place on the heap, since a long function nests thousands deep.
+#[partial]
+fn measure_body<'a>(
     types: &mut Types<'_>,
     env: &Environment,
     interner: &Interner,
-    body: &Body<'_>,
-    cur_depth: u64,
+    body: &Body<'a>,
+    mut cur_depth: u64,
     max_depth: &mut u64,
     max_call_extra: &mut u64,
 ) {
-    for stmt in body.clone() {
+    let mut walk: Walk<'a, Measuring<'a>> = Walk::new(body.clone());
+    let mut opened: Vec<Environment> = Vec::new();
+    loop {
+        let Some(stmt) = walk.next() else {
+            let Some(after) = walk.leave() else {
+                return;
+            };
+            match after {
+                Measuring::Nothing => {}
+                Measuring::Storage(depth) => cur_depth = depth,
+                Measuring::Then(f) => walk.enter(f, Measuring::Nothing),
+                Measuring::Arms(mut arms, otherwise) => match arms.next() {
+                    Some(arm) => walk.enter(arm.body, Measuring::Arms(arms, otherwise)),
+                    None => walk.enter(otherwise, Measuring::Nothing),
+                },
+                Measuring::Witnesses(of) => {
+                    let _ = opened.pop();
+                    measure_next_witness(types, env, &mut opened, of, &mut walk, &mut cur_depth, max_depth);
+                }
+            }
+            continue;
+        };
         match stmt {
             Statement::WithStorage(_, ty, inner) => {
-                let (sz, al) = match env.resolve(ty).ok().and_then(|c| types.layout(c).ok()) {
+                let around = opened.last().unwrap_or(env);
+                let (sz, al) = match around.resolve(ty).ok().and_then(|c| types.layout(c).ok()) {
                     Some(l) => (l.size(), l.align().max(8)),
                     None => (8, 8),
                 };
@@ -393,7 +476,8 @@ fn measure_body(
                 if next_depth > *max_depth {
                     *max_depth = next_depth;
                 }
-                measure_body(types, env, interner, &inner, next_depth, max_depth, max_call_extra);
+                walk.enter(inner, Measuring::Storage(cur_depth));
+                cur_depth = next_depth;
             }
             Statement::Call(_, _, args) => {
                 let n = args.len() as u64;
@@ -406,7 +490,8 @@ fn measure_body(
                 // Reserve room for any non-word constant arguments passed by address
                 let mut depth = cur_depth;
                 for arg in args.clone() {
-                    if let Some(slot) = argument_below(types, env, arg, depth) {
+                    let around = opened.last().unwrap_or(env);
+                    if let Some(slot) = argument_below(types, around, arg, depth) {
                         depth = slot;
                     }
                 }
@@ -414,38 +499,70 @@ fn measure_body(
                     *max_depth = depth;
                 }
             }
-            Statement::Cond(_, t, f) => {
-                measure_body(types, env, interner, &t, cur_depth, max_depth, max_call_extra);
-                measure_body(types, env, interner, &f, cur_depth, max_depth, max_call_extra);
-            }
-            Statement::Switch(_, arms, otherwise) => {
-                for arm in arms.clone() {
-                    measure_body(types, env, interner, &arm.body, cur_depth, max_depth, max_call_extra);
-                }
-                measure_body(types, env, interner, &otherwise, cur_depth, max_depth, max_call_extra);
-            }
+            Statement::Cond(_, t, f) => walk.enter(t, Measuring::Then(f)),
+            Statement::Switch(_, mut arms, otherwise) => match arms.next() {
+                Some(arm) => walk.enter(arm.body, Measuring::Arms(arms, otherwise)),
+                None => walk.enter(otherwise, Measuring::Nothing),
+            },
             Statement::WithWitness(_, trait_id, terms, variables, inner) => {
-                for witness in interner.witnesses_of(trait_id) {
-                    let Ok(opened) = open_environment(types, env, witness, &terms) else {
-                        continue;
-                    };
-                    let mut depth = cur_depth;
-                    let mut homes = Vec::new();
-                    if add_homes(types, &opened, &variables, &mut homes, &mut depth).is_err() {
-                        continue;
-                    }
-                    if depth > *max_depth {
-                        *max_depth = depth;
-                    }
-                    measure_body(types, &opened, interner, &inner, depth, max_depth, max_call_extra);
-                }
+                let of = Box::new(Witnesses {
+                    witnesses: interner.witnesses_of(trait_id),
+                    at: 0,
+                    terms,
+                    variables,
+                    inner,
+                    depth: cur_depth,
+                });
+                measure_next_witness(types, env, &mut opened, of, &mut walk, &mut cur_depth, max_depth);
             }
-            Statement::Block(inner) | Statement::Loop(inner) => {
-                measure_body(types, env, interner, &inner, cur_depth, max_depth, max_call_extra);
-            }
+            Statement::Block(inner) | Statement::Loop(inner) => walk.enter(inner, Measuring::Nothing),
             _ => {}
         }
     }
+}
+
+/// What is left to emit where a body ends.
+#[derive(Drop)]
+enum After<'a> {
+    /// The depth outside a `WithStorage`.
+    Storage(u64),
+    /// The other body of a `Cond`, its label, and the end.
+    OnTrue(Body<'a>, usize, usize),
+    LastBranch(usize),
+    /// Boxed, as `Opening` is, to keep the frames small.
+    Arm(Box<Cases<'a>>),
+    Block(usize),
+    /// The label of the top, the loop's number, and the loop around it.
+    Loop(usize, usize, Option<usize>),
+    Opening(Box<Opening<'a>>),
+}
+
+/// The arms left of a `Switch`.
+#[derive(Drop)]
+struct Cases<'a> {
+    labels: Vec<usize>,
+    arms: mir::List<'a, Arm<'a>>,
+    at: usize,
+    end: usize,
+}
+
+/// A `WithWitness` in the arm of one of its witnesses.
+#[derive(Drop)]
+struct Opening<'a> {
+    witnesses: Vec<Concrete>,
+    at: usize,
+    terms: mir::List<'a, mir::Term<'a>>,
+    variables: mir::List<'a, Ty>,
+    inner: Body<'a>,
+    /// The depth outside it.
+    depth: u64,
+    done: usize,
+    /// The label, the start of the code and the number of targets of this arm.
+    next: usize,
+    mark: Mark,
+    exits: usize,
+    homes: usize,
+    outer: Option<Environment>,
 }
 
 /// Compiler state for one monomorphized function body.
@@ -2661,96 +2778,243 @@ impl<'a, 'b> FnCtx<'a, 'b> {
         Ok(())
     }
 
+    /// Emits a body. It keeps its place on the heap: scopes nest thousands deep in a long function.
     #[partial]
-    fn emit_body(&mut self, body: &Body<'_>, cur_depth: u64) -> Result<(), Stop> {
+    fn emit_body<'c>(&mut self, body: &Body<'c>, depth: u64) -> Result<(), Stop> {
         self.bodies = self.bodies.wrapping_add(1);
         self.open.push(self.bodies);
-        let outcome = self.emit_statements(body, cur_depth);
-        let _ = self.open.pop();
-        outcome
-    }
-
-    #[partial]
-    fn emit_statements(&mut self, body: &Body<'_>, cur_depth: u64) -> Result<(), Stop> {
-        for stmt in body.clone() {
+        let mut walk: Walk<'c, After<'c>> = Walk::new(body.clone());
+        let mut cur_depth = depth;
+        loop {
+            let Some(stmt) = walk.next() else {
+                let left = walk.leave();
+                let _ = self.open.pop();
+                let Some(after) = left else {
+                    return Ok(());
+                };
+                if let Err(error) = self.finish(after, &mut walk, &mut cur_depth) {
+                    self.unwind(error, &mut walk, &mut cur_depth)?;
+                }
+                continue;
+            };
             self.statement = self.statement.wrapping_add(1);
             self.begins.push(self.b.words.len());
             let mark = self.b.mark();
-            // Scopes nest thousands deep in a long function, so what recurses has a small frame, and
-            // `emit_statement`, whose frame is large, has only the others.
-            let outcome = match stmt {
-                Statement::WithStorage(to, ty, inner) => match self.make_storage(to, ty, cur_depth) {
-                    Ok(depth) => self.emit_body(&inner, depth),
-                    Err(error) => Err(error),
-                },
-                Statement::WithWitness(table, trait_id, terms, variables, inner) => {
-                    self.emit_opening(table, trait_id, &terms, &variables, &inner, cur_depth)
-                }
-                Statement::Cond(test, t_body, f_body) => self.emit_cond(test, &t_body, &f_body, cur_depth),
-                Statement::Switch(scrut, arms, otherwise) => {
-                    self.emit_switch(scrut, &arms, &otherwise, cur_depth)
-                }
-                Statement::Block(inner) => self.emit_block(&inner, cur_depth),
-                Statement::Loop(inner) => self.emit_loop(&inner, cur_depth),
-                other => self.emit_statement(other, cur_depth),
-            };
-            match outcome {
+            match self.begin(stmt, &mut walk, &mut cur_depth) {
                 Ok(()) => {}
                 Err(Stop::NoRoom) => {
-                    // Only a run that gets here needs the type, so only it aborts. What follows can't run, and
-                    // could name ever deeper types.
+                    // Only a run that gets here needs the type, so only it aborts. What follows in this body can't
+                    // run, and could name ever deeper types.
                     self.b.undo(mark);
                     self.b.jump_item(rt_key(RT_OVERFLOW));
-                    return Ok(());
+                    walk.go_to(Body::empty());
                 }
-                Err(error) => return Err(error),
+                Err(error) => self.unwind(error, &mut walk, &mut cur_depth)?,
+            }
+        }
+    }
+
+    /// Enters a body, and notes that it is open.
+    fn enter_body<'c>(&mut self, walk: &mut Walk<'c, After<'c>>, body: Body<'c>, after: After<'c>) {
+        self.bodies = self.bodies.wrapping_add(1);
+        self.open.push(self.bodies);
+        walk.enter(body, after);
+    }
+
+    /// Emits a statement as far as its first body, which it enters. `NoRoom` comes only from before that.
+    #[partial]
+    fn begin<'c>(
+        &mut self,
+        stmt: Statement<'c>,
+        walk: &mut Walk<'c, After<'c>>,
+        cur_depth: &mut u64,
+    ) -> Result<(), Stop> {
+        match stmt {
+            Statement::WithStorage(to, ty, inner) => {
+                let depth = self.make_storage(to, ty, *cur_depth)?;
+                self.enter_body(walk, inner, After::Storage(*cur_depth));
+                *cur_depth = depth;
+            }
+            Statement::WithWitness(table, trait_id, terms, variables, inner) => {
+                let done = self.b.new_label();
+                self.load_word(table, X9);
+                let opening = Box::new(Opening {
+                    witnesses: self.witnesses_of(trait_id),
+                    at: 0,
+                    terms,
+                    variables,
+                    inner,
+                    depth: *cur_depth,
+                    done,
+                    next: done,
+                    mark: self.b.mark(),
+                    exits: self.exits.len(),
+                    homes: self.homes.len(),
+                    outer: None,
+                });
+                self.next_arm(opening, walk, cur_depth)?;
+            }
+            Statement::Cond(test, t_body, f_body) => self.emit_cond(test, t_body, f_body, walk),
+            Statement::Switch(scrut, arms, otherwise) => {
+                let labels = self.emit_switch_tests(scrut, &arms)?;
+                let end = self.b.new_label();
+                // Fall through to `otherwise`
+                self.enter_body(walk, otherwise, After::Arm(Box::new(Cases { labels, arms, at: 0, end })));
+            }
+            Statement::Block(inner) => {
+                let end = self.b.new_label();
+                self.exits.push(end);
+                self.enter_body(walk, inner, After::Block(end));
+            }
+            Statement::Loop(inner) => {
+                let top = self.b.new_label();
+                self.b.bind(top);
+                self.exits.push(top);
+                let (number, around) = (self.loops.len(), self.in_loop);
+                self.loops.push(LoopAt { top: self.statement, end: self.statement, around });
+                self.in_loop = Some(number);
+                self.enter_body(walk, inner, After::Loop(top, number, around));
+            }
+            other => self.emit_statement(other, *cur_depth)?,
+        }
+        Ok(())
+    }
+
+    /// Goes on where a body ends, as far as the next body of the statement if it has another.
+    #[partial]
+    fn finish<'c>(
+        &mut self,
+        after: After<'c>,
+        walk: &mut Walk<'c, After<'c>>,
+        cur_depth: &mut u64,
+    ) -> Result<(), Stop> {
+        match after {
+            After::Storage(outer) => *cur_depth = outer,
+            After::OnTrue(f_body, other, end) => {
+                self.b.b(end);
+                self.b.bind(other);
+                self.enter_body(walk, f_body, After::LastBranch(end));
+            }
+            After::LastBranch(end) => self.b.bind(end),
+            After::Arm(mut cases) => {
+                self.b.b(cases.end);
+                loop {
+                    let Some(arm) = cases.arms.next() else {
+                        self.b.bind(cases.end);
+                        break;
+                    };
+                    let label = cases.labels.get(cases.at).copied();
+                    cases.at = cases.at.wrapping_add(1);
+                    if let Some(label) = label {
+                        self.b.bind(label);
+                        self.enter_body(walk, arm.body, After::Arm(cases));
+                        break;
+                    }
+                }
+            }
+            After::Block(end) => {
+                let _ = self.exits.pop();
+                self.b.bind(end);
+            }
+            After::Loop(top, number, around) => {
+                self.in_loop = around;
+                if let Some(of) = self.loops.get_mut(number) {
+                    of.end = self.statement;
+                }
+                let _ = self.exits.pop();
+                self.b.b(top);
+            }
+            After::Opening(mut opening) => {
+                self.leave_arm(&mut opening);
+                self.end_arm(Ok(()), opening.mark, opening.exits, opening.done)?;
+                self.b.bind(opening.next);
+                self.next_arm(opening, walk, cur_depth)?;
             }
         }
         Ok(())
     }
 
-    /// Emits the body of a `WithWitness` once for each witness its table can have.
+    /// Gives up the bodies around a failure, as far as an opening's arm that can do without it.
     #[partial]
-    fn emit_opening(
+    fn unwind<'c>(
         &mut self,
-        table: Operand,
-        trait_id: ItemId,
-        terms: &mir::List<'_, mir::Term<'_>>,
-        variables: &mir::List<'_, Ty>,
-        inner: &Body<'_>,
-        cur_depth: u64,
+        error: Stop,
+        walk: &mut Walk<'c, After<'c>>,
+        cur_depth: &mut u64,
     ) -> Result<(), Stop> {
-        let done = self.b.new_label();
-        self.load_word(table, X9);
-        for witness in self.witnesses_of(trait_id) {
-            let next = self.b.new_label();
-            self.unless_table(X9, witness, X10, next);
-            let (mark, exits) = (self.b.mark(), self.exits.len());
-            let outer_homes = self.homes.len();
-            let mut depth = cur_depth;
-            let opened = open_environment(self.types, &self.env, witness, terms)
+        let mut error = error;
+        while let Some(after) = walk.leave() {
+            let _ = self.open.pop();
+            if let After::Opening(mut opening) = after {
+                self.leave_arm(&mut opening);
+                match self.end_arm(Err(error), opening.mark, opening.exits, opening.done) {
+                    Ok(()) => {
+                        self.b.bind(opening.next);
+                        match self.next_arm(opening, walk, cur_depth) {
+                            Ok(()) => return Ok(()),
+                            Err(next) => error = next,
+                        }
+                    }
+                    Err(next) => error = next,
+                }
+            }
+        }
+        let _ = self.open.pop();
+        Err(error)
+    }
+
+    /// Goes back to what was there before an arm of an opening.
+    fn leave_arm(&mut self, opening: &mut Opening<'_>) {
+        if let Some(outer) = opening.outer.take() {
+            self.env = outer;
+        }
+        self.homes.truncate(opening.homes);
+    }
+
+    /// The body of a `WithWitness` is emitted once for each witness its table can have. This enters it for the
+    /// next one that has an environment, or ends the opening.
+    #[partial]
+    fn next_arm<'c>(
+        &mut self,
+        mut opening: Box<Opening<'c>>,
+        walk: &mut Walk<'c, After<'c>>,
+        cur_depth: &mut u64,
+    ) -> Result<(), Stop> {
+        while let Some(&witness) = opening.witnesses.get(opening.at) {
+            opening.at = opening.at.wrapping_add(1);
+            opening.next = self.b.new_label();
+            self.unless_table(X9, witness, X10, opening.next);
+            opening.mark = self.b.mark();
+            opening.exits = self.exits.len();
+            opening.homes = self.homes.len();
+            let mut depth = opening.depth;
+            let opened = open_environment(self.types, &self.env, witness, &opening.terms)
                 .map_err(|error| stopped(error, "arm64: opening a table failed"));
             let outcome = match opened {
-                Ok(env) => {
-                    match add_homes(self.types, &env, variables, &mut self.homes, &mut depth) {
-                        Ok(()) => {
-                            self.within_frame(depth, 0)?;
-                            let outer = std::mem::replace(&mut self.env, env);
-                            let outcome = self.emit_body(inner, depth);
-                            self.env = outer;
-                            outcome
-                        }
-                        Err(error) => Err(error),
-                    }
-                }
+                Ok(env) => match add_homes(self.types, &env, &opening.variables, &mut self.homes, &mut depth) {
+                    Ok(()) => self.within_frame(depth, 0).map(|()| env),
+                    Err(error) => Err(error),
+                },
                 Err(error) => Err(error),
             };
-            self.homes.truncate(outer_homes);
-            self.end_arm(outcome, mark, exits, done)?;
-            self.b.bind(next);
+            match outcome {
+                Ok(env) => {
+                    opening.outer = Some(std::mem::replace(&mut self.env, env));
+                    *cur_depth = depth;
+                    let inner = opening.inner.clone();
+                    self.enter_body(walk, inner, After::Opening(opening));
+                    return Ok(());
+                }
+                Err(error) => {
+                    self.leave_arm(&mut opening);
+                    self.end_arm(Err(error), opening.mark, opening.exits, opening.done)?;
+                    self.b.bind(opening.next);
+                }
+            }
         }
         self.b.emit(brk(3));
-        self.b.bind(done);
+        self.b.bind(opening.done);
+        *cur_depth = opening.depth;
         Ok(())
     }
 
@@ -2777,54 +3041,21 @@ impl<'a, 'b> FnCtx<'a, 'b> {
         Ok(next_depth)
     }
 
-    #[partial]
-    fn emit_cond(&mut self, test: Operand, t_body: &Body<'_>, f_body: &Body<'_>, cur_depth: u64) -> Result<(), Stop> {
+    /// Tests, and enters the first body of a `Cond`.
+    fn emit_cond<'c>(&mut self, test: Operand, t_body: Body<'c>, f_body: Body<'c>, walk: &mut Walk<'c, After<'c>>) {
         let end = self.b.new_label();
         self.load_word(test, X0);
         if f_body.is_empty() {
             self.b.test(false, end);
-            self.emit_body(t_body, cur_depth)?;
+            self.enter_body(walk, t_body, After::LastBranch(end));
         } else if t_body.is_empty() {
             self.b.test(true, end);
-            self.emit_body(f_body, cur_depth)?;
+            self.enter_body(walk, f_body, After::LastBranch(end));
         } else {
             let other = self.b.new_label();
             self.b.test(false, other);
-            self.emit_body(t_body, cur_depth)?;
-            self.b.b(end);
-            self.b.bind(other);
-            self.emit_body(f_body, cur_depth)?;
+            self.enter_body(walk, t_body, After::OnTrue(f_body, other, end));
         }
-        self.b.bind(end);
-        Ok(())
-    }
-
-    #[partial]
-    fn emit_switch(
-        &mut self,
-        scrut: Operand,
-        arms: &mir::List<'_, mir::Arm<'_>>,
-        otherwise: &Body<'_>,
-        cur_depth: u64,
-    ) -> Result<(), Stop> {
-        let arm_labels = self.emit_switch_tests(scrut, arms)?;
-        let l_end = self.b.new_label();
-
-        // Fall through to `otherwise`
-        self.emit_body(otherwise, cur_depth)?;
-        self.b.b(l_end);
-
-        let mut ai: usize = 0;
-        for arm in arms.clone() {
-            if let Some(&albl) = arm_labels.get(ai) {
-                self.b.bind(albl);
-                self.emit_body(&arm.body, cur_depth)?;
-                self.b.b(l_end);
-            }
-            ai = ai.wrapping_add(1);
-        }
-        self.b.bind(l_end);
-        Ok(())
     }
 
     /// Jumps to the arm that has the value, or goes on. Gives the arms' labels.
@@ -2868,34 +3099,6 @@ impl<'a, 'b> FnCtx<'a, 'b> {
             ai = ai.wrapping_add(1);
         }
         Ok(arm_labels)
-    }
-
-    #[partial]
-    fn emit_block(&mut self, inner: &Body<'_>, cur_depth: u64) -> Result<(), Stop> {
-        let l_end = self.b.new_label();
-        self.exits.push(l_end);
-        self.emit_body(inner, cur_depth)?;
-        let _ = self.exits.pop();
-        self.b.bind(l_end);
-        Ok(())
-    }
-
-    #[partial]
-    fn emit_loop(&mut self, inner: &Body<'_>, cur_depth: u64) -> Result<(), Stop> {
-        let l_top = self.b.new_label();
-        self.b.bind(l_top);
-        self.exits.push(l_top);
-        let (number, around) = (self.loops.len(), self.in_loop);
-        self.loops.push(LoopAt { top: self.statement, end: self.statement, around });
-        self.in_loop = Some(number);
-        self.emit_body(inner, cur_depth)?;
-        self.in_loop = around;
-        if let Some(of) = self.loops.get_mut(number) {
-            of.end = self.statement;
-        }
-        let _ = self.exits.pop();
-        self.b.b(l_top);
-        Ok(())
     }
 
     /// Emits a statement that holds no others.
@@ -3067,7 +3270,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                         self.b.bind(done);
                     }
                 }
-                // `emit_statements` has these.
+                // `begin` has these.
                 Statement::WithStorage(..)
                 | Statement::WithWitness(..)
                 | Statement::Cond(..)
@@ -3144,29 +3347,21 @@ fn nests_past(types: &Types<'_>, arguments: &[Concrete], most: usize) -> bool {
     false
 }
 
-/// The most copies that `emit_opening` makes of any statement in the body.
+/// The most copies that `next_arm` makes of any statement in the body.
 fn copies_of(interner: &Interner, body: &Body<'_>) -> u64 {
     let mut most = 1u64;
-    for stmt in body.clone() {
-        let copies = match stmt {
-            Statement::WithWitness(_, trait_id, _, _, inner) => {
-                let witnesses = interner.witnesses_of(trait_id).len() as u64;
-                copies_of(interner, &inner).saturating_mul(witnesses)
+    // Each statement comes with the number of copies of the body that holds it.
+    let mut walk = Preorder::new(body.clone(), 1u64);
+    while let Some((statement, copies)) = walk.next() {
+        match &statement {
+            Statement::WithWitness(_, trait_id, _, _, _) => {
+                let witnesses = interner.witnesses_of(*trait_id).len() as u64;
+                let inside = copies.saturating_mul(witnesses);
+                most = most.max(inside);
+                walk.enter(&statement, inside);
             }
-            Statement::WithStorage(_, _, inner) | Statement::Block(inner) | Statement::Loop(inner) => {
-                copies_of(interner, &inner)
-            }
-            Statement::Cond(_, t, f) => copies_of(interner, &t).max(copies_of(interner, &f)),
-            Statement::Switch(_, arms, otherwise) => {
-                let mut of_arms = copies_of(interner, &otherwise);
-                for arm in arms.clone() {
-                    of_arms = of_arms.max(copies_of(interner, &arm.body));
-                }
-                of_arms
-            }
-            _ => 1,
-        };
-        most = most.max(copies);
+            _ => walk.enter(&statement, copies),
+        }
     }
     most
 }

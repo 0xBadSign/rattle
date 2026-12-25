@@ -34,3 +34,9 @@
 # The lint looks a name up through the globs of a module, and the path of each glob through those of its own. That goes
 # down at most 8 times, so each of the two is on the stack 9 times at most.
 9 rattle::lint::crate_items::impl-CrateItems-a::find_within rattle::lint::crate_items::impl-CrateItems-a::through_globs
+
+# The ARM64 backend starts over once, with long branches, when the code is too large for short ones.
+2 arm64_macos::emit_program
+
+# A constant of an impl that forwards to another is read through it. A depth of 65 ends the chain.
+66 arm64_macos::emit::impl-FnCtx-a-b::emit_read_constant
