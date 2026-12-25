@@ -106,7 +106,8 @@ def script_steps():
         PY + ["-m", "unittest", "discover", "-s", "rattle/bazel", "-p", "test_*.py"])
     add("tests-cargo-rattle", "scripts", "unit tests of cargo-rattle",
         PY + ["-m", "unittest", "discover", "-s", "stack/cargo-rattle/tests", "-p", "test_*.py"])
-    add("tests-rattle-sh", "scripts", "unit tests of stack/rattle.sh", PY + ["-m", "unittest", "discover", "-s", "stack", "-p", "test_rattle_sh.py"],
+    add("tests-stack", "scripts", "unit tests of stack/rattle.sh and of each crate's Rattle.json",
+        PY + ["-m", "unittest", "discover", "-s", "stack", "-p", "test_*.py"],
         need="bash", hint="bash is not installed")
     add("tests-learn", "scripts", "ten small proofs: the pages are true (and the proofs too, with a compiler)",
         PY + ["-m", "unittest", "discover", "-s", "rattle/examples/learn", "-p", "test_*.py"])
