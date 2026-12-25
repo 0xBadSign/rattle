@@ -82,7 +82,8 @@ fn target_name(target: Target) -> &'static str {
 pub struct MadeFor {
     /// The one that decided the crate's own files and its `cfg`.
     pub target: Target,
-    /// Another one that some interface below it was made for, so that this file may hold values of both.
+    /// Another one that some interface below it was made for, so that this file may hold values of both. Of several it is an
+    /// ARM64 one, since `check_for_build` refuses each of those, and may take the others.
     pub over: Option<Target>,
 }
 
@@ -100,7 +101,7 @@ impl MadeFor {
     }
 
     fn note_target(&mut self, found: Target) {
-        if self.over.is_none() && found != self.target {
+        if found != self.target && (self.over.is_none() || is_arm64(found)) {
             self.over = Some(found);
         }
     }
@@ -159,6 +160,43 @@ pub fn check_for_proof(path: &str, made: MadeFor, kind: Kind) -> Result<(), Stri
         "error: {path} is the `{}`, and every proof is about `x86_64-linux`; make {what} again with no `--target`",
         kind.name_for(made)
     ))
+}
+
+/// A `build` takes no crate that is already built for another target, or over one that was, if one of the two targets is an
+/// ARM64 one. Each has an `std` with numbers of its own, and nothing else would say that a program's `cfg` picks others.
+/// Between Linux and Windows on x86-64 it takes a mix.
+pub fn check_for_build(path: &str, made: MadeFor, kind: Kind, target: Target) -> Result<(), String> {
+    let is_over_another = match made.over {
+        Some(other) => is_refused(other, target),
+        None => false,
+    };
+    if !is_refused(made.target, target) && !is_over_another {
+        return Ok(());
+    }
+    let (what, over) = match made.over {
+        None => ("this crate's files", String::new()),
+        Some(other) => (
+            "the files of this crate and of those below it",
+            format!(" over a crate for `{}`", other.name()),
+        ),
+    };
+    Err(format!(
+        "error: {path} is the `{}` for `{}`{over}, and this build is for `{}`; make {what} again with `--target {2}`",
+        kind.name(),
+        made.target.name(),
+        target.name()
+    ))
+}
+
+fn is_refused(found: Target, target: Target) -> bool {
+    found != target && (is_arm64(found) || is_arm64(target))
+}
+
+fn is_arm64(target: Target) -> bool {
+    match target {
+        Target::Arm64Macos | Target::Arm64Linux => true,
+        Target::X86_64Linux | Target::X86_64Windows => false,
+    }
 }
 
 fn split_versions(bytes: &[u8]) -> Option<(Versions, &[u8])> {

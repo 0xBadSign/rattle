@@ -22,6 +22,12 @@ on:
       - "rattle/compiler/backend/arm64/**"
       - "rattle/compiler/backend/build/**"
       - "rattle/compiler/cli/**"
+      # What reads the target's name, for `cfg` and for a module's file
+      - "rattle/compiler/driver/**"
+      - "rattle/compiler/syntax/expand/**"
+      - "rattle/tests/**/*.arm64-macos.*"
+      - "rattle/tests/dialect/conditions/targets/**"
+      - "tools/library/test_darwin_numbers.py"
   workflow_dispatch:
 
 permissions: {}
@@ -144,6 +150,14 @@ jobs:
         run: |
           python3 -B rattle/bootstrap/macos/tests/arm64_incremental/run_tests.py --target arm64-macos --rattle "$PACKAGE/rattle" --jobs 3 2>&1 | tee "$RUNNER_TEMP/incremental.log"
           python3 -B .github/scripts/rattle_macos_verdict.py incremental "$RUNNER_TEMP/incremental.log"
+      # `cfg` and `std::env::consts` of each target, compared with rustc's, and the Mac's in a program that is built and run.
+      - name: The values of the targets
+        if: ${{ !cancelled() }}
+        run: RATTLE="$PACKAGE/rattle" bash rattle/tests/dialect/conditions/targets/targets.sh "$RUNNER_TEMP/targets" 2>&1 | tee "$RUNNER_TEMP/targets.log"
+      # The lists of macOS's numbers and texts in that test, compared with those that this Mac has
+      - name: The numbers of macOS
+        if: ${{ !cancelled() }}
+        run: python3 -B -m unittest discover -v -s tools/library -p 'test_darwin_numbers.py' 2>&1 | tee "$RUNNER_TEMP/numbers.log"
       - name: cargo rattle new, build, run, check, test
         if: ${{ !cancelled() }}
         env:

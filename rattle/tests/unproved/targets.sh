@@ -167,3 +167,110 @@ for other in x86_64-windows arm64-macos aarch64-linux; do
     # A step that leads to no proof takes them, as ever: this one is for x86-64 Linux.
     step object app --baseline "${core_[@]}" --interface other.rti --codegen-interface other.rtc app.rt
 done
+
+# An ARM64 `build` takes only what was made for its target, with all below it, and no other `build` takes what was made for an
+# ARM64 one: the numbers of another `std` aren't those that the program's `cfg` picks.
+# built TARGET: `core`, `used`, and `unused`, which no program here needs.
+built() {
+    mkdir -p "built/$1"
+    built_crate "$1/core" "$1" "$core"
+    built_crate "$1/unused" "$1" low.rt $(over_core "$1")
+    built_crate "$1/used" "$1" low.rt $(over_core "$1")
+}
+over_core() { echo --interface "built/$1/core.rti" --codegen-interface "built/$1/core.rtc"; }
+# built_crate NAME TARGET SOURCE [OPTION...]
+built_crate() {
+    local options=(--target "$2" --crate-name "${1#*/}" --library-crates core "${@:4}")
+    "$rattle" interface "${options[@]}" --codegen-output "built/$1.rtc" --output "built/$1.rti" "$3"
+    "$rattle" bodies "${options[@]}" --output "built/$1.rtb" "$3"
+}
+# build_refuses PATH KIND "TARGET[ over TARGET]" CRATE...
+build_refuses() {
+    local what="for \`${3%% *}\`, and" again="make this crate's files again"
+    [[ $3 != *over* ]] || what="for \`${3%% *}\` over a crate for \`${3##* }\`, and" again="make the files of this crate and of those below it again"
+    for level in "${levels[@]}"; do
+        refuses "error: built/$1 is the \`$2\` $what this build is for \`$own\`; $again with \`--target $own\`" \
+            build --unproved --target $own $level "${@:4}" < /dev/null
+        [[ ! -e app.build ]] || { echo "build left a program from built/$1"; exit 1; }
+    done
+}
+echo 'pub fn value() -> u8 { 1 }' > low.rt
+echo 'fn main() -> u8 { 0 }' > uses.rt
+echo 'fn main() -> u8 { used::value() }' > uses_used.rt
+all=(x86_64-linux x86_64-windows arm64-macos aarch64-linux)
+for made in "${all[@]}"; do built $made; done
+# For Windows only a `rattle` that runs there builds. Any other one refuses the target, whatever the crates were made for.
+for made in arm64-macos aarch64-linux; do
+    refuses 'link_windows' build --unproved --target x86_64-windows -O3 core=built/$made/core.rti app=uses.rt,core
+    [[ ! -e app.build ]] || { echo "build left a program for Windows over $made"; exit 1; }
+done
+for own in x86_64-linux arm64-macos aarch64-linux; do
+    # For x86-64 only `-O3` reads the bodies, and every level the interfaces.
+    if [[ $own == x86_64-linux ]]; then
+        levels=("" --baseline --incremental)
+        for made in arm64-macos aarch64-linux; do
+            build_refuses $made/core.rti interface $made core=built/$made/core.rti app=uses.rt,core
+        done
+    fi
+    levels=(-O3)
+    [[ $own == x86_64-linux ]] || levels+=("" --incremental)
+    mkdir -p built/mixed
+    core_=core=built/$own/core.rti
+    app=(app=uses_used.rt,core,used)
+    step build app --unproved -O3 --target $own $core_ unused=built/$own/unused.rti,core used=built/$own/used.rti,core "${app[@]}"
+    [[ -s app.build ]] || { echo "no program for $own"; exit 1; }
+    rm app.build
+    for made in "${all[@]}"; do
+        [[ $made != "$own" ]] || continue
+        # Between these two `build` takes a mix.
+        [[ $own/$made != x86_64-linux/x86_64-windows ]] || continue
+        build_refuses $made/core.rti interface $made core=built/$made/core.rti app=uses.rt,core
+        # Of a crate that the source doesn't need, `build` reads only the bodies.
+        build_refuses $made/unused.rtb bodies $made $core_ unused=built/$made/unused.rti,core app=uses.rt,core
+        # Each of the three files tells it, so none is left from before.
+        for file in rtc:codegen-interface rtb:bodies; do
+            cp built/$own/used.* built/mixed
+            cp built/$made/used.${file%:*} built/mixed
+            build_refuses mixed/used.${file%:*} ${file#*:} $made $core_ used=built/mixed/used.rti,core "${app[@]}"
+        done
+        # A crate that was made for another target, over the right ones, and the other way round.
+        built_crate mixed/used $made low.rt $(over_core $own)
+        build_refuses mixed/used.rti interface "$made over $own" $core_ used=built/mixed/used.rti,core "${app[@]}"
+        built_crate mixed/used $own low.rt $(over_core $made)
+        build_refuses mixed/used.rti interface "$own over $made" $core_ used=built/mixed/used.rti,core "${app[@]}"
+    done
+done
+
+# An interface names one other target. Of several it is an ARM64 one, else a crate for Windows between would hide it from `build`, and the
+# program would have its values. linked_crate NAME TARGET SOURCE [DEPENDENCY...] writes the object too, so that nothing else stops the `build`.
+linked_crate() {
+    local dependency made_from=("$2" "$3") bodies=("built/chain/$1.rtb")
+    for dependency in "${@:4}"; do
+        made_from+=(--interface "built/chain/$dependency.rti" --codegen-interface "built/chain/$dependency.rtc")
+        bodies+=("built/chain/$dependency.rtg")
+    done
+    built_crate "chain/$1" "${made_from[@]}"
+    "$rattle" export --crate-name "$1" --output "built/chain/$1.rtg" "built/chain/$1.rtb"
+    "$rattle" object -O3 --crate-name "$1" --library-crates core --output "built/chain/$1.rts" "${bodies[@]}"
+}
+mkdir built/chain
+echo 'pub mod own; pub const VALUE: u8 = own::VALUE;' > lowest.rt
+echo 'pub const VALUE: u8 = lowest::VALUE;' > between.rt
+echo 'pub const VALUE: u8 = between::VALUE;' > highest.rt
+echo 'fn main() -> u8 { highest::VALUE }' > uses_highest.rt
+own=x86_64-linux
+levels=("" --incremental)
+linked_crate linux x86_64-linux low.rt
+for made in arm64-macos aarch64-linux; do
+    linked_crate lowest $made lowest.rt
+    # For Windows too, over one for Linux first, as `core` often is. Only a `rattle` on Windows has a `build` that reads this.
+    linked_crate between x86_64-windows between.rt linux lowest
+    says built/chain/between.rti "interface for x86_64-windows over $made"
+    # The other order: a later one for Linux doesn't take its place.
+    linked_crate between x86_64-windows between.rt lowest linux
+    says built/chain/between.rti "interface for x86_64-windows over $made"
+    linked_crate between x86_64-windows between.rt lowest
+    linked_crate highest x86_64-linux highest.rt between
+    build_refuses chain/highest.rti interface "x86_64-linux over $made" lowest=built/chain/lowest.rti between=built/chain/between.rti,lowest \
+        highest=built/chain/highest.rti,between app=uses_highest.rt,highest
+done

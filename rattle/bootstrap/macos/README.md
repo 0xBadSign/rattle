@@ -52,6 +52,12 @@ reproducibility for that configuration. It cannot establish compiler correctness
 Use a fresh worktree for independent builds since the builder shares a Cargo
 workspace and the generated logic tables within one checkout.
 
+To build with a `rattle` from before this tree, use `build_rattle.py build-rattle
+RATTLE FOLDER --older-compiler`. Such a compiler takes no `--target arm64-macos`
+where it reads source, so what it makes has Linux's error numbers in its own
+messages, and other bytes than the compiler that CI makes. Let the result build
+the tree once more to get those.
+
 `check_native.py` checks that `--print compiler-path` resolves a symlink to
 the compiler. To run the separate [refusal tests](../../tests/unproved/refusals.sh),
 put GNU `realpath` on `PATH`. They use `realpath -s`, which macOS lacks.
@@ -67,8 +73,9 @@ build/hello
 Use the whole-program `build` command above for ARM64. The low-level
 `object`, `imports` and `link` commands implement the x86-64 pipeline, and
 refuse an ARM64 target. `arm64-link` takes no other, and has no default. Give
-each step of one program the same `--target`: a file of MIR doesn't say which
-target it was made for, and `arm64-link` takes a mix in silence.
+each step of one program the same `--target`. `build` refuses a crate that is
+already built for another target. But a file of MIR doesn't say which target it
+was made for, so `arm64-link` takes a mix in silence.
 
 ## Numbers that Linux and Darwin give differently
 

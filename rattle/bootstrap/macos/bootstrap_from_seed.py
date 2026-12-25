@@ -59,7 +59,7 @@ def bootstrap(seed, jobs, stage):
     with TemporaryDirectory(dir=stage) as tmp:
         folder = Path(tmp)
         units = build.compile_graph(seed, "compiler/cli/bootstrap", folder, jobs=jobs,
-                                    source_root=lambda c: seed_root(c, folder / "sources"))
+                                    source_root=lambda c: seed_root(c, folder / "sources"), target=None)
         binary = build.link_stage(seed, folder, units, "bootstrap", folder / "bootstrap")
         check_binary(binary)
         binary.replace(stage / "bootstrap")
@@ -73,7 +73,8 @@ def smoke(jobs, stage):
         # The compatibility files have already been discarded. Compile the original library.
         units = build.compile_graph(compiler, "library/std", folder, jobs=jobs)
         source = SOURCE / "examples/hello-world-timing/rattle/src/main.rt"
-        build.run_step(compiler, folder, "hello", "mir", [str(source)], ["library/core", "library/std"])
+        build.run_step(compiler, folder, "hello", "mir", ["--target", build.TARGET, str(source)],
+                       ["library/core", "library/std"])
         binary = build.link_stage(compiler, folder, [*units, "hello"], "hello", folder / "hello")
         check_binary(binary)
         sp.run(["file", binary], check=True)

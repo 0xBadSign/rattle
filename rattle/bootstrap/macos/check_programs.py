@@ -355,7 +355,7 @@ class Builder:
             if output.exists():
                 return
             library = [built.crate.name] if is_library(built.crate) else []
-            words = [step, "--crate-name", built.crate.name, "--threads", self.threads, *crate_words(built.crate, library, built.is_tested), *options]
+            words = [step, "--target", "arm64-macos", "--crate-name", built.crate.name, "--threads", self.threads, *crate_words(built.crate, library, built.is_tested), *options]
             for dep in built.direct:
                 words += ["--interface", f"{dep.stem}.rti"]
                 if step in ("interface", "bodies", "test-list") or built.crate.attributes.get("const_eval"):
@@ -475,6 +475,7 @@ def check_errors(builder, test):
     given, package = test.attributes, test.label[2:].partition(":")[0]
     source, const_eval = path_of(absolute(given["src"], package)), given.get("const_eval", True)
     deps = [builder.crate(absolute(it, package)) for it in given.get("deps", [])]
+    # It has no `--target`, since `object` can't take an ARM64 one. So these are made for x86_64-linux, above crates made for arm64-macos.
     words = [*(["object", "--baseline"] if const_eval else ["interface"]), "--crate-name", "app", "--output", "/dev/null"]
     words += [] if deps else ["--library-crates", "app"]
     for dep in deps:
