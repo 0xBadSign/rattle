@@ -166,10 +166,10 @@ def _run_step(ctx, step, arguments, inputs, other_outputs = [], extension = None
     logic = logic_for(ctx, step)
     arguments = ["--checked-logic", logic.checked.path] + limits_for(ctx, step) + arguments
 
-    if ctx.var.get("step_caches", "keep") == "drop":
+    if ctx.var.get("step_caches", "drop") != "keep":
         # antt trusts the cache beside a step's output, and only the recheck of a proved compiler reads it afterwards
         # (bootstrap/recheck/caches.sh). step_cache.sh empties it before the step and removes it when the step ends,
-        # however it ends, so nothing carries over. Take `--config=small-disk` to build this way.
+        # however it ends, so nothing carries over. Take `--config=keep-caches` for what that recheck reads.
         action = _prover_action(ctx, step, logic, output, ctx.attr.threads, arguments, [logic.checked] + inputs, other_outputs)
         action["env"] = action["env"] | {"RATTLE_STEP_CACHE": output.path + ".cache"}
         actions_for(ctx).run_shell(
