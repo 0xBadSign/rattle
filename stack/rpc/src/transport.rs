@@ -143,7 +143,41 @@ impl HttpTransport {
 
 #[cfg(test)]
 mod tests {
-    use super::HttpTransport;
+    use super::{HttpTransport, Transport};
+    use std::io::ErrorKind;
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    /// Another server than the transport's: its port is the base's port with the start of the path appended.
+    /// Nothing may reach it, neither by the buffered way nor by the streaming one.
+    #[test]
+    fn a_path_cannot_take_the_cookies_to_another_server() {
+        let other = TcpListener::bind("127.0.0.1:0").unwrap();
+        other.set_nonblocking(true).unwrap();
+        let port = other.local_addr().unwrap().port();
+        let mut transport = HttpTransport::new(&format!("http://127.0.0.1:{}", port / 10));
+        transport.options.timeout = Duration::from_millis(500);
+        transport.keep("sid=secret");
+        let path = format!("{}/x", port % 10);
+        let refused = "the request path must start with /".to_string();
+        assert_eq!(transport.post(&path, "application/json", b"[]".to_vec()), Err(refused.clone()));
+        assert_eq!(transport.post_with(&path, "application/json", b"[]".to_vec(), &[]), Err(refused.clone()));
+        assert_eq!(transport.open(&path, "application/json", b"[]".to_vec(), &[]).err(), Some(refused));
+        assert_eq!(other.accept().map(drop).map_err(|e| e.kind()), Err(ErrorKind::WouldBlock));
+    }
+
+    #[test]
+    fn a_path_cannot_extend_the_host_name() {
+        let transport = HttpTransport::new("http://example.test");
+        transport.keep("sid=secret");
+        for path in [".other.test/x", ":81/x", "@other.test/x"] {
+            assert!(transport.request(path, "application/json", b"[]", &[]).is_err(), "{path}");
+        }
+        for path in ["//other.test/x", "/@other.test", "/:81"] {
+            let request = transport.request(path, "application/json", b"[]", &[]).unwrap();
+            assert_eq!((request.url().host.as_str(), request.url().port), ("example.test", 80), "{path}");
+        }
+    }
 
     #[test]
     fn request_paths_start_with_a_slash() {
