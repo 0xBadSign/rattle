@@ -931,7 +931,8 @@ def planted(crate, patterns, wanted, kinds, promises):
     top = crate.root.parent
     for path in sorted(top.rglob("*.rt")):
         name = path.relative_to(crate.folder).as_posix()
-        if name.endswith(".windows.rt") or not any(fnmatch.fnmatch(name, p) for p in patterns):
+        # A file `NAME.WORD.rt` is another target's, and no proof reads it.
+        if "." in path.stem or not any(fnmatch.fnmatch(name, p) for p in patterns):
             continue
         if crate.root.parent == path.parent and crate.root.name != "lib.rt" and path != crate.root:
             continue  # its folder also holds other crates, as stack/crypto/src does

@@ -3,7 +3,7 @@
 
 //! What a build says holds is what `cfg` finds to hold.
 
-use expansion::{Conditions, Configuration, Tests, erase_in_file};
+use expansion::{Conditions, Configuration, Target, Tests, erase_in_file};
 use syntax::Input;
 
 fn holds(configuration: &Configuration, condition: &str) -> bool {
@@ -43,7 +43,7 @@ fn a_setting_that_is_off_is_left_out() {
 #[test]
 fn a_crate_for_windows_has_windows_values() {
     let mut configuration = Configuration::without_features(Tests::Erased);
-    configuration.is_windows = true;
+    configuration.target = Target::X86_64Windows;
     let settings = configuration.settings();
     for on in [
         "windows",

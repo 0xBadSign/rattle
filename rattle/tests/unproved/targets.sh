@@ -4,7 +4,7 @@
 
 # Checks that `--target x86_64-windows` lets a file NAME.windows.rt stand in for NAME.rt, that the default target
 # reads what it always read, and that a step which makes or checks a proof refuses the target, and the interfaces made
-# for it.
+# for it or for an ARM64 target.
 set -euo pipefail
 
 rattle=$(realpath -s "$RATTLE")
@@ -83,7 +83,7 @@ refuses 'unknown target `x86_64-macos`' mir --target x86_64-macos twin/app.rt
 mkdir values && cd values
 echo 'pub mod own; pub use own::VALUE; pub const fn value() -> u8 ensures { result ≡ 1 } { 1 }' > low.rt
 echo 'pub const VALUE: u8 = 1;' > own.rt
-echo 'pub const VALUE: u8 = 2;' > own.windows.rt
+echo 'pub const VALUE: u8 = 2;' | tee own.windows.rt own.arm64-macos.rt > own.aarch64-linux.rt
 echo 'pub fn array() -> [u8; low::VALUE as usize] { [0; low::VALUE as usize] }' > middle.rt
 echo 'fn main() -> u8 ensures { result ≡ 2 } { low::VALUE } #[cfg(test)] mod tests { #[test] fn holds() {} }' > app.rt
 
@@ -142,7 +142,7 @@ proof_refuses() {
 }
 core_=(--interface ../core.interface --codegen-interface ../core.codegen-interface)
 
-for other in x86_64-windows; do
+for other in x86_64-windows arm64-macos aarch64-linux; do
     "$rattle" interface --target $other --crate-name core --library-crates core --output own_core.rti --codegen-output own_core.rtc "$core"
     says own_core.rti "interface for $other"
     below=(--interface own_core.rti --codegen-interface own_core.rtc)

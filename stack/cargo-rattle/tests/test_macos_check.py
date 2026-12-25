@@ -65,15 +65,42 @@ class CheckTests(Project):
         self.assertEqual(code, 0, out + err)
         builds = [c for c in seen if c[1] == "build"]
         self.assertEqual(len(builds), 1)
-        # the warnings, as on Linux; the compiler takes an ARM64 target only for a step that makes code
+        # the warnings, as on Linux, about the files and the `cfg` that the program is built from
         self.assertEqual([c[1] for c in seen if c[1] != "build"], ["lint"])
-        self.assertNotIn("--target", seen[-1])
+        self.assertEqual(seen[-1][seen[-1].index("--target") + 1], "arm64-macos")
         command = builds[0]
         self.assertEqual(command[1:3], ["build", "--unproved"])
         self.assertEqual(command[command.index("--target") + 1], "arm64-macos")
         self.assertNotIn(self.folder.joinpath("target", "debug").as_posix(), command[command.index("--output") + 1])
         self.assertTrue((self.folder / "target" / "check").is_dir())
         self.assertNotIn("only Linux", out + err)
+
+    def test_a_module_with_a_file_for_a_mac_alone_is_linted_for_the_mac_and_again_after_an_edit(self):
+        main, own = (self.folder / "src" / name for name in ("main.rt", "own.arm64-macos.rt"))
+        main.write_text("mod own;\n" + main.read_text(encoding="utf-8"), encoding="utf-8")
+        for value, wanted in ((1, 1), (1, 0), (2, 1)):
+            own.write_text("pub const VALUE: u8 = %d;\n" % value, encoding="utf-8")
+            seen = []
+            with mock.patch.object(m.Build, "run", fake_build(seen)), _cwd(self.folder):
+                code, out, err = run_cargo_rattle("check", "--compiler", str(self.package))
+            self.assertEqual(code, 0, out + err)
+            lints = [c for c in seen if c[1] == "lint"]
+            self.assertEqual(len(lints), wanted, value)
+            for command in lints:
+                self.assertEqual(command[command.index("--target") + 1], "arm64-macos")
+
+    def test_warnings_deny_fails_if_an_older_compiler_does_not_lint_for_the_mac(self):
+        build = fake_build([])
+
+        def run(job, command, *rest, **keywords):
+            if command[1] == "lint" and "--target" in command:
+                return 1, "", "error: only `build`, `arm64-link` and `verdict` take an ARM64 `--target`\n"
+            return build(job, command, *rest, **keywords)
+        for more, wanted in ((), 0), (("--warnings", "deny"), 101):
+            with mock.patch.object(m.Build, "run", run), _cwd(self.folder):
+                code, out, err = run_cargo_rattle("check", "--compiler", str(self.package), *more)
+            self.assertEqual(code, wanted, out + err)
+            self.assertIn("`rattle lint` could not run on `hello`", err)
 
     def test_check_names_the_error_that_the_compiler_found_and_fails(self):
         def run(job, command, *rest, **keywords):

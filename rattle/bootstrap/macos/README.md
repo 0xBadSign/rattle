@@ -65,11 +65,14 @@ build/hello
 ```
 
 Use the whole-program `build` command above for ARM64. The low-level
-`object`, `imports` and `link` commands implement the x86-64 pipeline. In this
-revision they can accept an ARM64 target and emit the wrong format. A separate
-driver change rejects those requests and checks the target of `arm64-link`.
+`object`, `imports` and `link` commands implement the x86-64 pipeline, and
+refuse an ARM64 target. `arm64-link` takes no other, and has no default. Give
+each step of one program the same `--target`: a file of MIR doesn't say which
+target it was made for, and `arm64-link` takes a mix in silence.
 
 ## Numbers that Linux and Darwin give differently
+
+`cfg` and `std::env::consts` still say x86-64 Linux, whose numbers `std` takes and gives.
 
 A program for this port is written for Linux: it calls `std::os::linux`, with Linux's numbers, structures and error
 numbers. `rattle/compiler/backend/arm64/src/runtime.rt` turns each call into Darwin's, and `darwin.rt` lists which

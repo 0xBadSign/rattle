@@ -21,6 +21,7 @@ import sys
 
 PAIRS = {
     "links": ("fs/links.rt", "fs/links.windows.rt"),
+    "consts": ("env/consts.rt", "env/consts.windows.rt"),
     "env": ("env.rt", "env.windows.rt"),
     "strings": ("env/strings.rt", "env/strings.windows.rt"),
     "lookup": ("net/lookup.rt", "net/lookup.windows.rt"),
@@ -62,6 +63,15 @@ INTERFACE_DIFFERENCES = {
         ("        self.signaled() && self.0 & 0x80 != 0\n        self.0 == 0xffff", "        false\n        false", "no core dump, and nothing to continue"),
         ("struct Raw(i32);\nimpl Debug for Raw {", "struct Inner(u32);\nimpl Debug for Inner {", "private; Rust prints another name around the number"),
     ],
+    "consts": [
+        ("pub const FAMILY: &str = \"unix\";", "pub const FAMILY: &str = \"windows\";", "the constants of the target"),
+        ("pub const OS: &str = \"linux\";", "pub const OS: &str = \"windows\";", "the constants of the target"),
+        ("pub const DLL_EXTENSION: &str = \"so\";", "pub const DLL_EXTENSION: &str = \"dll\";", "the constants of the target"),
+        ("pub const DLL_PREFIX: &str = \"lib\";", "pub const DLL_PREFIX: &str = \"\";", "the constants of the target"),
+        ("pub const DLL_SUFFIX: &str = \".so\";", "pub const DLL_SUFFIX: &str = \".dll\";", "the constants of the target"),
+        ("pub const EXE_EXTENSION: &str = \"\";", "pub const EXE_EXTENSION: &str = \"exe\";", "the constants of the target"),
+        ("pub const EXE_SUFFIX: &str = \"\";", "pub const EXE_SUFFIX: &str = \".exe\";", "the constants of the target"),
+    ],
     "control": [
         ("use crate::fs::{AsPath, File, Metadata, OpenOptions, Permissions};",
          "use crate::fs::{AsPath, File, Metadata, OpenOptions, Permissions, metadata};", "copy asks the size of the target"),
@@ -75,13 +85,6 @@ INTERFACE_DIFFERENCES = {
         ('#[never_panics]\nfn set_of(signals: &[Signal]) -> [u8; 8]\n    ensures value { result ≡ specs.signals.as_bytes (specs.signals.bits signals.now) }\n    ensures allowed { specs.linux.may_start "rt_sigprocmask_block" [ result ] ≡ true }\n{', '', '`set_of` makes the signal mask of Linux and is gone'),
     ],
     "env": [
-        ("    pub const FAMILY: &str = \"unix\";", "    pub const FAMILY: &str = \"windows\";", "the constants of the target"),
-        ("    pub const OS: &str = \"linux\";", "    pub const OS: &str = \"windows\";", "the constants of the target"),
-        ("    pub const DLL_EXTENSION: &str = \"so\";", "    pub const DLL_EXTENSION: &str = \"dll\";", "the constants of the target"),
-        ("    pub const DLL_PREFIX: &str = \"lib\";", "    pub const DLL_PREFIX: &str = \"\";", "the constants of the target"),
-        ("    pub const DLL_SUFFIX: &str = \".so\";", "    pub const DLL_SUFFIX: &str = \".dll\";", "the constants of the target"),
-        ("    pub const EXE_EXTENSION: &str = \"\";", "    pub const EXE_EXTENSION: &str = \"exe\";", "the constants of the target"),
-        ("    pub const EXE_SUFFIX: &str = \"\";", "    pub const EXE_SUFFIX: &str = \".exe\";", "the constants of the target"),
         ("", "use crate::os::windows::env::{environment, inputs};", "the twin reads `inputs::ensure` and compares names"),
         ("fn after_name(mut name: &[u8], mut entry: &'static [u8]) -> Option<&'static [u8]>", "fn after_name(name: &[u8], entry: &'static [u8]) -> Option<&'static [u8]>", "private; the twin does not walk `name` and `entry` away"),
     ],
@@ -178,7 +181,7 @@ def main():
                        f"or lacks allowed ones {missing}")
         # 2. The diff.
         diff = "".join(l.rstrip() + "\n"
-                       for l in difflib.unified_diff(a.split("\n"), b.split("\n"), original, twin, lineterm="", n=1))
+                       for l in difflib.unified_diff(a.splitlines(), b.splitlines(), original, twin, lineterm="", n=1))
         path = os.path.join(here, name + ".diff")
         if write:
             with open(path, "w", encoding="utf-8", newline="\n") as f:

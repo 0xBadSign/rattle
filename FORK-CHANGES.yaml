@@ -1570,3 +1570,25 @@ files:
   - {"path": "rattle/compiler/cli/rattle/src/testing.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: `--if-io-tests` of a step that makes a proof refuses one"}
   - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: `has_io_test` takes the arguments"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: which steps refuse one, and which take a mix"}
+  - {"path": "rattle/compiler/driver/src/lib.rt", "change": "edited", "why": "The target's own `std::env::consts`: exports `Target`"}
+  - {"path": "rattle/compiler/driver/src/session.rt", "change": "edited", "why": "The target's own `std::env::consts`: holds the modules that the target's rules for files refused"}
+  - {"path": "rattle/compiler/driver/src/modules.rt", "change": "edited", "why": "The target's own `std::env::consts`: `Session::set_target` in place of `set_windows`; `NAME.arm64-macos.rt` and `NAME.aarch64-linux.rt` beside `NAME.windows.rt`; a target with no file of its own beside one of them is an error, and so is a file whose word is a wrong one for the target"}
+  - {"path": "rattle/compiler/driver/src/modules/again.rt", "change": "edited", "why": "The target's own `std::env::consts`: asks the configuration for the target"}
+  - {"path": "rattle/compiler/driver/src/modules/asked.rt", "change": "edited", "why": "The target's own `std::env::consts`: a module that a macro declares, and that has no file for the target, is an error that names the file"}
+  - {"path": "rattle/compiler/resolve/src/collect/source.rt", "change": "edited", "why": "The target's own `std::env::consts`: `Unread` has every module of an expansion that no file was read for, and says which may be asked for"}
+  - {"path": "rattle/third_party/rust/compiler/resolve/src/collect.rt", "change": "edited", "why": "The target's own `std::env::consts`: the same"}
+  - {"path": "rattle/compiler/driver/src/outputs.rt", "change": "edited", "why": "The target's own `std::env::consts`: what `#![targets]` is checked against names every target"}
+  - {"path": "rattle/compiler/driver/src/scope.rt", "change": "edited", "why": "The target's own `std::env::consts`: asks the configuration for the target"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The target's own `std::env::consts`: the driver's `Target`; the steps that read source and write no code and no proof take the ARM64 targets; `check_target` names every target"}
+  - {"path": "rattle/compiler/cli/src/messages.rt", "change": "edited", "why": "The target's own `std::env::consts`: the error for a missing file of the target"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "The target's own `std::env::consts`: tells the session the target"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/crates.rt", "change": "edited", "why": "The target's own `std::env::consts`: each crate of `build` keeps its target"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/jobs.rt", "change": "edited", "why": "The target's own `std::env::consts`: tells the session the target"}
+  - {"path": "rattle/library/std/src/env.rt", "change": "edited", "why": "The target's own `std::env::consts`: `consts` is a file, so that each target has its own"}
+  - {"path": "rattle/tests/unproved/refusals.sh", "change": "edited", "why": "The target's own `std::env::consts`: which steps take an ARM64 `--target`, and a missing file of the target"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "The target's own `std::env::consts`: `--target` of an ARM64 target for the steps that read source, and its files"}
+  - {"path": "rattle/compiler/syntax/expand/src/conditions.rt", "change": "edited", "why": "The target's own values in `cfg`: a table of values for each target, which decides `unix` and `windows` too"}
+  - {"path": "rattle/tests/unproved/refusals.sh", "change": "edited", "why": "The target's own values in `cfg`: `--print cfg --target`"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "The target's own values in `cfg`: `cfg` of the ARM64 targets, `std`'s numbers there, and `--print cfg --target`"}
+  - {"path": "rattle/compiler/driver/src/modules.rt", "change": "edited", "why": "The target's own values in `cfg`: the comment of `set_target`"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The target's own values in `cfg`: the help of `--target` and of `--print cfg`"}
