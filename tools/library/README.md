@@ -20,6 +20,22 @@ what they are made from, and rustdoc writes them in a minute:
 
 `RUSTC` has to be the compiler of that toolchain.
 
+## What Rust's library has that ours lacks, by name, and the other way round
+
+`std_methods.py` lists the public inherent methods that differ, as `A TYPE NAME` (Rust's `std` has it and ours lacks it),
+`B TYPE NAME` (ours has it and Rust's lacks it) and `T TYPE NAME TRAIT` (ours has it inherent and Rust has it only as a
+method of `TRAIT`). It asks no compiler about types: it reads rustdoc's JSON for Rust and `rattle contract-list` for ours.
+`rattle lint` reads the result (`std_name_collision`) to warn of an `impl` whose method would run in one language and not
+in the other. A type is named by its last path segment, and a name that two types of one side share is left out.
+
+    python3 tools/library/std_methods.py --rustdoc DOC --contracts CONTRACTS --rust-version TEXT \
+      --output rattle/compiler/cli/rattle/src/lint/std_methods.rt
+    python3 tools/library/std_methods.py --check rattle/compiler/cli/rattle/src/lint/std_methods.rt
+    python3 -m unittest discover -s tools/library -p 'test_*.py'
+
+`DOC` is as above (the nightly's `rust-docs-json` has the same files), and `CONTRACTS` holds `core.contracts`,
+`alloc.contracts` and `std.contracts`, which `rattle contract-list` writes for each crate (`make-std.sh` runs it).
+
 ## What the answers mean
 
 | Word | Meaning |
