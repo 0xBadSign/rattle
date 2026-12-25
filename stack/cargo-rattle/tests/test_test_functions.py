@@ -378,13 +378,17 @@ class WithTheRealCompiler(unittest.TestCase):
                         .output()
                         .unwrap();
                     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-                    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+                    let said = String::from_utf8_lossy(&out.stdout);
+                    assert!(said.contains("1 passed") && said.contains("1 filtered out"));
                 }
             }
+
+            #[test]
+            fn not_named() {}
             """})
         code, out, err = self.run_tests("--test", "again")
         self.assertEqual(code, 0, out + err)
-        self.assertIn("1 passed", out)
+        self.assertIn("2 passed", out)
 
     def test_an_error_in_a_test_points_into_the_file(self):
         with (self.package / "tests" / "api.rt").open("a", encoding="utf-8") as file:
