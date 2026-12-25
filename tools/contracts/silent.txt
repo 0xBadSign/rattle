@@ -37,7 +37,6 @@ core::any::downcasts!::<&'a(dyn Any + $bound + 'b)>::downcast_ref: result
 core::any::downcasts!::<&'a(dyn Any + $bound + 'b)>::is: result
 core::any::outline::Outline::of: result
 core::any::outline::unproved::Outline::is: result
-core::array::from_mut: result, item
 core::array::iter::<IntoIter<T, N> as Clone>::clone: result
 core::array::repeat: result
 core::cell::<UnsafeCell<T>>::get_mut: result, self
