@@ -8,9 +8,11 @@ pub mod Limbs
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Prim.Native.Nat use bit_or, bit_xor
-from Rattle.mont.specs use value
-from Rattle.mont.crate.proofs.Limbs use flag, fs-math, item, pick, redc, round-math, sub-math, value-lt
-from Rattle.mont.crate.needs use final_subtract-returns-clause-bound-goal, final_subtract-returns-goal, round-returns-clause-bound-goal, round-returns-goal, sbb-returns-goal, select-returns-goal, sub-returns-clause-bound-goal, sub-returns-goal
+from Rattle.mont.specs use value, value5
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use [], ◌∷◌, ◌≡◌
+from Rattle.mont.crate.proofs.Limbs use flag, fs-math, item, mul-math, value5-zero, pick, redc, round-math, sub-math, value-lt
+from Rattle.mont.crate.needs use final_subtract-returns-clause-bound-goal, mul-returns-goal, mul-round-t-requires-clause-unnamed-1-goal, final_subtract-returns-goal, round-returns-clause-bound-goal, round-returns-goal, sbb-returns-goal, select-returns-goal, sub-returns-clause-bound-goal, sub-returns-goal
 
 pub ruleset default_tactic = (auto)
 
@@ -162,3 +164,38 @@ round-returns-clause-bound known =
       known.mac-c.range-field-0 known.mac-s0.range-field-0 known.mac-s1.range-field-0 known.mac-s2.range-field-0
       known.mac-s3.range-field-0 known.adc-s4.range-field-0 in
         rw (m0, m1, m2, m3) rm.1
+
+pub mul-round-t-requires-clause-unnamed-1 {𝓁} : mul-round-t-requires-clause-unnamed-1-goal {𝓁}
+mul-round-t-requires-clause-unnamed-1 known = omega (value5-zero, known.requires.unnamed-1)
+
+pub mul-returns {𝓁} : mul-returns-goal {𝓁}
+mul-returns known =
+    let k = known.args in
+    let b0 = item k.b.now 0 known.element-b.value omega known.element-b.is in
+    let b1 = item k.b.now 1 known.element-b-2.value omega known.element-b-2.is in
+    let b2 = item k.b.now 2 known.element-b-3.value omega known.element-b-3.is in
+    let b3 = item k.b.now 3 known.element-b-4.value omega known.element-b-4.is in
+    let r = known.round-t-4.result in
+    let x0 = item r 0 known.element-t.value omega known.element-t.is in
+    let x1 = item r 1 known.element-t-2.value omega known.element-t-2.is in
+    let x2 = item r 2 known.element-t-3.value omega known.element-t-3.is in
+    let x3 = item r 3 known.element-t-4.value omega known.element-t-4.is in
+    let x4 = item r 4 known.element-t-5.value omega known.element-t-5.is in
+    let A = value k.a.now in
+    let M = value k.m.now in
+    let T1 = value5 known.round-t.result in
+    let T2 = value5 known.round-t-2.result in
+    let T3 = value5 known.round-t-3.result in
+    let T4 = value5 r in
+    let s1 = known.round-t.ensures.value in
+    let s2 = known.round-t-2.ensures.value in
+    let s3 = known.round-t-3.ensures.value in
+    let s4 = known.round-t-4.ensures.value in
+    let e1 : 2 ^ 64 * T1 ≡ A * known.element-b.value + s1.0 * M = omega (s1.2, value5-zero) in
+    let e2 : 2 ^ 64 * T2 ≡ T1 + A * known.element-b-2.value + s2.0 * M = omega s2.2 in
+    let e3 : 2 ^ 64 * T3 ≡ T2 + A * known.element-b-3.value + s3.0 * M = omega s3.2 in
+    let e4 : 2 ^ 64 * T4 ≡ T3 + A * known.element-b-4.value + s4.0 * M = omega s4.2 in
+    let hx : T4 ≡ value [ known.element-t.value, known.element-t-2.value, known.element-t-3.value, known.element-t-4.value ] + 2 ^ 256 * known.element-t-5.value = omega (x0, x1, x2, x3, x4) in
+    let hR : value known.final_subtract.result ≡ T4 % M = rw hx known.final_subtract.ensures.value in
+    rw (b0, b1, b2, b3) (mul-math A known.element-b.value known.element-b-2.value known.element-b-3.value known.element-b-4.value M T1 T2 T3 T4
+      s1.0 s2.0 s3.0 s4.0 (value known.final_subtract.result) (omega known.requires.unnamed-1) e1 e2 e3 e4 hR)

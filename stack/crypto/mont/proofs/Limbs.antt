@@ -5,9 +5,9 @@
 
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bits use bit_and-two-pow-sub-one, bit_and-zero, bit_or-zero, zero-bit_or
-from native.List use get_elem?, get_elem?-eq-get_or, get_or, length
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, replicate
 from native.Nat use mul-le-mul, add-mul-mod_self_left, mod-eq_of_lt
-from Rattle.mont.specs use value
+from Rattle.mont.specs use value, value5
 from std.Logic use inl, inr, ◌⊎◌
 from std.List use List
 from std.Option use some, some-injective
@@ -114,3 +114,28 @@ round-math t0 t1 t2 t3 t4 a0 a1 a2 a3 bi m0 m1 m2 m3 s0 s1 s2 s3 s4 c1 c2 c3 c4 
     let c5z : c5 ≡ 0 = omega (ht, ab, hm, e0, e1, e2, e3, e4, b0, b1, b2, b3, b4) in
     let k0z : k0 ≡ 0 = omega (f0, redc, bk) in
     omega (ht, ab, qm, hm, c5z, k0z, e0, e1, e2, e3, e4, f0, f1, f2, f3, f4, b0, b1, b2, b3, b4)
+
+-- A number is its remainder plus a multiple of the divisor.
+pub div-mod : (x M : ℕ) → 0 < M → x ≡ x % M + M * (x / M)
+div-mod x M pos = grind
+
+-- The arithmetic of `mul`: T4 * 2^256 = A * B + M * Q, and R is T4 mod M.
+pub mul-math : (A B0 B1 B2 B3 M T1 T2 T3 T4 q1 q2 q3 q4 R : ℕ) → 0 < M
+    → 2 ^ 64 * T1 ≡ A * B0 + q1 * M
+    → 2 ^ 64 * T2 ≡ T1 + A * B1 + q2 * M
+    → 2 ^ 64 * T3 ≡ T2 + A * B2 + q3 * M
+    → 2 ^ 64 * T4 ≡ T3 + A * B3 + q4 * M
+    → R ≡ T4 % M
+    → (R * 2 ^ 256) % M ≡ (A * (B0 + 2 ^ 64 * B1 + 2 ^ 128 * B2 + 2 ^ 192 * B3)) % M
+mul-math A B0 B1 B2 B3 M T1 T2 T3 T4 q1 q2 q3 q4 R pos e1 e2 e3 e4 hR =
+    let k = T4 / M in
+    let hk : T4 ≡ R + M * k = omega (div-mod T4 M pos, hR) in
+    let total : R * 2 ^ 256 + M * (k * 2 ^ 256) ≡ A * (B0 + 2 ^ 64 * B1 + 2 ^ 128 * B2 + 2 ^ 192 * B3) + M * (q4 * 2 ^ 192 + q3 * 2 ^ 128 + q2 * 2 ^ 64 + q1) = grind (e1, e2, e3, e4, hk) in
+    let l : (R * 2 ^ 256 + M * (k * 2 ^ 256)) % M ≡ (R * 2 ^ 256) % M = add-mul-mod_self_left (R * 2 ^ 256) M (k * 2 ^ 256) in
+    let r : (A * (B0 + 2 ^ 64 * B1 + 2 ^ 128 * B2 + 2 ^ 192 * B3) + M * (q4 * 2 ^ 192 + q3 * 2 ^ 128 + q2 * 2 ^ 64 + q1)) % M ≡ (A * (B0 + 2 ^ 64 * B1 + 2 ^ 128 * B2 + 2 ^ 192 * B3)) % M = add-mul-mod_self_left (A * (B0 + 2 ^ 64 * B1 + 2 ^ 128 * B2 + 2 ^ 192 * B3)) M (q4 * 2 ^ 192 + q3 * 2 ^ 128 + q2 * 2 ^ 64 + q1) in
+    sym l ∙ ap (◌% M) total ∙ r
+
+-- The start of `mul`: five zero limbs are the number 0.
+pub value5-zero : value5 (replicate 5 0) ≡ 0
+unfolding replicate
+value5-zero = refl
