@@ -16,12 +16,14 @@ fails this script. Each bug is a plausible regression of the kind a hurried chan
 A gate that passes a skipped job, a plan that forgets a dependent crate, a workflow that
 loses its `!failure()`: each is here, because a check that nobody tested can go blind.
 """
+import os
 import pathlib
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CI = "tools/ci/"
@@ -93,6 +95,15 @@ CONTROLS = [
      'test_compiler', 'test_artifacts_of_forks_that_fill_the_first_pages_do_not_hide_what_main_published'),
     ('tools/ci/compiler.py', 'if len(found) < 100 or enough():', 'if len(found) < 100:',
      'test_compiler', 'test_no_page_is_asked_for_after_the_one_with_main_s_run_and_never_more_than_the_limit'),
+    # The check of our own proofs is required, and reports in the merge queue.
+    ('.github/rulesets/main.json', ',\n          { "context": "contracts", "integration_id": 15368 }', '',
+     'test_workflow_rules', 'test_every_required_check_has_a_workflow_that_runs_for_both_events_and_for_every_path'),
+    ('.github/workflows/contracts.yml', '  merge_group:\n    types: [checks_requested]\n', '',
+     'test_workflow_rules', 'test_every_required_check_has_a_workflow_that_runs_for_both_events_and_for_every_path'),
+    ('.github/workflows/contracts.yml', "        if: ${{ github.event_name == 'merge_group' }}\n", "        if: ${{ github.event_name == 'never' }}\n",
+     'test_workflow_rules', 'test_the_contracts_job_does_nothing_in_the_merge_queue_and_reads_the_change_only_for_a_pull_request'),
+    ('.github/workflows/contracts.yml', "      - name: Compare the contracts with the base\n        if: ${{ github.event_name == 'pull_request' }}\n", '      - name: Compare the contracts with the base\n',
+     'test_workflow_rules', 'test_the_contracts_job_does_nothing_in_the_merge_queue_and_reads_the_change_only_for_a_pull_request'),
     # --- check.py: a failing step must not fill the summary past what GitHub takes
     ("tools/check.py", 'kept = [r if len(r) <= width else r[:width] + f" ... ({len(r) - width} more characters)" for r in rows[-lines:]]',
      "kept = list(rows[-lines:])", "test_steps", "test_one_huge_line_or_many_lines_stay_far_below_the_size_github_takes"),
@@ -537,8 +548,10 @@ CONTROLS = [
      ("test_a_verdict_that_reaches_much_of_the_graph_is_heavy_by_its_dependencies", "test_a_new_verdict_lands_there_whatever_it_is_called",
       "test_a_theorem_test_with_as_large_a_closure_as_a_verdict_is_not_heavy", "test_a_verdict_that_reaches_less_than_a_third_of_the_packages_is_not_heavy",
       "test_select_asks_the_graph_and_hands_the_heavy_ones_on")),
-    (CI + "bazel_select.py", "        out[kind] = first + [dict(s, limit=shard_limit) for s in shards_]", "        out[kind] = [dict(s, limit=shard_limit) for s in shards_] + first",
+    (CI + "bazel_select.py", "        out[kind] = first + [dict(s, limit=limit_of(s[\"seconds\"], shard_limit)) for s in shards_]", "        out[kind] = [dict(s, limit=limit_of(s[\"seconds\"], shard_limit)) for s in shards_] + first",
      "test_bazel_select", "test_the_heavy_ones_are_one_shard_of_their_own_with_a_limit_of_their_own_and_it_comes_first"),
+    (CI + "bazel_select.py", "max(shard_limit, math.ceil(LIMIT_ROOM * seconds / 60))", "shard_limit",
+     "test_bazel_select", "test_a_shard_has_room_for_twice_its_planned_time_within_what_github_allows"),
     (CI + "bazel_select.py", '"heavy": True, "limit": max(HEAVY_LIMIT_MINUTES, shard_limit)}', '"heavy": True, "limit": shard_limit}',
      "test_bazel_select", "test_the_heavy_ones_are_one_shard_of_their_own_with_a_limit_of_their_own_and_it_comes_first"),
     (CI + "bazel_select.py", "        items = [i for i in selection[kind] if i not in heavy]", "        items = list(selection[kind])",
@@ -893,7 +906,7 @@ CONTROLS = [
     ('stack/cargo-rattle/cargo-rattle', '        if self.proc is not None:\n            _kill_tree(self.proc)\n        if self.thread is not None:', '        if self.thread is not None:',
      'test_check_watch', 'test_a_command_beside_the_watch_is_ended_by_cancel_with_its_children'),
     ('stack/cargo-rattle/cargo-rattle', 'text = p("warn", "proof  NOT PROVED")', 'text = p("warn", "proof  PROVED")',
-     'test_check_watch', ('test_a_proof_line_never_calls_a_check_a_proof', 'test_the_proof_line_says_not_proved_for_a_package_that_was_never_proved')),
+     'test_check_watch', ('test_a_proof_line_never_calls_a_check_a_proof', 'test_the_first_screen_says_check_and_never_says_proved', 'test_the_proof_line_says_not_proved_for_a_package_that_was_never_proved')),
     ('stack/cargo-rattle/cargo-rattle', 'if contract and self.proved_hashes.get(n, (None,))[0] != h)', 'if self.proved_hashes.get(n, (None,))[0] != h)',
      'test_check_watch', 'test_a_function_that_changed_since_the_proof_is_named_and_one_without_a_contract_is_not'),
     ('stack/cargo-rattle/cargo-rattle', '    for package in project.packages:\n        files.append(Path(package.folder) / MANIFEST)\n    files.append(Path(project.folder) / MANIFEST)\n', '',
@@ -935,7 +948,7 @@ CONTROLS = [
                         'test_a_pin_that_leaves_our_release_page_by_dots_downloads_nothing')),
     ("stack/cargo-rattle/cargo-rattle", 'return url.startswith(RELEASES + "/") and "%" not in path and not {".", ".."} & set(re.split(r"[/?#;]", path))', 'return url.startswith(RELEASES + "/")',
      'test_toolchain', 'test_a_pin_that_leaves_our_release_page_by_dots_downloads_nothing'),
-    ("stack/cargo-rattle/cargo-rattle", '            if not self.unchecked:\n                feats += ["--checks", name]\n', '            if False:\n                feats += ["--checks", name]\n',
+    ("stack/cargo-rattle/cargo-rattle", '            if not self.unchecked and self.has_checks:\n                feats += ["--checks", name]\n', '            if False:\n                feats += ["--checks", name]\n',
      'test_build', 'test_the_steps_of_a_library_check_as_build_does'),
     ("stack/cargo-rattle/cargo-rattle", 'print(UNCHECKED_NOTE if self.unchecked else PLAIN_DIALECT_NOTE, file=sys.stderr)', 'print(PLAIN_DIALECT_NOTE, file=sys.stderr)',
      'test_build', 'test_an_unchecked_build_never_says_that_it_checks'),
@@ -1472,7 +1485,8 @@ CONTROLS = [
     ('.github/scripts/contracts.py', '        if any(sum(1 for a, c in group if c is it) >= MAX_ATOMS', '        if False and any(sum(1 for a, c in group if c is it) >= MAX_ATOMS', 'test_contracts', 'test_a_weakening_in_each_form_is_risky'),
     ('.github/scripts/contracts.py', '        if kind.rstrip("*") not in ORDERED and len(rows) == first and len(olds)', '        if False and kind.rstrip("*") not in ORDERED and len(rows) == first and len(olds)', 'test_contracts', 'test_a_clause_under_another_name_is_a_row'),
     ('.github/scripts/contracts.py', 'elif key[1].startswith("scope ") and set(fn.marks) & STRONG_MARKS:', 'elif False:', 'test_contracts', 'test_a_mark_or_a_ghost_does_not_leave_with_its_file'),
-    ('.github/scripts/contracts.py', '            while j < n and starts_clause(toks, j):\n                kind = toks[j][0]', '            while j < n and toks[j][0] in ORDERED:\n                kind = toks[j][0]', 'test_contracts', ('test_a_clause_under_another_name_is_a_row', 'test_a_weakening_in_each_form_is_risky', 'test_a_function_that_only_moved_or_was_renamed_is_still_no_row', 'test_one_function_that_left_explains_only_one_that_turned_up')),
+    ('.github/scripts/contracts.py', '            while j < n and (starts_clause(toks, j) or other_clause(toks, j)):\n                kind = toks[j][0]', '            while j < n and toks[j][0] in ORDERED:\n                kind = toks[j][0]', 'test_contracts', ('test_a_clause_under_another_name_is_a_row', 'test_a_weakening_in_each_form_is_risky',
+      'test_a_ghost_clause_first_in_the_list', 'test_the_clauses_after_a_ghost_or_a_for_clause_are_read', 'test_a_function_that_only_moved_or_was_renamed_is_still_no_row', 'test_one_function_that_left_explains_only_one_that_turned_up')),
     ('.github/scripts/contracts.py', '                    elif toks[m][0] == ">" and toks[m - 1][0] not in ("-", "="):', '                    elif toks[m][0] == ">":', 'test_contracts', 'test_a_weakening_in_each_form_is_risky'),
     ('.github/scripts/contracts.py', '            elif k < n and toks[k][0] == "=":  # `ghost x = value;`', '            elif False:  # `ghost x = value;`', 'test_contracts', 'test_a_ghost_with_a_plain_value_is_compared_as_a_note'),
     ('.github/scripts/contracts.py', '        if movable[(name, toks)] > 0:\n            movable[(name, toks)] -= 1\n            continue', '        if any(n == name for (n, _) in movable):\n            continue', 'test_contracts', ('test_a_moved_axiom_shows_nothing_unless_it_says_something_else', 'test_an_allowed_axiom_with_another_statement_is_a_new_axiom', 'test_an_axiom_named_as_one_of_another_crate_is_added')),
@@ -1560,9 +1574,38 @@ CONTROLS = [
      "test_manual_tests", "test_a_line_for_a_target_that_left_is_named"),
     (CI + "manual_tests.py", "    if not found:", "    if False:",
      "test_manual_tests", "test_an_empty_answer_is_a_broken_query_not_a_clean_tree"),
+    # --- contracts.py: a line of a spec is filed under the definition that it is part of
+    (".github/scripts/contracts.py", 'words[0] != "unfolding" or current is None', "True",
+     "test_contracts", "test_an_unfolding_line_starts_no_definition"),
+    (".github/scripts/contracts.py", 'return words[-1] == "mutual" and all(w in MODIFIERS or w == "pattern" for w in words[:-1])', 'return words == ["mutual"]',
+     "test_contracts", ("test_a_marked_mutual_block_is_a_block_too", "test_no_line_of_a_block_without_a_known_definition_is_lost")),
+    (".github/scripts/contracts.py", '            block["lines"].extend(words)  # the block\'s own `unfolding` line\n', '            current and items[current][1].extend(words)\n',
+     "test_contracts", ("test_the_lines_of_a_mutual_block_are_its_definitions_not_the_one_before", "test_no_line_of_a_block_without_a_known_definition_is_lost")),
+    (".github/scripts/contracts.py", "            if depth <= 0:\n", "            if True:\n",
+     "test_contracts", "test_level_names_written_in_several_words"),
+    (".github/scripts/contracts.py", '        if block and not block["members"]:  #', '        if block and not block["members"] and current is not None:  #',
+     "test_contracts", "test_no_line_of_a_block_without_a_known_definition_is_lost"),
+    (".github/scripts/contracts.py", " and header_goes_on(items[current][1], words):\n", " and False:\n",
+     "test_contracts", "test_the_definitions_under_a_mod_header_of_several_lines"),
+    (".github/scripts/contracts.py", 'return words[k + 1 : k + 2] in (["abbrev"], ["unfoldable"], ["pub"])', "return False",
+     "test_contracts", "test_a_pattern_needs_no_pub"),
+    (".github/scripts/contracts.py", '    if words[k] in ("ruleset", "instances"):', '    if words[k] in ():',
+     "test_contracts", "test_a_set_of_lemmas_is_an_item_of_its_name"),
+    (".github/scripts/contracts.py", "    if starts_signature(words[k:]):\n", "    if False:\n",
+     "test_contracts", "test_a_definition_named_like_a_mark"),
+    (".github/scripts/contracts.py", " or starts_signature(words)\n", "\n",
+     "test_contracts", ("test_a_definition_with_no_keyword_is_an_item", "test_a_marked_mutual_block_is_a_block_too", "test_level_names_written_in_several_words",
+                        "test_the_definitions_under_a_mod_header_of_several_lines", "test_the_lines_of_a_mutual_block_are_its_definitions_not_the_one_before",
+                        "test_no_line_of_a_block_without_a_known_definition_is_lost")),
+    # --- contracts.py: the clauses after `ghost NAME: {..}` and `for ".." {..}` are read
+    (".github/scripts/contracts.py", "while j < n and (starts_clause(toks, j) or other_clause(toks, j)):", "while j < n and starts_clause(toks, j):",
+     "test_contracts", ("test_the_clauses_after_a_ghost_or_a_for_clause_are_read", "test_a_ghost_clause_first_in_the_list")),
+    # --- devloop.sh: a lane run one at a time fails when a step in its middle fails
+    ("antt/devloop.sh", '    wait "$pid" || status=$?\n    LANE_STATUS[$1]=$status\n', '    wait "$pid" || true\n    LANE_STATUS[$1]=0\n',
+     "test_serial_lane", ("test_a_step_that_fails_in_the_middle_of_a_lane_fails_the_lane", "test_the_status_of_the_failing_step_is_kept")),
 ]
 
-COPY = [CI.rstrip("/"), "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/tests/windows/build"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]
+COPY = [CI.rstrip("/"), "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", ".github/rulesets", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/bazel/step_cache.sh", "rattle/bazel/step_cache_test.sh", "rattle/bazel/test_step_cache.py", "rattle/tests/windows/build"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]
 
 
 
@@ -1595,7 +1638,7 @@ def run(control):
                 shutil.copy2(src, dst)
         (base / "docs" / "project").mkdir(parents=True, exist_ok=True)
         apply(base, rel, old, new)
-        where = next((base / d for d in (".github/scripts", "tools/packages") if (base / d / f"{module}.py").is_file()), base / "tools" / "ci")
+        where = next((base / d for d in (".github/scripts", "tools/packages", "rattle/bazel") if (base / d / f"{module}.py").is_file()), base / "tools" / "ci")
         if rel.startswith("stack/cargo-rattle/"):
             where = base / "stack" / "cargo-rattle" / "tests"
         out = subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", *module.split()], cwd=where,
@@ -1634,22 +1677,23 @@ def main(argv):
             print(f"{rel}: {module}.{names(test)}")
         return 0
     bad = not_run = 0
-    for control in controls:
-        rel, _, _, module, test = control
-        fails, errors, skipped = run(control)
-        want = set(test) if isinstance(test, tuple) else {test}
-        if rel.startswith("stack/cargo-rattle/") and not any(e.startswith("(") for e in errors):
-            fails, errors = fails | errors, set()  # a test that raises is a test that notices
-        state, why = verdict(want, fails, errors, skipped, sys.platform)
-        if state == "caught":
-            print(f"caught  {module}.{names(test)}")
-            continue
-        if state == "skipped":
-            not_run += 1
-            print(f"SKIPPED {module}.{names(test)} ({rel}): the test does not run on this system: {why}")
-            continue
-        bad += 1
-        print(f"MISSED  {module}.{names(test)} ({rel}): {why}")
+    # Each control runs in a copy of its own; the report keeps the order of the list.
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        for control, (fails, errors, skipped) in zip(controls, pool.map(run, controls)):
+            rel, _, _, module, test = control
+            want = set(test) if isinstance(test, tuple) else {test}
+            if rel.startswith("stack/cargo-rattle/") and not any(e.startswith("(") for e in errors):
+                fails, errors = fails | errors, set()  # a test that raises is a test that notices
+            state, why = verdict(want, fails, errors, skipped, sys.platform)
+            if state == "caught":
+                print(f"caught  {module}.{names(test)}")
+                continue
+            if state == "skipped":
+                not_run += 1
+                print(f"SKIPPED {module}.{names(test)} ({rel}): the test does not run on this system: {why}")
+                continue
+            bad += 1
+            print(f"MISSED  {module}.{names(test)} ({rel}): {why}")
     print(f"ci-controls: {len(controls) - bad - not_run} of {len(controls)} caught" + (f", {not_run} cannot run on this system" if not_run else ""))
     return 1 if bad else 0
 

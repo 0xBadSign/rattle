@@ -122,6 +122,8 @@ def script_steps():
         PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_winget.py"])
     add("tests-release-files", "scripts", "unit tests of the check of a published release",
         PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_release_files.py"])
+    add("tests-build-name", "scripts", "which crate name the release's build.sh gives a program",
+        ["bash", "rattle/bootstrap/release/test-build-name.sh"], need="bash", hint="bash is not installed")
     add("tasks-controls", "scripts", "planted bugs in the task bot are caught", PY + ["tools/tasks/controls.py"])
     return s
 
@@ -131,6 +133,7 @@ BY_HAND = {
     "rattle/bootstrap/release": "a published release, and up to 4 GB of disk for it",
     "rattle/examples/ptx": "an NVIDIA GPU",
     "rattle/examples/pytorch": "PyTorch and NumPy",
+    "rattle/docs/book": "a released compiler package (BOOK_KIT), Linux and Python 3.11",
     "stack/ui-web": "Chrome, and rustc with its wasm target",
 }
 

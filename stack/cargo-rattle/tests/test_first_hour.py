@@ -62,22 +62,18 @@ class RunEnd(Base):
         self.build(folder)
 
         class Done:
-            def __init__(self, *a, **k):
-                pass
-
-            def __enter__(self):  # Python 3.13 and later run `subprocess.run` as `with Popen(...)`
-                return self
-
-            def __exit__(self, *exc):
-                return False
-
             def wait(self):
                 return -4
+
         real = cargo_rattle.subprocess.Popen
 
-        def popen(command, *a, **k):  # the question to the compiler for its version (asked again where its files are young) is real
-            return real(command, *a, **k) if "--version" in command else Done(command, *a, **k)
-        with mock.patch.object(cargo_rattle.subprocess, "Popen", popen):
+        def start(argv, **options):
+            """The program (started without options) ends by the signal; the compiler, asked for its version, runs."""
+            return real(argv, **options) if options else Done()
+
+        # No age is old enough here, so that the version is asked for in each run and not only on a slow machine.
+        with mock.patch.object(cargo_rattle, "_COMPILER_FACTS_AGE_NS", 1 << 62), \
+                mock.patch.object(cargo_rattle.subprocess, "Popen", start):
             code, _, err = self.run_in(folder, "run", "--compiler", str(self.compiler))
         self.assertIn("(signal: 4, SIGILL)", err)
         self.assertIn("starts with `panicked`", err)

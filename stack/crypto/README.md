@@ -180,14 +180,19 @@ RFC 2104 with SHA-256, on top of the proved SHA-256 above. It is a crate of its 
 
 | Function | What Rattle proves |
 |---|---|
-| `HmacSha256::new(key)` | The MAC holds `key` and the empty message: its SHA-256 hasher has read K0 ⊕ ipad, and it keeps K0 ⊕ opad |
+| `HmacSha256::new(key)` | The MAC holds `key` and the empty message: its inner SHA-256 hasher has read K0 ⊕ ipad, and its outer one K0 ⊕ opad |
 | `HmacSha256::update(data)` | If the MAC held `key` and a message `m`, it now holds `key` and `m ++ data` |
 | `HmacSha256::finish()` | If the MAC holds `key` and `m`, the result is `specs.hmac key m`, the HMAC of FIPS 198-1 |
 | `hmac_sha256(key, msg)` | `result ≡ specs.hmac key msg` |
 
 "Holds" is `specs.Holds` in `hmac/specs/Lib.antt`: the inner hasher holds (K0 ⊕ ipad) || m, in the sense
-of the SHA-256 `Holds`, and the outer pad is K0 ⊕ opad. So `new`, any number of `update` calls, then
+of the SHA-256 `Holds`, and the outer hasher holds K0 ⊕ opad. So `new`, any number of `update` calls, then
 `finish` give the HMAC of the pieces put together, however the message was cut.
+
+`HmacSha256` has a type invariant, `specs.Block`: whatever its key, its outer hasher has read exactly one
+block of 64 bytes. `new` makes it, `update` keeps it, and `finish` needs it to know that the outer hasher
+can still read the 32 bytes of the inner hash, so that `finish` ends and panics only past 2^125 bytes of
+message, as before the outer hasher was kept.
 
 Check the proof with:
 
@@ -814,15 +819,16 @@ the 12-byte nonce and the 16-byte tag exist: other sizes are a source of mistake
 neither. AES-192 is not offered.
 
 - **The cipher.** `aes` is bitsliced in the way of BearSSL's `aes_ct64`: the state of 4 blocks is 8
-  words of 64 bits, and every step is AND, XOR and shifts on whole words. SubBytes is the inverse in
-  GF(2^8) as `x^254` plus the affine map, straight from FIPS 197, not the shortest circuit known.
-  The key schedule uses the same code.
+  words of 64 bits, and every step is AND, XOR and shifts on whole words. SubBytes is the circuit of
+  115 gates that Boyar and Peralta found (ePrint 2009/191), proved equal to the S-box of FIPS 197 for
+  all 256 bytes. The key schedule uses the same code.
 - **The hash.** `ghash` has the carry-less multiply of BearSSL's `ghash_ctmul64`: a 64-bit integer
   product of values that keep every 4th bit cannot carry into a bit that is used. Karatsuba makes a
   128-bit product of 3 of those, and the high half of each comes from the product of the bit-reversed
   values.
-- **Written from the standards.** FIPS 197, SP 800-38D and the two designs above, not copied from
-  any code. The module docs give the argument for each step.
+- **Written from the standards.** FIPS 197, SP 800-38D and the designs above, not copied from
+  any code (the S-box circuit is the list of gates of the paper). The module docs give the argument for
+  each step.
 - **Lengths.** A message is at most 2^36 - 32 bytes, so the counter never wraps (`MAX_PLAINTEXT`); the
   additional data is below 2^61 bytes. More is `Error::TooLong`.
 - **Nonce.** It must be different for every message under one key; nothing here can check it. A repeat
@@ -864,12 +870,11 @@ key sizes) and 150 copies with one flipped bit; all agree.
 
 `seal_in_place` of a 16 KiB record, built with `rustc -O` (opt-level 3), on one core of an AMD EPYC
 9B45: AES-128-GCM about 63 MiB/s, AES-256-GCM about 48 MiB/s, and ChaCha20-Poly1305 about 641 MiB/s in
-the same run. That is a tenth: the S-box is the plain definition, not a minimal circuit, and
-there is no SIMD. A shorter S-box circuit is the first thing to try when this is too slow.
+the same run. That is a tenth: there is no SIMD.
 
-These numbers are of the code before the proved one. Side by side on a busy machine, the proved code took about
-18% less time than that code for the same record (32.9 against 40.3 ns per byte with AES-128, 45.2 against 55.4
-with AES-256). It has not been measured on a quiet machine yet.
+These numbers are of the code before the proved one, whose S-box was the plain definition. Side by side on a busy
+machine, the proved code took about 18% less time than that code for the same record (32.9 against 40.3 ns per byte
+with AES-128, 45.2 against 55.4 with AES-256), and the circuit of 115 gates made it 3.3 times as fast again.
 
 ## X25519 (RFC 7748)
 
@@ -1037,6 +1042,13 @@ point of the curve with `y` below 2^224, and none is known: with `y + p` out of 
 the equation fails anyway); and the explicit refusal of the point at infinity in
 `verify` (the arithmetic refuses it too, because `r` is never 0).
 
+Wycheproof's `ecdsa_secp256r1_sha256` files (DER and `r || s`) are in `testdata/wycheproof/ecdsa_p256.txt`,
+cut by `wycheproof.py` like the P-384 file: every acceptable case, the first three of each result and set
+of flags, and every case that carries a flag of the edges of `u1 * G + u2 * Q` (`EdgeCaseShamirMultiplication`,
+`PointDuplication`, `ModularInverse`, `SmallRandS`, `ArithmeticError`, `SpecialCaseHash`, `RangeCheck`,
+`EdgeCasePublicKey`, `IntegerOverflow`). Apache-2.0, noted in the file's header. `wycheproof_p256_cut`
+runs it in the normal tests; the whole files still run with `RATTLE_P256_WYCHEPROOF` as below.
+
 Another implementation, on request (not part of the normal run), with the test
 binary that `test.sh` builds and `pip install cryptography` (OpenSSL 3.2 or later):
 
@@ -1098,8 +1110,6 @@ x-coordinate of `d * Q`, leading zeros kept.
   in `p256`, under the same rules. **Nothing checks timing by machine**: the
   compiler may turn a mask into a branch, and constant-time 64-bit multiplication is a property of today's
   processors. The secret is not wiped from memory.
-- **Visibility.** `p256.rs` only changed in what it shows to the crate (`Fe`, `Point` and their functions are
-  `pub(crate)`, and so is the operation counter of the tests); no line of its code changed.
 
 ### Tests
 
