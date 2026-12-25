@@ -1356,7 +1356,7 @@ files:
   - {"path": "rattle/library/core/src/slice/words.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/core/src/str.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/core/src/str/edges.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
-  - {"path": "rattle/library/core/src/str/parse/radix/wide.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
+  - {"path": "rattle/library/core/src/str/parse/radix/wide.rt", "change": "edited", "why": "More methods are `const`, as in Rust; the readers say which error they give"}
   - {"path": "rattle/library/core/src/str/parts.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/core/src/str/scanning.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/core/src/str/utf8.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
@@ -1367,7 +1367,7 @@ files:
   - {"path": "rattle/library/std/proofs/Lib.antt", "change": "edited", "why": "`from_bytes_until_nul` cuts its slice by `split_at`, which a `const fn` can call"}
   - {"path": "rattle/library/std/proofs/System/CStrings.antt", "change": "edited", "why": "`from_bytes_until_nul` cuts its slice by `split_at`, which a `const fn` can call"}
   - {"path": "rattle/library/std/src/string.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
-  - {"path": "rattle/library/third_party/abseil/core/src/str/parse/radix.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
+  - {"path": "rattle/library/third_party/abseil/core/src/str/parse/radix.rt", "change": "edited", "why": "More methods are `const`, as in Rust; the readers say which error they give"}
   - {"path": "rattle/library/third_party/once_cell/core/src/cell/once_cell.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/third_party/postgresql/core/src/str/utf8/automaton.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/third_party/rust/alloc/src/vec.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
@@ -1443,7 +1443,7 @@ files:
   - {"path": "rattle/library/std/specs/Borrow.antt", "change": "edited", "why": "What `concat` and `join` of owned parts put end to end; what reading bytes and C strings as text gives (#17)"}
   - {"path": "rattle/library/std/specs/Lib.antt", "change": "edited", "why": "Let clauses in std name ASCII's classes; contracts for `size_hint` (#17); what reading bytes and C strings as text gives (#17); contracts for small answers: `to_owned`, an exit status, `Bound::map`, error kinds, clones of `split` (#17)"}
   - {"path": "rattle/library/core/src/option/slices.rt", "change": "edited", "why": "More methods are `const`, as in Rust; `as_mut_slice` says what it lends (#17)"}
-  - {"path": "rattle/library/core/src/str/parse.rt", "change": "edited", "why": "More methods are `const`, as in Rust; `kind` says what it lends (#17)"}
+  - {"path": "rattle/library/core/src/str/parse.rt", "change": "edited", "why": "More methods are `const`, as in Rust; `kind` says what it lends (#17); `parse` says which kind of error an unsigned type gives; every integer type says which error it gives"}
   - {"path": "rattle/library/std/src/string/editing.rt", "change": "edited", "why": "More methods are `const`, as in Rust; `capacity` says that the text fits (#17)"}
   - {"path": "rattle/library/third_party/rust/core/src/slice/parts.rt", "change": "edited", "why": "More methods are `const`, as in Rust; contracts for `size_hint` (#17)"}
   - {"path": "rattle/library/third_party/rust/std/src/ffi/c_string.rt", "change": "edited", "why": "More methods are `const`, as in Rust; what reading bytes and C strings as text gives (#17)"}
@@ -1508,7 +1508,7 @@ files:
   - {"path": "rattle/library/third_party/rust/std/src/ffi/os_string.rt", "change": "edited", "why": "What reading bytes and C strings as text gives (#17)"}
   - {"path": "rattle/library/third_party/rust/std/src/string/decoding.rt", "change": "edited", "why": "What reading bytes and C strings as text gives (#17)"}
   - {"path": "rattle/library/core/src/slice/split.rt", "change": "edited", "why": "The clones of the splits say what they have left (#17)"}
-  - {"path": "rattle/library/core/src/str/parse_float.rt", "change": "edited", "why": "`kind` says what it lends (#17)"}
+  - {"path": "rattle/library/core/src/str/parse_float.rt", "change": "edited", "why": "`kind` says what it lends (#17); `parse` of a float says which error it gives"}
   - {"path": "rattle/library/std/proofs/System.antt", "change": "edited", "why": "Contracts for small answers: `to_owned`, an exit status, `Bound::map`, error kinds, clones of `split` (#17)"}
   - {"path": "rattle/library/std/specs/System.antt", "change": "edited", "why": "Contracts for small answers: `to_owned`, an exit status, `Bound::map`, error kinds, clones of `split` (#17)"}
   - {"path": "rattle/library/std/src/borrow.rt", "change": "edited", "why": "`ToOwned::to_owned` says what it returns (#17)"}
@@ -1722,14 +1722,14 @@ files:
   - {"path": "antt/crates/antt-elab/src/incr/reuse.rs", "change": "edited", "why": "A record whose meta counters do not fit 32 bits is refused, not cut"}
   - {"path": "antt/mathlib/third_party/mathlib/src/Names.antt", "change": "edited", "why": "the module line names Names/Con_.antt, as the file is called since it was renamed for Windows (#33)"}
   - {"path": "rattle/library/core/src/lang/rust/slices.rt", "change": "edited", "why": "`strip_circumfix` says what it returns (#17)"}
-  - {"path": "rattle/library/core/src/char/convert.rt", "change": "edited", "why": "`ParseCharError::was_empty` says what it returns (#17)"}
+  - {"path": "rattle/library/core/src/char/convert.rt", "change": "edited", "why": "`ParseCharError::was_empty` says what it returns (#17); `parse` of a `char` says which error it gives"}
   - {"path": "rattle/library/third_party/rust/core/src/panicking.rt", "change": "edited", "why": "`LocationText::as_bytes` says how long its result is (#17)"}
   - {"path": "rattle/compiler/interpreter/src/machine/statics.rt", "change": "edited", "why": "A lazy static that is a packed array of bytes fills its memory from the bytes, with no value for each (#451)"}
   - {"path": "rattle/compiler/interpreter/tests/src/computed.rt", "change": "edited", "why": "Tests for that shortcut (#451)"}
   - {"path": "rattle/library/third_party/rust/std/src/thread/current.rt", "change": "edited", "why": "Name the main thread main on Linux, whoever asks first, as Rust does"}
   - {"path": "rattle/library/alloc/src/vec/bounds.rt", "change": "edited", "why": "`Vec`'s `Index` and `IndexMut` say what they give (#17)"}
   - {"path": "rattle/library/core/proofs/Invariants/Str.antt", "change": "edited", "why": "`encode_utf8`'s loop keeps the rest of the buffer (#17)"}
-  - {"path": "rattle/library/core/proofs/Values/Text/Str.antt", "change": "edited", "why": "Proves that `encode_utf8` leaves the rest of the buffer (#17)"}
+  - {"path": "rattle/library/core/proofs/Values/Text/Str.antt", "change": "edited", "why": "Proves that `encode_utf8` leaves the rest of the buffer (#17); `from_str` of `char` also answers the clause about errors"}
   - {"path": "rattle/library/std/src/path/boxed.rt", "change": "edited", "why": "The borrow by `DerefUnsized` says that it has the same bytes (#17)"}
   - {"path": "rattle/library/std/src/path/cow.rt", "change": "edited", "why": "The borrow by `DerefUnsized` says that it has the same bytes (#17)"}
   - {"path": "rattle/library/std/src/path/shared.rt", "change": "edited", "why": "The borrow by `DerefUnsized` says that it has the same bytes (#17)"}
@@ -1755,3 +1755,7 @@ files:
   - {"path": "rattle/library/std/proofs/Invariants/Sync.antt", "change": "edited", "why": "Condvar::wait_timeout and wait_timeout_while"}
   - {"path": "rattle/library/third_party/rust/std/src/sync/mutex.rt", "change": "edited", "why": "Condvar::wait_timeout and wait_timeout_while"}
   - {"path": "rattle/library/third_party/rust/std/src/sync/mutex/condvar.rt", "change": "edited", "why": "Condvar::wait_timeout and wait_timeout_while"}
+  - {"path": "rattle/library/core/specs/Numbers/Decimal.antt", "change": "edited", "why": "`RejectsNatural`, which kind of error an unsigned type gives; `RejectsInteger`, the same for signed types, both as exact functions of the text"}
+  - {"path": "rattle/library/std/tests/text/src/lib.rt", "change": "edited", "why": "Uses the clause about the kind of `parse`'s error"}
+  - {"path": "rattle/library/core/proofs/Values/Radix/Answers.antt", "change": "edited", "why": "`from_str` of `u128` and `i128` also answers the clause about errors"}
+  - {"path": "rattle/library/core/proofs/Values/Parse.antt", "change": "edited", "why": "Which error a signed type gives, from its two readers"}
