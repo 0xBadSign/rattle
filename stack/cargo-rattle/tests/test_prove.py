@@ -844,6 +844,55 @@ def bazel_tree(root, leave_out=None):
     return query
 
 
+class ChangedAndPutBack(ProveBase):
+    """A file in target/prove that holds another text for one step, and its old one again at the end."""
+
+    def run_with(self, change):
+        pkg = self.package(self.work / "p", {"app": ("bin", [], {})})
+        status, _, err = self.prove(pkg)
+        self.assertEqual(status, 0, err)
+        self.exec.calls.clear()
+
+        def after(number):
+            if number == 4:  # the theorem of the program
+                time.sleep(0.05)  # the file system's clock is coarse, and these steps take no time
+                change(pkg / "target" / "prove")
+
+        self.exec.after = after
+        status, _, err = self.prove(pkg)
+        self.assertEqual(self.exec.steps()[3:], ["theorem", "verdict"])
+        self.assertEqual(status, 4, err)
+        self.assertIn("something else writes in the same folder", err)
+        self.assertNotIn("Proved", err)
+        self.assertFalse((pkg / "target" / "prove" / "bin" / "app").exists())
+
+    def test_a_copy_of_a_source(self):
+        def change(out):
+            copy = out / "in" / "app" / "src" / "main.rt"
+            text = copy.read_bytes()
+            copy.write_bytes(b"fn g() {}\n")
+            copy.write_bytes(text)
+
+        self.run_with(change)
+
+    def test_a_folder_of_the_copies(self):
+        def change(out):
+            src = out / "in" / "app" / "src"
+            os.rename(src, out / "aside")
+            os.rename(out / "aside", src)
+
+        self.run_with(change)
+
+    def test_what_an_earlier_step_made(self):
+        def change(out):
+            made = next((out / "crates").rglob("app.rtb"))
+            data = made.read_bytes()
+            made.write_bytes(b"other")
+            made.write_bytes(data)
+
+        self.run_with(change)
+
+
 class Packer(unittest.TestCase):
     """make-prove-kit.py: a kit whose results do not belong to its compiler or its texts is not made."""
 

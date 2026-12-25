@@ -10587,6 +10587,7 @@ class Prove:
         self.lock = self.outer_lock = None
         self.names_unreliable = False  # the file system gives another device or inode for a name than for the open file
         self.made = {}  # {a file in target/prove: its SHA-256}, as this run left it (see `check_own`)
+        self.stamps = {}  # {a file that this run made, or a folder of the copies: its `_stat_key`}
         self.programs = []  # [(a program that this run put in target/prove/bin, its `_stat_key`)]
         self.older_compiler = None  # the flag that the compiler did not know (see `hint`)
         self.owns_out = False  # the lock of the target folder is held and the folder is ours (set by `run_steps`)
@@ -11342,6 +11343,16 @@ class Prove:
             for file in (Path(path), _exports_of(path)):
                 if _under(file, self.out / "crates") and file.is_file():
                     self.made[str(file)] = _hash_file(file)
+            # Not the exports: they lie in antt's cache folder, whose files are linked into the kept cache and out
+            # of it, which changes their times.
+            if _under(Path(path), self.out / "crates") and os.path.isfile(path):
+                self.stamps[str(path)] = _stat_key(os.lstat(path))
+
+    def stamp_copies(self):
+        """The files and folders in target/prove/in as `snapshot` left them, before the first step reads one."""
+        for folder, _, names in os.walk(self.out / "in"):
+            for path in [folder] + [os.path.join(folder, n) for n in names]:
+                self.stamps[path] = _stat_key(os.lstat(path))
 
     def check_own(self):
         """What lies in target/prove has to be what this run left there. An older run that has lost its lock ends only
@@ -11349,6 +11360,17 @@ class Prove:
         for path, was in sorted(self.made.items()):
             if not os.path.isfile(path) or _hash_file(path) != was:
                 raise Refused("%s is not as this proof left it: something else writes in the same folder"
+                              % self.path(Path(path)), _EXIT_EDITED)
+        # A file may have held another text while a step read it, and hold its old one again: the hashes above
+        # don't show that, the times of the file do (no program can set the time of the last change back).
+        kept = 3 if self.names_unreliable else None  # size and times; the device and inode where they are stable
+        for path, was in sorted(self.stamps.items()):
+            try:
+                now = _stat_key(os.lstat(path))
+            except OSError:
+                now = ()
+            if now[:kept] != was[:kept]:
+                raise Refused("%s was written while the proof ran: something else writes in the same folder"
                               % self.path(Path(path)), _EXIT_EDITED)
 
     def run(self):
@@ -11403,6 +11425,7 @@ class Prove:
             self.recheck_library()
         for name in order:
             self.prepare(self.project.crates[name])
+        self.stamp_copies()
         self.tell_left_out()
         programs = []
         for name in order:
