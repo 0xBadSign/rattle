@@ -27,7 +27,10 @@ fn main() {
             println!("hook on {}", thread.name().unwrap_or("<unnamed>"));
             let _ = info;
         }));
-        panic!("boom");
+        // A closure that always panics returns `!` here, which has no `Debug` for `unwrap_err`.
+        if thread::current().name().is_none() {
+            panic!("boom");
+        }
     })
     .join()
     .unwrap_err();
