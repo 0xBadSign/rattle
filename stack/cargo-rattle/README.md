@@ -1277,8 +1277,12 @@ $ cargo rattle test [FILTER] [-r] [--lib] [--bin NAME] [--test NAME] [--no-run] 
 - **Each test has a process of its own**, since a panic ends a Rattle program. So a crash (a stack
   overflow, a bad pointer) fails that test with its exit status, and the others run. A test that runs
   for over 60 seconds is named, and waited for.
+- **Do not end a test with `std::process::exit`.** The harness says by the statuses 50, 51 and 52 that a
+  test returned, returned an error, or was not found, so a test that exits with 50 counts as passed.
+- **With `--nocapture`** what a test prints comes out as it runs. A `#[should_panic(expected = ..)]` test
+  then writes standard output and standard error into one pipe, so that its message is still compared.
 - **Exit status** 101 if a test fails or the package does not compile. The first test program with a
-  failure ends the run; `--no-fail-fast` goes on.
+  failure ends the run; `--no-fail-fast` goes on, to the doc tests too.
 - **Checks:** as in `build`, each index, sum, division and shift is checked as it runs, so an overflow
   fails the test with its message and place. `--unchecked` leaves the checks out. A compiler from before
   23 December 2026 (preview 2) has no checks and prints no panic message, and `test` says so first.

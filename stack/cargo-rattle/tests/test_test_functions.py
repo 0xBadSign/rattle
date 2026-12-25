@@ -206,6 +206,22 @@ class Running(unittest.TestCase):
             self.run_tests("good", "--unchecked")
         self.assertIn("link", [call.args[1][1] for call in ran.call_args_list])
 
+    def test_nocapture_still_compares_the_expected_message(self):
+        # "626f6f6d" is "boom"; the stand-in says "output of 132", so only that one is expected
+        for expected, code, word in (("626f6f6d", 101, "FAILED"), (b"output of".hex(), 0, "ok")):
+            write(self.package, {"src/tiny.list": "384 tiny::tests::boom panics %s\n" % expected})
+            status, out, err = self.run_tests("--", "--nocapture")
+            self.assertEqual(status, code, out + err)
+            self.assertIn("test tests::boom - should panic ... %s" % word, out)
+            self.assertEqual(out.splitlines().count("output of 384"), 1, "passed on as it comes, and only once")
+
+    def test_no_fail_fast_goes_on_to_the_doc_tests(self):
+        with mock.patch.object(cargo_rattle, "run_doc_command") as docs:
+            self.assertEqual(self.run_tests()[0], 101)
+            docs.assert_not_called()
+            self.assertEqual(self.run_tests("--no-fail-fast")[0], 101)
+            docs.assert_called_once()
+
     def test_a_package_with_no_test_runs_none(self):
         (self.package / "src" / "tiny.list").unlink()
         code, out, err = self.run_tests()
@@ -326,6 +342,14 @@ class WithTheRealCompiler(unittest.TestCase):
             self.assertIn("test %s ... %s" % (name, word), out)
         self.assertIn("later", out)
         self.assertIn('Error: "bad luck"', out)
+
+    def test_nocapture_fails_a_should_panic_test_with_another_message(self):
+        code, out, err = self.run_tests("wrong_message", "--lib", "--", "--nocapture")
+        if "no run-time checks" not in err:
+            self.assertEqual(code, 101, out + err)
+            self.assertIn("test tests::wrong_message - should panic ... FAILED", out)
+            self.assertIn("panic did not contain expected string", out)
+            self.assertIn("index out of bounds", out.split("running 1 test")[1].split("test tests::")[0])
 
     def test_an_ignored_test_runs_when_asked(self):
         code, out, err = self.run_tests("later", "--lib", "--", "--ignored")

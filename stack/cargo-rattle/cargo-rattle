@@ -4135,18 +4135,25 @@ class _TestRun:
         self.job, self.target, self.opts, self.checks = job, target, opts, checks
         self.lock, self.running, self.stopped = threading.Lock(), set(), False
 
-    def process(self, program, test, sink):
-        """The status of `program` for the test, or None if the run was stopped."""
+    def process(self, program, test, sink, kept=None):
+        """The status of `program` for the test, or None if the run was stopped. With `kept`, its
+        output is read through one pipe, passed on as it comes, and left in `kept`."""
         try:
             with self.lock:
                 if self.stopped:
                     return None
                 proc = subprocess.Popen([str(program), test[0]], cwd=str(self.job.project.folder),
-                                        stdin=subprocess.DEVNULL, stdout=sink,
-                                        stderr=None if sink is None else subprocess.STDOUT)
+                                        stdin=subprocess.DEVNULL,
+                                        stdout=sink if kept is None else subprocess.PIPE,
+                                        stderr=None if sink is None and kept is None else subprocess.STDOUT)
                 self.running.add(proc)
         except OSError as e:
             die("could not start %s: %s" % (program, e))
+        passing = None
+        if kept is not None:
+            import threading
+            passing = threading.Thread(target=self.pass_on, args=(proc.stdout, kept), daemon=True)
+            passing.start()
         try:
             try:
                 return proc.wait(timeout=_TEST_SLOW_SECONDS)
@@ -4158,6 +4165,29 @@ class _TestRun:
         finally:
             with self.lock:
                 self.running.discard(proc)
+            if passing:
+                passing.join(timeout=5)  # a process that the test started can hold the pipe open
+
+    def pass_on(self, pipe, kept):
+        """Print what comes from `pipe` as it comes, and keep the last MiB of it in `kept`."""
+        out = getattr(sys.stdout, "buffer", None)
+        while True:
+            chunk = pipe.read1(1 << 16)
+            if not chunk:
+                break
+            with self.lock:
+                kept += chunk
+                del kept[:-_TEST_OUTPUT_MOST]
+                try:
+                    sys.stdout.flush()
+                    if out:
+                        out.write(chunk)
+                        out.flush()
+                    else:
+                        sys.stdout.write(chunk.decode("utf-8", "replace"))
+                except OSError:
+                    pass  # nobody reads any more: go on reading, so that the test can end
+        pipe.close()
 
     def one(self, test):
         """(passed, output, note) of one test."""
@@ -4166,24 +4196,26 @@ class _TestRun:
         if kind == "ignored":
             panics, expected = self.target.ignored[test[1]][:2]
             kind = "panics" if panics else "returns"
+        # with --nocapture the output is not held back, but `expected` still has to be compared
+        kept = bytearray() if self.opts.nocapture and kind == "panics" and expected else None
         with tempfile.TemporaryFile() as sink:
-            status = self.process(self.target.program, test, None if self.opts.nocapture else sink)
+            status = self.process(self.target.program, test, None if self.opts.nocapture else sink, kept)
             if status == _NO_SUCH_TEST:  # it has `io` clauses
                 with self.lock:
                     if self.target.io_program is None:
                         self.target.io_program = link_harness(self.job, self.target, io=True)
-                status = self.process(self.target.io_program, test, None if self.opts.nocapture else sink)
+                status = self.process(self.target.io_program, test,
+                                      None if self.opts.nocapture else sink, kept)
             size = sink.seek(0, os.SEEK_END)
             sink.seek(max(0, size - _TEST_OUTPUT_MOST))
-            output = sink.read().decode("utf-8", "replace").replace("\r\n", "\n")
+            said = sink.read() if kept is None else bytes(kept)
+            output = said.decode("utf-8", "replace").replace("\r\n", "\n")
         # as `cargo test`, whose threads bear the tests' names
         output = re.sub(r"(?m)^thread 'main' ", lambda m: "thread '%s' " % test[1], output)
         if status is None:
             return False, output, ""
         passed, note = test_outcome(status, kind, expected, output, self.checks)
-        if self.opts.nocapture and kind == "panics" and expected and status in _PANICKED:
-            passed, note = True, "note: with --nocapture the panic's message is not compared"
-        return passed, output, note
+        return passed, "" if self.opts.nocapture else output, note  # --nocapture printed it already
 
     def run(self, tests):
         """[(test, passed, output, note)] for those that ran, and prints a line for each as it ends."""
@@ -4322,6 +4354,18 @@ def run_package_tests(args):
         sys.exit(_BUILD_INTERRUPTED)
     if want_json:
         print(json.dumps({"format": 1, "proved": False, "success": not failed, "tests": report}))
+    chosen_by_flag = args.lib or args.bin or args.bins or args.test or args.tests
+    docs_status = None
+    if (not failed or args.no_fail_fast) and not (chosen_by_flag or args.no_doc or args.no_run):
+        if opts.list or opts.exact or opts.ignored or opts.include_ignored or opts.skip or want_json:
+            print("note: the doc tests were not run: they take no --list, --exact, --skip, --ignored "
+                  "or --json (`cargo rattle test --doc` runs them)", file=sys.stderr)
+        else:
+            args.filter = opts.filters[0] if opts.filters else None
+            try:
+                run_doc_command(args, only_if_package=True)
+            except SystemExit as e:
+                docs_status = e.code
     if failed:
         sys.stdout.flush()
         if len(failed) == 1:
@@ -4330,14 +4374,8 @@ def run_package_tests(args):
             print("error: %d targets failed:\n%s" % (len(failed), "\n".join("    `%s`" % f for f in failed)),
                   file=sys.stderr)
         sys.exit(FAILED)
-    chosen_by_flag = args.lib or args.bin or args.bins or args.test or args.tests
-    if not (chosen_by_flag or args.no_doc or args.no_run):
-        if opts.list or opts.exact or opts.ignored or opts.include_ignored or opts.skip or want_json:
-            print("note: the doc tests were not run: they take no --list, --exact, --skip, --ignored "
-                  "or --json (`cargo rattle test --doc` runs them)", file=sys.stderr)
-        else:
-            args.filter = opts.filters[0] if opts.filters else None
-            run_doc_command(args, only_if_package=True)
+    if docs_status:
+        sys.exit(docs_status)
 
 
 def _ignored_of(project, target):
