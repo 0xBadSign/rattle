@@ -5,7 +5,9 @@
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.List use get_or
+from std.List use []
 from std.List use List
+from std.Path use ◌≡◌
 
 -- The number that four limbs stand for.
 abbrev pub value : List ℕ → ℕ
