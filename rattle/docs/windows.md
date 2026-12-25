@@ -4,7 +4,7 @@ This page says how to get the Rattle compiler onto a Windows machine today, how 
 
 Short version:
 
-- Every release has a package for Windows, `rattle-x86_64-windows.zip` on the [releases page](https://github.com/rattle-foundation/rattle/releases): `rattle.exe`, `rattle_host.dll`, the standard library, `cargo-rattle`, `build.cmd` and examples. There is no installer.
+- Every release has a package for Windows, `rattle-x86_64-windows.zip` on the [releases page](https://github.com/rattle-foundation/rattle/releases): `rattle.exe`, `rattle_host.dll`, the standard library, `cargo-rattle`, `build.cmd` and examples. To install it for your own user, run `irm https://rattle-foundation.github.io/install.ps1 | iex` in PowerShell (it needs Python 3.11 or later on `PATH`), or use the [Scoop bucket](https://github.com/rattle-foundation/scoop-bucket).
 - GitHub also builds that package from a commit once a week, and tests it on a Windows runner ([how](../../docs/ci.md#the-windows-package)). That zip is an artifact of the run, for testing, and not a release.
 - To build `rattle.exe` yourself takes a Linux x86-64 machine and a Windows x86-64 machine.
 - The programs it makes run on Windows. **Nothing about them is proved**: nothing models Windows yet, so the compiler refuses every proof step for it. A build with no proof [checks each index, sum, division and shift as the program runs](#bounds-and-overflow-checks).
@@ -174,7 +174,7 @@ Taken from the pages named in each row. The numbers are those of the day they we
 
 | Gap | What is true today |
 |---|---|
-| An installer | None. The release has a zip, and GitHub builds one of the tree each week for testing. Neither is signed, so Windows may warn you |
+| A signed download | None. The release's zip, which `install.ps1` and Scoop take, and the one that GitHub builds of the tree each week for testing are not signed, so Windows may warn you |
 | Proofs | None for Windows. `--unproved` is required, and a step that makes or checks a proof refuses `--target x86_64-windows`, since nothing models Windows. A `rattle.exe` has no verdict. This is the roadmap's A2 level for a target: calls into the OS would be stated assumptions, and even that model is not written |
 | The compiler on Windows | A preview, built by cross-compiling. The checklist says `No` |
 | The standard library | Most system calls have no Windows body yet and answer `-38` (`ENOSYS`). Programs that reach one can fail to link and say which |
