@@ -14,9 +14,9 @@ python3 -I - "$file" <<'PY' || { echo "FAIL  avx512ifma is not in the list of AV
 import sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-old = "avx512vpopcntdq,\n      avx512ifma ]"
+old = "avx512vnni, avx512ifma, avx512vbmi, "
 if text.count(old) != 1: sys.exit(1)
-open(path, "w", encoding="utf-8", newline="\n").write(text.replace(old, "avx512vpopcntdq ]"))
+open(path, "w", encoding="utf-8", newline="\n").write(text.replace(old, "avx512vnni, avx512vbmi, "))
 PY
 
 report=$(cd "$1/rattle" && bazel test //compiler/backend/refinement/assembly:assembly_theory_test --test_output=errors 2>&1); status=$?
