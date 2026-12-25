@@ -1846,3 +1846,8 @@ files:
   - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "The note on an AVX-512 verdict says that it needs IFMA too"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The help on `--processor` says that the AVX-512 processor has IFMA too"}
   - {"path": "rattle/compiler/backend/refinement/linux/tests/lemmas/Avx512.antt", "change": "edited", "why": "The processor with AVX-512 in this test reports IFMA too"}
+  - {"path": "rattle/compiler/types/src/settings.rt", "change": "edited", "why": "The setting `unpinned_pointers`, on in the Rust dialect"}
+  - {"path": "rattle/compiler/resolve/src/collect/options.rt", "change": "edited", "why": "The Rust dialect turns on `unpinned_pointers`"}
+  - {"path": "rattle/compiler/typeck/src/checker/methods/search.rt", "change": "edited", "why": "In the dialect, lookup pins no value that dereferences to another"}
+  - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Take out the front-end bug about `Future::poll` on a `Box`, which is fixed (test added)"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Lookup pins no value that dereferences to another"}
