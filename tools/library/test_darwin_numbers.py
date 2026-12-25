@@ -89,6 +89,17 @@ class DarwinNumbers(unittest.TestCase):
         self.assertEqual(sorted((int(linux, 0), int(darwin, 0)) for linux, darwin in rows),
                          sorted((linux, darwin) for _, darwin, linux in numbers(FLAGS)))
 
+    @unittest.skipUnless(MAC, "the texts are those of macOS's strerror")
+    def test_each_text(self):
+        source = (LIBRARY / "third_party/llvm_libc/error_texts.arm64-macos.rt").read_text(encoding="utf-8")
+        texts = {int(number): text for number, text in re.findall(r'(\d+) => Some\("([^"]*)"\)', source)}
+        self.assertEqual(list(texts), list(range(108)))
+        for number, text in texts.items():
+            # A macOS that is older than an error has no text for it.
+            if not os.strerror(number).startswith("Unknown error"):
+                with self.subTest(number):
+                    self.assertEqual(text, os.strerror(number))
+
     @unittest.skipUnless(MAC or LINUX, "these lists are macOS's and x86-64 Linux's")
     def test_this_system_has_the_numbers_of_the_lists(self):
         for text, system in ((ERRORS, errno), (SIGNALS, signal), (FLAGS, os)):

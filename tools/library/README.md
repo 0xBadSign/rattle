@@ -40,4 +40,5 @@ gives the system's numbers: `from_raw_os_error`, `raw_os_error`, `from_wait`, `E
 `std` has names of its own for them, and the test says which.
 
 `test_darwin_numbers.py` compares `std/src/os/darwin.rt`, the table of macOS's errors, signals and `open` flags beside Linux's, with
-lists of both systems' numbers by name. On a Mac and on x86-64 Linux it compares those lists with the system's own numbers too.
+lists of both systems' numbers by name. On a Mac and on x86-64 Linux it compares those lists with the system's own numbers too,
+and on a Mac each text of `error_texts.arm64-macos.rt` with `strerror`.

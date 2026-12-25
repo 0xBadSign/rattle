@@ -30,9 +30,10 @@ impl Target {
     /// The values that depend on it.
     fn values(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            // `std` takes and gives x86-64 Linux's numbers on ARM64 too, so a crate has to choose that target's.
-            Target::X86_64Linux | Target::Arm64Macos | Target::Arm64Linux => X86_64_LINUX_VALUES,
+            // `std` takes and gives x86-64 Linux's numbers on ARM64 Linux too, so a crate has to choose that target's.
+            Target::X86_64Linux | Target::Arm64Linux => X86_64_LINUX_VALUES,
             Target::X86_64Windows => X86_64_WINDOWS_VALUES,
+            Target::Arm64Macos => ARM64_MACOS_VALUES,
         }
     }
 }
@@ -219,6 +220,15 @@ const X86_64_WINDOWS_VALUES: &[(&str, &str)] = &[
     ("target_family", "windows"),
     ("target_os", "windows"),
     ("target_vendor", "pc"),
+];
+
+/// Those of `arm64-macos`, which are `aarch64-apple-darwin`'s.
+const ARM64_MACOS_VALUES: &[(&str, &str)] = &[
+    ("target_arch", "aarch64"),
+    ("target_env", ""),
+    ("target_family", "unix"),
+    ("target_os", "macos"),
+    ("target_vendor", "apple"),
 ];
 
 fn has_value(configuration: &Configuration, name: &str, value: &str) -> bool {

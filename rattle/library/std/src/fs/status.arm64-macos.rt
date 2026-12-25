@@ -1,6 +1,10 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
+//! The twin of `status.rt` for `--target arm64-macos`: `dev` and `rdev` give macOS's `dev_t`. No proof reads this file, and
+//! the clause that `MetadataExt` has for `dev`, that the result is the `device` of the model, is false here: that is Linux's
+//! number, which `linux_devices` gives.
+
 use core::marker::Model;
 
 use crate::fmt::{self, Debug, Formatter};
@@ -204,7 +208,7 @@ impl MetadataExt for Metadata {
     ghost status = { λ it. it };
 
     fn dev(&self) -> u64 {
-        self.device
+        for_program(self.device)
     }
 
     fn ino(&self) -> u64 {
@@ -248,7 +252,7 @@ impl MetadataExt for Metadata {
     }
 
     fn rdev(&self) -> u64 {
-        self.others.special_device
+        for_program(self.others.special_device)
     }
 
     fn blksize(&self) -> u64 {
@@ -266,6 +270,14 @@ impl MetadataExt for Metadata {
     fn atime_nsec(&self) -> i64 {
         self.others.accessed_nanoseconds
     }
+}
+
+/// macOS's `dev_t` for the device number that Linux's `stat` gives: 8 bits of major number above 24 of minor number, as
+/// an `i32` that is widened with its sign, as Rust's `dev` gives it.
+fn for_program(device: u64) -> u64 {
+    let minor = (device >> 20 & 0xffff) << 8 | device & 0xff;
+    let number = (device >> 8 & 0xff) << 24 | minor;
+    (number as u32).cast_signed() as i64 as u64
 }
 
 /// As `struct stat` has it.

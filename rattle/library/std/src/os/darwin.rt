@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! macOS's numbers and Linux's (x86-64), by name. Inside, `std` works with Linux's on every system, and the runtime of
-//! the ARM64 backend takes and gives Linux's.
+//! the ARM64 backend takes and gives Linux's. On a Mac, `std` turns them into macOS's where a program sees them.
 //!
 //! The backend compiles this file (`compiler/backend/arm64/src/numbers.rt` is a link to it) and writes the runtime from it.
 //! It uses nothing but `core`.
 
 /// An error of macOS that Linux has no name for is given as its own number plus this, which is no error of Linux.
+/// `io::Error` on a Mac shows macOS's number again. A program sees this one where it asks for Linux's: in `io::Errno`, in
+/// what `std::os::linux` gives, and if it is proved, since its `std` is x86-64 Linux's.
 pub const ONLY_DARWINS: u32 = 1024;
 
 /// The highest error number of macOS (`ELAST`).
@@ -40,6 +42,10 @@ pub fn darwin_error(linux: i32) -> Option<i32> {
         return None;
     }
     let linux = linux.cast_unsigned();
+    // A later macOS may have more errors than this table, and the runtime gives them this way too.
+    if linux > ONLY_DARWINS + LAST_ERROR {
+        return Some(linux.wrapping_sub(ONLY_DARWINS).cast_signed());
+    }
     let mut darwin: u32 = 1;
     while darwin <= LAST_ERROR {
         if linux_error(darwin) == linux {

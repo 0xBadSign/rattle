@@ -9,7 +9,10 @@ logic_test(
     compiler = "//bazel:rattle",
     data = glob(["rustc/*.txt"]) + [
         "consts.txt",
+        "device.rs",
+        "edge_cases.rs",
         "main.rs",
+        "nofollow.rs",
         "//library/access:access_files",
         "//library/alloc:alloc_files",
         "//library/core:core_files",

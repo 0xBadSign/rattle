@@ -1,4 +1,8 @@
 // Modified by Anthropic, 2026-12-14
+// Modified by the Open Rattle contributors, 2026.
+
+//! The twin of `options.rt` for `--target arm64-macos`: `custom_flags` takes macOS's flags. No proof reads this file, and
+//! the clauses that are false for macOS's flags are not in it.
 
 use core::marker::Model;
 use crate::fmt::Debug;
@@ -6,12 +10,11 @@ use crate::fs::file::{self, O_CREAT, O_RDWR, O_TRUNC, O_WRONLY, READING};
 use crate::fs::path::Terminated;
 use crate::fs::{AsPath, File};
 use crate::io::{self, Error, Message, message};
+use crate::os::darwin::linux_open_flags;
 use crate::os::unix::fs::OpenOptionsExt;
 
 const O_EXCL: u32 = 0o200;
 const O_APPEND: u32 = 0o2000;
-const O_ASYNC: u32 = 0o20000;
-const O_DIRECT: u32 = 0o40000;
 const O_TMPFILE: u32 = 0o20000000;
 
 const O_ACCMODE: u32 = 3;
@@ -25,6 +28,7 @@ pub struct OpenOptions {
     create: bool,
     create_new: bool,
     mode: u32,
+    /// macOS's flags.
     custom: u32,
 }
 
@@ -104,17 +108,6 @@ impl OpenOptions {
         panics_only_if {
             P-AsPath.to_path-allows this-call (record { now = path }) panic ⊎ P-Drop.drop-allows this-call path panic
         }
-        requires io {
-            (specs.control.are_valid self.now ≡ true)
-            × specs.fs.IsPath (P-AsPath.text path)
-            × specs.fs.MayOpen File-ghosts.allows this-call.ends io.old
-                (specs.control.IsOpenBy self.now (P-AsPath.text path ++ [ 0 ]))
-        }
-        always io { specs.fs.Follows File-ghosts.allows io.log }
-        ensures io {
-            specs.fs.Opens (λ error. error) this-call.ends io.old io.new
-              (specs.control.IsOpenBy self.now (P-AsPath.text path ++ [ 0 ])) result
-        }
     {
         if let Some(message) = self.refusal() {
             return Err(Error::with_message(message));
@@ -124,10 +117,7 @@ impl OpenOptions {
         file::open(Terminated::new(path), flags, mode)
     }
 
-    fn refusal(&self) -> Option<&'static Message>
-        ensures valid { specs.control.are_valid self.now ≡ true → result ≡ None }
-        ensures may_add { result ≡ None → specs.control.may_add self.now.custom ≡ true }
-    {
+    fn refusal(&self) -> Option<&'static Message> {
         let (writes, creates) = (self.write || self.append, self.create || self.create_new);
         let truncates = self.truncate && !self.create_new;
         if (!writes && (creates || truncates)) || (self.append && truncates) {
@@ -136,24 +126,18 @@ impl OpenOptions {
         if !writes && !self.read {
             return Some(message!(InvalidInput, "must specify at least one of read, write, or append access"));
         }
-        if has_flag(self.custom, O_ASYNC) || has_flag(self.custom, O_DIRECT) {
-            return Some(message!(InvalidInput, "asynchronous signals and direct access aren't supported"));
+        if linux_open_flags(self.custom).is_none() {
+            return Some(message!(InvalidInput, "one of the custom flags isn't supported"));
         }
         None
     }
 
-    fn for_linux(&self) -> (u32, u32)
-        requires { specs.control.may_add self.now.custom ≡ true }
-        ensures may_open { specs.fs.may_open result.0 result.1 ≡ true }
-        ensures flags { result.0 ≡ specs.control.flags self.now }
-        ensures mode {
-            result.1 ≡ cond (specs.control.creates self.now || specs.control.needs_mode self.now.custom) self.now.mode 0
-        }
-    {
+    fn for_linux(&self) -> (u32, u32) {
         let (writes, creates) = (self.write || self.append, self.create || self.create_new);
         let access = if !writes { 0 } else if self.read { O_RDWR } else { O_WRONLY };
         let others = with_choices(access, self.create_new, self.truncate && !self.create_new, self.append);
-        flags_and_mode(others, creates, self.mode, self.custom)
+        // `refusal` has seen that each flag has a counterpart.
+        flags_and_mode(others, creates, self.mode, linux_open_flags(self.custom).unwrap_or(0))
     }
 }
 

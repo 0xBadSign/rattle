@@ -75,13 +75,22 @@ Use the whole-program `build` command above for ARM64. The low-level
 refuse an ARM64 target. `arm64-link` takes no other, and has no default. Give
 each step of one program the same `--target`. `build` refuses a crate that is
 already built for another target. But a file of MIR doesn't say which target it
-was made for, so `arm64-link` takes a mix in silence.
+was made for, so `arm64-link` takes a mix in silence, and the program then has
+the values of both.
 
 ## Numbers that Linux and Darwin give differently
 
-`cfg` and `std::env::consts` still say x86-64 Linux, whose numbers `std` takes and gives.
+Built with `--unproved`, a program has macOS's numbers where Rust's `std` has them: in `raw_os_error`, `custom_flags`,
+`ExitStatusExt`, `dev` and `rdev`. `cfg` and `std::env::consts` say macOS too, so a program or a crate such as `libc` that
+picks a number by them is right for all that Rust's `std` has too. What only Rattle's `std` has, such as `std::os::linux`,
+`os::unproved` and `io::Errno`, takes Linux's numbers. [NUMBERS.md](NUMBERS.md) lists each place.
 
-A program for this port is written for Linux: it calls `std::os::linux`, with Linux's numbers, structures and error
+A program built with `--unproved` has macOS's numbers: `raw_os_error()` is 63 for a name that is too long, and `consts::OS`
+is "macos". A program with a proof is made with the `std` that is proved, x86-64 Linux's: there they are 36 and "linux".
+Proving `std` for macOS would end this, and is a project of its own. No contract of `std` says anything about a program that is
+built with `--unproved` for a Mac.
+
+Below that edge, `std` and `std::os::linux` have Linux's numbers, structures and error
 numbers. `rattle/compiler/backend/arm64/src/runtime.rt` turns each call into Darwin's, and `darwin.rt` lists which
 call becomes which import of `libSystem`. Each row says the Linux value, the Darwin value and where the change is
 made. "Not reachable" means that the call has no entry in `lookup_syscall`, so it answers ENOSYS and no number

@@ -209,12 +209,14 @@ arm64-link and verdict:
                     has no red zone; the bodies it reads are those of `bodies --target x86_64-windows`.
                     Of these steps, all but object and link also take arm64-macos and aarch64-linux.
                     Their files are NAME.arm64-macos.rt and NAME.aarch64-linux.rt, and a module that
-                    has one of them needs one for each target but x86_64-linux. For these two `cfg`
-                    and std::env::consts have x86_64-linux's values, whose numbers std takes there.
-                    Give each step of one program the same target. Only interfaces and bodies
-                    say theirs. A step that makes or checks a proof refuses an interface of another
-                    target. A `build` refuses interfaces and bodies of another target, if either
-                    target is one of these two
+                    has one of them needs one for each target but x86_64-linux. For arm64-macos
+                    `cfg`, std::env::consts and std's error numbers, flags and signals are macOS's.
+                    For aarch64-linux all of them are x86_64-linux's. Give each step of one program
+                    the same target. Only interfaces and bodies say theirs. A step that makes or
+                    checks a proof refuses an interface of another target. A `build` refuses
+                    interfaces and bodies of another target, if either target is one of these two.
+                    arm64-link and interpret take a mix, and the program then has values of both
+                    targets
 
 option of theorem, and of verdict with no --image:
   --processor NAME  x86-64-v3 (default) or x86-64-v4+vbmi2+vnni+vpopcntdq, which needs VBMI

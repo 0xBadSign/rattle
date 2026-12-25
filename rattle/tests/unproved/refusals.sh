@@ -89,7 +89,7 @@ test
 unix
 END
 "$rattle" --print cfg | grep -qx debug_assertions
-"$rattle" --print cfg --target arm64-macos | grep -qx 'target_os="linux"'
+"$rattle" --print cfg --target arm64-macos | grep -qx 'target_os="macos"'
 says cfg --target arm64-windows <<< "error: unknown target \`arm64-windows\`"
 says sysroot <<< "error: \`--print\` takes \`target-list\`, \`cfg\` or \`compiler-path\`, and not \`sysroot\`"
 says target-list --tests <<< "error: this \`--print\` doesn't take \`--tests\`"

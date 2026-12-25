@@ -9,6 +9,7 @@ also interpreted, each errors_test is compiled, and each rattle_test runs every 
 
 What a program's verdict checks is not run here: every program is built with --unproved. A test that can't run on macOS
 is in exceptions.json with the reason. One that is there and passes is an error, so the list can't go stale.
+Where macOS's own numbers are in what a program writes, a file NAME.arm64-macos.stdout beside NAME.stdout has its output here.
 An entry that is {"below": N, "reason": ...} holds only on a macOS before version N.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -447,9 +448,22 @@ wait $!"""
     output, status = (temporary / "output").read_bytes() if (temporary / "output").exists() else b"", given.get("status", 0)
     if run.returncode != status:
         raise Failure(f"exited with {run.returncode}, not {status}: {shown(output, 300)}\n{shown(run.stderr, 600)}")
-    expected = find(given["output"]).read_bytes() if given.get("output") else b""
+    expected = expected_output(given, package)
     if output != expected:
         raise Failure(f"{first_difference(output, expected)}; wrote {shown(output, 600)!r}, not {shown(expected, 600)!r}")
+
+
+def expected_output(given, package):
+    """What the program writes on a Mac: `NAME.arm64-macos.EXT` beside the file that Bazel compares with, if it is there."""
+    if not given.get("output"):
+        return b""
+    plain = path_of(absolute(given["output"], package))
+    own = plain.with_name(f"{plain.stem}.arm64-macos{plain.suffix}")
+    if not own.exists():
+        return plain.read_bytes()
+    if own.read_bytes() == plain.read_bytes():
+        raise Failure(f"{own.name} is the same as {plain.name}, so it has to go")
+    return own.read_bytes()
 
 
 def check_interpreter(builder, built, test, scratch):
@@ -465,7 +479,7 @@ def check_interpreter(builder, built, test, scratch):
     outcome, status = (scratch / "outcome").read_text().partition("\n")[0], given.get("status", 0)
     if not (outcome.startswith("aborted") if status in (132, 133) else outcome == f"returned {status}"):
         raise Failure(f"the interpreter says {outcome!r}, not status {status}")
-    expected = path_of(absolute(given["output"], built.crate.package)).read_bytes() if given.get("output") else b""
+    expected = expected_output(given, built.crate.package)
     if run.stdout != expected:
         raise Failure(f"interpreted, it wrote {shown(run.stdout, 600)!r}, not {shown(expected, 600)!r}")
 

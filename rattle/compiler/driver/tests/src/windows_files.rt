@@ -292,26 +292,12 @@ fn a_windows_file_asks_for_no_other() {
     }
 }
 
-/// `std` has x86-64 Linux's numbers there, so a crate has to take its branch for that.
 #[test]
-fn cfg_has_no_values_for_arm64_yet() {
+fn each_target_reads_its_own_file_and_values() {
     let files = memory(&[
-        ("src/lib.rs", "#[cfg(all(unix, target_os = \"linux\", target_arch = \"x86_64\"))] mod a; #[cfg(any(target_os = \"macos\", target_arch = \"aarch64\"))] mod b;"),
+        ("src/lib.rs", "#[cfg(target_os = \"macos\")] mod a; #[cfg(target_arch = \"aarch64\")] mod b; mod c;"),
         ("src/a.rs", ""),
         ("src/b.rs", ""),
-    ]);
-    for target in [Target::X86_64Linux, Target::Arm64Macos, Target::Arm64Linux] {
-        let mut session = open_for(target);
-        assert!(session.load(&files, "src/lib.rs", &Pool::new(1)).is_ok());
-        let paths: Vec<&str> = session.modules().iter().map(|it| it.path()).collect();
-        assert_eq!(paths, ["src/lib.rs", "src/a.rs"]);
-    }
-}
-
-#[test]
-fn each_target_reads_its_own_file() {
-    let files = memory(&[
-        ("src/lib.rs", "mod c;"),
         ("src/c.rt", ""),
         ("src/c.windows.rt", ""),
         ("src/c.arm64-macos.rt", ""),
@@ -320,7 +306,7 @@ fn each_target_reads_its_own_file() {
     let all: [(Target, &[&str]); 4] = [
         (Target::X86_64Linux, &["src/lib.rs", "src/c.rt"]),
         (Target::X86_64Windows, &["src/lib.rs", "src/c.windows.rt"]),
-        (Target::Arm64Macos, &["src/lib.rs", "src/c.arm64-macos.rt"]),
+        (Target::Arm64Macos, &["src/lib.rs", "src/a.rs", "src/b.rs", "src/c.arm64-macos.rt"]),
         (Target::Arm64Linux, &["src/lib.rs", "src/c.aarch64-linux.rt"]),
     ];
     for (target, expected) in all {

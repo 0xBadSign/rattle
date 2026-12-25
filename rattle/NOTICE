@@ -72,7 +72,8 @@ LLVM libc (https://libc.llvm.org), commit acfb7759cf64
 Apache-2.0 with LLVM's exceptions. See library/std/src/third_party/llvm_libc.
 - error_texts.rt there has the messages of its posix_errors.h, stdc_errors.h, linux_extension_errors.h and
   error_to_string.cpp. The header is that of the first, from which the others' differ only in their titles.
-- error_texts.arm64-macos.rt there is the macOS twin of that file and was made from it.
+- error_texts.arm64-macos.rt there is the macOS twin of that file and was made from it. Its messages are not LLVM's: they
+  are what macOS's strerror gives for each number. Apple's Libc has them from BSD's errlist.
 
 
 Followed

@@ -1,14 +1,16 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! How a child ended, as Linux's `wait` reports it. A Windows twin, `status.windows.rt`, would hold a plain exit code.
+//! The twin of `status.rt` for `--target arm64-macos`: how a child ended, as macOS's `wait` reports it. No proof reads
+//! this file.
 
 use crate::fmt::{self, Debug, Display, Formatter};
+use crate::os::darwin::darwin_wait_word;
 use core::marker::Model;
 
 /// The word that `wait4` writes: for a child that exited, its code is in bits 8 to 15 and bits 0 to 6 are zero. For
 /// one that a signal ended, the signal is in bits 0 to 6 and bit 7 says that it dumped core. A stopped child has
-/// 0x7f there and the signal in bits 8 to 15, and 0xffff is a child that continued.
+/// 0x7f there and the signal in bits 8 to 15, and 0x137f, a stop by SIGCONT, is a child that continued.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ExitStatus(i32);
 
@@ -18,7 +20,7 @@ impl Model for ExitStatus {
 }
 
 impl ExitStatus {
-    /// Only the low 16 bits of `raw` mean anything to Linux, but all of it is kept, as Rust's `from_raw` does.
+    /// Only the low 16 bits of `raw` mean anything to macOS, but all of it is kept, as Rust's `from_raw` does.
     pub(crate) fn from_wait(raw: i32) -> ExitStatus
         ensures { result ≡ raw }
     {
@@ -26,10 +28,8 @@ impl ExitStatus {
     }
 
     /// The word that `wait4` gave `std`: Linux's on every system. `from_wait` is for the word that a program gives.
-    pub(crate) fn from_linux_wait(word: i32) -> ExitStatus
-        ensures { result ≡ word }
-    {
-        ExitStatus(word)
+    pub(crate) fn from_linux_wait(word: i32) -> ExitStatus {
+        ExitStatus(darwin_wait_word(word))
     }
 
     pub(crate) fn wait_word(self) -> i32
@@ -80,16 +80,18 @@ impl ExitStatus {
         self.signaled() && self.0 & 0x80 != 0
     }
 
+    /// The bits above the low 8, all of them, as in Rust.
     pub(crate) fn stopping_signal(self) -> Option<i32> {
-        if self.0 & 0xff == 0x7f {
-            Some((self.0 >> 8) & 0xff)
+        if self.0 & 0x7f == 0x7f && !self.did_continue() {
+            Some(self.0 >> 8)
         } else {
             None
         }
     }
 
+    /// A stop by SIGCONT.
     pub(crate) fn did_continue(self) -> bool {
-        self.0 == 0xffff
+        self.0 & 0x7f == 0x7f && self.0 >> 8 == 0x13
     }
 }
 
@@ -115,7 +117,7 @@ impl Debug for Raw {
     }
 }
 
-/// The name of one of Linux's signals on x86-64, with a space before it, or nothing for a number that has none.
+/// The name of one of macOS's signals, with a space before it, or nothing for a number that has none.
 fn signal_name(signal: i32) -> &'static str {
     match signal {
         1 => " (SIGHUP)",
@@ -124,31 +126,31 @@ fn signal_name(signal: i32) -> &'static str {
         4 => " (SIGILL)",
         5 => " (SIGTRAP)",
         6 => " (SIGABRT)",
-        7 => " (SIGBUS)",
+        7 => " (SIGEMT)",
         8 => " (SIGFPE)",
         9 => " (SIGKILL)",
-        10 => " (SIGUSR1)",
+        10 => " (SIGBUS)",
         11 => " (SIGSEGV)",
-        12 => " (SIGUSR2)",
+        12 => " (SIGSYS)",
         13 => " (SIGPIPE)",
         14 => " (SIGALRM)",
         15 => " (SIGTERM)",
-        16 => " (SIGSTKFLT)",
-        17 => " (SIGCHLD)",
-        18 => " (SIGCONT)",
-        19 => " (SIGSTOP)",
-        20 => " (SIGTSTP)",
+        16 => " (SIGURG)",
+        17 => " (SIGSTOP)",
+        18 => " (SIGTSTP)",
+        19 => " (SIGCONT)",
+        20 => " (SIGCHLD)",
         21 => " (SIGTTIN)",
         22 => " (SIGTTOU)",
-        23 => " (SIGURG)",
+        23 => " (SIGIO)",
         24 => " (SIGXCPU)",
         25 => " (SIGXFSZ)",
         26 => " (SIGVTALRM)",
         27 => " (SIGPROF)",
         28 => " (SIGWINCH)",
-        29 => " (SIGIO)",
-        30 => " (SIGPWR)",
-        31 => " (SIGSYS)",
+        29 => " (SIGINFO)",
+        30 => " (SIGUSR1)",
+        31 => " (SIGUSR2)",
         _ => "",
     }
 }

@@ -127,6 +127,39 @@ INTERFACE_DIFFERENCES = {
          "    ghost remaining = { specs.env.splitting_paths λ it. it.bytes };", "",
          "the clauses say that a colon splits a list of paths, which is false on Windows"),
     ],
+    # The Mac's twins. No proof reads them, since `contracts` and `theorem` take no ARM64 target. A clause that is false for
+    # macOS's numbers is not in them.
+    "macos-os": [
+        ("", "pub(crate) mod darwin;", "the tables of macOS's numbers"),
+        ("pub(crate) const SOCKET_PATH_BYTES: usize = 108;", "pub(crate) const SOCKET_PATH_BYTES: usize = 104;", "macOS's `sockaddr_un`"),
+    ],
+    "macos-error": [
+        ("", "use crate::os::darwin::{darwin_error, named_in_linux};", "an error keeps macOS's number"),
+        ("", "    Linux(i32),\n          | types.io-error-Cause.Linux code ↦ specs.io.error_number (Some code)", "private; an error of Linux that macOS has none for"),
+        ("    ensures { result ≡ specs.io.described answer λ errno. errno.field-0 }\n{", "", "`described`: an `Errno` has Linux's number, and the error macOS's"),
+        ("        ensures { result ≡ specs.io.error_number (Some code) }\n    {", "", "`from_linux`: the same"),
+        ("        ensures { result ≡ errno.field-0 }\n    {", "", "`from_errno`: the same"),
+        ("    ghost from_gives = { λ errno error. error ≡ errno.field-0 };", "", "`From<Errno>`: the same"),
+        ("        ensures { specs.errors.IsKindOf self.now result }\n    {", "", "`kind`: `specs.errors` has the kinds of Linux's numbers"),
+        ("        ensures {\n            (specs.io.error_number result ≡ self.now)\n            ⊎ ((result ≡ None) × ((self.now ≡ 2) ⊎ (self.now ≡ 4)))\n        }\n    {", "", "`raw_os_error`: an error of Linux that macOS has none for gives `None`"),
+        ("        ensures {\n            (specs.io.error_number result ≡ self.now)\n            ⊎ ((result ≡ None) × ((self.now ≡ 2) ⊎ (self.now ≡ 4)))\n        }\n    {", "", "`linux_error`: Linux's number, not the error's own"),
+        ("", "fn kind_here(code: i32) -> ErrorKind", "private; the kind of a number of macOS"),
+    ],
+    "macos-error-texts": [
+        ("pub(crate) const UNKNOWN_ERROR: &str = \"Unknown error\";", "pub(crate) const UNKNOWN_ERROR: &str = \"Unknown error:\";", "as macOS's `strerror` says it"),
+    ],
+    "macos-metadata": [
+        ("", "fn for_program(device: u64) -> u64", "private; macOS's `dev_t`"),
+    ],
+    "macos-options": [
+        ("const O_ASYNC: u32 = 0o20000;\nconst O_DIRECT: u32 = 0o40000;", "use crate::os::darwin::linux_open_flags;", "`linux_open_flags` refuses each flag that Linux lacks"),
+        ("        requires io {\n            (specs.control.are_valid self.now ≡ true)\n            × specs.fs.IsPath (P-AsPath.text path)\n            × specs.fs.MayOpen File-ghosts.allows this-call.ends io.old\n                (specs.control.IsOpenBy self.now (P-AsPath.text path ++ [ 0 ]))\n        }\n        always io { specs.fs.Follows File-ghosts.allows io.log }\n        ensures io {\n            specs.fs.Opens (λ error. error) this-call.ends io.old io.new\n              (specs.control.IsOpenBy self.now (P-AsPath.text path ++ [ 0 ])) result\n        }", "", "`open`: `specs.control` reads the custom flags as Linux's"),
+        ("        ensures valid { specs.control.are_valid self.now ≡ true → result ≡ None }\n        ensures may_add { result ≡ None → specs.control.may_add self.now.custom ≡ true }\n    {", "", "`refusal`: the same"),
+        ("        requires { specs.control.may_add self.now.custom ≡ true }\n        ensures may_open { specs.fs.may_open result.0 result.1 ≡ true }\n        ensures flags { result.0 ≡ specs.control.flags self.now }\n        ensures mode {\n            result.1 ≡ cond (specs.control.creates self.now || specs.control.needs_mode self.now.custom) self.now.mode 0\n        }\n    {", "", "`for_linux`: the same"),
+    ],
+    "macos-status": [
+        ("        ensures { result ≡ word }\n    {", "use crate::os::darwin::darwin_wait_word;", "`from_linux_wait` makes macOS's word of it"),
+    ],
 }
 KEYWORD = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?(const\s+)?(unsafe\s+)?(extern\s+\"[^\"]*\"\s+)?fn\b")
 

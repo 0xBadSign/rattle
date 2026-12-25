@@ -5,6 +5,8 @@
 # Checks that each target has rustc's values of `cfg` and of `std::env::consts` (README.md says where those are from).
 # It builds std for each target and interprets main.rs, so it needs no machine of the target. If this machine runs
 # the target's programs, it builds and runs one too. And `std` without a target's constants has to be refused.
+# edge_cases.rs, interpreted the same way, has the numbers that std takes and gives, and nofollow.rs, built and run, a flag that a
+# program picks by the target's name. device.rs is built and run too, for the number of a device.
 set -euo pipefail
 export LC_ALL=C
 
@@ -56,6 +58,13 @@ interpreted() {
     [[ $(cat app.outcome) == "returned 0" ]]
 }
 
+# edge TARGET: interprets edge_cases.rs, with the std that `interpreted` has built.
+edge() {
+    step mir "$1" app core,std "$here/edge_cases.rs" --output app.mir || return 1
+    "$rattle" interpret --crate-name app "${names[@]}" --output app.outcome {core,os,global,access,alloc,heap,std,app}.mir || return 1
+    [[ $(cat app.outcome) == "returned 0" ]] || { cat app.outcome; return 1; }
+}
+
 # refused TARGET FILE: `std` without the file of its constants doesn't build for the target, and the error names it. The
 # crates below it are those of `interpreted`.
 refused() {
@@ -67,7 +76,7 @@ refused() {
     grep -F "there is no lacking/env/$2, which this target needs" errors || { cat errors; return 1; }
 }
 
-# built TARGET EXPECTED: builds the same program from the sources, and runs it.
+# built TARGET EXPECTED PROGRAM: builds the program from the sources, and runs it.
 built() {
     local it crate below listed=()
     for it in "${crates[@]}"; do
@@ -75,7 +84,7 @@ built() {
         listed+=("$crate=$library/$crate/src/lib.rt${below:+,$below}")
     done
     "$rattle" build --unproved --target "$1" --crate-name app "${names[@]}" --env "app/EXPECTED=$2" --edition app/2024 \
-        --output app.built "${listed[@]}" "app=$here/main.rs,core,std" && ./app.built
+        --output app.built "${listed[@]}" "app=$here/$3,core,std" && ./app.built
 }
 
 case $(uname -sm) in
@@ -94,8 +103,9 @@ for target in $targets; do
     case $target in
     x86_64-linux) own= ;;
     x86_64-windows) own=consts.windows.rt ;;
-    # `std` takes and gives x86-64 Linux's numbers on ARM64, so the values are that target's there.
-    *) own=consts.$table.rt table=x86_64-linux ;;
+    # `std` takes and gives x86-64 Linux's numbers on ARM64 Linux, so the values are that target's there.
+    aarch64-linux | arm64-linux) own=consts.aarch64-linux.rt table=x86_64-linux ;;
+    *) own=consts.$table.rt ;;
     esac
     constants=$(sed -n "s/^$table //p" "$here/consts.txt")
     if [[ ! -e $here/rustc/$table.txt || -z $constants ]]; then
@@ -112,11 +122,14 @@ for target in $targets; do
 
     expected="cfg $(cut -d' ' -f1-3 <<< "$constants") consts $constants"
     if interpreted "$target" "$expected"; then echo "ok: $target: program"; else fails "$target: program, not $expected"; fi
+    if edge "$target"; then echo "ok: $target: std's numbers"; else fails "$target: std's numbers"; fi
     if [[ -n $own ]]; then
         if refused "$target" "$own"; then echo "ok: $target: needs $own"; else fails "$target: builds without $own"; fi
     fi
     if [[ $target == "$native" ]]; then
-        if built "$target" "$expected"; then echo "ok: $target: built and run"; else fails "$target: built and run"; fi
+        for program in main.rs nofollow.rs device.rs; do
+            if built "$target" "$expected" "$program"; then echo "ok: $target: $program, built and run"; else fails "$target: $program, built and run"; fi
+        done
     fi
 done
 

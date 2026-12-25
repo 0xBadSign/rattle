@@ -13,6 +13,8 @@
 
 `consts.txt` has a line for each target: its name, `ARCH`, `OS`, `FAMILY`, `DLL_PREFIX`, `DLL_SUFFIX`, `DLL_EXTENSION`, `EXE_SUFFIX` and `EXE_EXTENSION`. `ARCH` is that output's `target_arch`. The rest is what `library/std/src/sys/env_consts.rs` of rustc 1.100.0-nightly (8925ea358 2026-08-20) has for the triple, as `rustc -Zunpretty=expanded --target TRIPLE` leaves it.
 
-The two ARM64 targets still have the values of `x86_64-linux`, whose numbers `std` takes and gives there: a program that picks a flag for `open` by macOS's name would give `std` macOS's flag. Their own are here already.
+`aarch64-linux` still has the values of `x86_64-linux`, whose numbers `std` takes and gives there: 0x8000 is `O_NOFOLLOW` on ARM64 Linux and another flag on x86-64, so a program that picks it by the processor's name would follow a link. Its own values are here already.
+
+`edge_cases.rs` has the numbers that `std` takes and gives, as rustc's `std` does on the same system: Linux's on x86-64 Linux, Windows and ARM64 Linux, and macOS's on `arm64-macos`. `nofollow.rs` picks `O_NOFOLLOW` by the target's name, and `std` has to refuse the link. `device.rs` compares `dev` and `rdev` with the two numbers of `st_dev` and `st_rdev`.
 
 The differences from rustc that are meant are in `targets.sh`, each with its reason. A new target fails the test until it has both.

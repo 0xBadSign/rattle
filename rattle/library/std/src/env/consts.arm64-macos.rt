@@ -1,14 +1,13 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! What is the same for every program built for ARM64 macOS. These are still the values of x86-64 Linux, as in `cfg`, since
-//! `std` takes and gives that target's numbers here: a program that picks a flag for `open` by them has to pick Linux's.
+//! What is the same for every program built for ARM64 macOS.
 
-pub const ARCH: &str = "x86_64";
+pub const ARCH: &str = "aarch64";
 pub const FAMILY: &str = "unix";
-pub const OS: &str = "linux";
-pub const DLL_EXTENSION: &str = "so";
+pub const OS: &str = "macos";
+pub const DLL_EXTENSION: &str = "dylib";
 pub const DLL_PREFIX: &str = "lib";
-pub const DLL_SUFFIX: &str = ".so";
+pub const DLL_SUFFIX: &str = ".dylib";
 pub const EXE_EXTENSION: &str = "";
 pub const EXE_SUFFIX: &str = "";
