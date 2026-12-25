@@ -1315,3 +1315,54 @@ fn every_padding_that_rfc_7541_forbids_is_refused_and_each_that_it_allows_is_not
         assert_eq!(huffman::decode(&inside), Err(Error::HuffmanEos));
     }
 }
+
+#[test]
+fn requests_reset_in_one_call_do_not_pile_up_their_header_lists() {
+    use crate::conn::MAX_RESET_HEADERS;
+    let size = |events: &[Event]| -> usize {
+        let lists = events.iter().filter_map(|e| match e {
+            Event::Request { headers, .. } | Event::Trailers { headers, .. } => Some(headers),
+            _ => None,
+        });
+        lists.flatten().map(|h| h.name.len() + h.value.len() + 32).sum()
+    };
+    let mut client = Client::new();
+    let mut conn = ready(Config { max_concurrent_streams: 4, ..Config::default() }, vec![]);
+    let big = "v".repeat(3000);
+    let mut list = vec![(":method", "POST"), (":path", "/")];
+    list.extend([("x-big", big.as_str()); 20]);
+    let head = |client: &mut Client, stream| {
+        let block = client.block(&list);
+        Frame::Headers { stream, end_stream: false, end_headers: true, priority: None, block }
+    };
+    // Seen by the caller in an earlier call: its reset is told whatever this call holds.
+    conn.recv(&enc(&[head(&mut client, 1)]));
+    conn.take_output();
+    let mut bytes = Vec::new();
+    for i in 1..=200_u32 {
+        let stream = 2 * i + 1;
+        bytes.extend(enc(&[head(&mut client, stream), Frame::Data { stream, end_stream: false, data: vec![7; 100] }]));
+        // A reset by the client, and one by the server for the client's WINDOW_UPDATE of 0.
+        if i % 2 == 0 {
+            bytes.extend(enc(&[Frame::RstStream { stream, code: ErrorCode::CANCEL }]));
+        } else {
+            bytes.extend(raw(4, 0x8, 0, stream, &[0; 4]));
+        }
+    }
+    bytes.extend(enc(&[Frame::RstStream { stream: 1, code: ErrorCode::CANCEL }, head(&mut client, 403)]));
+    let events = conn.recv(&bytes);
+    assert!(!conn.is_closed());
+    let one = 21 * 3100;
+    assert!(size(&events) <= MAX_RESET_HEADERS + 2 * one, "{} octets of headers", size(&events));
+    assert!(events.contains(&Event::Reset { stream: 1, code: ErrorCode::CANCEL }));
+    // The request after them all arrives whole: the tables are in step.
+    assert!(matches!(events.last(), Some(Event::Request { stream: 403, headers, .. }) if headers.len() == 22));
+    // Nothing is told of a stream that was left out, and its body's room is given back.
+    assert!(!events.iter().any(|e| matches!(e, Event::Reset { stream: 401, .. } | Event::Data { stream: 401, .. })));
+    let returned: u32 = frames_of(&conn.take_output()).iter().map(|f| match f {
+        Frame::WindowUpdate { stream: 0, increment } => *increment,
+        _ => 0,
+    }).sum();
+    let handed_on: usize = events.iter().map(|e| match e { Event::Data { data, .. } => data.len(), _ => 0 }).sum();
+    assert_eq!(returned as usize + handed_on, 200 * 100);
+}
