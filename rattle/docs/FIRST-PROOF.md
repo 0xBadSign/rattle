@@ -293,6 +293,26 @@ $ target/prove/bin/mid
 
 The four answers are right now. The proof covers all the inputs that `requires` allows, not only these four.
 
+A proof says that the code keeps its contract. It does not say whether the contract says enough. `cargo rattle strength` (preview 4 or later, Linux only) asks that of each `pub fn`: does the contract allow only one result for each input? It asks no function without `pub`, so write `pub fn midpoint` in place of `fn midpoint`, and ask:
+
+```console
+$ cargo rattle strength
+    Checking the proof kit of /home/you/rattle-x86_64-linux
+      Asking 1 public function of mid
+loose  midpoint  mid:src/main.rt:3
+       a = 0, b = 1
+       keeps the contract: result = 1
+       keeps it too:       result = 0
+
+0 fixed, 1 loose (0 on purpose), 0 open, in 7.0s.
+fixed: the contract allows one outcome for each input. It doesn't say that it is the right one.
+       An outcome is the result and what is left in `&mut` arguments, as clauses see them.
+loose: two outcomes keep the contract; the compiler checked both. open: neither was shown.
+Nothing here says that the code keeps its contract: that is `cargo rattle prove`.
+```
+
+`loose` means that two results keep the contract. For `a = 0` and `b = 1`, both 0 and 1 lie from `a` to `b`. Either is a number halfway, so that is fine here. If you want one of the two, say which in one more `ensures`.
+
 ## 5. A loop and its invariant
 
 A loop runs a number of times that the checker does not know. To prove something about the state after it, the checker needs a fact that is true at every turn: the loop invariant. You write it. Here is a function that counts the readings above a limit.
@@ -428,6 +448,26 @@ $ target/prove/bin/spikes
 ```
 
 The same tactic proves every goal now, because the invariant gave it the fact that it needed.
+
+You can also let `cargo rattle prove --fill` (preview 4 or later) guess the invariant. Take yours away and ask:
+
+```console
+$ rm proofs/Invariants.antt
+$ cargo rattle prove --fill
+...
+error: `count_above` has goals that its tactic doesn't prove
+...
+note: --fill found a guess after 8 trial runs
+    Checking the proof kit of /home/you/rattle-x86_64-linux
+     Proving spikes v0.1.0 (.)
+     Proving the program `spikes` as a whole
+      Proved `spikes` (5 steps, 7.7s)
+        Made the proved program target/prove/bin/spikes
+...
+note: --fill wrote proofs/Invariants.antt and proofs/Lib.antt; they are yours to read and keep
+```
+
+The first errors are those of the run without an invariant. `--fill` then tries guesses, and the last proof is the ordinary one, so a wrong guess cannot get a yes. It wrote the invariant to `proofs/Invariants.antt` and added what it needs to the `proofs/Lib.antt` that `new` made. It does not find a proof for every loop. Then write the invariant yourself, as above.
 
 ## What a yes says
 
