@@ -1716,3 +1716,8 @@ files:
   - {"path": "rattle/compiler/backend/build/src/generate.rt", "change": "edited", "why": "Adds that note (#140)"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`--opt-functions` and `--opt-passes`, which hold the MIR optimizer to part of a program to find what broke it (#140)"}
   - {"path": "rattle/compiler/cli/rattle/src/config.rt", "change": "edited", "why": "Gives those limits to the backend (#140)"}
+  - {"path": "rattle/compiler/driver/src/modules/rs_files.rt", "change": "edited", "why": "keep the proof of a source with a byte order mark current"}
+  - {"path": "rattle/compiler/driver/tests/src/edits.rt", "change": "edited", "why": "keep the proof of a source with a byte order mark current"}
+  - {"path": "rattle/compiler/driver/tests/proofs/ForTests/Edits.antt", "change": "edited", "why": "the loops of build are in build_from, so their proofs take that name"}
+  - {"path": "rattle/compiler/driver/tests/proofs/Invariants/ForTests.antt", "change": "edited", "why": "the loops of build are in build_from, so their proofs take that name"}
+  - {"path": "rattle/compiler/driver/tests/proofs/Invariants/ForTests/Edits.antt", "change": "edited", "why": "the loops of build are in build_from, so their proofs take that name"}
