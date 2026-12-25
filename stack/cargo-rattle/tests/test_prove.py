@@ -154,6 +154,21 @@ class ProveBase(Base):
 
 
 class Steps(ProveBase):
+    def test_the_kit_is_loaded_once_and_the_foreign_functions_are_still_named(self):
+        pkg = self.package(self.work / "p", {"app": ("bin", ["std"], {})})
+        write(pkg / "crates" / "app" / "src" / "main.rt",
+              'unsafe extern "C" {\n    safe fn getpid() -> i32;\n}\nfn main() {}\n')
+        load, loads = cargo_rattle.Kit.load, []
+
+        def counted(*args, **kwargs):
+            loads.append(1)
+            return load(*args, **kwargs)
+        with mock.patch.object(cargo_rattle.Kit, "load", counted):
+            status, _, err = self.prove(pkg)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(len(loads), 1)
+        self.assertIn("proved up to assumptions: 1 foreign function (app::getpid)", err)
+
     def test_step_limit_reaches_proof_steps(self):
         pkg = self.package(self.work / "p", {
             "sift": ("lib", ["std"], {}),

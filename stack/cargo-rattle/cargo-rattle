@@ -9079,12 +9079,29 @@ def _tools_problem(record, option):
     return None
 
 
+def _scan_crates(project):
+    """The scan of each crate's source, by name."""
+    return {name: _scan_crate(c, c.folder if _under(c.root, c.folder) else c.root.parent)
+            for name, c in project.crates.items()}
+
+
+def _assumptions_of(project, scans):
+    """(assumptions, may_lack): the foreign functions that SCANS found, as `status` lists them, and how many places
+    may declare more that the scan does not see: a macro that may write a foreign function, a file that was not read."""
+    found = []
+    for name in crate_order(project, list(project.crates)):
+        for fn in sorted(scans[name].functions, key=lambda f: (f.file, f.line)):
+            if fn.kind == "foreign":
+                found.append({"kind": "foreign", "crate": name, "name": "::".join(fn.path),
+                              "file": fn.file, "line": fn.line, "abi": fn.abi})
+    return found, sum(s.macros_with_extern + len(s.problems) for s in scans.values())
+
+
 def status_report(project, target, everything=False, compiler=None):
     """The report of PROJECT as a dictionary (the JSON of `status`). TARGET is the target folder;
     COMPILER is the --compiler option, to find the compiler that a record names."""
     crates = project.crates
-    scans = {name: _scan_crate(c, c.folder if _under(c.root, c.folder) else c.root.parent)
-             for name, c in crates.items()}
+    scans = _scan_crates(project)
     own = project.package
 
     def closure(name):
@@ -9148,12 +9165,7 @@ def status_report(project, target, everything=False, compiler=None):
             if why_not[name] is None:
                 covered.setdefault(b, []).append(name)
 
-    assumptions = []
-    for name in crate_order(project, list(crates)):
-        for fn in sorted(scans[name].functions, key=lambda f: (f.file, f.line)):
-            if fn.kind == "foreign":
-                assumptions.append({"kind": "foreign", "crate": name, "name": "::".join(fn.path),
-                                    "file": fn.file, "line": fn.line, "abi": fn.abi})
+    assumptions, may_lack = _assumptions_of(project, scans)
 
     report_crates, counts = [], {k: 0 for k in ("proved", "proved-up-to", "unproved", "no-contract",
                                                 "foreign", "not-compiled", "tests")}
@@ -9223,8 +9235,7 @@ def status_report(project, target, everything=False, compiler=None):
                               "functions": functions})
     report = {"format": STATUS_FORMAT, "package": {"name": own.name, "version": own.version},
               "summary": counts, "assumptions": assumptions, "rests_on": _RESTS_ON,
-              # what the list of assumptions may lack: a macro that may write a foreign function, a file that was not read
-              "assumptions_may_lack": sum(s.macros_with_extern + len(s.problems) for s in scans.values()),
+              "assumptions_may_lack": may_lack,
               "crates": report_crates}
     kept = (shared["record"][0] or {}).get("reused", 0) if "record" in shared else 0
     if kept:
@@ -12668,10 +12679,11 @@ def _unfold_closed(status, out_text, err_text, function, goal_name):
 
 def _foreign_assumed(project, args):
     """(names, places): the foreign functions that a proof of PROJECT takes on trust (what `status` lists as
-    `assumed, not proved`), and how many places may declare more that a scan of the source does not see."""
+    `assumed, not proved`), and how many places may declare more that a scan of the source does not see. It reads
+    the source and nothing else: whether a proof still counts is `status`'s question, and would load the kit again."""
     try:
-        report = status_report(project, target_dir(project, args), compiler=getattr(args, "compiler", None))
-        return [a["name"] for a in report["assumptions"]], report["assumptions_may_lack"]
+        found, may_lack = _assumptions_of(project, _scan_crates(project))
+        return [a["name"] for a in found], may_lack
     except (OSError, ValueError, KeyError, IndexError, SystemExit):
         return [], 1  # the source could not be read, so nothing says that there are none
 
