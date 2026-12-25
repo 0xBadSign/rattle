@@ -284,7 +284,6 @@ files:
   - {"path": "antt/crates/antt/tests/cli_progress.rs", "change": "edited", "why": "Windows: leave out the tests that need a pseudo-terminal (#289)"}
   - {"path": "antt/crates/antt/tests/cli_summary.rs", "change": "edited", "why": "Windows: compare paths with `/` (#289)"}
   - {"path": "antt/crates/antt/tests/cli_unused_use.rs", "change": "edited", "why": "Windows: compare paths with `/` (#289)"}
-  - {"path": "antt/crates/antt/tests/common/consumer.rs", "change": "edited", "why": "Windows: make the link to this tree there too (#289)"}
   - {"path": "antt/crates/antt/tests/common/mod.rs", "change": "edited", "why": "Windows: helpers that write the paths in antt's output with `/`, and an editor's URI (#289)"}
   - {"path": "antt/crates/antt/tests/common/seen.rs", "change": "edited", "why": "A cache's files are named with `/` on Windows too, so `records/` is told from the rest there"}
   - {"path": "antt/crates/antt/tests/cured_by_the_new_matches.rs", "change": "edited", "why": "Calls under a binder are still refused alike; calls outside one are admitted (#31)"}
@@ -1775,7 +1774,6 @@ files:
   - {"path": "rattle/library/core/proofs/Values/Radix/Answers.antt", "change": "edited", "why": "`from_str` of `u128` and `i128` also answers the clause about errors"}
   - {"path": "rattle/library/core/proofs/Values/Parse.antt", "change": "edited", "why": "Which error a signed type gives, from its two readers"}
   - {"path": "antt/crates/antt-elab/src/session/standing.rs", "change": "edited", "why": "The line of a module that may not be left unread states what it passes on whole and nothing else, so it stands again"}
-  - {"path": "antt/crates/antt-elab/src/tests/axioms_passed_on.rs", "change": "edited", "why": "Test that such a line is never older than what the module passes on"}
   - {"path": "antt/crates/antt-elab/src/session/checks.rs", "change": "edited", "why": "From `-j 2` on the built-in modules are opened on a thread beside the first load"}
   - {"path": "antt/crates/antt-elab/src/session/prelude.rs", "change": "edited", "why": "`prelude_over` in two halves, of which the second can run on a thread of its own"}
   - {"path": "antt/crates/antt-elab/src/tests/native_children.rs", "change": "edited", "why": "A test that the session is the same with the built-in modules opened beside the rest, on a thread of their own"}
