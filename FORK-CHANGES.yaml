@@ -102,7 +102,7 @@ files:
   - {"path": "antt/mathlib/GUIDE.md", "change": "edited", "why": "Say that the module for `Con` is `Names.Con_` (#33)"}
   - {"path": "antt/mathlib/third_party/mathlib/src/Names/Con.antt", "change": "renamed to `Names/Con_.antt`", "why": "`CON` is a reserved name on Windows, so the file could not be checked out there (#33)"}
   - {"path": "antt/tools/agda2antt/src/emit/mod.rs", "change": "edited", "why": "Override file names escape the characters Windows refuses (`*` as `%2A`) (#33)"}
-  - {"path": "antt/tools/agda2antt/src/main.rs", "change": "edited", "why": "Look overrides up by the escaped file name (#33)"}
+  - {"path": "antt/tools/agda2antt/src/main.rs", "change": "edited", "why": "Look overrides up by the escaped file name (#33); sample copies libraries into a new private directory"}
   - {"path": "antt/third_party/cubical/overrides/Cubical.Hits.Pushout.Properties/pushout_iso*.antt", "change": "renamed to `pushout_iso%2A.antt`", "why": "`*` cannot stand in a file name on Windows (#33)"}
   - {"path": "antt/port/cubical/overrides/Cubical.Hits.Pushout.Properties/pushout_iso*.antt", "change": "renamed to `pushout_iso%2A.antt`", "why": "The link to the file above, renamed with it (#33)"}
   - {"path": "antt/third_party/cubical/src/Cubical/Hits/Pushout/Properties.antt", "change": "edited", "why": "The comment naming the override file gives its new name (#33)"}
@@ -1852,3 +1852,4 @@ files:
   - {"path": "rattle/library/core/tests/sequences/disjoint/src/lib.rt", "change": "edited", "why": "Caller ends_unchecked exercising get_disjoint_unchecked_mut beside ends"}
   - {"path": "rattle/library/third_party/rust/core/src/slice/disjoint.rt", "change": "edited", "why": "Adds slice get_disjoint_unchecked_mut with a contract; it still checks indices and its abort is proved out of reach"}
   - {"path": "rattle/library/core/tests/sequences/disjoint/proofs/Lib.antt", "change": "edited", "why": "Prove the lent clause of `ends_unchecked`"}
+  - {"path": "antt/tools/agda2antt/src/sample.rs", "change": "edited", "why": "sample copies libraries into a new private directory"}
