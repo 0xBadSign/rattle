@@ -1324,6 +1324,47 @@ CONTROLS = [
      "test_windows_package_workflow", "test_a_step_that_was_not_tried_is_said_on_the_last_line_and_never_fails_the_weekly_run"),
     (".github/scripts/windows_package_test.ps1", 'but not tried: $(', 'and: $(',
      "test_windows_package_workflow", "test_a_step_that_was_not_tried_is_said_on_the_last_line_and_never_fails_the_weekly_run"),
+    # two steps at once: what each made is noted when its own compiler has ended, and there has to be room for both
+    ("stack/cargo-rattle/cargo-rattle",
+     '                self.note_made(first[3])\n'
+     '                result.append((ended, None))\n'
+     '            except BaseException as e:  # told on the main thread\n'
+     '                result.append((None, e))\n'
+     '\n'
+     '        thread = threading.Thread(target=work)\n'
+     '        thread.start()\n'
+     '        try:\n'
+     '            started.wait()\n'
+     '            other_command, other_argv, other_kept = self.start_step(second[0], second[1])\n'
+     '            other = _prove_exec(other_command, second[1], self.env(), second[2])\n'
+     '            self.note_made(second[3])\n'
+     '        finally:\n'
+     '            thread.join()\n',
+     '                result.append((ended, None))\n'
+     '            except BaseException as e:  # told on the main thread\n'
+     '                result.append((None, e))\n'
+     '\n'
+     '        thread = threading.Thread(target=work)\n'
+     '        thread.start()\n'
+     '        try:\n'
+     '            started.wait()\n'
+     '            other_command, other_argv, other_kept = self.start_step(second[0], second[1])\n'
+     '            other = _prove_exec(other_command, second[1], self.env(), second[2])\n'
+     '            self.note_made(second[3])\n'
+     '        finally:\n'
+     '            thread.join()\n'
+     '        self.note_made(first[3])\n',
+     'test_prove', 'test_what_a_step_made_is_noted_before_the_other_one_ends'),
+    ("stack/cargo-rattle/cargo-rattle",
+     '            self.note_made(second[3])\n'
+     '        finally:\n'
+     '            thread.join()\n',
+     '        finally:\n'
+     '            thread.join()\n'
+     '        self.note_made(second[3])\n',
+     'test_prove', 'test_what_a_step_made_is_noted_before_the_other_one_ends'),
+    ("stack/cargo-rattle/cargo-rattle", '    return _default_threads() >= 2 and left is not None and left >= _TWO_STEPS_MEMORY', '    return True',
+     'test_prove', 'test_room_needs_two_processors_and_memory'),
     # --- stack/cargo-rattle: what a verdict says, and the programs that are started by their full path
     ("stack/cargo-rattle/cargo-rattle", 'subprocess.run([system_program("taskkill.exe"), "/PID", str(proc.pid), "/T", "/F"], capture_output=True)',
      'subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)',

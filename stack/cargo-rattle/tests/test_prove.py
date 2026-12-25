@@ -227,9 +227,10 @@ class TwoAtOnce(ProveBase):
 
     def test_what_a_step_made_is_noted_before_the_other_one_ends(self):
         self.beside(True)
-        for pkg, late, early in ((self.program(), "--tests", "app.theorem"),
-                                 (self.package(self.work / "l", {"sift": ("lib", ["std"], {})}), "--tests",
-                                  "sift.contracts")):
+        library = self.package(self.work / "l", {"sift": ("lib", ["std"], {})})
+        for pkg, late, early in ((self.program(), "app.tests.theorem", "app.theorem"),
+                                 (self.program(), "app.theorem", "app.tests.theorem"),
+                                 (library, "sift.tests.theorem", "sift.contracts")):
             with self.subTest(early=early):
                 written, ended = threading.Event(), []
 
@@ -241,7 +242,7 @@ class TwoAtOnce(ProveBase):
                     if output.name == early:
                         ended.append(output)
                         written.set()
-                    elif late in command:
+                    elif output.name == late:
                         self.assertTrue(written.wait(30))
                         time.sleep(1)  # the other compiler has ended: whoever writes now is not the step
                         ended[0].write_text("another text", encoding="utf-8")
