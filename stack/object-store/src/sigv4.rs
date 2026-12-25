@@ -289,6 +289,10 @@ pub fn sign(
 ///
 /// The payload hash is `UNSIGNED-PAYLOAD`: the body is not signed, so this
 /// is for GET and HEAD requests where there is no body to protect.
+///
+/// With `credentials.session_token` the parameters hold it, as
+/// `X-Amz-Security-Token`, and the signature covers it, as Amazon S3 asks.
+/// Whoever has the URL can read the token. It is no use without the secret key.
 #[allow(clippy::too_many_arguments)]
 pub fn presign(
     credentials: &Credentials,
@@ -313,7 +317,7 @@ pub fn presign(
     let mut result = vec![
         Param { key: "X-Amz-Algorithm".into(), value: ALGORITHM.into() },
         Param { key: "X-Amz-Credential".into(), value: credential },
-        Param { key: "X-Amz-Date".into(), value: amz_date },
+        Param { key: "X-Amz-Date".into(), value: amz_date.clone() },
         Param { key: "X-Amz-Expires".into(), value: expires.to_string() },
         Param { key: "X-Amz-SignedHeaders".into(), value: "host".into() },
     ];
@@ -323,6 +327,9 @@ pub fn presign(
         .iter()
         .map(|(k, v)| Param { key: k.clone(), value: v.clone() })
         .collect();
+    if let Some(token) = &credentials.session_token {
+        result.push(Param { key: "X-Amz-Security-Token".into(), value: token.clone() });
+    }
     all_params.extend(result.iter().cloned());
 
     let query_string = encode_query(&all_params);
