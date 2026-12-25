@@ -6,6 +6,7 @@
 //! the same code the hosted runtime.
 
 use crate::ids::Ids;
+use crate::inputs::Inputs;
 use crate::{axioms, bodies, config, proved};
 use backend::Program;
 use cli::arguments::{Arguments, Target};
@@ -23,6 +24,7 @@ use prover::ConditionalVerdict;
 pub fn write_executable(
     arguments: &Arguments<'_>,
     verdict: &ConditionalVerdict,
+    made_from: &[Inputs],
     ids: Ids,
     logic_axioms: &[String],
     pool: &Pool,
@@ -59,7 +61,7 @@ pub fn write_executable(
 
         let list = axioms::list(verdict.imports(), logic_axioms);
         disk::note(list.trim_end())?;
-        proved::note_unproved_code()?;
+        proved::note_unproved_code(arguments, made_from)?;
         disk::write(&disk::axioms_beside(arguments.output), list.as_bytes())?;
         if let Err(message) = disk::write_executable_bytes(arguments.output, &image) {
             disk::remove_old(&disk::axioms_beside(arguments.output))?;

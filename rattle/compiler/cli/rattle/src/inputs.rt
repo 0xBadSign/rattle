@@ -199,11 +199,12 @@ impl Inputs {
     #[never_panics]
     #[unconfined]
     fn check_copy(&self, proof: &str) -> Result<(), String> {
-        let Some(written_at) = self.written_at.as_slice().first() else {
+        // The current folder may have no path, and only a proof that recorded something needs one.
+        if self.written_at.as_slice().is_empty() {
             return Ok(());
-        };
+        }
         let now_at = disk::absolute(proof)?;
-        let Some((old, new)) = paths::copied_roots(written_at.as_str(), &now_at) else {
+        let Some((old, new)) = self.copied_roots(&now_at) else {
             return Ok(());
         };
 
@@ -280,6 +281,37 @@ impl Inputs {
             }
         }
         Ok(())
+    }
+
+    /// The crate that these were recorded for, unless the step was `--untracked`.
+    #[never_panics]
+    pub fn krate(&self) -> Option<&str> {
+        Some(self.options.as_slice().first()?.0.as_str())
+    }
+
+    /// Where the files of the crate's submodules are, each with no extension. A crate's root file and a file
+    /// that a `#[path]` names have no other names, so they aren't here.
+    #[never_panics]
+    pub fn places(&self) -> Vec<String> {
+        let mut places = Vec::new();
+        // Each module has two (`rival_paths`), and the first is `NAME.rt` or `NAME.rs`.
+        let mut is_first = true;
+        for path in self.missing.as_slice() {
+            let path = path.as_str();
+            if is_first && let Some((place, _)) = path.rsplit_once('.') {
+                places.push(String::from(place));
+            }
+            is_first = !is_first;
+        }
+        places.sort();
+        places.dedup();
+        places
+    }
+
+    /// The old tree and the new one, if the proof that is at the absolute path `now_at` was moved or copied.
+    #[never_panics]
+    pub fn copied_roots<'a>(&'a self, now_at: &'a str) -> Option<(&'a str, &'a str)> {
+        paths::copied_roots(self.written_at.as_slice().first()?.as_str(), now_at)
     }
 
     /// Fails if a theorem read an interface that its dependency's proved source doesn't give.

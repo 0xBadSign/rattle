@@ -1,0 +1,82 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Says which files a verdict for an ARM64 target passed over. Every theorem is about `x86_64-linux`, whose module
+//! `NAME` is in `NAME.rt`, and the program is made from the same MIR. If there is a `NAME.arm64-macos.rt` or
+//! `NAME.aarch64-linux.rt`, a `build` for that target reads it instead, so its program can do something else, or it
+//! stops at it, as at a second file beside `NAME.rs`.
+//!
+//! The files are looked for now, since a theorem records only the names that its modules' files could have had.
+
+use crate::inputs::Inputs;
+use cli::arguments::{Arguments, has_name};
+use cli::{disk, paths};
+
+#[never_panics]
+#[unconfined]
+pub fn note(arguments: &Arguments<'_>, made_from: &[Inputs]) -> Result<(), String> {
+    let target = arguments.target.name();
+    let (mut files, mut of_library, mut untracked) = (Vec::new(), Vec::new(), Vec::new());
+    for (theorem, inputs) in arguments.inputs.iter().zip(made_from) {
+        let Some(krate) = inputs.krate() else {
+            untracked.push(theorem);
+            continue;
+        };
+        let mut found = files_of(arguments, theorem, inputs)?;
+        if has_name(&arguments.library_crates, krate) {
+            of_library.append(&mut found);
+        } else {
+            files.append(&mut found);
+        }
+    }
+
+    if !files.is_empty() || !of_library.is_empty() {
+        let mut text = format!(
+            "the theorems are about x86_64-linux, and so is this program's MIR; these files for {target} were not read:"
+        );
+        for file in &files {
+            text.push_str(&format!("\n    {file}"));
+        }
+        if !of_library.is_empty() {
+            text.push_str(&format!("\n    of the standard library: {}", of_library.len()));
+        }
+        disk::note(&text)?;
+    }
+    if !untracked.is_empty() {
+        disk::note(&format!(
+            "files for {target} are not looked for beside the sources of `--untracked` theorems, which don't record them: {} of {}",
+            untracked.len(),
+            arguments.inputs.len()
+        ))?;
+    }
+    Ok(())
+}
+
+/// Those of one crate, by the names that the target's files have ([`Target::file_word`](driver::Target)).
+#[never_panics]
+#[unconfined]
+fn files_of(
+    arguments: &Arguments<'_>,
+    theorem: &str,
+    inputs: &Inputs,
+) -> Result<Vec<String>, String> {
+    let word = arguments.target.file_word();
+    let now_at = disk::absolute(theorem)?;
+    let mut files = Vec::new();
+    for place in &inputs.places() {
+        let file = format!("{place}.{word}.rt");
+        // If the theorem was copied along with its sources, those beside the copy count too.
+        if let Some((old, new)) = inputs.copied_roots(&now_at) {
+            let whole = disk::absolute(&file)?;
+            if let Some(copy) = paths::moved(&whole, old, new)
+                && disk::is_file(&copy)
+            {
+                files.push(copy);
+            }
+        }
+        if disk::is_file(&file) {
+            files.push(file);
+        }
+    }
+    Ok(files)
+}

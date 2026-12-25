@@ -14,6 +14,7 @@ ghost { from RattleLemmas.Results use IfOk };
 ghost { from std.List use map };
 
 use crate::ids::Ids;
+use crate::inputs::Inputs;
 use crate::{axioms, bodies, config, notes};
 use backend::{Built, Config, Program, Retry};
 use cli::arguments::{Arguments, Arm64Cpu, Target};
@@ -26,11 +27,14 @@ use runtime::RuntimeConfig;
 use std::fs::File;
 use std::io;
 
+mod passed_over;
+
 #[never_panics]
 #[unconfined]
 pub fn write_executable(
     arguments: &Arguments<'_>,
     verdict: &Verdict,
+    made_from: &[Inputs],
     ids: Ids,
     config: RuntimeConfig,
     logic_axioms: &[String],
@@ -53,7 +57,7 @@ pub fn write_executable(
             runtime: config,
         };
         let image = arm64_image(os, arguments, program, None, pool)?;
-        note_unproved_code()?;
+        note_unproved_code(arguments, made_from)?;
         return disk::write_executable_bytes(arguments.output, &image);
     }
     let bytes = executable(arguments, verdict, config, pool)?;
@@ -80,11 +84,16 @@ pub fn write_executable(
     ended
 }
 
-/// A verdict on x86-64 covers the bytes that it writes, so one that doesn't says so.
+/// A verdict on x86-64 covers the bytes that it writes, so one that doesn't says so. Its MIR is that of
+/// `x86_64-linux` too, so it also names the target's own files, which no theorem read.
 #[never_panics]
 #[unconfined]
-pub fn note_unproved_code() -> Result<(), String> {
-    disk::note("the verdict covers this program's MIR, but no theorem covers the ARM64 code made from it")
+pub fn note_unproved_code(arguments: &Arguments<'_>, made_from: &[Inputs]) -> Result<(), String> {
+    disk::note(&format!(
+        "the verdict covers this program's MIR, but no theorem covers the {} code made from it",
+        arguments.target.name()
+    ))?;
+    passed_over::note(arguments, made_from)
 }
 
 /// Both builds and verdicts lower the same MIR for ARM64, on macOS and Linux. The verdict

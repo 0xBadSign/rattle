@@ -108,6 +108,7 @@ impl Module {
     }
 
     /// The other names that a submodule's file could have. A load fails if one is taken.
+    /// `Inputs::places` in `cli/rattle` relies on two for each module, with `NAME.rt` or `NAME.rs` first.
     pub fn rival_paths(&self) -> Vec<String> {
         let (rt, rs, inner) = names_in(self.place.folder.as_str());
         let mut names = vec![rt, rs, inner];

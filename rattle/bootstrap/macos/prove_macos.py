@@ -8,6 +8,10 @@ Uses `build/rattle` + `build/libantt_facade.dylib` to:
      and each state of the logic's sources.
   2. Prove standalone Rattle programs (`rattle theorem` + `rattle verdict`)
      and write an executable. A proof covers the program's MIR; no theorem covers ARM64 code.
+
+The theorem stays in the folder of `--work`, build/verify/proofs by default, as NAME.theorem. It has the absolute paths
+of the sources in it, so that `verdict` can name the files for its target that no theorem read, and `verdict` refuses it
+once a source is changed or gone. To pass a theorem on, make it with `rattle theorem --untracked`, which records none.
 """
 
 from __future__ import annotations
@@ -238,7 +242,7 @@ def prove_standalone(
             str(theorem_file),
             *logic_args,
             *proof_args,
-            "--untracked",
+            # Tracked, so that `verdict` can name the files for its target that no theorem read.
             str(source),
         ]
         print(f"[prove] proving theorem for `{crate_name}` ({source.name}) ...", flush=True)
@@ -285,7 +289,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Native macOS formal prover & verdict driver for Rattle")
     ap.add_argument("--rattle", type=Path, default=REPO_DIR / "build" / "rattle")
     ap.add_argument("--logic-cache", type=Path, default=REPO_DIR / "build" / "logic-cache")
-    ap.add_argument("--work", type=Path, default=REPO_DIR / "build" / "verify" / "proofs")
+    ap.add_argument("--work", type=Path, default=REPO_DIR / "build" / "verify" / "proofs",
+                    help="where NAME.theorem stays, which has the absolute paths of the sources in it (default: build/verify/proofs)")
     ap.add_argument("--crate-name", default=None)
     ap.add_argument("--target", default="arm64-macos", choices=["arm64-macos", "aarch64-linux", "arm64-linux", "x86_64-linux"])
     ap.add_argument("--cpu", default=None, choices=["armv8.0-a", "armv8.1-lse"])

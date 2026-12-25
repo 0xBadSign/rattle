@@ -26,7 +26,7 @@ RATTLE_BIN = REPO_DIR / "build" / "rattle"
 ANTT = REPO_DIR / "antt" / "target" / "release" / "antt"
 ANTT_CORE = REPO_DIR / "antt" / "target" / "release" / "antt-core"
 CACHE_DIR = REPO_DIR / "build" / "antt-cache"
-ARM64_NOTE = "the verdict covers this program's MIR, but no theorem covers the ARM64 code made from it"
+ARM64_NOTE = "the verdict covers this program's MIR, but no theorem covers the arm64-macos code made from it"
 
 
 def make_stage0_manifest(main_rt: Path, profile: str, dest: Path) -> None:
@@ -331,7 +331,9 @@ def main() -> None:
     pb.add_argument("--work", help="Persistent Stage 0 build directory")
     pb.set_defaults(func=cmd_build)
 
-    pp = sub.add_parser("prove", help="Prove a standalone Rattle program and write its executable (ARM64 code is not covered by the proof)")
+    pp = sub.add_parser("prove", help="Prove a standalone Rattle program and write its executable (ARM64 code is not covered by the proof)",
+                        epilog="The theorem stays in build/verify/proofs and has the absolute paths of the sources in it. "
+                               "To pass one on, make it with `rattle theorem --untracked`.")
     pp.add_argument("input", help="Path to standalone .rt program")
     pp.add_argument("-o", "--output", required=True, help="Output executable path")
     pp.add_argument("--proof", action="append", default=[], help="AnTT proof file (e.g. Lib.antt=/path/to/proofs.antt)")
