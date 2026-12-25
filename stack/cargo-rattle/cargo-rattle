@@ -11349,7 +11349,11 @@ class Prove:
                 self.stamps[str(path)] = _stat_key(os.lstat(path))
 
     def stamp_copies(self):
-        """The files and folders in target/prove/in as `snapshot` left them, before the first step reads one."""
+        """The files and folders in target/prove/in as `snapshot` left them, before the first step reads one. And
+        target/prove and target/prove/crates themselves: a folder in one of them that is moved away, with another in
+        its place, and moved back keeps the times of its files, but changes those of the folder that it is in."""
+        for folder in (self.out, self.out / "crates"):
+            self.stamps[str(folder)] = _stat_key(os.lstat(folder))
         for folder, _, names in os.walk(self.out / "in"):
             for path in [folder] + [os.path.join(folder, n) for n in names]:
                 self.stamps[path] = _stat_key(os.lstat(path))
@@ -11362,7 +11366,8 @@ class Prove:
                 raise Refused("%s is not as this proof left it: something else writes in the same folder"
                               % self.path(Path(path)), _EXIT_EDITED)
         # A file may have held another text while a step read it, and hold its old one again: the hashes above
-        # don't show that, the times of the file do (no program can set the time of the last change back).
+        # don't show that, the times of the file do. This finds a process that writes there by mistake or in passing;
+        # it is no boundary against one of the same user that means to deceive the run.
         kept = 3 if self.names_unreliable else None  # size and times; the device and inode where they are stable
         for path, was in sorted(self.stamps.items()):
             try:
@@ -11370,7 +11375,7 @@ class Prove:
             except OSError:
                 now = ()
             if now[:kept] != was[:kept]:
-                raise Refused("%s was written while the proof ran: something else writes in the same folder"
+                raise Refused("%s was changed while the proof ran: something else writes in the same folder"
                               % self.path(Path(path)), _EXIT_EDITED)
 
     def run(self):
@@ -11425,6 +11430,11 @@ class Prove:
             self.recheck_library()
         for name in order:
             self.prepare(self.project.crates[name])
+        # Every folder that the run makes directly in target/prove or target/prove/crates is made before the stamps.
+        for name in order:
+            self.items[name]["pc"].folder.mkdir(parents=True, exist_ok=True)
+        if any(self.project.crates[name].kind == "bin" for name in wanted):
+            (self.out / "bin").mkdir(exist_ok=True)
         self.stamp_copies()
         self.tell_left_out()
         programs = []

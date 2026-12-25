@@ -892,6 +892,20 @@ class ChangedAndPutBack(ProveBase):
 
         self.run_with(change)
 
+    def test_the_folder_itself(self):
+        def change(out):
+            os.rename(out, out.parent / "aside")
+            os.rename(out.parent / "aside", out)
+
+        self.run_with(change)
+
+    def test_the_folder_of_a_crate_s_output(self):
+        def change(out):
+            os.rename(out / "crates" / "app", out.parent / "aside")
+            os.rename(out.parent / "aside", out / "crates" / "app")
+
+        self.run_with(change)
+
 
 class Packer(unittest.TestCase):
     """make-prove-kit.py: a kit whose results do not belong to its compiler or its texts is not made."""
