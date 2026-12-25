@@ -179,7 +179,8 @@ on an idle 8-core Windows Server 2025 ([measured in #310](https://github.com/rat
 for one. The output is written under a temporary name and moved into place, so a build that is
 stopped leaves no half of a program, and a build that fails leaves the old one. A build whose sources
 (every file below each crate's `src/`), compiler, standard library and options are the ones of the last
-build is not run again: the second `cargo rattle run` prints no `Compiling`. The compiler's own
+build is not run again: the second `cargo rattle run` prints no `Compiling`. A file that you save
+while a command runs counts for the next one, which builds its crate and those above it. The compiler's own
 `--incremental` is a process that keeps running and builds again for each line it reads, and a build
 that ends has no use for it. A library is built by the compiler's steps (`interface`, `bodies`,
 `object`) into `target/debug/NAME.rti` and its companions. `check` runs `interface`, `bodies` and `lint` only,
