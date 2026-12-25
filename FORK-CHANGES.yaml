@@ -1757,3 +1757,4 @@ files:
   - {"path": "rattle/library/third_party/rust/std/src/sync/mutex/condvar.rt", "change": "edited", "why": "Condvar::wait_timeout and wait_timeout_while"}
   - {"path": "rattle/compiler/driver/files/BUILD.bazel", "change": "edited", "why": "Exports `src/disk.rt` to the test of what a step keeps of the files that it read"}
   - {"path": "rattle/compiler/driver/files/tests/BUILD.bazel", "change": "edited", "why": "Adds `record_test`: a step keeps the bytes of its inputs and computes no digest of them"}
+  - {"path": "rattle/compiler/driver/files/tests/src/lib.rt", "change": "edited", "why": "Tests that a read which failed with another error than not found is an edit if the path reads otherwise later"}

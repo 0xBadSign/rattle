@@ -7,7 +7,7 @@
 # looks at the source. That an edit is still noticed is `//tests/prover:edited_test`.
 source=$1
 [ -r "$source" ] || { echo "no $source"; exit 1; }
-grep -qF 'static READ: Mutex<Option<BTreeMap<String, Option<Vec<u8>>>>>' "$source" || {
+grep -qF 'static READ: Mutex<Option<BTreeMap<String, Result<Option<Vec<u8>>, ()>>>>' "$source" || {
   echo "$source no longer keeps the bytes of what it read; measure a build before you change this test"
   exit 1
 }
