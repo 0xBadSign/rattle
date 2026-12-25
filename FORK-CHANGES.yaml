@@ -1716,3 +1716,6 @@ files:
   - {"path": "rattle/compiler/backend/build/src/generate.rt", "change": "edited", "why": "Adds that note (#140)"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`--opt-functions` and `--opt-passes`, which hold the MIR optimizer to part of a program to find what broke it (#140)"}
   - {"path": "rattle/compiler/cli/rattle/src/config.rt", "change": "edited", "why": "Gives those limits to the backend (#140)"}
+  - {"path": "rattle/library/core/src/lang/rust/slices.rt", "change": "edited", "why": "`strip_circumfix` says what it returns (#17)"}
+  - {"path": "rattle/library/core/src/char/convert.rt", "change": "edited", "why": "`ParseCharError::was_empty` says what it returns (#17)"}
+  - {"path": "rattle/library/third_party/rust/core/src/panicking.rt", "change": "edited", "why": "`LocationText::as_bytes` says how long its result is (#17)"}
