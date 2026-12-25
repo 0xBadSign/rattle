@@ -15743,9 +15743,9 @@ def _doctor_check_arch():
 
 
 _INSTALL_URL = "https://rattle-foundation.github.io/install/"
-# Proofs run on Linux only; on Windows the way there is WSL.
-_WSL_FIX = ("proofs need Linux: run `wsl --install` in PowerShell, unpack the Linux compiler package "
-            "from %s inside it, and run cargo rattle there" % _INSTALL_URL)
+# Proofs run on Linux only. rattle/docs/FIRST-PROOF.md says the same about WSL 2: it has not been tried.
+_WSL_FIX = ("proofs need Linux: unpack the Linux compiler package from %s on a Linux computer and run "
+            "cargo rattle there; whether it works inside WSL 2 has not been tried" % _INSTALL_URL)
 _FOLDER_FIX = "run this from a folder that exists and that you can read, and check that your home folder is there"
 _DOCTOR_SECONDS = 180  # one step of the trial package; a step that takes longer is a hang
 _MIN_FREE_MEMORY = 1536 << 20  # the proof of the smallest package peaks at about 1.15 GiB

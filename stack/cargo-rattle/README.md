@@ -315,7 +315,7 @@ command or page that mends it. It looks at Python, the system, the compiler (fou
 and started), the standard library, the proof kit (read as `prove` reads it), free memory, AVX2 (Linux),
 a C compiler, AnTT, the toolchain and the home folder. Then it makes a new package in a temporary folder
 and builds, runs and proves it, which takes about 15 seconds. On Windows the proof is left out, and the
-line says so and how to get to Linux (`wsl --install`).
+line says so: proofs need Linux, and WSL 2 has not been tried.
 
 The exit status is 0 when there is no error, so a machine that passes can build, run and (on Linux) prove
 a new package; a warning (no C compiler, little memory) does not stop that. It is 101 otherwise.
