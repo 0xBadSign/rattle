@@ -12,9 +12,10 @@
 -- the caller's x29 and x20 in this order, and the second `stp` puts x20 where x29 was). On return x29 holds the caller's x20. `Frame.r29` says so; the
 -- calling convention (Convention.antt) is refused for these bytes (tools/plants/PlantLargestConv.antt). jsl found this fault first, on a Mac (#192).
 --
--- NOT SAID: nothing about the compiler, about how the system starts the program, about threads, interrupts or caches. The model was compared with
--- 35 recorded cases and an emulator (qemu) so far, no chip.
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+-- NOT SAID: nothing about the compiler, about how the system starts the program (the statement has an SP that is a multiple of 16, `align`, as a
+-- premise: the processor faults on a load or store through any other, and the model stops there), about threads, interrupts or caches. The model was
+-- compared with 35 recorded cases and an emulator (qemu) so far, no chip.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌%◌
 from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from std.Bool use Bool, cond, false, true
 from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
@@ -57,6 +58,9 @@ pub record Start (b : ℕ) (s : State) : Type 0 where
   pub user : s.sp < 9223372036854775808
   -- the stack limit (x28) is at least 192 bytes below the stack pointer
   pub room : s.regs 28 + 192 ≤ s.sp
+  -- the stack pointer is a multiple of 16: the processor faults on a load or store through an SP that is not, and the model stops there
+  -- (`spFault`). Linux starts a program with such an SP, the frames below keep it, and here it is a premise.
+  pub align : s.sp % 16 ≡ 0
 
 pub record Frame (s r : State) : Type 0 where
   pub result : r.regs 0 ≡ maxN (s.regs 0) (s.regs 1)
@@ -77,7 +81,7 @@ largestMax b s st = go (cmpCases (s.regs 0) (s.regs 1))
     go (inl c) = (largest0S18 s, largest0Run b s (omega st.atFn) st.mapped st.fits h0, fr0)
       where
         h0 : largest0Hyp s
-        h0 = record { hsp = st.user; hlow = omega st.room; w0 = st.w0; w1 = st.w1; w19 = st.w19; w20 = st.w20; w28 = st.w28; w29 = st.w29; w30 = st.w30
+        h0 = record { halign = st.align; hsp = st.user; hlow = omega st.room; w0 = st.w0; w1 = st.w1; w19 = st.w19; w20 = st.w20; w28 = st.w28; w29 = st.w29; w30 = st.w30
           ; c3 = omega (st.room, st.w28); c3a = omega st.user; c3y = omega (st.room, st.user, st.w28); c11 = omega (c, st.w1) }
         fr0 : Frame s (largest0S18 s)
         fr0 = record { result = largest0R0 s h0 ∙ sym (maxN-ge (s.regs 0) (s.regs 1) c); returns = largest0Pc s h0; stack = largest0Sp18 s h0
@@ -86,7 +90,7 @@ largestMax b s st = go (cmpCases (s.regs 0) (s.regs 1))
     go (inr c) = (largest1S18 s, largest1Run b s (omega st.atFn) st.mapped st.fits h1, fr1)
       where
         h1 : largest1Hyp s
-        h1 = record { hsp = st.user; hlow = omega st.room; w0 = st.w0; w1 = st.w1; w19 = st.w19; w20 = st.w20; w28 = st.w28; w29 = st.w29; w30 = st.w30
+        h1 = record { halign = st.align; hsp = st.user; hlow = omega st.room; w0 = st.w0; w1 = st.w1; w19 = st.w19; w20 = st.w20; w28 = st.w28; w29 = st.w29; w30 = st.w30
           ; c3 = omega (st.room, st.w28); c3a = omega st.user; c3y = omega (st.room, st.user, st.w28); c11 = omega (c, st.w1) }
         fr1 : Frame s (largest1S18 s)
         fr1 = record { result = largest1R0 s h1 ∙ sym (maxN-lt (s.regs 0) (s.regs 1) c); returns = largest1Pc s h1; stack = largest1Sp18 s h1

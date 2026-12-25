@@ -73,6 +73,11 @@ specification, the hypotheses about the start state, the invariant of the loop h
 `sum` for the faulty bytes (`SumTheorem.antt`, 153 lines) and for the mended bytes (`SumFixedTheorem.antt`, 168 lines) are each the invariant, the room and the step counts by hand,
 on top of 57 shared lines (`LoopGen.antt`). The hand-written parts that they replace came to 858 lines (`SumAdd`, `SumPro`, `SumLoop`, `SumInd`, `SumExit`, `SumTheorem`).
 The same statement, `Convention`, is proved for the mended bytes (`SumFixedTheorem.antt`, `LargestFixedTheorem.antt`) and refused for the faulty ones
-(`tools/plants/PlantConv.antt`, `PlantLargestConv.antt`: `tools/planted.py` expects the refusal).
+(`tools/plants/PlantConv.antt`, `PlantLargestConv.antt`: `tools/planted.py` expects the refusal). Every one of these theorems has the premise
+`align : s.sp % 16 ≡ 0` in its `Start`: a load or store through SP stops the model when SP is not a multiple of 16 (`spFault` in `Step.antt`), so
+`stepAt`, `blockCons` and `runBlock` ask for it word by word (`SpOk`, `AlignedAlong`), `tools/symexec.py` prints the evidence for each word that uses SP
+(`aligned-ok`, from the `halign` field of the `...Hyp` record and the SP offset it tracks), and the frames keep the alignment because each of their SP
+changes is a multiple of 16. `SpAlign.antt` has the cases, `tools/sp_tie.py` compares the list of forms with `baseOf` in `A64/Exec.lean`, and
+`tools/planted.py` takes the check out in three ways and expects each to be refused.
 
 `tools/scale.py` measures how the tool and `antt check` grow with the length of a function; the numbers are in `.dev/or-harvest/ARM64-COST.md`.

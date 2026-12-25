@@ -373,7 +373,7 @@ def main(argv):
         "from a64.Proof use runN, stepAt",
         "from a64.Replay use nth",
         "from a64.Seq use runSeq",
-        "from a64.Step use step, stepDecoded",
+        "from a64.Step use aligned-ok, step, stepDecoded",
         f"from a64.{modname} use {name}",
         f"from a64.{straight} use " + ", ".join(f"st-{w:08x}" for w in sorted({w for w in words[entry:last + 1] if decode(w)[0] not in ('b', 'bl', 'bcond', 'ret', 'unknown')})),
         "",
@@ -448,7 +448,7 @@ def gen_path(pre, fn, name, N, words, steps, final):
     params = [v.lstrip("?") for _, _, v in slots if v.startswith("?")]
     PS = "".join(" " + q for q in params)
     PB = f" ({' '.join(params)} : ℕ)" if params else ""
-    fields = [("hsp", f"s.sp < 9223372036854775808"), ("hlow", f"{-minoff} ≤ s.sp")]
+    fields = [("hsp", f"s.sp < 9223372036854775808"), ("hlow", f"{-minoff} ≤ s.sp"), ("halign", "s.sp % 16 ≡ 0")]
     for q in params:
         fields.append((f"w{q}", f"{q} < {M}"))
     for k0, v0 in sorted(steps[0]["before"].regs.items()):
@@ -461,7 +461,7 @@ def gen_path(pre, fn, name, N, words, steps, final):
         if rng == 63:
             fields.append((c + "a", f"{P(a)} < 9223372036854775808"))
             fields.append((c + "y", f"{P(y)} < 9223372036854775808"))
-    L.append(f"-- Path {pre}: " + ", ".join(f"{h}" for _, h in fields[2:]) if len(fields) > 2 else f"-- Path {pre}")
+    L.append(f"-- Path {pre}: " + ", ".join(f"{h}" for _, h in fields[3:]) if len(fields) > 3 else f"-- Path {pre}")
     L.append(f"pub record {pre}Hyp (s : State){PB} : Type 0 where")
     for fnm, ty in fields:
         L.append(f"  pub {fnm} : {ty}")
@@ -484,6 +484,16 @@ def gen_path(pre, fn, name, N, words, steps, final):
         L += [f"{kw} {pre}S{j} : State → State", f"{pre}S{j} s = {body}", ""]
 
     Lhead, L = L, []
+
+    def sp_ok(j):
+        """Evidence that word j (1-based) does not fault: a load or store through SP needs the SP before it to be a multiple of 16."""
+        d = steps[j - 1]["d"]
+        if d[0] not in ("ldp", "stp") or d[3] != 31:
+            return "refl"
+        if j == 1:
+            return "aligned-ok s h.halign"
+        return f"aligned-ok {S(j - 1)} (omega (h.halign, {reg_fact_sp(j - 1)} s{PS} h))"
+
     # ---- run
     segs = []  # (kind, first step j, last step j)
     j = 1
@@ -517,11 +527,14 @@ def gen_path(pre, fn, name, N, words, steps, final):
             ws = [steps[x - 1]["w"] for x in range(a, e + 1)]
             wl = "[ " + ", ".join(f"{w:#010x}" for w in ws) + " ]"
             fit = "tt"
+            al = "tt"
+            for x in range(e, a - 1, -1):
+                al = f"({sp_ok(x)}, {al})"
             for x in range(e, a - 1, -1):
                 idxw = steps[x - 1]["idx"]
                 fit = f"({fn}MapAt s b {idxw} _ omega omega hm, st-{steps[x - 1]['w']:08x}, {fit})"
             L.append(f"    r{si} : BlockRes {wl} (b + {pa}) {S(a - 1)} s.code")
-            L.append(f"    r{si} = runBlock {wl} (b + {pa}) {S(a - 1)} s.code pc{a - 1} code{a - 1} {fit} omega")
+            L.append(f"    r{si} = runBlock {wl} (b + {pa}) {S(a - 1)} s.code pc{a - 1} code{a - 1} {fit} {al} omega")
             pend = 4 * steps[e - 1]["idx"] + 4
             L.append(f"    pc{e} : {S(e)}.pc ≡ b + {pend}")
             L.append(f"    pc{e} = r{si}.1 ∙ omega")
@@ -535,7 +548,7 @@ def gen_path(pre, fn, name, N, words, steps, final):
             mp = f"{fn}MapAt s b {idxw} _ omega omega hm"
             k = st["steps_kind"]
             L.append(f"    e{a} : step {S(a - 1)} ≡ some {S(a)}")
-            fetch = f"stepAt {S(a - 1)} (b + {pa}) {st['w']:#010x} pc{a - 1} (ap (λ f. f (b + {pa})) code{a - 1} ∙ {mp})"
+            fetch = f"stepAt {S(a - 1)} (b + {pa}) {st['w']:#010x} pc{a - 1} (ap (λ f. f (b + {pa})) code{a - 1} ∙ {mp}) ({sp_ok(a)})"
             if k == "cond":
                 code, ca, cy, _, _ = st["cond"]
                 tl, th, fl, fh, rng = COND[code]
