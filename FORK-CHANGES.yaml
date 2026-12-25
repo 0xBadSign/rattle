@@ -1803,3 +1803,10 @@ files:
   - {"path": "antt/devloop.sh", "change": "edited", "why": "the checks that only read files run side by side"}
   - {"path": "antt/devloop.sh", "change": "edited", "why": "the release profile is compiled once, by clippy, which denies warnings in every crate it reads"}
   - {"path": "antt/devloop.sh", "change": "edited", "why": "with DEVLOOP_SERIAL=1 the running lane is ended with the script"}
+  - {"path": "rattle/library/core/src/convert/references.rt", "change": "edited", "why": "AsRef::as_ref has a ghost member, so that each impl can say what it gives"}
+  - {"path": "rattle/library/std/src/rc.rt", "change": "edited", "why": "as_ref of an Rc says that it gives the value"}
+  - {"path": "rattle/library/third_party/hashbrown/std/src/collections/hash_map/methods.rt", "change": "edited", "why": "the next of extract_if says which entry it takes"}
+  - {"path": "rattle/library/third_party/rust/std/src/borrow/cow.rt", "change": "edited", "why": "as_ref of a Cow says that it gives the contents"}
+  - {"path": "rattle/library/third_party/rust/std/src/fs/directory.rt", "change": "edited", "why": "DirEntry::file_name and path say what they give"}
+  - {"path": "rattle/library/third_party/rust/std/src/path.rt", "change": "edited", "why": "Path::to_string_lossy says what it gives"}
+  - {"path": "rattle/library/third_party/rust/std/src/sync/arc.rt", "change": "edited", "why": "as_ref of an Arc says that it gives the value"}
