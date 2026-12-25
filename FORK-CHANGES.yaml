@@ -1716,3 +1716,8 @@ files:
   - {"path": "rattle/compiler/backend/build/src/generate.rt", "change": "edited", "why": "Adds that note (#140)"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`--opt-functions` and `--opt-passes`, which hold the MIR optimizer to part of a program to find what broke it (#140)"}
   - {"path": "rattle/compiler/cli/rattle/src/config.rt", "change": "edited", "why": "Gives those limits to the backend (#140)"}
+  - {"path": "antt/kernels/proved/kernel/src/wire.rs", "change": "edited", "why": "A number of the wire past 64 bits is refused as no frame, as the judge's reader does"}
+  - {"path": "antt/kernels/proved/tests/sessions.rs", "change": "edited", "why": "Test that an overlong number gives no answer and leaves the kernel usable"}
+  - {"path": "antt/crates/antt-elab/src/tests/blocks_scope.rs", "change": "edited", "why": "Cases for `open ... use *` above a line or a declaration that takes the name"}
+  - {"path": "antt/crates/antt-elab/src/incr/reuse.rs", "change": "edited", "why": "A record whose meta counters do not fit 32 bits is refused, not cut"}
+  - {"path": "antt/mathlib/third_party/mathlib/src/Names.antt", "change": "edited", "why": "the module line names Names/Con_.antt, as the file is called since it was renamed for Windows (#33)"}
