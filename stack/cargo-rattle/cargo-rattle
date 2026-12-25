@@ -9164,7 +9164,8 @@ _RECIPE_TEXTS = ("--antt", "--spec", "--logic")
 _RECIPE_VALUES = ("--crate-name", "--library-crates", "--threads", "--unproved-module", "--search-depth")
 _RECIPE_FLAGS = ("--tests", "--sliced", "--then-typing", "--untracked")
 # The modules that a crate of the library leaves out of its proof, as its BUILD.bazel names them (`unproved`).
-_RECIPE_UNPROVED = {"core": ("any-outline-unproved", "mem-unproved", "object-unproved", "slice-disjoint-unproved"),
+_RECIPE_UNPROVED = {"core": ("any-outline-unproved", "mem-unproved", "object-unproved", "ptr-unproved",
+                             "slice-disjoint-unproved"),
                     "alloc": ("alloc-unproved", "object-unproved", "vec-unproved"),
                     "std": ("error-unproved", "object-unproved", "os-unproved", "process-child", "process-launch",
                             "process-spawn", "rc-object-counts-unproved", "string-unproved",

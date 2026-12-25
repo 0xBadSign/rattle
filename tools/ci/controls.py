@@ -824,7 +824,7 @@ CONTROLS = [
     # --- the modules that a recheck lets a crate leave out of its proof are those of its BUILD.bazel
     ("stack/cargo-rattle/cargo-rattle", '("alloc-unproved", "object-unproved", "vec-unproved")', '("alloc-unproved", "object-unproved", "vec-unproved", "more-unproved")',
      "test_prove_recheck", "test_each_crate_may_leave_out_what_its_build_file_leaves_out"),
-    ("stack/cargo-rattle/cargo-rattle", '"object-unproved", "slice-disjoint-unproved"),', '"object-unproved"),',
+    ("stack/cargo-rattle/cargo-rattle", '"ptr-unproved",\n                             "slice-disjoint-unproved"),', '"ptr-unproved"),',
      "test_prove_recheck", "test_each_crate_may_leave_out_what_its_build_file_leaves_out"),
     # --- the lock file of watch: a link is followed
     ("stack/cargo-rattle/cargo-rattle", '    if is_link(path):\n        die("%s is a link, and this command locks', '    if False:\n        die("%s is a link, and this command locks',
