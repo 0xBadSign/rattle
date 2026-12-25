@@ -12022,6 +12022,15 @@ _ST_WORDS = re.compile(
 _ST_CLAUSES = ("requires", "ensures", "always", "canceled", "panics_only_if", "total_if", "spec")
 _ST_ANTT = _ST_CLAUSES + ("ghost",)  # the braces after these hold AnTT, which isn't read as Rust
 _ST_PAIRS = {"(": ")", "[": "]", "{": "}"}
+_ST_RESERVED = frozenset("data record module package open elim axiom abbrev unfold unfolding unfoldable ruleset "
+                         "mutual infix infixl infixr Type coe fcoe tcoe com hcom".split())
+
+
+def _st_term_name(name):
+    """A parameter's name as a clause writes it."""
+    return "«%s»" % name if name in _ST_RESERVED else name
+
+
 _ST_MARK = re.compile(r"//\s*strength:\s*loose:\s*(.*)$")
 _ST_UINTS = {"u8": 8, "u16": 16, "u32": 32, "u64": 64, "u128": 128, "usize": 64}
 _ST_SINTS = {"i8": 8, "i16": 16, "i32": 32, "i64": 64, "i128": 128, "isize": 64}
@@ -12300,6 +12309,8 @@ def _st_function(text, path, items, start, at, body, block_end, impl):
             if m >= 0:
                 cuts.append((m, n))
     head = rest[:cuts[0][0]] if cuts else rest
+    if any(x.is_("ghost") and n + 1 < len(rest) and (rest[n + 1].kind == "word") for n, x in enumerate(rest)):
+        f.unsupported = f.unsupported or "it has a ghost parameter"
     for m, n in cuts:
         f.clauses.append((rest[m].text, text[rest[m].start:rest[n].end]))
     where = next((n for n, x in enumerate(head) if x.is_("where")), len(head))
@@ -12355,10 +12366,104 @@ class _StNoValues(Exception):
     pass
 
 
+# A type of these names holds state that changes behind a `&` or goes on living outside the value: two
+# calls can leave it differently, and no helper compares that.
+# A name that the package itself defines is read by its definition instead.
+_ST_SHARED = re.compile(r"\b(Cell|RefCell|UnsafeCell|KeyedRefCell|Atomic\w*|Mutex|RwLock|Once|OnceCell|OnceLock|SetOnce|"
+                        r"TakeOnce|LazyCell|LazyLock|Late|Condvar|Barrier|Sender|SyncSender|Receiver|Shared|File|Stdin|"
+                        r"Stdout|Stderr|TcpStream|TcpListener|UdpSocket|UnixStream|UnixListener|UnixDatagram|Listener|"
+                        r"Child|ChildStdin|NonNull|\w+Mut)\b")
+_ST_BORROWS = re.compile(r"&\s*(?:'\w+\s+)?mut\b|\*\s*(?:mut|const)\b|\bdyn\b|\bFn(?:Mut|Once)\b")
+
+
+def _st_definitions(text, items=None, defs=None, models=None):
+    """`defs`: {name: the texts of what `struct`, `enum`, `union` or `type` say it is made of}; `models`: the
+    types that an `impl Model` shows to clauses as something else."""
+    items = _st_read(text) if items is None else items
+    defs = {} if defs is None else defs
+    models = set() if models is None else models
+    for i, it in enumerate(items):
+        if it.is_("struct", "enum", "union", "type") and i + 1 < len(items) and items[i + 1].kind == "word":
+            for x in items[i + 2:]:
+                if x.group("{") or x.is_(";"):
+                    break
+            else:
+                x = items[-1]
+            defs.setdefault(items[i + 1].text, []).append(text[items[i + 1].end:x.end])
+        if it.is_("impl"):
+            head = []
+            for x in items[i + 1:]:
+                if x.group("{") or x.is_(";"):
+                    break
+                head.append(x)
+            words = [x.text for x in head if x.kind == "word"]
+            if "Model" in words and "for" in words[words.index("Model"):]:
+                after = words[len(words) - words[::-1].index("for"):]
+                if after:
+                    models.add(after[0])
+        if it.group("{"):
+            _st_definitions(text, it.items, defs, models)
+    return defs, models
+
+
 class _StTypes:
-    def __init__(self, structs, numbers, consts=None, closed=()):
+    def __init__(self, structs, numbers, consts=None, closed=(), defs=None, models=()):
         self.structs, self.numbers, self.consts = structs, numbers, consts or {}
         self.closed = set(closed)  # structs with a field that is not `pub`
+        self.defs, self.models = defs or {}, set(models)
+
+    def carries(self, kind, seen=()):
+        """What in a value of this type can be changed without the value being compared, or None."""
+        found = _ST_BORROWS.search(kind) or next(
+            (m for m in _ST_SHARED.finditer(kind) if m.group(0) not in self.defs), None)
+        if found:
+            return found.group(0)
+        for name, borrowed in re.findall(r"\b([A-Za-z_]\w*)\b(\s*<\s*')?", kind):
+            if name in self.defs:
+                if name not in seen:
+                    for inner in self.defs[name]:
+                        found = self.carries(inner, seen + (name,))
+                        if found:
+                            return found
+            elif borrowed:
+                return name  # a type of another package that borrows: what it may change isn't known
+        return None
+
+    def modeled(self, kind, seen=()):
+        """A type with a model that a value of this type is made of, or None."""
+        for name in re.findall(r"\w+", kind):
+            if name in self.models:
+                return name
+            if name in self.defs and name not in seen:
+                for inner in self.defs[name]:
+                    found = self.modeled(inner, seen + (name,))
+                    if found:
+                        return found
+        return None
+
+    def not_compared(self, f):
+        """Why two equal outcomes, as a helper compares them, would not say that two calls do the same; or None."""
+        def own(kind):
+            return re.sub(r"\bSelf\b", lambda _: f.impl_at_type, kind) if f.impl_at_type else kind
+
+        if any(word == "always" for word, _ in f.clauses) or any(re.match(r"^\w+\*", c) for _, c in f.clauses):
+            return "it has `always`, `requires*` or `ensures*` clauses: what it does on the way isn't compared"
+        if any(re.match(r"^(?:requires|ensures)\s+io\b", c) for _, c in f.clauses):
+            return "it has clauses about IO, and what a call reads and writes isn't compared"
+        if re.search(r"\bFn(?:Mut|Once)\b", " ".join([f.generics, f.where] + [k for _, k, _ in f.params])):
+            return "it takes a closure that may change what it captured, which isn't compared"
+        for p, kind, _ in f.params:  # the `&` or `&mut` of the parameter itself is not in `kind`
+            found = self.carries(own(kind))
+            if found:
+                return "`%s` holds `%s`: what a call changes through it isn't compared" % (p, found)
+        if any(m.group(0) not in self.defs for m in _ST_SHARED.finditer(f.returns)) or "*mut" in f.returns:
+            return "it returns `%s`, whose state isn't compared" % f.returns
+        for kind in [f.returns] + [k for _, k, how in f.params if how == "mut"]:
+            found = self.modeled(own(kind))
+            if found:
+                return ("`%s` has a model: clauses, and so this command, don't see two values with the same "
+                        "model apart" % found)
+        return None
 
     def hidden(self, kind, seen=()):
         """A struct with a private field that a value of this type is made of, or None."""
@@ -12568,22 +12673,22 @@ class _StHelpers:
             second.append(p + "__2")
             params.append(self.param(p, kind, how, second=True))
             old = ".old" if how == "mut" else ""
-            extra.append("requires { %s__2%s ≡ %s%s }" % (p, old, p, old))
+            extra.append("requires { %s__2%s ≡ %s%s }" % (p, old, _st_term_name(p), old))
             if how == "mut":
-                ensures.append("ensures { %s.new ≡ %s__2.new }" % (p, p))
+                ensures.append("ensures { %s.new ≡ %s__2.new }" % (_st_term_name(p), p))
         returns, where = "", f.where
         value = f.returns not in ("", "()")
-        body = ["let r1 = %s;" % self.call(first)]
+        body = ["let strength_r1 = %s;" % self.call(first)]
         if impossible:
             body.append("prove! { ⊥ };")
             ensures = []
         else:
-            body.append("let r2 = %s;" % self.call(second))
+            body.append("let strength_r2 = %s;" % self.call(second))
             if value:
-                body.append("prove! { r1 ≡ r2 };")
+                body.append("prove! { strength_r1 ≡ strength_r2 };")
         if self.returnable():
             returns = f.returns if impossible else "(%s, %s)" % (f.returns, f.returns)
-            body.append("r1" if impossible else "(r1, r2)")
+            body.append("strength_r1" if impossible else "(strength_r1, strength_r2)")
         return self.function(name, f.generics, params, returns, where,
                              self.clauses(("requires",), extra + ensures), body)
 
@@ -12610,7 +12715,7 @@ class _StHelpers:
         for (p, kind, how), v in zip(self.f.params, values):
             kind = self.concrete(kind)
             params.append(self.param(p, kind, how))
-            path = p + {"own": "", "ref": ".now", "mut": ".old"}[how]
+            path = _st_term_name(p) + {"own": "", "ref": ".now", "mut": ".old"}[how]
             extra += ["requires { %s ≡ %s }" % fact for fact in self.types.facts(path, kind, v)]
             if how == "mut":
                 body.append("*%s = %s;" % (p, self.types.code(kind, next(mutable))))
@@ -12777,9 +12882,15 @@ class _Strength(Prove):
                 parts = [self.judge(name, helpers[:half]), self.judge(name, helpers[half:])]
                 return (parts[0][0] | parts[1][0], dict(failed, **parts[0][1], **parts[1][1]),
                         dict(goals, **parts[0][2], **parts[1][2]))
-            blocks, _ = _blocks_of(text)
+            blocks = [_parse_block(b) for b in _blocks_of(text)[0]]
+            # The compiler prints only the first errors of many. A helper that it didn't name is proved
+            # only by a run whose errors are all printed.
+            total = re.search(r"^found (\d+) errors?\b", text, re.M)
+            if status == 1 and not total:
+                raise Refused("the compiler doesn't say how many errors it found:\n%s" % self.shown(text).strip()[:4000])
+            hidden = bool(total) and int(total.group(1)) > sum(b["severity"] == "error" for b in blocks)
             refused, broken, unknown = {}, {}, []
-            for block in map(_parse_block, blocks):
+            for block in blocks:
                 heading = _GOALS_HEAD.match(block["message"])
                 mine = re.search(r"strength_\w+", heading.group(1)) if heading else None
                 if mine:
@@ -12807,6 +12918,12 @@ class _Strength(Prove):
                 for h, g in refused.items():
                     goals[h] = g
                     failed[h] = "its goals are not proved"
+                if hidden:  # once more without those that are answered; the planted one stays in every run
+                    left = [h for h in helpers if h[0] not in refused or h[0] == "strength_canary_det"]
+                    if len(left) == len(helpers):
+                        raise Refused("the compiler hides errors and names no new helper, so nothing can be said")
+                    helpers = left
+                    continue
                 return {h[0] for h in helpers if h[0] not in refused}, failed, goals
             failed.update(broken)  # a helper that doesn't compile hides what the others do: again without it
             helpers = [h for h in helpers if h[0] not in broken]
@@ -12825,6 +12942,14 @@ def _st_canary(path, size):
              "    let r2 = strength_canary(a);\n    prove! { r1 ≡ r2 };\n    (r1, r2)\n}\n")
     return [("strength_canary", path, size, lax, "strength_canary"),
             ("strength_canary_det", path, size, twice, "strength_canary_det")]
+
+
+def _st_control(helper):
+    """The helper with `False` to prove at the start of its body. A run that refuses it has checked it."""
+    name, path, at, source, full = helper
+    head, brace, body = source.partition("\n{\n")
+    head = head.replace("fn %s(" % name, "fn %s_c(" % name).replace("fn %s<" % name, "fn %s_c<" % name)
+    return (name + "_c", path, at, head + brace + "    prove! { ⊥ };\n" + body, full + "_c")
 
 
 def _st_marked(f, name):
@@ -12849,6 +12974,8 @@ def _st_one_crate(job, name, functions, types):
             out[f] = _StVerdict(f, "open", "a parameter is `impl` or `dyn`")
         elif _st_marked(f, "unconfined"):
             out[f] = _StVerdict(f, "open", "it is `#[unconfined]`")
+        elif types.not_compared(f):
+            out[f] = _StVerdict(f, "open", types.not_compared(f))
         elif f.returns in ("", "()") and not any(how == "mut" for _, _, how in f.params):
             out[f] = _StVerdict(f, "open", "it returns nothing and changes no `&mut` parameter")
         else:
@@ -12859,6 +12986,8 @@ def _st_one_crate(job, name, functions, types):
     if not made:
         return [out[f] for f in functions]
     proved, failed, goals = job.judge(name, canary + first)
+    sent = {h[0]: h for h in first}  # every helper, for its control
+    rests = {}  # {function: the helpers that its answer rests on}
     if "strength_canary_det" not in goals:
         raise Refused("the planted lax contract was not refused (%s), so no verdict of this run means anything"
                       % failed.get("strength_canary_det", "it was proved"))
@@ -12878,6 +13007,7 @@ def _st_one_crate(job, name, functions, types):
                 needs_input.append(f)
             else:
                 out[f] = _StVerdict(f, "fixed")
+                rests[f] = [det]
         else:
             other = [g["name"] for g in goals[det] if not g["name"].startswith(("prove", "returns"))]
             if other:
@@ -12965,10 +13095,14 @@ def _st_one_crate(job, name, functions, types):
             out[f] = _StVerdict(f, "open", "proved equal under its `requires`, but no values of `%s` can be made "
                                 "yet to show that an input meets them" % why)
 
+    sent.update((h[0], h) for h in second)
     proved, failed, _ = job.judge(name, canary + second) if second else (set(), {}, {})
     for f in needs_input:
         if f not in out:
-            ok = any("strength_%d_in%d" % (f.number, n) in proved for n in range(len(asked[f])))
+            ok = next(("strength_%d_in%d" % (f.number, n) for n in range(len(asked[f]))
+                       if "strength_%d_in%d" % (f.number, n) in proved), None)
+            if ok:
+                rests[f] = ["strength_%d_det" % f.number, ok]
             out[f] = (_StVerdict(f, "fixed") if ok else
                       _StVerdict(f, "open", "proved equal under its `requires`, but no input that meets them was found "
                                  "(they may contradict each other)"))
@@ -12977,9 +13111,11 @@ def _st_one_crate(job, name, functions, types):
             continue
         witness = None
         for n, (values, outcomes) in enumerate(tries[f]):
-            good = [o for m, o in enumerate(outcomes) if "strength_%d_w%d_%d" % (f.number, n, m) in proved]
+            good = [m for m in range(len(outcomes)) if "strength_%d_w%d_%d" % (f.number, n, m) in proved]
             if "strength_%d_in%d" % (f.number, n) in proved and len(good) > 1:
-                witness = (values, good[0], good[1])
+                witness = (values, outcomes[good[0]], outcomes[good[1]])
+                rests[f] = (["strength_%d_in%d" % (f.number, n)]
+                            + ["strength_%d_w%d_%d" % (f.number, n, m) for m in good[:2]])
                 break
         closed = next(filter(None, (types.hidden(made[f].concrete(k)) for _, k, _ in f.params)), None)
         if witness and closed:
@@ -12989,6 +13125,13 @@ def _st_one_crate(job, name, functions, types):
         else:
             out[f] = (_StVerdict(f, "loose", witness=witness) if witness else
                       _StVerdict(f, "open", "no proof that it is fixed, and no checked counterexample"))
+    controls = [_st_control(sent[h]) for f in rests for h in rests[f] if out[f].verdict != "open"]
+    if controls:
+        _, _, checked = job.judge(name, canary + controls)
+        for f, helpers in rests.items():
+            if out[f].verdict != "open" and not all(h + "_c" in checked for h in helpers):
+                out[f] = _StVerdict(f, "open", "a false claim put into a helper of this answer was not refused: "
+                                    "the compiler may not have checked it")
     return [out[f] for f in functions]
 
 
@@ -13025,6 +13168,7 @@ def _st_run(args, work):
     for name in order:
         job.prepare(job.project.crates[name])
     found, passed_over, number = {}, 0, 0
+    defs, models = {}, set()  # of every package, as one crate's function may take another's type
     for name in order:
         crate = job.items[name]["crate"]
         functions, structs, numbers, consts, closed = [], {}, [], {}, set()
@@ -13033,6 +13177,10 @@ def _st_run(args, work):
                 continue
             text = path.read_text(encoding="utf-8")
             job.pristine[name, path] = text
+            try:
+                _st_definitions(text, defs=defs, models=models)
+            except _StUnreadable as why:
+                die("%s: %s" % (path.relative_to(crate.folder), why))
             if name not in wanted:
                 continue
             try:
@@ -13058,7 +13206,11 @@ def _st_run(args, work):
                 numbers += [int(x) for x in re.findall(r"(?<![\w.^])\d{1,20}(?![\w.^])", clause)]
         if args.function:
             functions = [f for f in functions if f.name in args.function or f.title in args.function]
-        found[name] = (functions, _StTypes(structs, list(dict.fromkeys(numbers))[:6], consts, closed))
+        twins = [(f.prefix, f.name) for f in functions]
+        for f in functions:
+            if twins.count((f.prefix, f.name)) > 1:
+                f.unsupported = f.unsupported or "two functions have this name (`cfg`?): which one a call means isn't read"
+        found[name] = (functions, _StTypes(structs, list(dict.fromkeys(numbers))[:6], consts, closed, defs, models))
     if args.list:
         for name, (functions, _) in found.items():
             for f in functions:
@@ -13119,6 +13271,7 @@ def _st_report(args, job, verdicts, passed_over, seconds):
     print("\n%d fixed, %d loose (%d on purpose), %d open, in %.1fs." % (
         count["fixed"], count["loose"], on_purpose, count["open"], seconds))
     print("fixed: the contract allows one outcome for each input. It doesn't say that it is the right one.")
+    print("       An outcome is the result and what is left in `&mut` arguments, as clauses see them.")
     print("loose: two outcomes keep the contract; the compiler checked both. open: neither was shown.")
     if passed_over:
         print("Not looked at: %d method%s of traits and trait impls." % (passed_over, "s" * (passed_over != 1)))
@@ -18607,7 +18760,9 @@ def main():
         description="A proof says that the code keeps its contract, and a contract that says too little is "
                     "kept by wrong code too. For each public function this asks, in a copy of the package, whether "
                     "two calls with the same inputs must give the same result: fixed (they must), loose (with a "
-                    "counterexample that the compiler checked) or open (neither, with the reason). A contract that "
+                    "counterexample that the compiler checked) or open (neither, with the reason). An outcome is the "
+                    "result and what is left in `&mut` arguments, as clauses see them; a function that may change "
+                    "something else is open. A contract that "
                     "is loose on purpose is marked with a line `// strength: loose: REASON` above the function.")
     build_flags(p)
     p.add_argument("--function", action="append", default=[], metavar="NAME",

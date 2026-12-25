@@ -3,6 +3,7 @@
 //! the verdicts.
 #![targets("x86_64-linux")]
 
+pub mod carried;
 pub mod limits;
 
 #[derive(Drop)]

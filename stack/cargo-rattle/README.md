@@ -560,6 +560,8 @@ are equal. A caller knows nothing of a call but the callee's contract, so this i
 outcome. For `loose`, a caller with literal inputs has to be proved (they meet `requires`), and so have two twins of
 your function: the same contract, those inputs, and a body that returns a value of its own. A failed proof alone is
 never `loose`. Every run also plants a function with a lax contract, and if that were accepted, the run stops.
+The compiler prints only the first 100 errors, so the command asks again until every error is shown, and each `fixed`
+or `loose` is checked once more: its helpers, with `False` to prove, have to be refused.
 
 **Loose on purpose.** Say so above the function, with a reason that the output shows:
 
@@ -578,8 +580,11 @@ for each function.
 - a counterexample for floats, strings, `char`, `HashMap`, enums of your own, generic structs, or a `spec` or `always` clause;
 - a counterexample that needs an input with private fields: it is printed, and the function stays `open`, since no
   program may be able to make that value;
-- two outcomes that are equal in every clause but differ in the code are not looked for, and what a function writes to
-  the outside world is no part of its outcome;
+- a function that may change what no verdict compares is `open`: a `&mut`, raw pointer, `dyn` or `FnMut` inside a
+  parameter, a type such as `Cell` or `AtomicU32`, a type with an `impl Model` in what comes out, `always`,
+  `requires*`, `ensures*`, ghost parameters and clauses about IO;
+- what a function does to statics or through a type of another package that changes behind `&` is not seen: an outcome
+  is the result and what is left in `&mut` arguments, as clauses see them;
 - a function that isn't `#[total]` is marked: its contract says nothing of a run that panics or doesn't end.
 
 The same question is asked by [Couplet](https://github.com/notrabbits/rattle-couplet) (Apache 2.0) and, for Dafny, by
