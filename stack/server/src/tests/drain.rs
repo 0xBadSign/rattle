@@ -194,10 +194,10 @@ fn accept_all(server: &Server, streams: Vec<TcpStream>, last: &dyn Fn(&Shared)) 
             io::Error::other("the script is done")
         })
     };
-    let spawn = |job: Box<dyn FnOnce() + Send>| {
+    fn spawn(job: Box<dyn FnOnce() + Send>) -> io::Result<()> {
         std::thread::spawn(job);
         Ok(())
-    };
+    }
     let patience = Patience { wait: Duration::ZERO, failures: 5 };
     let started = Instant::now();
     accept_connections(&mut accept, &spawn, patience, &Arc::new(plain()), &server.shared, &server.transport).unwrap();

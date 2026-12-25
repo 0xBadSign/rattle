@@ -125,12 +125,9 @@ thread_local! {
 }
 
 /// `catch_unwind`, which also marks this thread as unfit to be used again when it catches a panic.
-pub(crate) fn caught<F: FnOnce() -> R, R>(f: AssertUnwindSafe<F>) -> std::thread::Result<R> {
-    let result = catch_unwind(f);
-    if result.is_err() {
-        TAINTED.set(true);
-    }
-    result
+pub(crate) fn caught<F: FnOnce() -> R, R>(f: AssertUnwindSafe<F>) -> Result<R, ()> {
+    // Nothing reads the panic's payload, and its type is not named here: Rattle's, where a panic aborts, is another.
+    catch_unwind(f).map_err(|_| TAINTED.set(true))
 }
 
 /// The largest body a request may carry.
