@@ -1,0 +1,98 @@
+# Using Rattle for real work
+
+This page is about Preview 3 (`v0.1.0-preview.3`). The short answer: Rattle is a research preview, it has known holes, nobody has audited it, and it is not ready for production ([README, "Status"](../README.md#status)). Some parts are usable today if you know where the guarantee ends. This page says where.
+
+## What is proved, and who checked it
+
+`cargo rattle prove` checks your contracts on your machine. [What "proved" means](../rattle/docs/WHAT-IS-PROVED.md) is the exact statement.
+
+| Claim | Proved? | Checked by |
+|---|---|---|
+| Your contracts hold of your program's MIR, and that MIR has no undefined behavior | Yes, when `prove` says `Proved` | AnTT, on your machine. AnTT's kernel and elaborator are not themselves verified |
+| The proofs of the logic and the standard library | Yes | AnTT, when the package was made; `prove` compares their hashes. `prove --recheck` checks them again from their texts |
+| An executable with a verdict does only what its MIR allows, on a model of x86-64 and Linux | Yes, once for the compiler's source | AnTT, with the compiler's source. You trust that the `rattle` you run acts as that source does |
+| A few parts of `stack/`: hashes and ciphers of `crypto`, the request-head reader and the chunked decoder of `http` | Yes, about the source ([which](../stack/README.md#rules-for-a-crate-here)) | AnTT, by hand with Bazel. No CI job builds the proofs of `crypto` |
+
+Nobody has audited these proofs or the checker.
+
+**A library that `prove` accepts on its own** is not the same as a proved program. Its contracts assume what its callers give it, and code around it that is not proved can break that. Rely on a library's contracts through a proved program, or check every input at the border.
+
+## What is tested only
+
+- The front end, from your source to MIR. A bug there means the proof is about another program. The [threat model](../rattle/docs/THREAT_MODEL.md#known-bugs-in-the-front-end) lists known ones.
+- The model of the processor and of Linux that the proofs end in.
+- Everything in `stack/` that is not named above: the server, TLS, sessions, the database clients. No outside reviewer has looked at `crypto` or `tls`.
+
+## What is neither proved nor promised
+
+- Time, memory use and side channels. A proved program may still run out of stack or memory and end.
+- That a proved program answers in time, or at all, if it does input or output.
+- Anything built without a verdict: `cargo rattle build` and `run` prove nothing and say so.
+- What your contracts leave out. `ensures true` is proved by anything.
+
+## Platforms
+
+| Platform | Today |
+|---|---|
+| Linux x86-64 with AVX2 | Compile, run and prove. Proofs reach the machine code |
+| Windows x86-64 | A compiler preview. Programs run, with run-time checks; `prove` refuses. `stack/crypto` does not build with it, so neither do the crates that use it |
+| macOS on Apple silicon | AnTT only. No compiler package |
+| Linux ARM64 and the others | See the [platform table](../README.md#platform-support) |
+
+## Limits that matter in production
+
+**A panic ends the whole process**, not one thread or one request. `catch_unwind` catches nothing. Run your service under something that starts it again.
+
+- `println!` and `eprintln!` panic when the line cannot be written. A full log disk or a closed log pipe can therefore stop your service. Write logs with `writeln!` and ignore the error.
+- A build without proofs stops at a bad index or an overflow (from Preview 3 on). `--unchecked` removes those checks, and then even safe code can corrupt memory.
+
+**The web stack does not all build with the Preview 3 compiler.** `stack/runtime` uses parts of Rust that it refuses, and `server` uses `runtime`. So `server`, `session`, `auth`, `log`, `middleware`, `metrics`, `client` and the crates above them build with `rustc` and not with Rattle. `http`, `json`, `toml`, `crypto`, `tls`, `x509`, `postgres` and `redis` do build. A service in Rattle today writes its own accept loop on `std::net`, or builds with `rustc` and proves its core apart.
+
+**Tools.**
+
+- `cargo rattle test` runs tests of a Bazel module only. In a package from `cargo rattle new`, nothing runs the `#[test]` functions.
+- `cargo rattle prove` proves every crate of the package, their tests too. A crate copied out of `stack/` whose tests read files outside its folder stops the proof. Keep the code you prove in a package of its own.
+- A contract or a proof means a build on Linux: there is no proof on Windows or macOS.
+
+**Trust.** Do not prove or build code from somebody you do not trust on a machine that matters: we do not defend against hostile source, dependencies or build files ([threat model](../rattle/docs/THREAT_MODEL.md)). Do not share AnTT's or Bazel's cache.
+
+## Changes between previews
+
+A preview can change the language, the library and the tools. Preview 3, for example, refuses some programs that Preview 2 accepted, and added run-time checks to builds without proofs ([release notes](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.3)). We promise no compatibility between previews. The roadmap's goal for [1.0](../ROADMAP.md#later-a-language-others-can-depend-on) is that code which builds with 1.0 builds with every later 1.x; that is a goal and not a release we have made.
+
+So: pin the version, read the release notes before you move, and build and prove again after you do. Earlier versions stay installed beside the new one.
+
+## Pin a version, check the download, build it again
+
+```sh
+curl -fsSL https://rattle-foundation.github.io/install.sh | sh -s -- --version v0.1.0-preview.3
+```
+
+The script checks the download against the release's `SHA256SUMS`. By hand:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+Nothing is signed: a checksum shows that a file is the one published, not who made it. Keep the checksum you checked in your own repository, so that a changed file is noticed.
+
+You can also name the compiler in a `rattle-toolchain.toml` beside `Rattle.json`; `cargo rattle toolchain install` then fetches its own copy, apart from the one of the install script ([`cargo rattle`](../stack/cargo-rattle/README.md)).
+
+To check that the package is what the source builds, build `rattle` from the release commit ([how](../rattle/README.md#building-from-source)) and compare. It takes hours. The release notes of Preview 3 give the checksum, and the compiler of Preview 2 was built again [on a second machine](../rattle/docs/bootstrap-linux.md).
+
+## Security faults
+
+Report them in private, through a [security advisory](https://github.com/rattle-foundation/rattle/security/advisories/new) or the address in [SECURITY.md](../SECURITY.md). We try to reply within a week. Fixed faults are [published as advisories](https://github.com/rattle-foundation/rattle/security/advisories); Preview 3 mends those of Previews 1 and 2 that are listed there, so update. The release notes say that some points reported in private are still open. We have no published figure for how fast we have answered.
+
+## Would we use it?
+
+| For | Our answer today |
+|---|---|
+| A small, pure core of a system (limits, counters, state changes, parsing) with contracts, proved apart and called from your program | Yes, if you read the contracts and check inputs where the core is called from code that is not proved |
+| An internal tool or service on Linux that may stop and start again, with no hostile input | Yes, with the version pinned and tests of your own |
+| A service that faces the internet, on the HTTP and TLS code of `stack/` | No. That code is mostly unproved and unreviewed |
+| Secrets, payments, safety or anything whose failure hurts somebody | No |
+| A product that must build unchanged next year | No. Previews promise no compatibility |
+| Windows or macOS with a proof | No. Proofs are for Linux |
+
+The [threat model](../rattle/docs/THREAT_MODEL.md) is the longer version of all of this. If something here is wrong or missing, [open an issue](https://github.com/rattle-foundation/rattle/issues).
