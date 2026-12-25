@@ -1,0 +1,130 @@
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+ghost { from native.List use get_or };
+
+/// A number below `2^256` in four limbs of 64 bits, least significant first.
+pub type Limbs = [u64; 4];
+
+/// `a + b*c + d` as (low limb, high limb). It never overflows: at most `2^128 - 1`.
+#[total]
+pub fn mac(a: u64, b: u64, c: u64, d: u64) -> (u64, u64)
+    ensures { result.0 + 2 ^ 64 * result.1 ≡ a + b * c + d }
+{
+    let t = a as u128 + (b as u128) * (c as u128) + d as u128;
+    (t as u64, (t >> 64) as u64)
+}
+
+/// `a + b + carry` as (low limb, carry out).
+#[total]
+pub fn adc(a: u64, b: u64, carry: u64) -> (u64, u64)
+    ensures { result.0 + 2 ^ 64 * result.1 ≡ a + b + carry }
+    ensures bit { carry ≤ 1 → result.1 ≤ 1 }
+{
+    let t = a as u128 + b as u128 + carry as u128;
+    (t as u64, (t >> 64) as u64)
+}
+
+/// `a - b - borrow` as (low limb, borrow out).
+#[total]
+pub fn sbb(a: u64, b: u64, borrow: u64) -> (u64, u64)
+    requires { borrow ≤ 1 }
+    ensures { result.0 + b + borrow ≡ a + 2 ^ 64 * result.1 }
+    ensures bit { result.1 ≤ 1 }
+{
+    let t = (a as u128).wrapping_sub(b as u128 + borrow as u128);
+    (t as u64, (t >> 127) as u64)
+}
+
+/// `a + b` as (four limbs, carry out).
+#[total]
+pub fn add_raw(a: &Limbs, b: &Limbs) -> (Limbs, u64)
+    ensures { specs.value result.0 + 2 ^ 256 * result.1 ≡ specs.value a.now + specs.value b.now }
+    ensures bit { result.1 ≤ 1 }
+{
+    let (r0, c) = adc(a[0], b[0], 0);
+    let (r1, c) = adc(a[1], b[1], c);
+    let (r2, c) = adc(a[2], b[2], c);
+    let (r3, c) = adc(a[3], b[3], c);
+    ([r0, r1, r2, r3], c)
+}
+
+/// `a - b` as (four limbs, borrow out): the borrow is 1 exactly when `a < b`.
+#[total]
+pub fn sub_raw(a: &Limbs, b: &Limbs) -> (Limbs, u64)
+    ensures { specs.value result.0 + specs.value b.now ≡ specs.value a.now + 2 ^ 256 * result.1 }
+    ensures bit { result.1 ≤ 1 }
+{
+    let (r0, c) = sbb(a[0], b[0], 0);
+    let (r1, c) = sbb(a[1], b[1], c);
+    let (r2, c) = sbb(a[2], b[2], c);
+    let (r3, c) = sbb(a[3], b[3], c);
+    ([r0, r1, r2, r3], c)
+}
+
+/// All ones if `bit` is 1, all zeros if it is 0.
+#[total]
+pub fn mask(bit: u64) -> u64
+    requires { bit ≤ 1 }
+    ensures { (bit ≡ 0 → result ≡ 0) × (bit ≡ 1 → result ≡ 2 ^ 64 - 1) }
+{
+    0u64.wrapping_sub(bit)
+}
+
+/// `a` where `mask` is all ones, `b` where it is all zeros, limb by limb.
+#[total]
+pub fn select(mask: u64, a: &Limbs, b: &Limbs) -> Limbs
+    requires { (mask ≡ 0) ⊎ (mask ≡ 2 ^ 64 - 1) }
+    ensures {
+        (mask ≡ 2 ^ 64 - 1 → specs.value result ≡ specs.value a.now)
+        × (mask ≡ 0 → specs.value result ≡ specs.value b.now)
+    }
+{
+    [
+        (a[0] & mask) | (b[0] & !mask),
+        (a[1] & mask) | (b[1] & !mask),
+        (a[2] & mask) | (b[2] & !mask),
+        (a[3] & mask) | (b[3] & !mask),
+    ]
+}
+
+/// The number `x` (below `2m`, as four limbs and a top limb of 0 or 1) minus `m` if it is at least `m`, else `x`.
+#[total]
+pub fn final_subtract(x: &Limbs, top: u64, m: &Limbs) -> Limbs
+    requires { top ≤ 1 }
+    requires below { specs.value x.now + 2 ^ 256 * top < 2 * specs.value m.now }
+    ensures { specs.value result ≡ (specs.value x.now + 2 ^ 256 * top) % specs.value m.now }
+    ensures bound { specs.value result < specs.value m.now }
+{
+    let (d, borrow) = sub_raw(x, m);
+    // x + top*2^256 >= m  exactly when top is 1 or the subtraction did not borrow.
+    select(mask(top | (borrow ^ 1)), &d, x)
+}
+
+/// `a + b` for `a, b < m`.
+#[total]
+pub fn add(a: &Limbs, b: &Limbs, m: &Limbs) -> Limbs
+    requires { specs.value a.now < specs.value m.now }
+    requires b_below { specs.value b.now < specs.value m.now }
+    ensures { specs.value result ≡ (specs.value a.now + specs.value b.now) % specs.value m.now }
+    ensures bound { specs.value result < specs.value m.now }
+{
+    let (s, c) = add_raw(a, b);
+    final_subtract(&s, c, m)
+}
+
+/// `a - b` for `a, b < m`.
+#[total]
+pub fn sub(a: &Limbs, b: &Limbs, m: &Limbs) -> Limbs
+    requires { specs.value a.now < specs.value m.now }
+    requires b_below { specs.value b.now < specs.value m.now }
+    ensures {
+        (specs.value b.now ≤ specs.value a.now → specs.value result + specs.value b.now ≡ specs.value a.now)
+        × (specs.value a.now < specs.value b.now → specs.value result + specs.value b.now ≡ specs.value a.now + specs.value m.now)
+    }
+    ensures bound { specs.value result < specs.value m.now }
+{
+    let (d, borrow) = sub_raw(a, b);
+    let (e, _) = add_raw(&d, m);
+    select(mask(borrow), &e, &d)
+}
