@@ -1759,3 +1759,18 @@ files:
   - {"path": "antt/crates/antt-elab/src/session/prelude.rs", "change": "edited", "why": "`prelude_over` in two halves, of which the second can run on a thread of its own"}
   - {"path": "antt/crates/antt-elab/src/tests/native_children.rs", "change": "edited", "why": "A test that the session is the same with the built-in modules opened beside the rest, on a thread of their own"}
   - {"path": "antt/docs/parallelism.md", "change": "edited", "why": "What runs side by side at the start of a check"}
+  - {"path": "antt/crates/antt/tests/common/consumer.rs", "change": "deleted", "why": "No test program calls it"}
+  - {"path": "antt/crates/antt-elab/src/elab/error.rs", "change": "edited", "why": "Without what nothing calls: `lines_placing`"}
+  - {"path": "antt/crates/antt-elab/src/fillings/tree.rs", "change": "edited", "why": "Without what nothing calls: `Walk::resumed`, `Walk::into_known`"}
+  - {"path": "antt/crates/antt-elab/src/message.rs", "change": "edited", "why": "Build for WebAssembly: constant build id, 64-bit-only size asserts, seek-based reads, no process id; without the constant `IMPORT_LINES`, which nothing used"}
+  - {"path": "antt/crates/antt-refiner/clippy.toml", "change": "edited", "why": "Without what nothing calls: no entry for `is_loaded`"}
+  - {"path": "antt/crates/antt-tactics/clippy.toml", "change": "edited", "why": "Without what nothing calls: no entry for `is_loaded`"}
+  - {"path": "antt/crates/antt-tactics/src/lemma.rs", "change": "edited", "why": "Without what nothing calls: `named_by_nothing_after`"}
+  - {"path": "antt/crates/antt-tactics/src/matcher.rs", "change": "edited", "why": "Without what nothing calls: `missed_a_projection`"}
+  - {"path": "antt/crates/antt-tactics/src/tc.rs", "change": "edited", "why": "Without what nothing calls: `spend_as_measured`"}
+  - {"path": "antt/crates/antt-text/src/copy.rs", "change": "edited", "why": "copier writes Path as Printer does in core text (#441); without `telling_what_it_writes`, which nothing called"}
+  - {"path": "antt/crates/antt-text/tests/doors/common.rs", "change": "edited", "why": "Without what nothing calls: `NO_LOOP_UNCOUNTED`"}
+  - {"path": "antt/crates/antt-tree/src/syntax.rs", "change": "edited", "why": "Without what nothing calls: `add_block`, `pat_mut`, `var_mut`, `list_mut`"}
+  - {"path": "antt/crates/antt-values/src/globals/reads.rs", "change": "edited", "why": "Without what nothing calls: `is_loaded`"}
+  - {"path": "antt/crates/antt/tests/common/mod.rs", "change": "edited", "why": "Windows: helpers that write the paths in antt's output with `/`, and an editor's URI (#289); without the module `consumer`, which nothing called"}
+  - {"path": "antt/docs/elaborator/s7-report-and-formatter.md", "change": "edited", "why": "Names `lines_spelling` in the place of `lines_placing`, which is gone"}
