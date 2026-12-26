@@ -99,7 +99,7 @@ AnTT, the proof checker, runs on Apple silicon: `brew install rattle-foundation/
 
 <br>
 
-Each release has a file [`SHA256SUMS`](https://github.com/rattle-foundation/rattle/releases/download/v0.1.0-preview.3/SHA256SUMS). Put it beside the archive.
+Each release has a file [`SHA256SUMS`](https://github.com/rattle-foundation/rattle/releases/download/v0.1.0-preview.4/SHA256SUMS). Put it beside the archive.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
