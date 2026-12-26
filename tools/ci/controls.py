@@ -877,7 +877,7 @@ CONTROLS = [
      'test_doctor_real', 'test_no_home_folder'),
     ("stack/cargo-rattle/cargo-rattle", '    except (OSError, RuntimeError) as e:\n        return "error", "Toolchain"', '    except RuntimeError as e:\n        return "error", "Toolchain"',
      'test_doctor_real', 'test_the_toolchain_line_when_the_folder_is_gone'),
-    ("stack/cargo-rattle/cargo-rattle", '        return ("error", "Proof kit", str(e).replace(', '        return ("warning", "Proof kit", str(e).replace(',
+    ("stack/cargo-rattle/cargo-rattle", '        return ("error", "Proof kit", unprefixed(str(e)),', '        return ("warning", "Proof kit", unprefixed(str(e)),',
      'test_doctor test_doctor_real', ('test_kit_missing', 'test_a_kit_made_for_another_compiler_is_an_error', 'test_a_kit_with_garbage_in_it')),
     ("stack/cargo-rattle/cargo-rattle", '    if not (done.stdout + done.stderr).strip():\n        return "error", "Compiler runs", "exit 0, but it printed nothing", again\n', '',
      'test_doctor_real', 'test_a_compiler_that_prints_nothing'),
@@ -956,7 +956,9 @@ CONTROLS = [
      'test_known_indexes', 'test_a_project_may_name_a_new_index_but_not_point_a_known_name_elsewhere'),
     ("stack/cargo-rattle/cargo-rattle", 'if source is not None and not _is_on_release_page(source):', 'if False:',
      'test_toolchain', ('test_a_pin_with_a_url_that_is_not_our_release_page_downloads_nothing_and_says_the_command',
-                        'test_a_pin_that_leaves_our_release_page_by_dots_downloads_nothing')),
+                        'test_a_pin_that_leaves_our_release_page_by_dots_downloads_nothing',
+                        'test_the_command_that_is_shown_does_not_make_the_toolchain_the_default',
+                        'test_a_url_with_a_query_is_quoted_so_that_every_shell_takes_it')),
     ("stack/cargo-rattle/cargo-rattle", 'return url.startswith(RELEASES + "/") and "%" not in path and not {".", ".."} & set(re.split(r"[/?#;]", path))', 'return url.startswith(RELEASES + "/")',
      'test_toolchain', 'test_a_pin_that_leaves_our_release_page_by_dots_downloads_nothing'),
     ("stack/cargo-rattle/cargo-rattle", '            if not self.unchecked and self.has_checks:\n                feats += ["--checks", name]\n', '            if False:\n                feats += ["--checks", name]\n',
@@ -1436,7 +1438,7 @@ CONTROLS = [
     ("stack/cargo-rattle/cargo-rattle", "os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)", "os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644)",
      "test_prove_lock_pipe", "test_prove_does_not_wait_for_a_pipe_in_the_place_of_its_lock"),
     # --- the toolchain that a project names becomes the default of every other
-    ("stack/cargo-rattle/cargo-rattle", "args.force, may_be_default=args.name is not None)", "args.force)",
+    ("stack/cargo-rattle/cargo-rattle", "may_be_default=args.name is not None and not args.no_default)", "may_be_default=not args.no_default)",
      "test_toolchain", "test_it_is_used_in_the_project_and_is_no_default"),
     # --- a server that sends a byte now and then holds the command for ever
     ("stack/cargo-rattle/cargo-rattle", "    asking.join(_ANSWER_SECONDS)", "    asking.join()",
