@@ -1853,3 +1853,5 @@ files:
   - {"path": "rattle/library/third_party/rust/core/src/slice/disjoint.rt", "change": "edited", "why": "Adds slice get_disjoint_unchecked_mut with a contract; it still checks indices and its abort is proved out of reach"}
   - {"path": "rattle/library/core/tests/sequences/disjoint/proofs/Lib.antt", "change": "edited", "why": "Prove the lent clause of `ends_unchecked`"}
   - {"path": "antt/crates/antt-terms/src/level.rs", "change": "edited", "why": "Normalizes many summands in one pass"}
+  - {"path": "antt/crates/antt-terms/src/scope.rs", "change": "edited", "why": "Counts work of long lists in the scope walk"}
+  - {"path": "antt/crates/antt-terms/tests/cofibration_readers_hand_over.rs", "change": "edited", "why": "Tests that shared nodes are read once"}
