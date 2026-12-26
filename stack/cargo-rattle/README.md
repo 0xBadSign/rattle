@@ -425,6 +425,10 @@ library's proofs, which are taken from the proof kit, which was checked when it 
 contracts; run `cargo rattle test`. (A `#[total]` test in `src/` is proved not to panic; one in `tests/` is not.) Where the package has tests, `prove` says how many `#[test]` functions it did not
 run (`tests_not_run` in the last line of `--message-format json`).
 
+Of another package that yours needs, the `#[test]` functions are not proved either: `prove` names the package in
+a note (`tests_not_proved` in the JSON). `cargo rattle prove -p NAME` proves the tests of the package NAME too.
+All its other code is proved as before.
+
 A package that `cargo rattle new` made proves as it is. If a proof stops because the package has no default
 tactic (a `proofs/Lib.antt` with `pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic`), or because
 a function that prints is not marked `#[unconfined]` (as a package from an older `new` has it), `prove` adds one

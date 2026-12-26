@@ -806,6 +806,13 @@ CONTROLS = [
      "test_bootstrap_crates", "test_a_small_graph_with_a_cycle_a_named_target_and_shared_crates"),
     ("rattle/bootstrap/steps.sh", "count = split(line, words)", "count = 1; words[1] = line",
      "test_bootstrap_crates", "test_a_small_graph_with_a_cycle_a_named_target_and_shared_crates"),
+    # --- the tests of another package: left out unless `-p` names it, and said
+    ("stack/cargo-rattle/cargo-rattle", "        return package is not self.project.package and package.name not in", "        return False and package.name not in",
+     "test_prove", ("test_they_are_left_out_and_said", "test_the_json_line_names_them", "test_a_macro_call_is_said_without_a_count")),
+    ("stack/cargo-rattle/cargo-rattle", "                self.tests_left.append({", "                str({",
+     "test_prove", ("test_they_are_left_out_and_said", "test_the_json_line_names_them", "test_a_macro_call_is_said_without_a_count")),
+    ("stack/cargo-rattle/cargo-rattle", "        self.check_named_packages(order)\n", "",
+     "test_prove", "test_a_name_that_is_not_in_the_proof_is_refused"),
     # --- `prove --fill` that is stopped: proofs/ back, no trial left running, and what a killed run left is named
     ("stack/cargo-rattle/cargo-rattle", "    with _stop_unwinds():", "    with contextlib.nullcontext():",
      "test_fill", "test_a_signal_in_the_proof_after_the_search_puts_every_byte_back"),

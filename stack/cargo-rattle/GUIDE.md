@@ -154,7 +154,7 @@ $ cargo rattle test --doc --compiler DIR    # only the examples in /// comments
 $ cargo rattle bench --compiler DIR         # the programs in benches/
 ```
 
-- `test` runs `#[test]` functions in `src/` and `tests/`, each in a process of its own, and prints what `cargo test` prints. It proves nothing: `prove` proves, the test functions too. [The README](README.md#running-tests) has the flags.
+- `test` runs `#[test]` functions in `src/` and `tests/`, each in a process of its own, and prints what `cargo test` prints. It proves nothing: `prove` proves, your own package's test functions too. [The README](README.md#running-tests) has the flags.
 - In a Bazel module (a `MODULE.bazel` above the current folder), it runs the `rattle_test` targets with `bazel test`. There a filter picks a test target, not a single test.
 - Doc tests build each example with `rattle build --unproved`. `DIR` holds `rattle` and `std/`, and `$RATTLE_COMPILER` names it too. `cargo rattle toolchain link NAME DIR` and `toolchain default NAME` save typing it ([the README](README.md#toolchains)). Without a compiler, the command refuses and exits 1:
 

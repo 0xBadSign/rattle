@@ -11063,6 +11063,7 @@ class Prove:
         self.alone = []  # the libraries that no program with a verdict uses: they were proved, and in no program
         self.assumed_may_lack = 0  # places that may have more of them, which the scan of the source does not see
         self.tests_not_run = None  # `#[test]` functions of the package, none of which a proof runs
+        self.tests_left = []  # [{"package": .., "tests": ..}]: other packages whose `#[test]` functions are not proved
         self.step_failed = False  # a step ran and said no: the message above it is the compiler's
         self.reporter = JsonReport(self.source_line, self.shown)
         if getattr(args, "message_format", "human") == "json":
@@ -11716,7 +11717,7 @@ class Prove:
             self.run_step(["bodies", "--crate-name", name, "--threads", 1, "--output", pc.rtb]
                           + feats + compile_ifaces + ["--export-output", pc.rtg, root],
                           self.project.folder, "bodies of `%s`" % name, [pc.rtb, pc.rtg])
-        # the tests: every proved build proves them too
+        # the tests: those of your own package are proved too, those of another one only if `-p` names it
         alone = proof_words + self.antt_words(crate, "--spec", "specs", spec_option)
         tests = (["theorem", "--crate-name", name, "--tests", "--output", pc.tests]
                  + feats + self.common(item) + iface + contract_words + alone + ["--untracked", root],
@@ -11727,12 +11728,16 @@ class Prove:
                                  self.project.folder, "proof of `%s`" % name, [pc.theorem]))
             return
         lib_words = (["--library-crates", ",".join(library)] if library else [])
-        self.run_two(tests, (["contracts", "--crate-name", name] + feats + lib_words + ["--output", pc.contracts]
-                             + self.common(item) + iface + contract_words
-                             + self.antt_words(crate, "--antt", "specs", spec_option) + ["--untracked", root],
-                             self.project.folder, "contracts of `%s`" % name,
-                             [pc.contracts, Path(str(pc.contracts) + ".below"), Path(str(pc.contracts) + ".layouts"),
-                              Path(str(pc.contracts) + ".records")]))
+        contracts = (["contracts", "--crate-name", name] + feats + lib_words + ["--output", pc.contracts]
+                     + self.common(item) + iface + contract_words
+                     + self.antt_words(crate, "--antt", "specs", spec_option) + ["--untracked", root],
+                     self.project.folder, "contracts of `%s`" % name,
+                     [pc.contracts, Path(str(pc.contracts) + ".below"), Path(str(pc.contracts) + ".layouts"),
+                      Path(str(pc.contracts) + ".records")])
+        if self.leaves_tests(crate):  # a program is always your own, so only a library comes here
+            self.run_step(*contracts)
+        else:
+            self.run_two(tests, contracts)
         own = contract_words + ["--contracts", pc.contracts]
         self.run_step(["theorem", "--crate-name", name, "--then-typing", "--output", pc.theorem]
                       + feats + self.common(item) + iface + own + proof_words + ["--untracked", root],
@@ -11746,6 +11751,19 @@ class Prove:
                       + self.common(item) + [w for c in below for w in ("--contracts", self.contracts_of(c))]
                       + [pc.theorem],
                       self.project.folder, "typing of `%s`" % name, [pc.typing])
+
+    def leaves_tests(self, crate):
+        """Whether the `#[test]` functions of CRATE are not proved: it is of another package than yours, and
+        `-p` does not name that package."""
+        package = crate.package
+        return package is not self.project.package and package.name not in (getattr(self.args, "package", None) or ())
+
+    def check_named_packages(self, order):
+        names = {self.project.crates[name].package.name for name in order} | {self.project.package.name}
+        for name in getattr(self.args, "package", None) or ():
+            if name not in names:
+                die("no package %s in this proof; its packages are: %s. To prove another member of a workspace, "
+                    "go into its folder" % (q(name), ", ".join(sorted(names))))
 
     def program_hint(self, crate):
         """The one case that stays refused: a program that shares its folder with a library has the library's
@@ -11931,6 +11949,7 @@ class Prove:
     def run_steps(self):
         wanted = pick_targets(self.project, self.args, "prove")
         order = crate_order(self.project, wanted)
+        self.check_named_packages(order)
         self.kit.logic_words(False, self.project.folder)  # says so if the kit lies where the compiler can't name it
         compiler_word("Lib.antt", self.path(self.out / "in"), self.project.folder)
         self.take_lock()
@@ -11964,6 +11983,15 @@ class Prove:
         self.stamp_copies()
         self.tell_left_out()
         programs = []
+        skipped = {}  # {a package whose tests are not proved: its crates in this proof}
+        for name in order:
+            crate = self.project.crates[name]
+            if self.leaves_tests(crate):
+                skipped.setdefault(crate.package.name, []).append(crate)
+        for name, crates in sorted(skipped.items()):
+            count, more = _count_tests(crates)
+            if count or more:
+                self.tests_left.append({"package": name, "tests": count, **({"may_be_more": True} if more else {})})
         for name in order:
             try:
                 self.prove_crate(self.items[name])
@@ -12059,6 +12087,15 @@ class Prove:
             print("note: `prove` ran no tests, and this package has %d `#[test]` function%s: a test that fails need "
                   "not stop a proof. Run them with `cargo rattle test`."
                   % (self.tests_not_run, "" if self.tests_not_run == 1 else "s"), file=sys.stderr)
+        for left in self.tests_left:
+            count = left["tests"]
+            what = "%d `#[test]` function%s" % (count, "" if count == 1 else "s")
+            if left.get("may_be_more"):
+                what = ("%s, and maybe more that the source does not show" % what) if count else \
+                    "there may be some that a macro makes"
+            print("note: the tests of the package `%s` were not proved (%s), so nothing is said of them; "
+                  "`cargo rattle prove -p %s` proves them too" % (left["package"], what, left["package"]),
+                  file=sys.stderr)
         self.assumed, self.assumed_may_lack = _foreign_assumed(self.project, self.args)
         if self.assumed:
             many = len(self.assumed) != 1
@@ -12300,7 +12337,8 @@ class JsonReport:
         self.ids += 1
         self.errors += 1
 
-    def finish(self, verdict, exit_status, message=None, assumed=None, may_lack=False, alone=None, tests_not_run=None):
+    def finish(self, verdict, exit_status, message=None, assumed=None, may_lack=False, alone=None, tests_not_run=None,
+               tests_not_proved=None):
         line = {"reason": "prove-finished", "verdict": verdict, "exit_status": exit_status,
                 "goals": self.goals, "errors": self.errors, "message": message}
         if assumed:  # `proved` is up to these: their contracts are axioms (see `status`)
@@ -12311,6 +12349,8 @@ class JsonReport:
             line["alone"] = alone
         if tests_not_run:  # none of them was run
             line["tests_not_run"] = tests_not_run
+        if tests_not_proved:  # of other packages
+            line["tests_not_proved"] = tests_not_proved
         if self.errors_found:  # the compiler printed only some: the lines above are not all there is
             line["errors_found"], line["errors_listed"] = self.errors_found, self.errors_listed
         if self.left_out:  # files that no step read: the `left-out` line names them
@@ -13276,6 +13316,21 @@ def _foreign_assumed(project, args):
         return [], 1  # the source could not be read, so nothing says that there are none
 
 
+def _count_tests(crates):
+    """(how many `#[test]` functions the source of CRATES shows, whether there may be more): a macro call may
+    make some, and a file that could not be read may hold some."""
+    count, more = 0, False
+    for crate in crates:
+        try:
+            scan = _scan_crate(crate, crate.folder if _under(crate.root, crate.folder) else crate.root.parent)
+        except (OSError, ValueError, KeyError, IndexError, SystemExit):
+            more = True
+            continue
+        count += sum(fn.is_test for fn in scan.functions)
+        more = more or bool(scan.macros or scan.problems)
+    return count, more
+
+
 def _tests_not_run(project):
     """How many `#[test]` functions the package's own crates and its tests/ have, as the source shows them; None if
     the source could not be read. `prove` runs none of them. It proves that a `#[total]` one of the package's own crates does not panic, and of
@@ -13291,14 +13346,14 @@ def _tests_not_run(project):
 
 
 def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed=None, may_lack=False,
-                    alone=None, tests_not_run=None):
+                    alone=None, tests_not_run=None, tests_not_proved=None):
     """The last line of `--message-format json`, whatever way `prove` ended. A command that stopped before
     its steps (no proof kit, a bad setting) has no job to count with, and still says how it ended."""
     if not wants_json:
         return
     report = job.json if job is not None and job.json is not None else JsonReport(None, str)
     report.finish(verdict, exit_status, message, assumed=assumed, may_lack=may_lack, alone=alone,
-                  tests_not_run=tests_not_run)
+                  tests_not_run=tests_not_run, tests_not_proved=tests_not_proved)
 
 
 def _prove_fill(args, job):
@@ -13536,7 +13591,7 @@ def cmd_prove(args):
                 lock.close()  # the locks are only for the steps
     job.finish(order, results)  # first: it finds out what the proof takes on trust
     _prove_json_end(job, wants_json, "proved", 0, assumed=job.assumed, may_lack=bool(job.assumed_may_lack),
-                    alone=job.alone, tests_not_run=job.tests_not_run)
+                    alone=job.alone, tests_not_run=job.tests_not_run, tests_not_proved=job.tests_left)
 
 
 def exit_text(code):
@@ -20625,6 +20680,9 @@ def main():
                     "program also gets a verdict, and is written to target/prove. Nothing is "
                     "said to be proved unless every step ran and passed.")
     build_flags(p)
+    p.add_argument("-p", "--package", action="append", default=[], metavar="NAME",
+                   help="prove the `#[test]` functions of this package too, one that the proof needs (repeatable). "
+                   "Without it, only your own package's tests are proved")
     p.add_argument("--recheck", action="store_true", help="check the logic and the standard "
                    "library again from their texts in the kit, and trust no result of the kit "
                    "(takes minutes, and gigabytes of disk in target)")
