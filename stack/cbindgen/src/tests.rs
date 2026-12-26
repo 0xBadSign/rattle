@@ -11,10 +11,15 @@ use crate::names::{self, Crate};
 use crate::run;
 use crate::write::{self, Written};
 
+/// A message or a path as the tests write it: with `/`, also where the system's separator is `\`.
+fn slashed(text: String) -> String {
+    if cfg!(windows) { text.replace('\\', "/") } else { text }
+}
+
 /// The crate whose files are these, the root first.
 fn read(files: &[(&str, &str)]) -> Result<Crate, String> {
     let files: BTreeMap<PathBuf, String> = files.iter().map(|(name, text)| (PathBuf::from(name), text.to_string())).collect();
-    names::read_crate(Path::new("src/lib.rs"), &|file: &Path| Ok(files.get(file).cloned()))
+    names::read_crate(Path::new("src/lib.rs"), &|file: &Path| Ok(files.get(file).cloned())).map_err(slashed)
 }
 
 fn header_of(files: &[(&str, &str)]) -> Written {
