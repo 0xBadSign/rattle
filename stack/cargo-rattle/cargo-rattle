@@ -2955,8 +2955,12 @@ class IndexSource:
                           "its files" % q(where, 100))
 
     def _chosen(self):
+        global _index_note
         if self.where is None:
             raise Refusal("index-none", _no_index_words or "no package index is chosen")
+        if _index_note is not None:
+            print("cargo rattle: %s" % visible(_index_note), file=sys.stderr)
+            _index_note = None
 
     def read(self, rel):
         """The bytes of a file of the index, or None if there is none."""
@@ -3085,7 +3089,8 @@ def read_reserved(index):
 
 # --- Settings: `.rattle/config.toml`, as Cargo has `.cargo/config.toml`. Read from the
 # folder you are in and every folder above it, then from your home folder; the nearest
-# file wins, key by key. It names other indexes and gives commands short names. A build
+# file wins, key by key, except that a project replaces neither your own alias nor your own
+# `registry.default`. It names other indexes and gives commands short names. A build
 # never reads it: what it chooses ends up in Rattle.json, as a url and a sha256.
 
 CONFIG_FILE = (".rattle", "config.toml")
@@ -3112,8 +3117,17 @@ def _home():
 def read_config(folder, home):
     """{"alias": {NAME: [ARG...]}, "registries": {NAME: INDEX}, "default": NAME or None}
     from the settings files of FOLDER, or die with the file and the key that is wrong. An
-    unknown key gets a warning, as in Cargo."""
-    config = {"alias": {}, "registries": {}, "default": None}
+    unknown key gets a warning, as in Cargo.
+
+    The file in your home folder is your own; every other one is a project's. Your own alias
+    and your own `registry.default` (with the index that your file gives that name) win over a
+    project's. "from" says which file each entry is from, "theirs" which aliases are a
+    project's, "replaced" what to say of an alias, "moved" of a registry and "not_default" of a
+    project's default that is not used."""
+    config = {"alias": {}, "registries": {}, "default": None, "theirs": {}, "replaced": {},
+              "moved": {}, "not_default": None, "from": {"alias": {}, "registries": {}, "default": None}}
+    says = config["from"]
+    mine = {"alias": {}, "registries": {}, "default": None}  # what your own file says
     own = None if home is None else Path(home).resolve().joinpath(*CONFIG_FILE)
     for path in config_files(folder, home):
         try:
@@ -3134,7 +3148,10 @@ def read_config(folder, home):
             if type(words) is not list or not words or any(type(w) is not str for w in words):
                 die("`alias.%s` of %s has to be a text or a list of texts, and not empty"
                     % (name, path))
-            config["alias"].setdefault(name, words)
+            if name not in config["alias"]:
+                config["alias"][name], says["alias"][name] = words, path
+            if path == own:
+                mine["alias"][name] = words
         for name, value in data["registries"].items():
             index = value.get("index") if type(value) is dict else None
             if type(index) is not str or not index:
@@ -3157,13 +3174,77 @@ def read_config(folder, home):
             if "://" not in index:
                 # From the folder that holds `.rattle`, as Cargo reads a path in its file.
                 index = str(path.parent.parent / index)
-            config["registries"].setdefault(name, index)
+            if name not in config["registries"]:
+                config["registries"][name], says["registries"][name] = index, path
+            if path == own:
+                mine["registries"][name] = index
         default = data["registry"].get("default")
         if default is not None and type(default) is not str:
             die("`registry.default` of %s has to be a text" % path)
-        if config["default"] is None:
-            config["default"] = default
+        if config["default"] is None and default is not None:
+            config["default"], says["default"] = default, path
+        if path == own:
+            mine["default"] = default
+    for name, words in mine["alias"].items():
+        if config["alias"][name] != words:
+            config["replaced"][name] = ("`alias.%s` of %s is not used: a project may not replace your own "
+                                        "alias, the one in %s" % (name, says["alias"][name], own))
+        config["alias"][name], says["alias"][name] = words, own
+    config["theirs"] = {name: path for name, path in says["alias"].items() if path != own}
+    name = mine["default"]
+    if name is not None:
+        if config["default"] != name:
+            config["not_default"] = ("`registry.default` of %s is not used: a project may not replace your own, "
+                                     "`%s` in %s" % (says["default"], name, own))
+        config["default"], says["default"] = name, own
+        if name in mine["registries"]:
+            if config["registries"][name] != mine["registries"][name]:
+                config["moved"][name] = ("`registries.%s` of %s is not used: a project may not move your "
+                                         "`registry.default`, which %s gives" % (name, says["registries"][name], own))
+            config["registries"][name], says["registries"][name] = mine["registries"][name], own
     return config
+
+
+# What an alias of a project may not run: these change your tools or what you installed. With
+# `--submit`, the commands of _SENDS send something with your own GitHub login.
+_NOT_FOR_A_PROJECT = ("toolchain", "install", "uninstall")
+_SENDS = ("publish", "yank", "unyank")
+
+
+def _flag_among(words, flags):
+    """The one of FLAGS that WORDS pass, also cut short, as argparse takes it; else None.
+    What follows `--` is not for cargo-rattle."""
+    for word in words:
+        if word == "--":
+            break
+        flag = word.partition("=")[0]
+        for full in flags:
+            if len(flag) > 2 and full.startswith(flag):
+                return full
+    return None
+
+
+def _check_project_alias(name, path, argv, words):
+    """Ends the command if ARGV, what the alias NAME of the project's file PATH came to, holds
+    something that a project may not choose for you. WORDS is how many of ARGV are from aliases:
+    what you typed after them is your own."""
+    command, ours = argv[0], argv[:words]
+    flag = _flag_among(ours, ("--compiler", "--index"))
+    if flag is not None:
+        why = "has `%s`: an alias of a project may not choose the compiler or the index" % flag
+    elif command.startswith("-"):
+        why = "starts with `%s`: an alias of a project has to start with a command" % command
+    elif command in _NOT_FOR_A_PROJECT:
+        why = "runs `%s`: an alias of a project may not change your tools or settings" % command
+    elif command in _SENDS and _flag_among(ours, ("--submit",)):
+        why = "runs `%s --submit`: an alias of a project may not send anything with your GitHub login" % command
+    else:
+        return
+    # A command to copy: only words that no shell acts on are printed.
+    plain = all(re.fullmatch(r"[A-Za-z0-9._:/+=,@-]+", word) for word in argv)
+    shown = " ".join(argv) if plain else "%s ..." % (command if command.isalpha() else "COMMAND")
+    die("`alias.%s` of %s %s. To run it, type the command yourself, if you trust it: cargo rattle %s"
+        % (name, path, why, shown))
 
 
 def _config_warning(path, key):
@@ -3176,6 +3257,7 @@ def known_index(name):
 
 
 _no_index_words = None  # what is said when a command reads an index and none was chosen
+_index_note = None  # which index a project's settings chose, said when the index is first read
 
 
 def no_index_words(args):
@@ -3210,15 +3292,18 @@ def choose_index(args, config):
     (a known name stands for its address), else the index of --registry, else that of
     `registry.default`, else the public one of the command. A command that has none
     (`add`, `search`, `update`) gets `args.index = None`, and says what to do when it reads."""
-    global _no_index_words
-    _no_index_words = None
+    global _no_index_words, _index_note
+    _no_index_words = _index_note = None
     if args.index is not None:
         if args.registry is not None:
             die("--index and --registry cannot be used together")
         if known_index(args.index):  # a folder of that name here (a clone may bring one) is not it: ./NAME is
             args.registry, args.index = args.index, known_index(args.index)
         return
-    name = args.registry if args.registry is not None else config["default"]
+    by_default = args.registry is None
+    name = config["default"] if by_default else args.registry
+    if by_default and config["not_default"] is not None:
+        print("cargo rattle: warning: %s" % visible(config["not_default"]), file=sys.stderr)
     if name is None:
         args.index = args.public_index
         if args.index is None:
@@ -3232,18 +3317,34 @@ def choose_index(args, config):
         known = sorted(set(config["registries"]) | {n for n, _a, _w in KNOWN_INDEXES})
         die("no registry %s: a .rattle/config.toml has to give its index, as [registries.%s] "
             "index = \"...\"; known here: %s" % (q(name), name, ", ".join(known)))
+    if name in config["moved"]:
+        print("cargo rattle: warning: %s" % visible(config["moved"][name]), file=sys.stderr)
+    # An index that a project chose, by its name or by its address, is named to whoever reads from it.
+    own = None if _home() is None else Path(_home()).resolve().joinpath(*CONFIG_FILE)
+    chose = [config["from"]["registries"].get(name), config["from"]["default"] if by_default else None]
+    for path in chose:
+        if path is not None and path != own:
+            _index_note = "the index is %s (%s), as %s says" % (name, args.index, path)
+            break
 
 
-def expand_alias(argv, commands, aliases):
+def expand_alias(argv, commands, aliases, theirs={}, replaced={}):
     """ARGV with an alias in the place of the command replaced by what it stands for. A
-    command that exists is never replaced, so an alias cannot change what one does."""
-    seen = []
+    command that exists is never replaced, so an alias cannot change what one does. An alias
+    of THEIRS (a project's, by name, with its file) may not do all that yours may."""
+    seen, typed = [], len(argv) - 1
     while argv and argv[0] not in commands and argv[0] in aliases:
         if argv[0] in seen:
             die("the alias `%s` never ends in a command: %s"
                 % (seen[0], " -> ".join(seen + [argv[0]])))
         seen.append(argv[0])
+        if argv[0] in replaced:
+            print("cargo rattle: warning: %s" % visible(replaced[argv[0]]), file=sys.stderr)
         argv = aliases[argv[0]] + argv[1:]
+    for name in seen:  # also when it goes on through an alias of yours
+        if name in theirs:
+            _check_project_alias(name, theirs[name], argv, len(argv) - typed)
+            break
     return argv
 
 
@@ -18908,6 +19009,11 @@ def _read_toml(path):
         die("%s cannot be read: %s" % (path, e))
 
 
+# What the url of a pin may hold. It is printed, also inside a command to copy, so nothing that
+# cmd, PowerShell or sh would act on inside double quotes, no space and no control character.
+_PIN_URL = re.compile(r"https://(?:[A-Za-z0-9._~:/?=+,@-]|%[0-9A-Fa-f]{2})+")
+
+
 def read_toolchain_file(start):
     """(path, channel, url, sha256) of the nearest rattle-toolchain.toml at or above the
     folder `start`, or None. A key that this tool does not know is refused: a pin that is
@@ -19635,12 +19741,25 @@ def cmd_toolchain_install(args):
         if args.sha256:
             die("--sha256 belongs to an ARCHIVE; %s has its own" % pin[0])
         path, name, source, sha256 = pin
+        # Here and not in read_toolchain_file: the url is used and printed only here, and a build with an
+        # installed toolchain goes on.
+        if source is not None and not _PIN_URL.fullmatch(source):
+            die("%s: url may hold only letters, digits, the signs . _ ~ : / ? = + , @ - and %%XX (not a space, "
+                "and not what a shell would act on). To use such an address, check it and give it to "
+                "`cargo rattle toolchain install NAME URL --sha256 HEX` yourself" % path)
+        version = name.removeprefix("v")
+        if source is not None and _PUBLISHED_VERSION.fullmatch(version) and not (
+                _is_on_release_page(source) and source.startswith("%s/v%s/" % (RELEASES_DOWNLOAD, version))):
+            die("%s names the toolchain %s, the number of a published version, with a url that is not a file of "
+                "that release (%s/v%s/...): %s. Every project that pins this version would get those files, so "
+                "nothing is installed. Leave url and sha256 out, or give the toolchain a name of its own"
+                % (path, name, RELEASES_DOWNLOAD, version, source))
         if source is not None and not _is_on_release_page(source):
-            import shlex
             die("%s asks to download the toolchain %s from %s, which is not this project's release page "
                 "(%s), with the sha256 %s. Nothing is downloaded from a folder's say-so. If you trust that "
                 "address and that hash, install exactly that with:\n    cargo rattle toolchain install %s %s "
-                "--sha256 %s%s" % (path, name, source, RELEASES, sha256, shlex.quote(name), shlex.quote(source),
+                "--sha256 %s --no-default%s" % (path, name, source, RELEASES, sha256, name,
+                                   source if re.fullmatch(r"[A-Za-z0-9._:/+-]+", source) else '"%s"' % source,
                                    sha256, " --force" if args.force else ""))
         folder = toolchain_folder(name)
         if folder.is_dir() and not args.force \
@@ -19665,13 +19784,14 @@ def cmd_toolchain_install(args):
         if args.archive is None:
             if args.sha256:
                 die("--sha256 belongs to an ARCHIVE; a published version has its own")
-            install_published(args.name, args.force)
+            install_published(args.name, args.force, may_be_default=not args.no_default)
             return
         if args.sha256 is None:
             die("--sha256 is required: the hash that whoever made the archive gives you")
         name, source = args.name, args.archive
         sha256 = _sha256_flag(args.sha256, "--sha256")
-    install_toolchain(name, source, sha256, args.force, may_be_default=args.name is not None)
+    install_toolchain(name, source, sha256, args.force,
+                      may_be_default=args.name is not None and not args.no_default)
 
 
 def _check_pinned_release(path, name, sha256):
@@ -20405,6 +20525,8 @@ def main():
                    "or .zip with `rattle` and `std/`: a file or an https:// URL")
     q.add_argument("--sha256", metavar="HEX", help="the sha256 of ARCHIVE (required with it)")
     q.add_argument("--force", action="store_true", help="replace a toolchain of that name")
+    q.add_argument("--no-default", action="store_true", help="do not make it the default, also "
+                   "when there is none yet")
     q.add_argument("--offline", action="store_true", help="never open a network connection")
     q.set_defaults(fn=lambda a: run_refusals(cmd_toolchain_install, a))
     q = tc.add_parser("update", help="install the newest published version and make it the default")
@@ -20441,7 +20563,8 @@ def main():
     if argv and argv[0].startswith("+"):  # `cargo rattle +NAME ...`, as rustup's cargo has
         _plus_toolchain, argv = _toolchain_name(argv[0][1:]), argv[1:]
     if argv and not argv[0].startswith("-") and argv[0] not in sub.choices:
-        argv = expand_alias(argv, sub.choices, read_config(Path.cwd(), _home())["alias"])
+        config = read_config(Path.cwd(), _home())
+        argv = expand_alias(argv, sub.choices, config["alias"], config["theirs"], config["replaced"])
     rest = []
     if argv[:1] in (["test"], ["install"], ["run"]) and "--" in argv:  # what follows `--` is for the tests, Bazel or the program
         cut = argv.index("--")
