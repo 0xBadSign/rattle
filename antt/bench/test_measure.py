@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
-"""python3 bench/measure_test.py: bench/measure.sh hands every file name to the checker as it
+"""python3 bench/test_measure.py: bench/measure.sh hands every file name to the checker as it
 stands, whatever characters are in it, and a checker that fails only under --timings ends the run
 with a message. Runs a copy of the script over a stand-in checker in a
 scratch folder. Linux only: the script needs GNU realpath and stat, and /usr/bin/time."""
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
+import unittest
 
 
-def main():
+@unittest.skipUnless(os.path.exists("/usr/bin/time") and os.path.exists("/proc/loadavg"), "needs GNU time on Linux")
+class Measure(unittest.TestCase):
+    def test_no_file_name_runs_and_a_failure_is_said(self):
+        run_the_script()
+
+
+def run_the_script():
     here = os.path.dirname(os.path.abspath(__file__))
     with tempfile.TemporaryDirectory() as top:
         for folder in ("bench/workload", "fixtures/accept", "out"):
@@ -53,8 +59,7 @@ def main():
         )
         assert run.returncode != 0, run.stdout
         assert "measure.sh: failed at line" in run.stderr, f"ended without a word: {run.stderr!r}"
-    print("measure.sh: ok")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    unittest.main()

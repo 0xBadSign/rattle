@@ -2,7 +2,7 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
-"""python3 tools/files_test.py: the tools stay inside the folders they were given (antt_files.py and its users).
+"""python3 tools/test_files.py: the tools stay inside the folders they were given (antt_files.py and its users).
 Linux and macOS: the cases make symbolic links."""
 
 import importlib.util
@@ -179,6 +179,17 @@ class Files(unittest.TestCase):
         work = self.at("tree/link") + "/.."
         self.run_tool("sketch-sweep/sweep.py", "--tree", self.at("tree"), "--work", work, "--base", "/bin/true", "--head", "/bin/true", "--only", "*", "--text", "t.antt")
         self.assertEqual(self.got("tree/sketches/keep"), "mine\n")
+
+    def test_sketch_sweep_reads_texts_that_are_regular_files_only(self):
+        sweep = tool("sketch-sweep/sweep.py")
+        os.makedirs(self.at("tree"))
+        os.symlink("/dev/zero", self.at("tree/t.antt"))
+        with self.assertRaises(sweep.CouldNotRun):
+            sweep.sketches_of(self.at("tree"), ["t.antt"])
+        self.put("short", "abc")
+        with self.assertRaises(OSError):
+            antt_files.read_source(self.at("short"), most=2)
+        self.assertEqual(antt_files.read_source(self.at("short")), "abc")
 
     def test_second_reading_writes_its_control_project_through_no_link(self):
         self.put("victim/Lib.antt")
