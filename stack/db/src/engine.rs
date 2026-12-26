@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use crate::aggregate;
 use crate::join::{self, Exprs};
-use crate::parse::{ColumnDef, Expr, Op, Pick, Statement};
+use crate::parse::{self, ColumnDef, Expr, Op, Pick, Statement, MAX_DEPTH};
 use crate::value::Value;
 
 /// The most rows one table may hold.
@@ -286,9 +286,39 @@ fn column_names(table: &Table, picks: &[Pick]) -> Vec<String> {
     columns
 }
 
+/// Refuses a statement with an expression deeper than the parser would build, before anything here walks one by
+/// recursion: a caller may have built the statement itself. This walks them with a stack of its own.
+fn check_depth(statement: &Statement) -> Result<(), String> {
+    let mut exprs: Vec<&Expr> = Vec::new();
+    match statement {
+        Statement::Insert { rows, .. } => exprs.extend(rows.iter().flatten()),
+        Statement::Select { joins, picks, filter, group, having, order, limit, offset, .. } => {
+            exprs.extend(joins.iter().map(|join| &join.on));
+            exprs.extend(picks.iter().filter_map(|pick| match pick {
+                Pick::Expr(expr, _) => Some(expr),
+                Pick::All | Pick::Count => None,
+            }));
+            exprs.extend(group);
+            exprs.extend(order.iter().map(|(expr, _)| expr));
+            exprs.extend([filter, having, limit, offset].into_iter().flatten());
+        }
+        Statement::Update { set, filter, .. } => {
+            exprs.extend(set.iter().map(|(_, expr)| expr));
+            exprs.extend(filter);
+        }
+        Statement::Delete { filter, .. } => exprs.extend(filter),
+        Statement::CreateTable { .. } | Statement::DropTable { .. } | Statement::Begin | Statement::Commit | Statement::Rollback => {}
+    }
+    if exprs.into_iter().any(|expr| parse::expr_depth(expr) > MAX_DEPTH) {
+        return Err(format!("an expression nests deeper than {MAX_DEPTH}"));
+    }
+    Ok(())
+}
+
 /// Runs one statement that is not BEGIN, COMMIT or ROLLBACK (those belong
 /// to the caller, who owns the copies).
 pub fn run(tables: &mut Tables, statement: &Statement, params: &[Value]) -> Result<Output, String> {
+    check_depth(statement)?;
     match statement {
         Statement::CreateTable { name, columns, if_not_exists } => {
             if tables.contains_key(name) {
@@ -383,6 +413,7 @@ pub fn run(tables: &mut Tables, statement: &Statement, params: &[Value]) -> Resu
 
 /// Runs a SELECT, which changes nothing.
 pub fn read(tables: &Tables, statement: &Statement, params: &[Value]) -> Result<Output, String> {
+    check_depth(statement)?;
     match statement {
         Statement::Select { table: name, alias, joins, picks, filter, group, having, order, limit, offset } => {
             // The names are rewritten first, so what follows sees one table

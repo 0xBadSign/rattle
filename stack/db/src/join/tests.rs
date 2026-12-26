@@ -217,3 +217,22 @@ fn a_join_is_bounded_in_work_width_and_number() {
     run(&mut t, &format!("CREATE TABLE w ({})", wide.join(","))).unwrap();
     refused(&mut t, "SELECT count(*) FROM w p JOIN w q ON 1", "columns at most");
 }
+
+#[test]
+fn a_join_copies_a_bounded_amount_of_text() {
+    let mut t = Tables::new();
+    run(&mut t, "CREATE TABLE big (k INTEGER, body TEXT)").unwrap();
+    run_with(&mut t, "INSERT INTO big VALUES (1, ?)", &[text(&"x".repeat(1 << 20))]).unwrap();
+    run(&mut t, "CREATE TABLE many (k INTEGER)").unwrap();
+    run(&mut t, &format!("INSERT INTO many VALUES {}", vec!["(1)"; 300].join(", "))).unwrap();
+    // By key and pair by pair, the text on either side.
+    for sql in [
+        "SELECT count(*) FROM big JOIN many ON big.k = many.k",
+        "SELECT count(*) FROM many JOIN big ON big.k = many.k",
+        "SELECT count(*) FROM big JOIN many ON big.k = many.k AND 1",
+    ] {
+        refused(&mut t, sql, "bytes of text at most");
+    }
+    // Under the bound it is as before.
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM big JOIN many ON big.k = many.k AND many.k = 0"), vec![vec![int(0)]]);
+}
