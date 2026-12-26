@@ -17,7 +17,7 @@ use crate::commands;
 use crate::goals::{answer, hover, read, Insert, Status};
 use crate::lexer::{lex, Kind};
 use crate::lookup::{completions, definitions, Found};
-use crate::place::{path_of, uri_of, Lines};
+use crate::place::{path_of, uri_of, windows_path, windows_uri, Lines};
 use crate::report::{problems, Place};
 #[cfg(unix)]
 use crate::shadow::Shadow;
@@ -128,9 +128,123 @@ fn a_uri_and_its_path_give_each_other() {
     assert_eq!(uri_of(path).unwrap(), "file:///a%20b/%C3%BC%25.rt");
     assert_eq!(path_of("file:///a%20b/%C3%BC%25.rt").unwrap(), path);
     assert_eq!(path_of("file://localhost/a/./b/../c").unwrap(), Path::new("/a/c"));
-    for bad in ["http://a/b", "file://host/a", "file:///%2", "file:///%+1", "file:///%FF", "untitled:1"] {
+    // Only on Windows is a server's name a part of a path.
+    assert_eq!(path_of("file://host/a").is_none(), !cfg!(windows));
+    for bad in ["http://a/b", "file:///%2", "file:///%+1", "file:///%FF", "untitled:1"] {
         assert_eq!(path_of(bad), None, "{bad}");
     }
+}
+
+#[test]
+fn a_windows_uri_and_its_path_give_each_other() {
+    // As an editor sends it, and the path that it names.
+    for (uri, server, path, named) in [
+        ("file:///c%3A/a%20b/%C3%BC%25%23.rt", "", "/c:/a b/ü%#.rt", "C:\\a b\\ü%#.rt"),
+        ("file:///z%3A/", "", "/z:/", "Z:\\"),
+        ("file://server/share/a%20b.rt", "server", "/share/a b.rt", "\\\\server\\share\\a b.rt"),
+    ] {
+        assert_eq!(windows_path(server, path).as_deref(), Some(named), "{uri}");
+        assert_eq!(windows_uri(named).as_deref(), Some(uri));
+    }
+    // The letter of a drive and a server's name count once, however they are written.
+    assert_eq!(windows_path("", "/C:/x"), windows_path("", "/c:/x"));
+    assert_eq!(windows_path("Server", "/s/x"), windows_path("", "//server/s/x"));
+    // What resolving links gives.
+    assert_eq!(windows_uri("\\\\?\\C:\\a\\b.rt").as_deref(), Some("file:///c%3A/a/b.rt"));
+    assert_eq!(windows_uri("\\\\?\\UNC\\Server\\share\\b.rt").as_deref(), Some("file://server/share/b.rt"));
+}
+
+#[test]
+fn a_windows_uri_names_no_other_place_than_it_says() {
+    for (server, path) in [
+        // Relative to a drive's current folder.
+        ("", "/c:x/a.rt"),
+        // A later name that would start again on a drive.
+        ("", "/c:/a/d:/b.rt"),
+        ("", "/c:/a/d:b.rt"),
+        ("", "/a/c:/b.rt"),
+        ("server", "/share/c:/b.rt"),
+        // Devices and verbatim paths.
+        ("?", "/C:/a.rt"),
+        (".", "/pipe/a"),
+        ("", "//?/C:/a.rt"),
+        ("", "//./pipe/a"),
+        // A server with no share, and a name that holds a `\`.
+        ("server", "/"),
+        ("a\\b", "/share/x"),
+        ("server", "/../x"),
+    ] {
+        assert_eq!(windows_path(server, path), None, "{server} {path}");
+    }
+    for path in ["c:x", "a\\b", "\\\\server"] {
+        assert_eq!(windows_uri(path), None, "{path}");
+    }
+}
+
+/// On Windows, what an editor sends names a whole path, and `..` in it, however
+/// it is written, stays on its drive or in its share.
+#[cfg(windows)]
+#[test]
+fn dots_in_a_windows_uri_stay_on_the_drive_or_share() {
+    for (uri, path) in [
+        ("file:///c%3A/a/b.rt", "C:\\a\\b.rt"),
+        ("file:///C:/w/../../../x.rt", "C:\\x.rt"),
+        ("file:///c%3A/w/%2E%2E/x.rt", "C:\\x.rt"),
+        ("file:///c%3A/w%5C..%5Cx.rt", "C:\\x.rt"),
+        ("file:///d%3A/x.rt", "D:\\x.rt"),
+        ("file://server/share/w/../../../x.rt", "\\\\server\\share\\x.rt"),
+    ] {
+        assert_eq!(path_of(uri).unwrap().to_str(), Some(path), "{uri}");
+    }
+    assert_eq!(path_of("file:///c%3Ax/a.rt"), None);
+}
+
+/// The server is asked as an editor asks it, about a file that is not open.
+#[test]
+fn a_file_that_is_not_open_is_read_from_the_disk() {
+    let mut editor = Editor::new(&[], &[("src/lib.rt", "mod part;\nuse part::{go};\nfn f() { go(); }"), ("src/part.rt", "pub fn go() {}")]);
+    let (lib, part) = (editor.folder.uri("src/lib.rt"), editor.folder.uri("src/part.rt"));
+    editor.open("src/lib.rt", "mod part;\nuse part::{go};\nfn f() { go(); }");
+    let place = format!(r#"{{"textDocument":{{"uri":"{lib}"}},"position":{{"line":2,"character":9}}}}"#);
+    let answer = editor.ask("textDocument/definition", &place);
+    assert!(answer.contains(&format!(r#""uri":"{part}""#)), "{answer}");
+}
+
+/// What lies outside the workspace is not read for a request on Windows either:
+/// behind a junction, which is a link to a folder that anyone may make, on
+/// another drive or in a share.
+#[cfg(windows)]
+#[test]
+fn a_junction_drive_or_share_out_of_the_workspace_is_not_read() {
+    let outside = Folder::new(&[("part.rt", "pub fn go() {}")]);
+    let text = "fn f() { go(); }";
+    let mut editor = Editor::new(&[], &[("src/lib.rt", text)]);
+    // (`mklink` reads no `\\?\` path)
+    let plainly = |path: &Path| path.to_str().unwrap().trim_start_matches(r"\\?\").to_owned();
+    let (link, to) = (plainly(&editor.folder.0.join("src").join("out")), plainly(&outside.0));
+    let made = process::Command::new("cmd").args(["/c", "mklink", "/J", &link, &to]).output().unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let lib = editor.folder.uri("src/lib.rt");
+    let ask = |editor: &mut Editor, method: &str, uri: &str| {
+        editor.ask(&format!("textDocument/{method}"), &format!(r#"{{"textDocument":{{"uri":"{uri}"}},"position":{{"line":0,"character":9}}}}"#))
+    };
+    assert!(!ask(&mut editor, "documentSymbol", &lib).contains(r#""result":null"#));
+    let out = [
+        outside.uri("part.rt"),
+        editor.folder.uri("src/out/part.rt"),
+        format!("{lib}/../out/part.rt"),
+        "file:///q%3A/part.rt".to_owned(),
+        "file://host.invalid/share/part.rt".to_owned(),
+    ];
+    for method in ["hover", "definition", "references", "completion", "documentSymbol"] {
+        for uri in &out {
+            let answer = ask(&mut editor, method, uri);
+            assert!(answer.contains(r#""result":null"#), "{method} {uri}: {answer}");
+        }
+    }
+    let answer = ask(&mut editor, "definition", &lib);
+    assert!(!answer.contains("part.rt"), "{answer}");
+    fs::remove_dir(&link).unwrap();
 }
 
 #[test]
@@ -233,6 +347,11 @@ fn a_name_of_antt_is_not_taken_for_one_of_the_program() {
 }
 
 /// The lines, from 1, of each place that the cursor's name has, with `!` at a declaration.
+/// A message or a path as the tests write it: with `/`, also where the system's separator is `\`.
+fn slashed(text: String) -> String {
+    if cfg!(windows) { text.replace('\\', "/") } else { text }
+}
+
 fn used(files: &[(&str, &str)]) -> Vec<String> {
     at_cursor(files, |workspace, path, offset| {
         let line = |workspace: &mut Workspace, path: &Path, at| {
@@ -241,7 +360,7 @@ fn used(files: &[(&str, &str)]) -> Vec<String> {
         };
         let uses = references(workspace, path, offset);
         let shown = uses.iter().map(|u| {
-            let name = u.path.strip_prefix(&workspace.root).unwrap().display().to_string();
+            let name = slashed(u.path.strip_prefix(&workspace.root).unwrap().display().to_string());
             format!("{name}:{}{}", line(workspace, &u.path, u.at.start), if u.is_declaration { "!" } else { "" })
         });
         shown.collect()
@@ -271,7 +390,7 @@ fn references_are_the_places_that_mean_the_same() {
 /// The files after the cursor's name is changed to `new`, or why it is not.
 fn renamed(files: &[(&str, &str)], new: &str) -> Result<Vec<String>, String> {
     at_cursor(files, |workspace, path, offset| {
-        let edits = rename(workspace, path, offset, Some(new))?;
+        let edits = rename(workspace, path, offset, Some(new)).map_err(slashed)?;
         let mut texts = Vec::new();
         for (path, _) in files.iter().filter(|(path, _)| !path.ends_with(".antt")) {
             let path = workspace.root.join(path);
@@ -895,7 +1014,9 @@ fn a_rename_goes_by_the_unsaved_text_of_a_proof() {
     assert!(ask_rename(&mut editor, &lib, 3).contains(r#""newText":"new""#));
     fs::write(editor.folder.0.join("specs/Lib.antt"), "a = b").unwrap();
     editor.open("specs/Lib.antt", "a = b\nb = go");
-    assert!(ask_rename(&mut editor, &lib, 3).contains("specs/Lib.antt:2 a proof or spec has it"));
+    // (the answer is JSON, which writes Windows' `\` twice)
+    let answer = ask_rename(&mut editor, &lib, 3).replace(r"\\", "/");
+    assert!(answer.contains("specs/Lib.antt:2 a proof or spec has it"), "{answer}");
 }
 
 #[test]
