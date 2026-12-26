@@ -30,7 +30,7 @@ for name in ("rattle-kernel-mutants", f"rattle-kernel-mutants-{os.getuid()}"):
     d = base / name; d.mkdir(); os.symlink(victim, d / "x.level.0.core.antt"); plant(d)
 done = run("import mutate, fixtures as f\nmutate.mutated_files = lambda: [f.OWN / 'x']\nf.in_parallel = lambda g, xs: [g(x) for x in xs]\n"
            "f.name_of = lambda p: 'x.core.antt'\nmutate.mutants_of = lambda p: [('level', 0, 'planted')]\nmutate.written()\n", base)
-say(victim.read_text() == "keep" and done.returncode != 0, "60 another account's mutants folder is refused")
+say(victim.read_text() == "keep" and "only you" in done.stderr, "60 another account's mutants folder is refused")
 # 53: the same for the folders of the controls, where programs are built and run
 for name in ("rattle-kernel-controls", "rattle-kernel-programs"):
     base = Path(tempfile.mkdtemp()); base.chmod(0o755)
