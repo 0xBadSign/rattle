@@ -17,13 +17,14 @@
 //!   that cache, falls back to the shell page for a navigation it cannot
 //!   fetch, and on activation deletes only the caches of its own older
 //!   versions;
-//! - a listed path that could reach outside the site's folder, or that would
-//!   need escaping in a URL, is refused, and nothing is written;
+//! - a listed path that could reach outside the site's folder, by its name or
+//!   through a link, or that would need escaping in a URL, is refused, and
+//!   nothing is written;
 //! - each file is written beside its place and then moved there, so a host
 //!   never serves half a worker.
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use json::Value;
@@ -237,7 +238,7 @@ pub fn write(dir: &Path, manifest: &Manifest, shell: &str, files: &[&str]) -> Re
         if read.iter().any(|(seen, _)| seen == path) {
             return Err(PwaError::Twice { path: path.to_owned() });
         }
-        let bytes = fs::read(dir.join(path)).map_err(|e| PwaError::Read { path: path.to_owned(), error: e.to_string() })?;
+        let bytes = read_inside(dir, path)?;
         read.push((path.to_owned(), bytes));
     }
     if !files.contains(&shell) {
@@ -259,6 +260,32 @@ pub fn write(dir: &Path, manifest: &Manifest, shell: &str, files: &[&str]) -> Re
         written.push(path);
     }
     Ok(written)
+}
+
+/// The bytes of the listed file `path` in the site's folder `dir`. A link in the
+/// site may lead to another of its files, never out of it: the worker's version,
+/// and with it what a visitor can learn, is made from these bytes.
+fn read_inside(dir: &Path, path: &str) -> Result<Vec<u8>, PwaError> {
+    let error = |e: std::io::Error| PwaError::Read { path: path.to_owned(), error: e.to_string() };
+    let root = fs::canonicalize(dir).map_err(error)?;
+    let real = fs::canonicalize(root.join(path)).map_err(error)?;
+    if !real.starts_with(&root) {
+        return Err(PwaError::BadPath { path: path.to_owned() });
+    }
+    let mut file = fs::File::open(&real).map_err(error)?;
+    // Who can write the folder can put a link there between the check and the
+    // open, so what was opened is looked at too (on Linux, which can name it).
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        let held = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).map_err(error)?;
+        if !held.starts_with(&root) {
+            return Err(PwaError::BadPath { path: path.to_owned() });
+        }
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(error)?;
+    Ok(bytes)
 }
 
 /// Write `bytes` to a new file at `path`. What an earlier run left there goes first. A link there goes

@@ -158,3 +158,24 @@ fn a_link_where_a_file_is_made_is_replaced_and_not_followed() {
     }
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn a_link_that_leads_out_of_the_site_is_refused() {
+    let dir = folder("out-link");
+    let outside = folder("out-link-target");
+    fs::write(dir.join("index.html"), "<p>hi</p>").unwrap();
+    fs::write(outside.join("secret.txt"), "secret").unwrap();
+    std::os::unix::fs::symlink(outside.join("secret.txt"), dir.join("file.js")).unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("sub")).unwrap();
+    for path in ["file.js", "sub/secret.txt"] {
+        let got = write(&dir, &Manifest::new("Hi"), "index.html", &["index.html", path]);
+        assert!(matches!(&got, Err(PwaError::BadPath { path: p }) if p == path), "{got:?}");
+        assert!(!dir.join(WORKER).exists() && !dir.join(MANIFEST).exists());
+    }
+    // A link to a file of the site itself is read as the file.
+    std::os::unix::fs::symlink(dir.join("index.html"), dir.join("copy.html")).unwrap();
+    write(&dir, &Manifest::new("Hi"), "index.html", &["index.html", "copy.html"]).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    fs::remove_dir_all(&outside).unwrap();
+}
