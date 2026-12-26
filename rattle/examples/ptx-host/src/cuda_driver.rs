@@ -163,7 +163,7 @@ pub(crate) mod platform {
     use super::*;
 
     pub const DRIVER_LIB: &[u8] = b"nvcuda.dll\0";
-    const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x0000_0008;
+    const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x0000_0100;
     const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
     /// The application's folder, `System32` and folders added with `AddDllDirectory`:
     /// neither the current directory nor `PATH`.
@@ -203,11 +203,15 @@ pub(crate) mod platform {
         unsafe { LoadLibraryExA(name.as_ptr(), ptr::null_mut(), flags) }
     }
 
-    /// With `altered_search_path`, `name` is an absolute path, and its folder is searched for
-    /// the library's own dependencies. A bare name is looked for in the default folders only.
+    /// With `altered_search_path`, `name` is an absolute path, and the library's own dependencies
+    /// are looked for in its folder and in `System32`. A bare name is looked for in the default
+    /// folders only. Neither searches the current directory or `PATH`.
     pub(crate) fn open_library(name: &CStr, altered_search_path: bool) -> *mut c_void {
         if altered_search_path {
-            load(name, LOAD_WITH_ALTERED_SEARCH_PATH)
+            load(
+                name,
+                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+            )
         } else {
             load(name, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
         }
