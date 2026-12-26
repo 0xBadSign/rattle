@@ -160,7 +160,7 @@ class Reading(unittest.TestCase):
         self.assertEqual(said, {
             "number": [("a", 3), ("usize::BITS", 32)],
             "option": [("o", "None"), ("result", 0)],
-            "list": [("v", "[2, 0]"), ("result", 0), ("usize::BITS", 32)],
+            "list": [("v.now", "[2, 0]"), ("result", 0), ("usize::BITS", 32)],
             "array": [("a", "[2, 0, 0]"), ("result", 0), ("usize::BITS", 32)],
             "larger": [("a", "-inf"), ("b", "inf"), ("result", "inf")],
             "below": [("a", "-inf")],
@@ -168,7 +168,29 @@ class Reading(unittest.TestCase):
             "field": [("p.y", 0), ("p.x", 0)],
             "changed": [("x.new", 1), ("x.old", 0), ("p.0", 1)],
             "whole": [("p.y", 0), ("q.y", 1), ("p.x", 0), ("q.x", 0)],
+            "behind": [("x.now", 4294967295)],
+            "clock": [("c.now", 1), ("c.end", 0)],
             "unknown": None})
+
+    def test_a_goal_about_a_parameter_behind_a_reference_is_computed(self):
+        # the goal says `args.x.now`, and so does the value
+        goal = dict(goals_of("checked"))["behind"]
+        values, _, _ = cargo_rattle._bb_read(goal["notes"])
+        self.assertEqual(cargo_rattle._bb_claim(goal["text"], values), {
+            "claim": "(x.now + 1) < (2 ^ 32)", "numbers": "(4294967295 + 1) < (2 ^ 32)"})
+
+    def test_the_group_of_a_value_goes_by_the_tactics_own_term(self):
+        start = "all that is known holds, and the goal fails, at "
+        read = lambda text, terms: [(n, g) for _, n, g, _ in cargo_rattle._bb_read([start + text, "Take " + ", ".join(
+            "`%s` = `1`" % term for term in terms)])[0]]
+        # a parameter called `now`, and parameters with a field `value` or `result`
+        self.assertEqual(read("now.old = 1, now.new = 1, p.value = 1, q.result = 1, now.v.now = [1], now.i = 1, f.value = 1", [
+            "known.args.now.old", "known.args.now.new", "known.args.p.value", "known.args.q.result",
+            "length known.loop-i.args.now.v.now", "known.loop-i.i", "known.f.value"]), [
+            ("now.old", "arg"), ("now.new", "arg"), ("p.value", "arg"), ("q.result", "arg"), ("now.v.now", "arg"),
+            ("now.i", "loop"), ("f.value", "step")])
+        # a loop's variable has the name too, so the name decides
+        self.assertEqual(read("now.old = 1", ["known.args.now.old", "known.loop-i.old"]), [("now.old", "loop")])
 
     def test_names_that_have_no_name_of_the_users_are_dropped(self):
         name = cargo_rattle._bb_name

@@ -10902,6 +10902,8 @@ class JsonReport:
 
 _BB_CHECKED = "all that is known holds, and the goal fails, at "  # antt-facade/src/values.rs prints it
 _BB_CHECKED_NAME = re.compile(r"usize::BITS|[^\W\d][\w'-]*(?:\.[^\W\d][\w'-]*|\.\d+|\[\d+\])*(?:\.len\(\))?")
+_BB_KNOWN = re.compile(r"(?<![\w.])known\.([\w'-]+(?:\.[\w'-]+)+)")
+_BB_PART = re.compile(r"\.len\(\)$|\[\d+\]$")  # what is told of a list
 _BB_MARKS = ("The hypotheses hold, and the goal fails", "All of that holds, and the goal fails",
              "All of that holds, and it fails", "All of that holds, and the part fails")
 _BB_PAIR = re.compile(r"`([^`]+)` = (`[^`]+`|-?\d+)")
@@ -10972,9 +10974,25 @@ def _bb_split(text):
     return parts + [text[start:].strip()] if depth == 0 else []
 
 
-def _bb_checked(note):
+def _bb_groups(notes):
+    """The group of each of the user's names that the tactic writes as a term of `known`: {name: group}. A parameter can
+    be called `now`, and have a field `value`, so a name alone does not always tell. One that is in two groups is left out."""
+    groups = {}
+    for path in _BB_KNOWN.findall(" ".join(notes)):
+        first, _, rest = path.partition(".")
+        group = "arg" if first == "args" else "step"
+        if first.startswith("loop-"):
+            group = "arg" if rest.startswith("args.") else "loop"
+            rest = rest[len("args."):] if group == "arg" else "now." + rest
+        elif group == "step":
+            rest = path
+        groups.setdefault(rest, set()).add(group)
+    return {name: next(iter(of)) for name, of in groups.items() if len(of) == 1}
+
+
+def _bb_checked(note, groups):
     """The values that the compiler says in the user's names, as `_bb_read` gives them, but with no prover's term.
-    A value is a number, or the text of any other. None if the note has no such values."""
+    A value is a number, or the text of any other. None if the note has no such values. `groups` is of `_bb_groups`."""
     if not note.startswith(_BB_CHECKED):
         return None
     out = []
@@ -10982,7 +11000,10 @@ def _bb_checked(note):
         name, equals, value = part.partition(" = ")
         if not equals or not _BB_CHECKED_NAME.fullmatch(name):
             return None
-        if name.startswith("now."):
+        known = groups.get(_BB_PART.sub("", name))
+        if known is not None:
+            group = known
+        elif name.startswith("now."):
             group = "loop"
         elif name in ("result", "usize::BITS") or "-" in name or name.endswith((".result", ".value")):
             group = "step"
@@ -11001,7 +11022,8 @@ def _bb_read(notes):
     """(values, caveat, zero) from the notes of a goal: values is [(prover's term, user's name, group, number)]
     in the order printed; caveat says what makes them a weaker claim, or is None; zero is whether the tactic
     said that every atom that it does not list is 0. (None, None, False) if no tactic printed values."""
-    checked = next(filter(None, map(_bb_checked, notes)), None)
+    groups = _bb_groups(notes)
+    checked = next(filter(None, (_bb_checked(note, groups) for note in notes)), None)
     if checked is not None:
         return checked, None, False  # the kernel checked every fact at them
     start, taking = None, False
