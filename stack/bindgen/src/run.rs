@@ -66,11 +66,26 @@ const MOST: usize = 64 << 20;
 /// The first bytes of what it says of errors that are kept.
 const SAID: u64 = 64 << 10;
 
-/// What `command` writes, if it ends in `time` and writes at most `most` bytes. Else it is killed, on
-/// Unix with what it has started: a compiler's driver runs the compiler as a program of its own.
-pub(crate) fn bounded(command: &mut Command, time: Duration, most: usize) -> Result<Output, String> {
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(command, 0);
+/// The address space that the compiler may take, on Linux: 8 GB in KiB.
+const SPACE: u64 = 8 << 20;
+
+/// What `program` writes, if it ends in `time` and writes at most `most` bytes. Else it is killed. A
+/// compiler's driver runs the compiler as a program of its own, which the kill does not reach: on Unix
+/// a shell first limits the processor time and the memory, and both hand that on to what they start.
+/// (A process group would reach it too, but Rattle's std has none.)
+pub(crate) fn bounded(program: &str, arguments: &[&str], folder: Option<&Path>, time: Duration, most: usize) -> Result<Output, String> {
+    let mut command = if cfg!(unix) {
+        let mut shell = Command::new("sh");
+        let limits = format!("ulimit -t {}; ulimit -v {SPACE} 2>/dev/null; exec \"$0\" \"$@\"", time.as_secs().max(1));
+        shell.args(["-c", limits.as_str(), program]);
+        shell
+    } else {
+        Command::new(program)
+    };
+    command.args(arguments);
+    if let Some(folder) = folder {
+        command.current_dir(folder);
+    }
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|error| error.to_string())?;
     let (sender, read) = mpsc::channel();
     if let Some(out) = child.stdout.take() {
@@ -114,8 +129,6 @@ pub(crate) fn bounded(command: &mut Command, time: Duration, most: usize) -> Res
     match ended {
         Ok(status) => Ok(Output { status, stdout: stdout.unwrap_or_default(), stderr: stderr.unwrap_or_default() }),
         Err(reason) => {
-            #[cfg(unix)]
-            let _ = Command::new("sh").args(["-c", "kill -s KILL -- \"-$1\"", "sh", &child.id().to_string()]).status();
             let _ = child.kill();
             let _ = child.wait();
             Err(reason)
@@ -144,9 +157,9 @@ pub fn generate(options: &Options) -> Result<write::Written, String> {
     if !Path::new(&options.header).is_file() {
         return Err(format!("{}: no such file", options.header));
     }
-    let mut preprocess = Command::new(&compiler);
-    preprocess.args(&options.compiler).args(["-E", "-dD", "-x", "c", options.header.as_str()]);
-    let read = bounded(&mut preprocess, TIME, MOST).map_err(|error| format!("{compiler}: {error}"))?;
+    let mut arguments: Vec<&str> = options.compiler.iter().map(String::as_str).collect();
+    arguments.extend(["-E", "-dD", "-x", "c", options.header.as_str()]);
+    let read = bounded(&compiler, &arguments, None, TIME, MOST).map_err(|error| format!("{compiler}: {error}"))?;
     if !read.status.success() {
         return Err(format!("{compiler} can't read the header:\n{}", said(&read.stderr)));
     }
@@ -190,9 +203,10 @@ fn check(compiler: &str, options: &Options, assertions: &str) -> Result<(), Stri
     let file = folder.join("check.c");
     let assertions = format!("_Static_assert(sizeof(long) == 8 && sizeof(void *) == 8, \"a system with 64-bit longs\");\n{assertions}");
     let done = std::fs::write(&file, assertions).map_err(|error| format!("{}: {error}", file.display())).and_then(|()| {
-        let mut ask = Command::new(compiler);
-        ask.args(&options.compiler).args(["-w", "-fsyntax-only", "-include", options.header.as_str(), "-x", "c"]).arg(&file);
-        bounded(&mut ask, TIME, MOST)
+        let file = file.to_str().ok_or_else(|| format!("{}: not a name in plain text", file.display()))?;
+        let mut arguments: Vec<&str> = options.compiler.iter().map(String::as_str).collect();
+        arguments.extend(["-w", "-fsyntax-only", "-include", options.header.as_str(), "-x", "c", file]);
+        bounded(compiler, &arguments, None, TIME, MOST)
             .map_err(|error| format!("{compiler}: {error}"))
     });
     let _ = std::fs::remove_dir_all(&folder);

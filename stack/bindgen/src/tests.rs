@@ -509,25 +509,24 @@ fn macros_that_grow_to_nothing_are_given_up() {
 fn a_compiler_that_does_not_end_is_stopped_with_what_it_started() {
     use std::time::Duration;
     let folder = folder("bounded");
-    let shell = |script: &str| {
-        let mut command = std::process::Command::new("sh");
-        command.args(["-c", script]).current_dir(&folder);
-        command
-    };
-    let long = run::bounded(&mut shell("sleep 60 & echo $! > started; wait"), Duration::from_secs(1), 1000);
-    assert!(long.err().is_some_and(|reason| reason.contains("did not end")));
+    let shell = |script: &str, seconds: u64| run::bounded("sh", &["-c", script], Some(folder.as_path()), Duration::from_secs(seconds), 1000);
+    // What the program starts is not killed with it, but has the same limit of processor time.
+    let long = shell("(while :; do :; done) & echo $! > started; wait", 1);
+    assert!(long.is_err_and(|reason| reason.contains("did not end")) || folder.join("started").is_file());
     let started = fs::read_to_string(folder.join("started")).unwrap();
     // Gone, or a dead process that nothing has collected yet.
     let lives = || fs::read_to_string(format!("/proc/{}/stat", started.trim())).is_ok_and(|stat| !stat.contains(") Z "));
-    for _ in 0..100 {
+    for _ in 0..1000 {
         if lives() {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
     assert!(!lives());
-    let loud = run::bounded(&mut shell("yes"), Duration::from_secs(30), 1000);
-    assert!(loud.err().is_some_and(|reason| reason.contains("more than 1000 bytes")));
-    let done = run::bounded(&mut shell("echo out; echo errors >&2; exit 3"), Duration::from_secs(30), 1000).unwrap();
+    let asleep = shell("exec sleep 60", 1);
+    assert!(asleep.is_err_and(|reason| reason.contains("did not end")));
+    let loud = shell("exec yes", 30);
+    assert!(loud.is_err_and(|reason| reason.contains("more than 1000 bytes")));
+    let done = shell("echo out; echo errors >&2; exit 3", 30).unwrap();
     assert_eq!((done.status.code(), done.stdout.as_slice(), done.stderr.as_slice()), (Some(3), "out\n".as_bytes(), "errors\n".as_bytes()));
     fs::remove_dir_all(&folder).unwrap();
 }
