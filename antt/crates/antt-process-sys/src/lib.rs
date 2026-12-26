@@ -4,7 +4,7 @@
 
 //! The process-level system calls that std does not offer safely: an exit status in place of an abort where memory runs out
 //! ([`exit_where_memory_ran_out`]), no huge pages ([`no_huge_pages`]), an exit that runs nothing more ([`exit_now`]), two
-//! questions about processes, on Windows what a process and the machine hold of memory (`working_set_bytes`, `committed_bytes`, `machine_memory`), who an open file or folder is (`file_id`) and how many names it has (`link_count`), and on macOS the resident and physical memory sizes (`resident_bytes`, `physical_memory`)
+//! questions about processes, on Windows what a process and the machine hold of memory (`working_set_bytes`, `committed_bytes`, `machine_memory`), who an open file or folder is (`file_id`) and how many names it has (`link_count`), on Linux whether it has an access list (`has_access_list`), and on macOS the resident and physical memory sizes (`resident_bytes`, `physical_memory`)
 //! and the load commands of the image that the caller is in and of the main program (`own_load_commands`). Each unsafe block carries its safety argument; nothing here touches antt's own data.
 #![allow(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
@@ -666,6 +666,18 @@ fn judge(volume: u64, file: [u8; 16], flags: u32) -> Option<FileId> {
     const FILE_SUPPORTS_OPEN_BY_FILE_ID: u32 = 0x0100_0000;
     (file != [0; 16] && flags & FILE_SUPPORTS_OPEN_BY_FILE_ID != 0)
         .then_some(FileId { volume, file })
+}
+
+/// Whether the open file has a POSIX access list, which grants or refuses more than its mode says. `false` also where the file
+/// system keeps none.
+#[cfg(target_os = "linux")]
+pub fn has_access_list(file: &std::fs::File) -> bool {
+    use std::os::fd::AsRawFd;
+    let name = c"system.posix_acl_access";
+    // SAFETY: the descriptor is open while `file` is borrowed, the name ends in a NUL, and with a size of 0 nothing is written
+    // to the null pointer.
+    let size = unsafe { libc::fgetxattr(file.as_raw_fd(), name.as_ptr(), std::ptr::null_mut(), 0) };
+    size >= 0
 }
 
 /// How many names (hard links) the open file has: `nNumberOfLinks` of `BY_HANDLE_FILE_INFORMATION`, which `GetFileInformationByHandle` fills in.
