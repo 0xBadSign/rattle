@@ -221,9 +221,13 @@ pub(crate) fn find_captures(
 {
     let (places, mut need, mut found) = (draft.places(), Need::Read, Vec::new());
     for &it in draft.captured() {
-        need = need.max(usage(cx, places, it.place));
+        let used = usage(cx, places, it.place);
+        need = need.max(used);
         let is_taken = is_move || (takes_arguments && is_argument(it));
-        collect_captures(cx, places, it, is_taken, is_whole, &mut found);
+        // Only what is taken by value is dropped with the closure. A borrow stays precise, since all of
+        // a variable without `mut` can't be lent, even if the closure writes only behind a pointer.
+        let keeps_whole = is_whole && (is_taken || matches!(used, Need::Move));
+        collect_captures(cx, places, it, is_taken, keeps_whole, &mut found);
     }
     (need, found)
 }

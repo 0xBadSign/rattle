@@ -1979,3 +1979,4 @@ files:
   - {"path": "rattle/compiler/typeck/src/checker/goals/solving.rt", "change": "edited", "why": "`unknowns_of` is used by the default of `?`"}
   - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Say when the value of `?` that nothing decides is `!`"}
   - {"path": "rattle/compiler/typeck/proofs/Invariants/Checker/Finish.antt", "change": "edited", "why": "Invariants of the new loops"}
+  - {"path": "rattle/compiler/elaborate/proofs/Answers/Closures/Captures.antt", "change": "edited", "why": "A goal about `usage` has another name"}

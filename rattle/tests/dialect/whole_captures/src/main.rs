@@ -42,6 +42,12 @@ fn main() {
         let reference = &pair;
         let closure = || reference.first.0 + reference.second.0;
         print!("{} ", closure());
+        // Writing through a `&mut` doesn't ask `mut` of the variable that holds it.
+        let mut total = 0;
+        let holder = (&mut total,);
+        let mut add = || *holder.0 += 1;
+        add();
+        print!("{total} ");
     }
     println!();
 }
