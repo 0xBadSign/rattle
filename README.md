@@ -11,7 +11,7 @@
   <a href="https://discord.gg/AAUDYuWYb2"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/button-discord-dark.svg"><img src="docs/images/readme/button-discord-light.svg" height="36" alt="Discord"></picture></a>
 </p>
 
-Rattle is a language that looks like Rust and lets you prove what a function promises, for every input. This project is a group of volunteers, not a registered foundation, and everyone can contribute. New here? [The website](https://rattlefoundation.org/) shows in a minute what it is about, and [the documentation](https://docs.rattlefoundation.org/) has the guide and the reference in one place.
+Rattle is a programming language that proves your code does what you say it does. You write a function as you would in Rust and state above it what it guarantees; Rattle proves the guarantee for every input the function accepts, whenever it returns, or shows you where the proof fails. This project is a group of volunteers, not a registered foundation, and everyone can contribute. New here? [The website](https://rattlefoundation.org/) shows in a minute what it is about, and [the documentation](https://docs.rattlefoundation.org/) has the guide and the reference in one place.
 
 > **Where this comes from.** Anthropic created [Rattle](https://github.com/anthropics/rattle) and released it under Apache 2.0. This project continues it with a direction of its own: the core first. It carries on work from [Open Rattle](https://github.com/openrattleorg/rattle), a community fork where [@AlxcBTW](https://github.com/AlxcBTW), who leads this project, was the second most active contributor, with 233 merged pull requests. Thank you to everyone whose work is in this history. Neither Anthropic nor Open Rattle is affiliated with this project or endorses it. The Rattle Foundation has no token.
 
@@ -38,6 +38,8 @@ Rattle is a language that looks like Rust and lets you prove what a function pro
 [The threat model](rattle/docs/THREAT_MODEL.md) lists what is trusted and every hole we know of.
 
 ## Get started
+
+To try Rattle without installing it, use the [Rattle playground](https://rattleplayground.dev), an independent site by [Mabon Gwyn](https://github.com/Maby0). It proves and runs your program on its own server, with our compiler.
 
 On Linux with an x86-64 processor (AVX2) and Python 3.11 or newer:
 
@@ -256,6 +258,7 @@ Projects by other people that we build with, test for, or learn from. Each keeps
 | [Cascabel](https://github.com/jsl/cascabel) | A web framework with proved contracts in its core | Building it with our previews, to see that a real application keeps working |
 | [merm](https://github.com/apenugon/merm) | Turns Mermaid diagrams into SVG, as one program that is proved free of out-of-bounds accesses and integer overflows | Building and proving it with our previews |
 | [sidewinder](https://github.com/BrianBland/sidewinder) | A node and block builder for the Base network, experimental and unaudited | Building it with our previews, and closing the gaps in the compiler that it runs into |
+| [rattlesnake](https://github.com/BastianMIllan/rattlesnake) | An interpreter for Solana programs, proved equal to a written specification and tested against Agave. Its experimental compiler, Fang, has a proved checker that reads the machine code before it runs | Building and proving it before each release, with whatever is on its `main` that day |
 | [saadfikri's VS Code extension](https://github.com/saadfikri/rattle-mac) | Rattle in the editor, with its own language server | Bringing it together with [ours](https://github.com/rattle-foundation/vscode-rattle); saadfikri owns the language server |
 
 You build something with Rattle, or for it? [Open an issue](https://github.com/rattle-foundation/rattle/issues/new) or say hello on [Discord](https://discord.gg/AAUDYuWYb2).
