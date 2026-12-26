@@ -806,6 +806,13 @@ CONTROLS = [
      "test_bootstrap_crates", "test_a_small_graph_with_a_cycle_a_named_target_and_shared_crates"),
     ("rattle/bootstrap/steps.sh", "count = split(line, words)", "count = 1; words[1] = line",
      "test_bootstrap_crates", "test_a_small_graph_with_a_cycle_a_named_target_and_shared_crates"),
+    # --- `prove --fill` that is stopped: proofs/ back, no trial left running, and what a killed run left is named
+    ("stack/cargo-rattle/cargo-rattle", "    with _stop_unwinds():", "    with contextlib.nullcontext():",
+     "test_fill", "test_a_signal_in_the_proof_after_the_search_puts_every_byte_back"),
+    ("stack/cargo-rattle/cargo-rattle", "preexec=_die_with_parent())  # no trial", "preexec=None)  # no trial",
+     "test_fill", "test_a_stopped_search_leaves_no_trial_running"),
+    ("stack/cargo-rattle/cargo-rattle", "        _fill_leftovers(job.project.folder)\n", "",
+     "test_fill", "test_the_next_run_names_what_a_killed_one_left"),
     # --- a proof file whose name the compiler can't take, and a word for it with a second equals sign
     ("stack/cargo-rattle/cargo-rattle", '    if any("=" in part for part in below):', "    if False:",
      "test_proof_file_names", ("test_the_rule", "test_prove_refuses_it_in_a_library_below_the_program_before_any_step", "test_check_and_watch_refuse_it_and_build_does_not_read_it",

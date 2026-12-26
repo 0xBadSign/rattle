@@ -77,6 +77,7 @@ if sys.version_info < (3, 11):
 import argparse
 import base64
 import copy as copy_module
+import contextlib
 import errno
 import hashlib
 import io
@@ -86,6 +87,7 @@ import os
 import posixpath
 import re
 import shutil
+import signal
 import stat
 import struct
 import subprocess
@@ -13027,7 +13029,8 @@ def _prove_fill(args, job):
         files, why = module.fill(folder, os.path.abspath(__file__), compiler=str(job.compiler.exe.parent),
                                  options=options, threads=min(2, job.threads),
                                  parallel=max(1, min(4, job.threads // 2)),
-                                 seconds=getattr(args, "fill_seconds", None) or module.SECONDS)
+                                 seconds=getattr(args, "fill_seconds", None) or module.SECONDS,
+                                 preexec=_die_with_parent())  # no trial outlives this process, however it ends
         if files is None:
             print("note: --fill wrote nothing: %s" % why, file=sys.stderr)
             return None
@@ -13039,24 +13042,122 @@ def _prove_fill(args, job):
     return files, old
 
 
+# The record of the guesses that lie unproved in proofs/, in the project. It is there for a `prove` that was killed
+# too hard to put proofs/ back. A cloned project can bring one, so it only ever leads to a note.
+_FILL_PENDING = "target/fill-pending"  # a line with the process id, then a line `SHA-256 NAME` for each file
+
+
+@contextlib.contextmanager
+def _stop_unwinds():
+    """SIGTERM and SIGHUP stop as Ctrl+C does, so the `finally` that puts proofs/ back runs. A signal that
+    somebody has set to be ignored (`nohup`) stays so."""
+    def stop(*_):
+        raise KeyboardInterrupt
+
+    was = {}
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        if number is not None and signal.getsignal(number) == signal.SIG_DFL:
+            try:
+                was[number] = signal.signal(number, stop)
+            except ValueError:  # not the main thread
+                pass
+    try:
+        yield
+    finally:
+        for number, handler in was.items():
+            signal.signal(number, handler)
+
+
+@contextlib.contextmanager
+def _not_to_be_stopped():
+    """While proofs/ is put back, a second Ctrl+C or SIGTERM does not leave it half done."""
+    was = {}
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        if number is not None:
+            try:
+                was[number] = signal.signal(number, signal.SIG_IGN)
+            except ValueError:
+                pass
+    try:
+        yield
+    finally:
+        for number, handler in was.items():
+            if handler is not None:
+                signal.signal(number, handler)
+
+
+def _fill_record(folder, new):
+    """Note which bytes `--fill` is about to write into proofs/, or with NEW None, that none are pending."""
+    record = Path(folder) / _FILL_PENDING
+    try:
+        if is_link(record.parent) or is_link(record):
+            return
+        if new is None:
+            record.unlink(missing_ok=True)
+            return
+        record.parent.mkdir(exist_ok=True)
+        sums = ["%s %s\n" % (hashlib.sha256(data).hexdigest(), name) for name, data in new.items()]
+        record.write_bytes(("%d\n%s" % (os.getpid(), "".join(sums))).encode("ascii"))
+    except OSError:
+        pass  # without the record the proof is the same, only a killed run is not told of
+
+
+def _fill_leftovers(folder):
+    """Say which files of proofs/ are guesses that a killed `prove --fill` left there and nobody has changed."""
+    record = Path(folder) / _FILL_PENDING
+    if not sys.platform.startswith("linux"):  # `prove` is for Linux, and elsewhere `os.kill` can't ask for a process
+        return
+    try:
+        if is_link(record.parent) or is_link(record) or not record.is_file():
+            return
+        with open(record, "rb") as f:
+            first, *rest = f.read(4096).decode("ascii").splitlines()
+        pid, sums = int(first), {name: digest for digest, _, name in (line.partition(" ") for line in rest)}
+        if pid > 0:
+            try:
+                os.kill(pid, 0)
+                return  # that run is still going
+            except ProcessLookupError:
+                pass
+        left = []
+        for name in ("Invariants.antt", "Lib.antt"):
+            path = Path(folder) / "proofs" / name
+            if (not is_link(path.parent) and not is_link(path) and path.is_file()
+                    and hashlib.sha256(path.read_bytes()).hexdigest() == sums.get(name)):
+                left.append("proofs/" + name)
+        record.unlink()
+    except (OSError, ValueError, OverflowError):
+        return
+    if left:
+        print("note: %s: unproved guesses that a stopped `prove --fill` left there, not changed since. To have the "
+              "proofs/ of before, delete proofs/Invariants.antt and make proofs/Lib.antt the one line `%s`"
+              % (" and ".join(left), DEFAULT_TACTIC), file=sys.stderr)
+
+
 def _prove_filled(args, proofs, files, old):
     """Write FILES into PROOFS and prove as usual. That run alone says whether the package is proved; if it does
     not end so, each file is again as OLD has it."""
     new = {name: text.encode("utf-8") for name, text in files.items()}
     proved = False
-    try:
-        for name in sorted(new):
-            try:
-                write_plain(proofs / name, new[name])
-            except OSError as e:
-                die("--fill could not write %s: %s" % (proofs / name, e.strerror or e))
-        cmd_prove(args)
-        proved = True
-        print("note: --fill wrote proofs/%s; they are yours to read and keep" % " and proofs/".join(sorted(new)),
-              file=sys.stderr)
-    finally:
-        if not proved:
-            _prove_unfill(proofs, new, old)
+    with _stop_unwinds():
+        try:
+            _fill_record(proofs.parent, new)
+            for name in sorted(new):
+                try:
+                    write_plain(proofs / name, new[name])
+                except OSError as e:
+                    die("--fill could not write %s: %s" % (proofs / name, e.strerror or e))
+            cmd_prove(args)
+            proved = True
+            print("note: --fill wrote proofs/%s; they are yours to read and keep" % " and proofs/".join(sorted(new)),
+                  file=sys.stderr)
+        finally:
+            with _not_to_be_stopped():
+                if not proved:
+                    _prove_unfill(proofs, new, old)
+                _fill_record(proofs.parent, None)
 
 
 def _prove_unfill(proofs, new, old):
@@ -13100,6 +13201,7 @@ def cmd_prove(args):
         die("--fill-seconds must be a positive number")
     try:
         job = Prove(args)
+        _fill_leftovers(job.project.folder)
         order, results = job.run()
     except KeyboardInterrupt:
         print("\ninterrupted", file=sys.stderr)
