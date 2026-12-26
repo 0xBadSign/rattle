@@ -134,6 +134,8 @@ pub struct Items {
     /// the data declarations that an item's texts eliminate or have literals of
     pub uses: Arc<PerItem<Arc<[u64]>>>,
     bound: Arc<[OnceLock<u64>; 3]>,
+    /// for books::reach, what it has found of an item
+    pub reach: Arc<PerItem<u64>>,
     pages: Arc<Mutex<Pages>>,
     /// `bound`, as it was at the last `refresh`
     pub sorts: [Option<u64>; 3],
@@ -162,6 +164,7 @@ impl Items {
             all: self.all.clone(),
             uses: self.uses.clone(),
             bound: self.bound.clone(),
+            reach: self.reach.clone(),
             pages: self.pages.clone(),
             sorts: self.sorts,
             trusted: 0,

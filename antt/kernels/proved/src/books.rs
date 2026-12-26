@@ -70,6 +70,28 @@ pub fn join(a: &mut Advice, t: &Table) -> Items {
     t.items.share()
 }
 
+/// Of the part and all below it: twice the bits of the widest numeral that is written, if more than 64 (else 0), and 1 more
+/// if texts occur (advice::native::met_numeral). Each item keeps its own, so that it turns on what a part names alone.
+pub fn reach(items: &Items, p: &Part) -> u64 {
+    let (mut bits, mut texts) = (0, false);
+    for n in p.nodes.iter().filter(|n| n.tag == 48) {
+        match n.a {
+            0 if n.xs.len() > 8 => bits = bits.max(n.xs.len() as u64 * 8),
+            2 => texts = true,
+            _ => {}
+        }
+    }
+    // (a gift also has what the type of its definition has)
+    let own = matches!(p.body, Body::Gift(_)).then_some((0, p.id));
+    for (table, id) in named(p).chain(own) {
+        texts |= table == 1 && items.sorts[2] == Some(id);
+        let below = items.reach.get(table as usize, id).map_or(0, |&it| it);
+        bits = bits.max(below >> 1);
+        texts |= below & 1 == 1;
+    }
+    bits << 1 | u64::from(texts)
+}
+
 /// The bytes of a definition's rank.
 fn rank_bytes<'f>(p: &Part, frame: &'f [u8]) -> Option<&'f [u8]> {
     let Body::Def(at, ..) = p.body else {
@@ -164,6 +186,16 @@ pub fn enter(t: &mut Table, p: &Part, Notes(rank, used, below): Notes) -> Res {
     // (a limit in the grammar's item tables leaves the table torn, as a commit that did not return)
     t.torn = true;
     learn(t, key_of(p), rank, used);
+    let found = reach(&t.items, p);
+    if found > 0
+        && !matches!(
+            p.body,
+            Body::BindSort(_) | Body::BindOp(..) | Body::Judge(..)
+        )
+    {
+        let (table, id) = ((key_of(p) % 6) as usize, key_of(p) / 6);
+        t.items.reach.set(table, id, found);
+    }
     t.items.add(p);
     t.items.trusted += usize::from(p.trusted);
     Ok(())
@@ -187,6 +219,11 @@ pub fn begin_task(hand: &mut Hand, p: &Part) {
     a.most = hand.limits[0]
         .saturating_mul(A_STEP)
         .max(if bind { 1 << 30 } else { 0 });
+    let found = reach(&hand.items, p);
+    if found & 1 == 1 {
+        advice::native::meets_texts(a);
+    }
+    advice::native::met_numeral(a, found >> 1, 0);
     a.door.first.clear();
     if let Body::Judge(first, ..) = &p.body {
         a.door.first.extend(first);
@@ -196,10 +233,9 @@ pub fn begin_task(hand: &mut Hand, p: &Part) {
 
 pub fn end_task(hand: &mut Hand, p: &Part) {
     if !p.trusted {
-        let Advice {
-            cof, door, spent, ..
-        } = &mut hand.m.adv;
-        hand.cost = [*spent / A_STEP, store::used(&hand.m.h) as u64];
+        let charged = advice::native::charged(&hand.m.adv);
+        let Advice { cof, door, .. } = &mut hand.m.adv;
+        hand.cost = [charged / A_STEP, store::used(&hand.m.h) as u64];
         cof.assumed.iter().for_each(|&id| {
             [INTERFACE, BODY]
                 .into_iter()
