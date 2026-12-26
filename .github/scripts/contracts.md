@@ -81,7 +81,7 @@ of the change, and the text of the pull request reaches it through `env`.
 - **Citations.** A name is matched as a word, so a common name can cite too much and a contract that
   reaches a spec through a crate that is two steps away, is missed; the citation list is help, not proof. A
   definition that the search limits keep from being searched in full (150 definitions, 3000 files, 12 steps,
-  a one-letter name) stays unknown and says so.
+  a one-letter name; not `_`, which nothing can cite) stays unknown and says so.
 - **Limits.** With `--merge-base` and several merge bases, the base is compared with the merged tree; a
   conflict there is exit 2. Exit 2 also for a file whose names write out or whose brackets nest beyond the
   limits, and for a comparison that takes more than 300 seconds.

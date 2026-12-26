@@ -1696,7 +1696,7 @@ def citations(source, rev, changed):
                     for c in affected[name]:
                         root = origin.get((c, name), (c, name))
                         cited[root].append("%s:%d %s" % (path, line, fn.name))
-    return cited, missed
+    return cited, {m for m in missed if m[1] != "_"}  # `_` is a check without a name: nothing can cite it
 
 
 def _visible(def_crates, crate, tokens_here):

@@ -1675,6 +1675,7 @@ CONTROLS = [
     ('.github/scripts/contracts.py', 'if shared > MAX_SHARED:', 'if False:', 'test_contracts.SearchLimits', 'test_a_long_mutual_header_is_not_copied_without_end'),
     ('.github/scripts/contracts.py', '    timer.start()\n', '', 'test_contracts.SearchLimits', 'test_a_run_that_takes_too_long_says_that_it_could_not_compare'),
     ('.github/scripts/contracts.py', 'if len(bases) == 1:', 'if bases:', 'test_contracts.SeveralMergeBases', 'test_a_removal_that_one_merge_base_does_not_know_is_seen'),
+    ('.github/scripts/contracts.py', 'if m[1] != "_"}', '}', 'test_contracts.SearchLimits', 'test_an_anonymous_check_is_no_definition_that_somebody_could_cite'),
     # --- what a tool reads or is sent
     ('.github/scripts/crate_index.py', 'rb"):([\\x20-\\x7e\\t]*)")', 'rb"):[ \\t]*([\\x20-\\x7e\\t]*?)[ \\t]*")', 'test_crate_index.HeaderLines', 'test_a_long_run_of_spaces_costs_one_pass'),
     ('docs/templates/project-yaml/check_project_yaml.py', 'return [shown(message) for message in _problems(templates, root)]', 'return _problems(templates, root)', 'test_project_yaml.OneLineEach', 'test_a_file_name_cannot_make_a_line_of_its_own'),

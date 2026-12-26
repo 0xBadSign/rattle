@@ -1147,6 +1147,14 @@ class SearchLimits(unittest.TestCase):
     def test_a_chain_past_the_last_step_is_not_taken_for_uncited(self):
         self.assertEqual(self.chain(c.MAX_STEPS + 3), (c.UNKNOWN, "spec definition changed (not every citation was searched)"))
 
+    def test_an_anonymous_check_is_no_definition_that_somebody_could_cite(self):
+        specs = "_ : ℕ\n_ = 1\n\nabbrev pub step0 : ℕ\nstep0 = 1\n\n_ : ℕ\n_ = step0\n"
+        lib = "fn f(n: u8)\n    requires { n < specs.step0 }\n{}\n"
+        base = dict(BASE, **{"stack/x/specs/C.antt": specs, "stack/x/src/c.rt": lib})
+        head = dict(base, **{"stack/x/specs/C.antt": specs.replace("_ = 1", "_ = 2")})
+        rows = self.spec_rows(head, base)
+        self.assertEqual([k for _, k in rows.values() if "not every" in k], [], rows)
+
     def test_too_many_citing_files_are_not_taken_for_none(self):
         from unittest import mock
 
