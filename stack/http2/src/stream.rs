@@ -12,13 +12,16 @@
 //! odd-numbered streams exist. A closed stream is forgotten: one numbered at
 //! or below the highest stream the client opened reads as closed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::frame::{ErrorCode, Frame, FrameError, MAX_WINDOW};
 
 /// The initial size of every window until SETTINGS change it, and of the
 /// connection windows for good (section 6.9.2).
 pub const DEFAULT_WINDOW: u32 = 65_535;
+
+/// How many of the streams that the server reset are remembered, the latest ones.
+const REMEMBERED_RESETS: usize = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -81,6 +84,8 @@ pub struct Streams {
     recv: Window,
     /// Bytes received on the connection and not yet given back.
     unreleased: u32,
+    /// The latest streams that the server reset, oldest first.
+    reset: VecDeque<u32>,
 }
 
 impl Streams {
@@ -96,6 +101,7 @@ impl Streams {
             send: Window(DEFAULT_WINDOW as i64),
             recv: Window(DEFAULT_WINDOW as i64),
             unreleased: 0,
+            reset: VecDeque::new(),
         }
     }
 
@@ -333,5 +339,15 @@ impl Streams {
     /// The server resets `id` (after a stream error of its own).
     pub fn send_reset(&mut self, id: u32) {
         self.streams.remove(&id);
+        if self.reset.len() == REMEMBERED_RESETS {
+            self.reset.pop_front();
+        }
+        self.reset.push_back(id);
+    }
+
+    /// Whether the server reset `id` a short while ago: the client may have sent
+    /// more on it before it saw the RST_STREAM (section 5.1, "closed").
+    pub fn was_reset(&self, id: u32) -> bool {
+        self.reset.contains(&id)
     }
 }

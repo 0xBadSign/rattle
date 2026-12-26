@@ -936,7 +936,7 @@ fn a_header_block_spans_continuations_and_nothing_may_interleave() {
         assert_eq!(conn.recv(&enc(&split(middle))), vec![]);
         assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::PROTOCOL_ERROR, 0)]);
     }
-    // Nor may a frame that can't be parsed: a PRIORITY of four bytes, which alone would end only its stream.
+    // Nor may a frame that can't be parsed: a PRIORITY of four bytes, a stream error where no block is open.
     let mut conn = ready(Config::default(), vec![]);
     let mut bytes = enc(&split(Frame::Ping { ack: false, data: [0; 8] })[..1]);
     bytes.extend([0, 0, 4, 2, 0, 0, 0, 0, 3, 0, 0, 0, 0]);
@@ -1032,12 +1032,14 @@ fn a_broken_header_block_ends_the_connection_with_compression_error() {
     assert!(conn.is_closed());
     assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::COMPRESSION_ERROR, 1)]);
     // A HEADERS frame that depends on itself is a stream error, but its block
-    // is never read, so the whole connection ends.
+    // is never read, so the whole connection ends, also on an open stream.
     let mut conn = ready(Config::default(), vec![]);
+    conn.recv(&enc(&[get(3)]));
     conn.recv(&raw(5, 0x1, 0x20 | 0x4 | 0x1, 3, &[0, 0, 0, 3, 0]));
-    assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::PROTOCOL_ERROR, 0)]);
+    assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::PROTOCOL_ERROR, 3)]);
     // Other stream errors cost only their stream.
     let mut conn = ready(Config::default(), vec![]);
+    conn.recv(&enc(&[get(3)]));
     let events = conn.recv(&[raw(4, 0x2, 0, 3, &[0; 4]), enc(&[get(5)])].concat());
     assert_eq!(events[0], Event::Reset { stream: 3, code: ErrorCode::FRAME_SIZE_ERROR });
     assert!(matches!(events[1], Event::Request { stream: 5, .. }));
@@ -1317,6 +1319,28 @@ fn every_padding_that_rfc_7541_forbids_is_refused_and_each_that_it_allows_is_not
 }
 
 #[test]
+fn a_stream_error_on_an_idle_stream_ends_the_connection_without_a_reset() {
+    // RFC 9113 section 6.4: RST_STREAM is never sent for an idle stream.
+    // A PRIORITY of four bytes, one that depends on itself, and a WINDOW_UPDATE of zero.
+    for (bad, code) in [
+        (raw(4, 0x2, 0, 3, &[0; 4]), ErrorCode::FRAME_SIZE_ERROR),
+        (raw(5, 0x2, 0, 3, &[0, 0, 0, 3, 0]), ErrorCode::PROTOCOL_ERROR),
+        (raw(4, 0x8, 0, 3, &[0; 4]), ErrorCode::PROTOCOL_ERROR),
+    ] {
+        let mut conn = ready(Config::default(), vec![]);
+        assert_eq!(conn.recv(&bad), vec![]);
+        assert_eq!(frames_of(&conn.take_output()), vec![goaway(code, 0)]);
+    }
+    // On a stream that was opened, the same frame still ends only that stream.
+    let mut conn = ready(Config::default(), vec![]);
+    conn.recv(&enc(&[get(3)]));
+    let code = ErrorCode::FRAME_SIZE_ERROR;
+    assert_eq!(conn.recv(&raw(4, 0x2, 0, 3, &[0; 4])), vec![Event::Reset { stream: 3, code }]);
+    assert_eq!(frames_of(&conn.take_output()), vec![Frame::RstStream { stream: 3, code }]);
+    assert!(!conn.is_closed());
+}
+
+#[test]
 fn requests_reset_in_one_call_do_not_pile_up_their_header_lists() {
     use crate::conn::MAX_RESET_HEADERS;
     let size = |events: &[Event]| -> usize {
@@ -1389,4 +1413,25 @@ fn a_request_is_not_left_out_after_its_reset_was_told() {
     assert!(!conn.is_closed());
     assert!(matches!(events.first(), Some(Event::Request { stream: 1, .. })));
     assert!(events.contains(&Event::Reset { stream: 1, code: ErrorCode::CANCEL }));
+}
+
+#[test]
+fn trailers_that_cross_a_reset_of_ours_are_ignored() {
+    // RFC 9113 section 5.1: what the client sent before it saw the RST_STREAM is no connection error.
+    let mut client = Client::new();
+    let mut conn = ready(Config::default(), vec![]);
+    let head = client.block(&[(":method", "POST"), (":path", "/")]);
+    conn.recv(&enc(&[Frame::Headers { stream: 1, end_stream: false, end_headers: true, priority: None, block: head }]));
+    conn.reset(1, ErrorCode::NO_ERROR);
+    conn.take_output();
+    let trailers = client.block(&[("x-sum", "kept-in-the-table")]);
+    let late = Frame::Headers { stream: 1, end_stream: true, end_headers: true, priority: None, block: trailers };
+    assert_eq!(conn.recv(&enc(&[late])), vec![]);
+    assert!(!conn.is_closed());
+    assert_eq!(frames_of(&conn.take_output()), vec![]);
+    // Their block was decoded all the same, so the header tables are in step.
+    let next = client.block(&[(":method", "GET"), (":path", "/"), ("x-sum", "kept-in-the-table")]);
+    let next = Frame::Headers { stream: 3, end_stream: true, end_headers: true, priority: None, block: next };
+    let want = heads(&[(":method", "GET"), (":path", "/"), ("x-sum", "kept-in-the-table")]);
+    assert_eq!(conn.recv(&enc(&[next])), vec![Event::Request { stream: 3, headers: want, end_stream: true }]);
 }

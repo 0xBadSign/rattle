@@ -203,6 +203,9 @@ impl Connection {
     fn error(&mut self, e: FrameError, events: &mut Vec<Event>) {
         match e {
             FrameError::Connection(code) => self.fail_connection(code),
+            // RST_STREAM is never sent for an idle stream (RFC 9113 section 6.4),
+            // so the whole connection ends instead (section 5.4 allows it).
+            FrameError::Stream(stream, code) if self.streams.state(stream) == State::Idle => self.fail_connection(code),
             FrameError::Stream(stream, code) => {
                 self.streams.send_reset(stream);
                 self.queue(&Frame::RstStream { stream, code });
@@ -319,6 +322,10 @@ impl Connection {
         // Decode first, even for a stream about to be refused: the dynamic
         // table must stay in step with the client's.
         let headers = self.decoder.decode(block).map_err(|_| FrameError::Connection(ErrorCode::COMPRESSION_ERROR))?;
+        // Trailers that were on their way when the server reset the stream.
+        if self.streams.was_reset(stream) {
+            return Ok(());
+        }
         let new = self.streams.state(stream) == State::Idle;
         self.streams.recv_headers(stream, end_stream)?;
         self.held += list_size(&headers);
