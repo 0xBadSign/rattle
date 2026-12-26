@@ -89,6 +89,26 @@ class CheckTests(Project):
             for command in lints:
                 self.assertEqual(command[command.index("--target") + 1], "arm64-macos")
 
+    def test_a_result_kept_under_a_key_without_the_target_is_not_used_again(self):
+        with mock.patch.object(m.Build, "run", fake_build([])), _cwd(self.folder):
+            code, out, err = run_cargo_rattle("check", "--compiler", str(self.package))
+            self.assertEqual(code, 0, out + err)
+            # as an earlier script left it: it gave a Mac's `lint` no `--target`, and its key named none
+            job = m.Build(self.namespace(), "check")
+            file = job.out / "hello.lints"
+            job.remember(file.name, job.key(["hello"], ["lint"]), [file])
+        seen = []
+
+        def run(job, command, *rest, **keywords):
+            seen.append(command)
+            said = "warning: unused variable: `x` [unused_variables]\n"
+            Path.cwd().joinpath(command[command.index("--output") + 1]).write_text(said, encoding="utf-8")
+            return 0, "", said
+        with mock.patch.object(m.Build, "run", run), _cwd(self.folder):
+            code, out, err = run_cargo_rattle("check", "--compiler", str(self.package), "--warnings", "deny")
+        self.assertEqual([c[1] for c in seen], ["lint"])
+        self.assertEqual(code, 101, out + err)
+
     def test_warnings_deny_fails_if_an_older_compiler_does_not_lint_for_the_mac(self):
         build = fake_build([])
 

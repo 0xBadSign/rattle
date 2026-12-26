@@ -7607,7 +7607,8 @@ class Build:
             if crate.package.source != "path":
                 continue
             file = self.out / (name + ".lints")
-            key = self.key([name], ["lint"])
+            # the target's flags are in the key, since they choose the files and the `cfg` that the warnings are about
+            key = self.key([name], ["lint"] + self.target_flags())
             kept = read_regular(file, _LINTS_MOST) if self.is_fresh(file.name, key, [file]) else None
             denied = False
             if kept is not None:
