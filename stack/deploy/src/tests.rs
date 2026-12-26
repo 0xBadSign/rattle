@@ -892,3 +892,49 @@ fn a_workflow_deploys_to_the_region_of_the_app_which_starts_as_flys_iad() {
         assert!(yaml.contains("APP_REGION: \"us-east-1\"") && !yaml.contains("iad"), "{yaml}");
     }
 }
+
+/// A new folder for one test, for this user alone. One that is there already is never used: the next name is tried.
+#[cfg(all(panic = "unwind", target_os = "linux"))]
+fn new_folder(name: &str) -> std::path::PathBuf {
+    let mut new = std::fs::DirBuilder::new();
+    std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
+    (0..)
+        .map(|number| std::env::temp_dir().join(format!("{name}-{}-{number}", std::process::id())))
+        .find(|dir| match new.create(dir) {
+            Ok(()) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
+            Err(error) => panic!("{}: {error}", dir.display()),
+        })
+        .unwrap()
+}
+
+// Rattle's std can't start a program, and the script is for bash with GNU tools.
+#[cfg(all(panic = "unwind", target_os = "linux"))]
+#[test]
+fn the_login_folder_of_docker_is_new_and_for_its_owner_alone() {
+    let script = include_str!("../live/gcp.sh");
+    let start = script.find("\ndocker_config() {\n").expect("docker_config");
+    let length = script[start..].find("\n}\n").expect("the end of docker_config") + 3;
+    let checks = r#"
+docker_config; first=$conf; docker_config; second=$conf
+[ "$first" = "$second" ] && echo the same folder twice
+stat -c %a -- "$first" "$second"
+rm -rf -- "$first" "$second"
+mkdir open own; chmod 755 open; chmod 700 own; ln -s own link
+for d in open link; do (DOCKER_CONFIG_DIR=$PWD/$d; docker_config) 2> /dev/null && echo "taken: $d"; done
+(DOCKER_CONFIG_DIR=$PWD/own; docker_config; echo "taken: own")
+(DOCKER=remote; docker_config) 2> /dev/null && echo "taken: a folder on another machine"
+true
+"#;
+    let work = new_folder("deploy-login");
+    let ran = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!("set -eu\nlater() {{ :; }}\nid=$1 DOCKER= DOCKER_CONFIG_DIR=\n{}{checks}", &script[start..start + length]))
+        .args(["bash", &format!("rattle-test-{}", std::process::id())])
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&work).unwrap();
+    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "700\n700\ntaken: own\n");
+}
