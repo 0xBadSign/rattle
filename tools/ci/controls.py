@@ -864,6 +864,13 @@ CONTROLS = [
                                 "test_a_project_cannot_name_an_index_on_another_computer")),
     ("stack/cargo-rattle/cargo-rattle", "                if is_other_computer(index):", "                if False:",
      "test_network_addresses", "test_a_project_cannot_name_an_index_on_another_computer"),
+    # --- two default indexes that differ, and a link in the index folder that a project chose
+    ('stack/cargo-rattle/cargo-rattle', '    if by_default and config["conflict"] is not None and _takes_from_an_index(args):', '    if False:',
+     'test_config', 'test_nothing_is_asked_of_either_index_and_both_are_named'),
+    ('stack/cargo-rattle/cargo-rattle', '            if not _same_index(here, there) and not (name == other and here is None):', '            if name != other:',
+     'test_config', ('test_nothing_is_asked_of_either_index_and_both_are_named', 'test_one_index_under_two_names_or_under_one_is_no_conflict')),
+    ('stack/cargo-rattle/cargo-rattle', '        if is_other_computer(target) or links > 40:', '        if links > 40:',
+     'test_config', 'test_an_index_of_a_project_reads_nothing_through_a_link_to_another_computer'),
     # --- stack/cargo-rattle: `cargo rattle doctor` (the pull request 282, and what was mended on top of it)
     ("stack/cargo-rattle/cargo-rattle", '    if _platform.machine().lower() not in ("x86_64", "amd64"):\n        return "skip", "AVX2", "not an x86 processor", None\n', '',
      'test_doctor_real', 'test_an_arm_processor_is_not_asked'),
