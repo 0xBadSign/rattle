@@ -116,6 +116,12 @@ class Reading(unittest.TestCase):
         self.assertEqual(cargo_rattle._st_structs(SOURCE), {"Pair": [("low", "u32"), ("high", "u32")]})
 
 
+class RawNames(unittest.TestCase):
+    def test_a_block_with_a_raw_name_is_read(self):
+        functions, _ = cargo_rattle._st_functions("mod r#loop { pub fn f(x: u8) -> u8 { x } }", Path("lib.rt"))
+        self.assertEqual([f.name for f in functions], ["f"])
+
+
 class Values(unittest.TestCase):
     def setUp(self):
         self.types = cargo_rattle._StTypes({"Pair": [("low", "u32"), ("high", "u32")]}, [7])
