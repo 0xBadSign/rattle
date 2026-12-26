@@ -148,9 +148,13 @@ fn answer_bits(op: u8, x: T, y: T) -> u64 {
 /// How many more times a unit of bulk work counts, in a task with a wide numeral.
 const WALK: u64 = 128;
 
+/// From this many bits a numeral is wide. `suc` makes numerals that no operation answers, one step each, so the line is one bit
+/// below two words: from below it no `suc` leads to two words.
+pub const WIDE: u64 = 64;
+
 /// The task has met a numeral of this many bits, at an operation that is charged `work` (or at a literal, at no charge).
 ///
-/// The kernel reads a wide numeral again, without a tick, in two places. So from the first numeral of two words on, the
+/// The kernel reads a wide numeral again, without a tick, in two places. So from the first numeral of `WIDE` bits on, the
 /// task's limit of work is lower. It only lowers that limit, which nothing but `tick` reads, so that a task runs as
 /// before until it stops. At the default limit of 50 million steps, a task that is made against either walk then ends
 /// within about half a minute (35 s at the most on a busy machine, at 65 bits to 8 million).
@@ -167,7 +171,7 @@ const WALK: u64 = 128;
 /// is charged before the place in it is computed, and the charge of that computation then meets the limit.
 pub fn met_numeral(a: &mut Advice, bits: u64, work: u64) {
     a.native.ops = a.native.ops.saturating_add(work);
-    if bits > 64 {
+    if bits >= WIDE {
         let weight = (bits.div_ceil(48) / 8).max(1);
         if a.native.weight == 0 {
             a.native.full = a.most;
@@ -248,8 +252,12 @@ fn is_cheap(a: &mut Advice, op: u8, x: T, y: T) -> bool {
 #[inline(always)]
 pub fn at_sight(a: &mut Advice, c: T, bound: u64, x: T, y: T) -> bool {
     let op = (bound % 32) as u8;
-    let cheap =
-        tag(x) == NAT && tag(y) == NAT && is_short(op, aux(x), aux(y)) || is_cheap(a, op, x, y);
+    let short = tag(x) == NAT && tag(y) == NAT && is_short(op, aux(x), aux(y));
+    // (a short answer may be wide too)
+    if short && answer_bits(op, x, y) >= WIDE {
+        met_numeral(a, WIDE, 0);
+    }
+    let cheap = short || is_cheap(a, op, x, y);
     if cheap && a.native.first_note(op, aux(c)) {
         answered(a, c, c);
     }
@@ -418,9 +426,17 @@ mod tests {
             most: 10_000_000,
             ..Advice::default()
         };
-        met_numeral(&mut a, 64, 5);
+        met_numeral(&mut a, 63, 5);
         walked(&mut a, 100);
         assert_eq!(a.most, 10_000_000);
+        // (`suc` leads from 64 bits to two words, unseen)
+        let mut near = Advice {
+            most: 10_000_000,
+            ..Advice::default()
+        };
+        walked(&mut near, 100);
+        met_numeral(&mut near, 64, 0);
+        assert_eq!(near.most, 10_000_000 - 12800);
         // (without texts, a few words are not weighted, but the walk from before counts)
         met_numeral(&mut a, 512, 0);
         assert_eq!(a.most, 10_000_000 - 12800);

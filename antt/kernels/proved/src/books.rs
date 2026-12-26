@@ -70,18 +70,20 @@ pub fn join(a: &mut Advice, t: &Table) -> Items {
     t.items.share()
 }
 
-/// Of the part and all below it: the bits of the widest numeral that is written, if more than 64 (else 0;
+/// Of the part and all below it: the bits of the widest numeral that is written, if it takes 8 bytes or more (else 0;
 /// advice::native::met_numeral). Each item keeps its own, so that it turns on what a part names alone.
 pub fn reach(items: &Items, p: &Part) -> u64 {
     let written = p.nodes.iter().filter(|n| n.tag == 48 && n.a == 0);
     let mut bits = written
-        .filter(|n| n.xs.len() > 8)
+        .filter(|n| n.xs.len() >= 8)
         .map(|n| n.xs.len() as u64 * 8)
         .max()
         .unwrap_or(0);
     // (a gift also has what the type of its definition has)
     let own = matches!(p.body, Body::Gift(_)).then_some((0, p.id));
-    for (table, id) in named(p).chain(own) {
+    // (a stated type is named apart from the others)
+    let stated = p.nodes.iter().filter(|n| n.tag == 53).map(|n| (0, n.a));
+    for (table, id) in named(p).chain(stated).chain(own) {
         bits = bits.max(items.reach.get(table as usize, id).map_or(0, |&it| it));
     }
     bits
