@@ -1857,3 +1857,7 @@ files:
   - {"path": "antt/crates/antt-matches/src/tree/cases.rs", "change": "edited", "why": "A constructor search of a split counts its steps"}
   - {"path": "antt/crates/antt-matches/src/tree/grammar.rs", "change": "edited", "why": "The second use of a name is found without comparing every pair of names"}
   - {"path": "antt/crates/antt-lsp/src/lib.rs", "change": "edited", "why": "Control characters are written as escapes to a terminal and to the log"}
+  - {"path": "antt/crates/antt-elab/src/records.rs", "change": "edited", "why": "The listing of a record pack is bounded by the size of the pack"}
+  - {"path": "antt/crates/antt-elab/src/plugin.rs", "change": "edited", "why": "The spaces before the stretches of a plug-in module are bounded"}
+  - {"path": "antt/crates/antt-elab/src/tests/stretches.rs", "change": "edited", "why": "Tests the bound on the spaces before the stretches"}
+  - {"path": "antt/crates/antt-elab/src/session/options.rs", "change": "edited", "why": "A module name that is no single file name lies under the cache folder by its hash"}
