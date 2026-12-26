@@ -58,6 +58,15 @@ files:
   - {"path": "rattle/compiler/antt-facade/src/replay/terms.rs", "change": "edited", "why": "That run needs only the first call of a `first_of` (#106)"}
   - {"path": "rattle/compiler/antt-facade/src/report.rs", "change": "edited", "why": "Whether an error has values (#106)"}
   - {"path": "rattle/compiler/antt-facade/BUILD.bazel", "change": "edited", "why": "Run the test of values (#106)"}
+  - {"path": "rattle/compiler/antt/src/facade.rt", "change": "edited", "why": "Expose `unfold_for_values` (#106)"}
+  - {"path": "rattle/compiler/antt/src/module.rt", "change": "edited", "why": "`unfold_for_values` (#106)"}
+  - {"path": "rattle/compiler/antt/src/send.rt", "change": "edited", "why": "Send those items to the facade (#106)"}
+  - {"path": "rattle/compiler/antt/proofs/Invariants/Send.antt", "change": "edited", "why": "The loop that sends them (#106)"}
+  - {"path": "rattle/compiler/antt/proofs/Answers/Send.antt", "change": "edited", "why": "The loop that sends them (#106)"}
+  - {"path": "rattle/compiler/proving/prover/src/generated/answers.rt", "change": "edited", "why": "Name what antt may unfold to find values at which a goal fails, and call a function's result `result` there (#106)"}
+  - {"path": "rattle/tests/prover/BUILD.bazel", "change": "edited", "why": "The test `values` (#106)"}
+  - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "Say where the values of a refused goal come from and how they read (#106)"}
+  - {"path": "antt/crates/antt-text/src/show.rs", "change": "edited", "why": "Tell which projection's label a display leaves out (#106)"}
   - {"path": "antt/crates/antt-tactics/src/grind/check.rs", "change": "edited", "why": "A trial list also takes the elements that `some` of one tells, as for a goal about `get_elem?` (#106)"}
   - {"path": "antt/crates/antt/tests/grind.rs", "change": "edited", "why": "Test values for lists of which only optional elements are told (#106)"}
   - {"path": "antt/crates/antt/tests/cli_no_module.rs", "change": "edited", "why": "Test `lay_tree` idempotence for escaped and named blocks"}

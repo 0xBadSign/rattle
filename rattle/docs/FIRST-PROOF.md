@@ -243,9 +243,10 @@ error: `midpoint` has goals that its tactic doesn't prove
       requires : ⟦a ≤ b⟧ where a = args.a, b = args.b
       ranges : { a : args.a < (2 ^ 32); b : args.b < (2 ^ 32); }
     goal overflow_add-result, line 8 : (args.a + args.b) < (2 ^ 32)
+      -- all that is known holds, and the goal fails, at a = 2147483648, b = 2147483648
       -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
-      -- The hypotheses hold, and the goal fails, where it asks for `Prim.Native.Nat.◌<◌ (Prim.Native.Nat.◌+◌ known.args.a known.args.b) (Prim.Native.Nat.◌^◌ 2 32)`, at `known.args.a`
-      -- = `2147483648`, `known.args.b` = `2147483648`
+      -- Take `known.args.a` = `2147483648`, `known.args.b` = `2147483648`: the hypotheses hold, and the goal fails, since `Prim.Native.Nat.◌<◌ (Prim.Native.Nat.◌+◌ known.args.a known.args.b) (Prim.Native.Nat.◌^◌ 2 32)`
+      -- does not hold
     if a goal is false, fix the code, its contract or an invariant
     otherwise answer each goal in proofs/, like this:
       from RattleGenerated.Prelude use ThisTarget
@@ -266,7 +267,7 @@ Line by line:
 - `requires` and `ranges` are what is known: `a ≤ b`, and both numbers are below 2^32 because they are `u32`.
 - A goal is named after its place in the code. The goal `overflow_add-result` is the addition in the return value. The goals of your `ensures` clauses are named `returns-clause-lower` and `returns-clause-upper`, after their labels.
 - `goal overflow_add-result, line 8` is the open goal: `a + b` must be below 2^32. The sum of two `u32` can be larger, so the checker asks for a proof that it is not.
-- `The hypotheses hold, and the goal fails ... at known.args.a = 2147483648, known.args.b = 2147483648` is where `values at this goal` comes from. Here it is a counterexample. Take `a` and `b` as 2147483648. All that you know holds, and the goal does not. The code is wrong for these numbers.
+- `all that is known holds, and the goal fails, at a = 2147483648, b = 2147483648` is where `values at this goal` comes from. Here it is a counterexample. Take `a` and `b` as 2147483648. All that you know holds, and the goal does not. The code is wrong for these numbers. The lines under it say the same in the checker's own names.
 - `if a goal is false, fix the code, its contract or an invariant` is the advice for this case. The lines after it are for the other case, when the goal is true and the tactic is too weak.
 
 The checker did not need your test. It found the numbers itself. Fix the code, so that the sum is never formed. Since `a ≤ b`, the difference `b - a` cannot go below zero:
