@@ -256,7 +256,9 @@ fn nothing_is_written_through_a_link_that_came_with_the_project() {
     };
     // The output folder, a folder on the way to it, and a folder in it.
     assert!(link(&mine, &output));
-    for out in [output.clone(), output.join("assets"), output.join("")] {
+    // The last is the same folder, by a way that leaves the project's folder and comes back.
+    let around = root.join("new").join("..").join(output.strip_prefix(&root).unwrap());
+    for out in [output.clone(), output.join("assets"), output.join(""), around] {
         let error = build(&source, &out).unwrap_err();
         assert!(matches!(&error, AssetError::Write { error, .. } if error.contains("is a link")), "{error:?}");
         kept();
