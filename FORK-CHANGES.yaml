@@ -1877,3 +1877,85 @@ files:
   - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "Run the tests of included paths"}
   - {"path": "rattle/compiler/cli/src/render.rt", "change": "edited", "why": "An error shows the file's name with no control character, and neither it nor the source line turns the direction"}
   - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "Run the tests of what an error shows"}
+  - {"path": "antt/tools/agda2antt/src/main.rs", "change": "edited", "why": "Look overrides up by the escaped file name (#33); sample copies libraries into a new private directory; Writes stay inside the output, work and copy directories"}
+  - {"path": "antt/tools/long-mismatches/long_mismatches.py", "change": "edited", "why": "Self-test stand-ins signalled by a marker file, not an environment variable; bounded memory and time on hostile sources and reports"}
+  - {"path": "antt/tools/paste-back/paste_back.py", "change": "edited", "why": "Same as above; bounds and checks on what it reads: regular files, sizes, edit ranges, mounts behind links, copies of linked folders; bounds and checks on what it reads: regular files, sizes, edit ranges, mounts behind links, copies of linked folders"}
+  - {"path": "antt/tools/sketch-sweep/sweep.py", "change": "edited", "why": "Its self-test passes on macOS; Scratch folders are emptied and written only where they were checked; no write goes through a link; Texts are read from regular files only, up to a limit"}
+  - {"path": "antt/docs/kernel/proved.md", "change": "edited", "why": "The proved kernel runs on macOS; names that limit of ids; says where steps beside wide numerals count for more; says what of a walk counts"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/cof.rs", "change": "edited", "why": "The memo of opened faces is cleared at the start of every task; its own work is no walk: counts it with spend"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/native.rs", "change": "edited", "why": "The reads of a definition of id 0 are noted too; a power with exponent zero counts the reading of its base; the other work of a task that has met a wide numeral counts for more; a walk beside a wide numeral counts for more, not every step"}
+  - {"path": "antt/kernels/proved/src/books.rs", "change": "edited", "why": "A rank of more than 128 bits is refused; keeps for each item whether texts occur and how wide its written numerals are, and reports the steps as counted; reach keeps the widest written numeral only"}
+  - {"path": "antt/kernels/proved/src/grammar.rs", "change": "edited", "why": "A grammar count that overflows is refused instead of wrapping, the lock is let go before a count stops the walk, and casts stay out of the grammar.; the table of items grows with the items, not with their ids: a limit of ids, and its tests; holds what books::reach finds of an item"}
+  - {"path": "antt/bench/measure.sh", "change": "edited", "why": "no longer speaks of an antt/.cargo/config.toml that is not there; measure.sh passes file names as arguments, never as shell text"}
+  - {"path": "antt/tools/own-library-paths/own_library_paths.py", "change": "edited", "why": "jumps to the next comment or quote, not letter by letter: the same result, faster; Reads and writes stay in the named folders; linear in the header; names printed on one line"}
+  - {"path": "antt/tools/agda2antt/src/sample.rs", "change": "edited", "why": "sample copies libraries into a new private directory; Writes stay inside the output, work and copy directories"}
+  - {"path": "antt/tools/agda2antt/README.md", "change": "edited", "why": "Writes stay inside the output, work and copy directories"}
+  - {"path": "antt/tools/agda2antt/src/antt_library.rs", "change": "edited", "why": "Writes stay inside the output, work and copy directories"}
+  - {"path": "antt/tools/agda2antt/src/names.rs", "change": "edited", "why": "Writes stay inside the output, work and copy directories"}
+  - {"path": "antt/tools/agda2antt/src/residue.rs", "change": "edited", "why": "Writes stay inside the output, work and copy directories"}
+  - {"path": "antt/tools/agda2antt/src/tree.rs", "change": "edited", "why": "Writes stay inside the output, work and copy directories"}
+  - {"path": "antt/tools/match-faults/run.py", "change": "edited", "why": "Scratch folders are emptied and written only where they were checked; no write goes through a link"}
+  - {"path": "antt/tools/second-reading/run.py", "change": "edited", "why": "Scratch folders are emptied and written only where they were checked; no write goes through a link"}
+  - {"path": "antt/tools/statement-faults/run.py", "change": "edited", "why": "Scratch folders are emptied and written only where they were checked; no write goes through a link"}
+  - {"path": "antt/tools/shown-private/migrate.py", "change": "edited", "why": "migrate edits only files in ROOT or in a folder named with --also"}
+  - {"path": "antt/mathlib/tools/port/link.py", "change": "edited", "why": "the pattern that finds what a clause binds reads a brace group in one way, so it cannot backtrack exponentially"}
+  - {"path": "antt/tools/match-laws/law1/conv.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/gen7.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/mkconv.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/mktwo.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/plantm.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/plantm.sh", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/run.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/score.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/score.sh", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/sorttwo.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/verdicts.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law2/gens.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law2/gensw.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law2/plant.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law2/run.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law2/sieve.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law2/sieve_count.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law2/sort.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/run.sh", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law2/full.sh", "change": "edited", "why": "Refuses a set folder that holds a symbolic link before it writes into it."}
+  - {"path": "antt/mathlib/tools/check.py", "change": "edited", "why": "A theorem's label is one file name"}
+  - {"path": "antt/mathlib/tools/reach.py", "change": "edited", "why": "Stop if the old tree cannot be removed"}
+  - {"path": "antt/mathlib/tools/port/over.sh", "change": "edited", "why": "Each name is one argument"}
+  - {"path": "antt/mathlib/tools/port/src/env.rs", "change": "edited", "why": "Refuse a dump whose terms name a part that is not an earlier node"}
+  - {"path": "antt/mathlib/tools/port/src/names.rs", "change": "edited", "why": "Refuse a module name that is no file name"}
+  - {"path": "antt/mathlib/tools/translate/src/env.rs", "change": "edited", "why": "Refuse a dump whose terms name a part that is not an earlier node"}
+  - {"path": "antt/mathlib/tools/translate/src/names.rs", "change": "edited", "why": "Refuse a module name that is no file name"}
+  - {"path": "antt/crates/antt-terms/src/level.rs", "change": "edited", "why": "Normalizes many summands in one pass"}
+  - {"path": "antt/crates/antt-terms/src/scope.rs", "change": "edited", "why": "Counts work of long lists in the scope walk"}
+  - {"path": "antt/crates/antt-terms/tests/cofibration_readers_hand_over.rs", "change": "edited", "why": "Tests that shared nodes are read once"}
+  - {"path": "antt/crates/antt-values/src/globals/need.rs", "change": "edited", "why": "Roots that are to be built are counted as the other parts are"}
+  - {"path": "antt/crates/antt-values/src/write.rs", "change": "edited", "why": "Counts a long dimension list against the memory limit"}
+  - {"path": "antt/crates/antt-values/tests/machine.rs", "change": "edited", "why": "Test of the dimension count"}
+  - {"path": "antt/crates/antt-text/src/ide.rs", "change": "edited", "why": "The check of a core text takes the step limit"}
+  - {"path": "antt/crates/antt-text/src/scope.rs", "change": "edited", "why": "Counts work of long lists in the scope walk"}
+  - {"path": "antt/crates/antt-text/src/data.rs", "change": "edited", "why": "Bounds the index names that sorts repeat"}
+  - {"path": "antt/crates/antt-bytes/src/items.rs", "change": "edited", "why": "Shares copied names and bounds them counted at each use"}
+  - {"path": "antt/crates/antt-text/src/binary.rs", "change": "edited", "why": "Bounds copied names and the listing size"}
+  - {"path": "antt/crates/antt-core/src/direct.rs", "change": "edited", "why": "Bounds names counted at each use before hashing"}
+  - {"path": "antt/docs/listing.md", "change": "edited", "why": "States the limits of a listing"}
+  - {"path": "antt/crates/antt-matches/src/sem.rs", "change": "edited", "why": "A constructor search counts its steps"}
+  - {"path": "antt/crates/antt-matches/src/elim.rs", "change": "edited", "why": "A constructor search of a case counts its steps"}
+  - {"path": "antt/crates/antt-matches/src/tree/cases.rs", "change": "edited", "why": "A constructor search of a split counts its steps"}
+  - {"path": "antt/crates/antt-matches/src/tree/grammar.rs", "change": "edited", "why": "The second use of a name is found without comparing every pair of names"}
+  - {"path": "antt/crates/antt-lsp/src/lib.rs", "change": "edited", "why": "Control characters are written as escapes to a terminal and to the log"}
+  - {"path": "antt/crates/antt-elab/src/records.rs", "change": "edited", "why": "The listing of a record pack is bounded by the size of the pack"}
+  - {"path": "antt/crates/antt-elab/src/plugin.rs", "change": "edited", "why": "The spaces before the stretches of a plug-in module are bounded"}
+  - {"path": "antt/crates/antt-elab/src/tests/stretches.rs", "change": "edited", "why": "Tests the bound on the spaces before the stretches"}
+  - {"path": "antt/crates/antt-elab/src/session/options.rs", "change": "edited", "why": "A module name that is no single file name lies under the cache folder by its hash"}
+  - {"path": "antt/crates/antt-elab/src/lib.rs", "change": "edited", "why": "The module that reads a named file up to a bound"}
+  - {"path": "antt/crates/antt-export/src/main.rs", "change": "edited", "why": "A core file is read up to a bound"}
+  - {"path": "antt/kernels/judge/src/load.rs", "change": "edited", "why": "A part whose stated types name more than 2^24 items together meets the limit of rows"}
+  - {"path": "antt/kernels/judge/tests/door.rs", "change": "edited", "why": "A test of that limit"}
+  - {"path": "antt/docs/kernel/wire.md", "change": "edited", "why": "Names that limit of rows; states the proved kernel's limit of ids; states the proved kernel's count beside wide numerals; the same, for the steps reported"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/check.rs", "change": "edited", "why": "its own work is no walk: counts it with spend"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/code.rs", "change": "edited", "why": "its own work is no walk: counts it with spend"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/conv.rs", "change": "edited", "why": "its own work is no walk: counts it with spend"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/data.rs", "change": "edited", "why": "its own work is no walk: counts it with spend"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/kan.rs", "change": "edited", "why": "its own work is no walk: counts it with spend"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/mod.rs", "change": "edited", "why": "tick counts a walk in bulk beside a wide numeral; spend is for advice itself"}

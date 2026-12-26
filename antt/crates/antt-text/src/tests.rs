@@ -522,6 +522,37 @@ fn a_nest_of_binder_groups_meets_the_step_limit() {
     assert_eq!((e.kind, e.limit), (FrontErrorKind::ResourceLimit, steps));
 }
 
+/// The dimensions of an extension type count among what nested groups read again, though no term is written for them.
+#[test]
+fn a_long_extension_in_nested_groups_meets_the_step_limit() {
+    use antt_terms::{Globals, store::Limits};
+    let dims = Vec::from_iter((0..1000).map(|k| format!("i{k}"))).join(" ");
+    let ext = format!("Ext ({dims}. Type 0) []");
+    let nest = (0..8).fold(ext, |t, _| format!("(a b : {t}) → Type 0"));
+    let limits = Limits::on(StackBudget::UNLIMITED).with_max_steps(100_000);
+    let mut s = opened(Globals::with_limits(limits));
+    let e = (s.load(&format!("T : Type 1\nT = {nest}\n")).map(|_| ())).expect_err("refused");
+    let steps = Some(antt_terms::store::Resource::Steps);
+    assert_eq!(
+        (e.kind, e.limit),
+        (FrontErrorKind::ResourceLimit, steps),
+        "{e}"
+    );
+}
+
+/// One type for many sorts is split for each of them, and each keeps its binders' names.
+#[test]
+fn a_long_binder_of_a_type_that_many_sorts_share_is_refused() {
+    let name = "n".repeat(1 << 16);
+    let sorts = Vec::from_iter((0..1000).map(|k| format!("S{k}"))).join(" | ");
+    let e = load(&format!(
+        "data {sorts} : ({name} : Type 0) → Type 1 where\n  c : (A : Type 0) → S0 A\n"
+    ))
+    .err()
+    .expect("refused");
+    assert_eq!(e.kind, FrontErrorKind::ResourceLimit, "{e}");
+}
+
 /// Block comments nest, and the lexer and the cut into declarations agree on where one ends.
 #[test]
 fn block_comments_nest() {
@@ -5362,6 +5393,15 @@ fn hand_made_binary_bodies_are_refused_cleanly() {
         text.ends_with("\n-- f : (Type 1)\n\n") && left.len() == 1,
         "{text:.200}"
     );
+    // a long name written at each of 2¹⁰ places is past a size of 16 KiB long before the nodes run out
+    let long = "n".repeat(100);
+    let mut nodes: Vec<&[u8]> = vec![ty1, &[tag::VAR, 0]];
+    nodes.extend(std::iter::repeat_n(&[tag::APP, 1, 1][..], 10));
+    nodes.push(&[tag::LAM, 1, 1]);
+    let wide = body(&["f", &long], &[], &def(&nodes, 0, 12));
+    let e = crate::binary::print_within(&wide, stack, 1 << 14).expect_err("too long");
+    assert!(e.at_a_limit && e.message.contains("longer than"), "{e}");
+    assert!(crate::binary::print_within(&wide, stack, 1 << 30).is_ok());
     // the other refusals that are the listing's own: each finds the bytes at fault
     let refused = |bytes: &[u8]| {
         let e = print_listing(bytes).expect_err("no listing");
@@ -6887,4 +6927,21 @@ fn a_refusal_too_deep_to_print_keeps_its_kind() {
     });
     assert_eq!(refusal.kind, ErrorKind::ExpectedFunction);
     assert_eq!(refusal.message, crate::session::TOO_DEEP);
+}
+
+/// A decoder copies a name at each place that uses it: past the allowance of its body it stops.
+#[test]
+fn a_body_whose_names_are_used_at_too_many_places_is_refused() {
+    let mut bytes = crate::binary::MAGIC.to_vec();
+    // two names, `f` and one of 1 MiB; the level 1; no references; one definition with 100 level parameters of that name
+    bytes.extend([2, 1, b'f', 0x80, 0x80, 0x40]);
+    bytes.extend(std::iter::repeat_n(b'u', 1 << 20));
+    bytes.extend([1, 1, 0, 0, 1, 0, 0, 100]);
+    bytes.extend([1; 100]);
+    bytes.extend([1, 1, crate::binary::tag::TYPE, 0, 0, 0]);
+    let mut g = judged(antt_terms::Globals::on(antt_terms::StackBudget::UNLIMITED));
+    let e = crate::binary::decode(&bytes, &mut g, "", &crate::binary::Bodyless::Refused, None)
+        .err()
+        .expect("refused");
+    assert!(e.at_a_limit && e.message.contains("names"), "{e}");
 }

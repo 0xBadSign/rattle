@@ -603,7 +603,7 @@ fn fmt(
             refused = true;
             continue;
         }
-        let src = match std::fs::read_to_string(file) {
+        let src = match antt_elab::input::text(file) {
             Ok(s) => s,
             Err(e) => {
                 say(format_args!("antt: cannot read {file}: {e}"));
@@ -680,11 +680,12 @@ fn fmt(
     }
 }
 
-/// Puts `text` in the place of the file at `path`. When the file has a single link and its owner
-/// and group can be preserved on a temporary file beside it, the replacement happens in one step,
-/// since another run may be reading that file for its fixities. Otherwise (a hard-linked file, or
-/// when changing owner/group on the temporary file is not permitted), the file is rewritten in
-/// place so its owner, group and links stay intact. A symlink's target is replaced, and the file's
+/// Puts `text` in the place of the file at `path`. When the file has a single link, neither it nor
+/// a new file beside it has an access list, and its owner and group can be preserved on such a
+/// temporary file, the replacement happens in one step,
+/// since another run may be reading that file for its fixities. Otherwise (a hard-linked file, an
+/// access list, or when changing owner/group on the temporary file is not permitted), the file is
+/// rewritten in place so its owner, group, links and access list stay intact. A symlink's target is replaced, and the file's
 /// mode is kept. A file that may not be written is left alone, and one that can't be written to the
 /// end (the disk is full) keeps its old text.
 fn replace(path: &std::path::Path, text: &str) -> std::io::Result<()> {
@@ -701,10 +702,16 @@ fn replace(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     let has_hard_links = antt_process_sys::link_count(&old).is_some_and(|links| links > 1);
     #[cfg(not(any(unix, windows)))]
     let has_hard_links = false;
-    if has_hard_links {
+    // (a new file has not the list of the old one)
+    if has_hard_links || has_access_list(&old) {
         return write_in_place(&path, &mut old, text);
     }
     let (beside, new) = create_temp_beside(&path)?;
+    // (a folder can give each new file a list, which the old one need not have)
+    if has_access_list(&new) {
+        let _ = std::fs::remove_file(&beside);
+        return write_in_place(&path, &mut old, text);
+    }
     match write_replacement(&beside, &path, new, &meta, text) {
         Ok(true) => Ok(()),
         Ok(false) => {
@@ -716,6 +723,14 @@ fn replace(path: &std::path::Path, text: &str) -> std::io::Result<()> {
             Err(e)
         }
     }
+}
+
+/// [`antt_process_sys::has_access_list`], on Linux. (Elsewhere a list is not looked for.)
+fn has_access_list(_file: &std::fs::File) -> bool {
+    #[cfg(target_os = "linux")]
+    return antt_process_sys::has_access_list(_file);
+    #[cfg(not(target_os = "linux"))]
+    false
 }
 
 /// Creates a uniquely named temporary file in the same directory as `path` using a short fixed
@@ -3590,7 +3605,13 @@ fn print_artifact(file: &str, bytes: Vec<u8>, mut out: Out) -> ExitCode {
                     text += &listing;
                     passed_over.extend(left);
                 }
-                Err(e) => return refused(e.to_string()),
+                Err(e) => {
+                    let (at_a_limit, unprintable) = (e.at_a_limit, refused(e.to_string()));
+                    return match at_a_limit {
+                        true => ExitCode::from(COULD_NOT_TELL),
+                        false => unprintable,
+                    };
+                }
             }
         }
         // the reads blob at the body's end (format 12), in words
@@ -3778,7 +3799,9 @@ fn json_line(file: &std::path::Path, named: bool) -> Option<Result<String, Refus
         (&mut f).take(PACK.len() as u64).read_to_end(&mut bytes)?;
         match bytes == PACK {
             true => Ok(0),
-            false => f.read_to_end(&mut bytes),
+            false => (&mut f)
+                .take(antt_elab::input::MOST_BYTES)
+                .read_to_end(&mut bytes),
         }
     });
     if let Err(e) = read {
@@ -3833,12 +3856,13 @@ fn core_text(
     pool: antt_text::Pool,
     stack: antt_terms::StackBudget,
     kernel: Option<kernel::Given>,
+    step_limit: Option<u64>,
 ) -> antt_text::ide::CoreText {
     let open = move |g: antt_terms::Globals| {
         let chosen = Chosen::of(kernel, g.limits(), NativeSet::default());
         chosen.expect("no extension").core_session(g)
     };
-    antt_text::ide::CoreText::on(pool, stack, Box::new(open))
+    antt_text::ide::CoreText::on(pool, stack, Box::new(open)).with_step_limit(step_limit)
 }
 
 /// The front ends the editor commands answer from: the core text format (`.core.antt`, kernel
@@ -3876,7 +3900,7 @@ fn front_ends<'a>(
 fn report(file: &str, opts: CheckOptions) -> ExitCode {
     use antt_elab::report::span_json;
     use serde_json::json;
-    let src = match std::fs::read_to_string(file) {
+    let src = match antt_elab::input::text(file) {
         Ok(s) => s,
         Err(e) => {
             say(format_args!("antt report: cannot read {file}: {e}"));
@@ -5030,7 +5054,7 @@ fn info(
     if let Err(code) = natives_looked_at_with(&file, natives) {
         return code;
     }
-    let src = match std::fs::read_to_string(&file) {
+    let src = match antt_elab::input::text(&file) {
         Ok(s) => s,
         Err(e) => {
             say(format_args!("antt: cannot read {file}: {e}"));
@@ -5068,7 +5092,7 @@ fn info(
     }
     printing_on_kernel_stack(out, move |stack, _, out| {
         // one analysis of one file: the calling thread alone (the answer is the same on any pool)
-        let core = core_text(antt_text::Pool::new(0), stack, kernel);
+        let core = core_text(antt_text::Pool::new(0), stack, kernel, step_limit);
         let held = kept_till_exit(std::rc::Rc::new(antt_elab::session::Held::new(false)));
         let mut surface = (info_surface(stack, no_cache, step_limit, natives).with_kernel(kernel))
             .holding(std::rc::Rc::clone(&held));
@@ -5232,7 +5256,7 @@ fn info_of_file(
     if let Err(code) = natives_looked_at_with(file, natives) {
         return code;
     }
-    let src = match std::fs::read_to_string(file) {
+    let src = match antt_elab::input::text(file) {
         Ok(s) => s,
         Err(e) => {
             say(format_args!("antt: cannot read {file}: {e}"));
@@ -5291,7 +5315,7 @@ fn tokens(
     type_limit: Option<usize>,
     (natives, kernel): (NativeSet, Option<kernel::Given>),
 ) -> ExitCode {
-    let src = match std::fs::read_to_string(file) {
+    let src = match antt_elab::input::text(file) {
         Ok(s) => s,
         Err(e) => {
             say(format_args!("antt: cannot read {file}: {e}"));
@@ -5306,7 +5330,7 @@ fn tokens(
     }
     let file = file.to_owned();
     on_kernel_stack(move |stack| {
-        let core = core_text(antt_text::Pool::new(0), stack, kernel);
+        let core = core_text(antt_text::Pool::new(0), stack, kernel, step_limit);
         let surface = info_surface(stack, no_cache, step_limit, natives)
             .with_whole_types(type_limit)
             .with_kernel(kernel);
@@ -5501,7 +5525,7 @@ fn lsp(registry: NativeRegistry, kernel: Option<kernel::Given>) -> ExitCode {
     on_kernel_stack(move |stack| {
         // the server's threads for checking documents, made once for the editor session; this
         // thread's stack budget, so a document too deep for it is a diagnostic, not a dead server
-        let core = core_text(antt_text::Pool::default_parallel(), stack, kernel);
+        let core = core_text(antt_text::Pool::default_parallel(), stack, kernel, None);
         // (no extension of its own, and the registry: each document's project file says which are enabled for it)
         let surface = antt_elab::ide::Surface::on_stack(stack)
             .past_holes()
@@ -5788,7 +5812,25 @@ fn cache_opt(no_cache: bool, jobs: Option<usize>) -> Option<antt_elab::session::
         |k| std::env::var_os(k),
         |note| say(format_args!("antt: {note}")),
     )?;
+    // (a directory that the user named is theirs to make: it may be meant for others)
+    if std::env::var_os("ANTT_CACHE_DIR").is_none_or(|named| dir != named) {
+        made_for_its_owner_alone(&dir);
+    }
     Some(antt_elab::session::Cache { dir, threads })
+}
+
+/// Makes the directory `dir`, if it is not there, and what is missing above it, for its owner alone, as the XDG base directory
+/// specification asks: cached files hold what the sources say, which others may not be let read. A directory that stands is left
+/// as it is, and a failure is told when something is written there.
+fn made_for_its_owner_alone(dir: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        let mut it = std::fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(it.recursive(true), 0o700);
+        let _ = it.create(dir);
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 /// The cache directory from the environment `var`: `$ANTT_CACHE_DIR`, else
@@ -6571,7 +6613,7 @@ fn command(kernel: Option<kernel::Given>) -> ExitCode {
             ));
             return ExitCode::from(2);
         }
-        let bytes = match std::fs::read(&file) {
+        let bytes = match antt_elab::input::bytes(&file) {
             Ok(b) => b,
             Err(e) => {
                 say(format_args!("antt: cannot read {file}: {e}"));
@@ -6585,7 +6627,7 @@ fn command(kernel: Option<kernel::Given>) -> ExitCode {
             print_artifact(&file, bytes, out)
         };
     }
-    let src = match std::fs::read_to_string(&file) {
+    let src = match antt_elab::input::text(&file) {
         Ok(s) => s,
         Err(e) => {
             say(format_args!("antt: cannot read {file}: {e}"));
@@ -7928,6 +7970,59 @@ mod replace_tests {
             super::create_temp_beside(&dir.0.join("T.antt")).expect("temporary file");
         let mode = std::os::unix::fs::MetadataExt::mode(&fs::metadata(beside).expect("stat"));
         assert_eq!(mode & 0o077, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_cache_directory_is_its_owners_alone() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = TempDir::new("cache");
+        let [above, made, open] = ["above", "above/antt", "open"].map(|it| dir.0.join(it));
+        super::made_for_its_owner_alone(&made);
+        for it in [above, made] {
+            assert_eq!(fs::metadata(it).expect("made").mode() & 0o077, 0);
+        }
+        fs::create_dir(&open).expect("a folder");
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o750)).expect("its mode");
+        super::made_for_its_owner_alone(&open);
+        assert_eq!(fs::metadata(open).expect("there").mode() & 0o777, 0o750);
+    }
+
+    /// `setfacl` with these arguments. `false`: the machine has none, or the file system keeps no access list.
+    #[cfg(target_os = "linux")]
+    fn setfacl(args: &[&str], at: &std::path::Path) -> bool {
+        let run = std::process::Command::new("setfacl")
+            .args(args)
+            .arg(at)
+            .status();
+        run.is_ok_and(|it| it.success())
+    }
+
+    /// The list of the file stays as it was, and a list that the folder gives to new files does not come onto the file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn keeps_the_access_list_of_the_file() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = TempDir::new("acl");
+        let listed = dir.0.join("T.antt");
+        fs::write(&listed, "before\n").expect("write");
+        if !setfacl(&["-m", "u:65534:r"], &listed) {
+            return;
+        }
+        let of = |at: &std::path::Path| {
+            antt_process_sys::has_access_list(&fs::File::open(at).expect("open"))
+        };
+        let inode = fs::metadata(&listed).expect("stat").ino();
+        replace(&listed, "after\n").expect("replace");
+        assert_eq!(fs::read_to_string(&listed).expect("read"), "after\n");
+        assert_eq!(fs::metadata(&listed).expect("stat").ino(), inode);
+        assert!(of(&listed));
+        let plain = dir.0.join("P.antt");
+        fs::write(&plain, "before\n").expect("write");
+        assert!(setfacl(&["-d", "-m", "u:65534:r"], &dir.0));
+        replace(&plain, "after\n").expect("replace");
+        assert_eq!(fs::read_to_string(&plain).expect("read"), "after\n");
+        assert!(!of(&plain));
     }
 
     /// The second name of a hard-linked file reads what the first was given, and the link is still there (as on Unix: `preserves_hard_links`).
