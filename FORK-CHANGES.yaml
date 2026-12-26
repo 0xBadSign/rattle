@@ -1964,3 +1964,5 @@ files:
   - {"path": "rattle/bootstrap/modules.sh", "change": "edited", "why": "`each` passes each input line to its function as one argument, never as shell text"}
   - {"path": "rattle/reference/stage0/stage0.sh", "change": "edited", "why": "A crate name has to be an identifier, as it becomes part of file names and AnTT text"}
   - {"path": "rattle/bootstrap/notices.sh", "change": "edited", "why": "Keep each discovered notice path intact when copying it into the release tree"}
+  - {"path": "antt/mathlib/tools/check.py", "change": "edited", "why": "A theorem's label is one file name; Tell the workers the library names (#616); Run on macOS without `JOBS` (#616)"}
+  - {"path": "antt/mathlib/tools/find.py", "change": "edited", "why": "Run on macOS, which has no `sched_getaffinity` (#616)"}
