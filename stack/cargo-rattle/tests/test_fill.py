@@ -64,6 +64,42 @@ def one(source):
 
 
 class Fill(unittest.TestCase):
+    def test_a_bracket_in_a_literal_opens_nothing(self):
+        for literal in ("b'['", "'{'", "')'", "'\\''", "'\\u{7b}'", '"("', '"\\"{"', 'r#"}"{"#', "b'\\\\'", '"// {"', '"/* ("',
+                        '"fn x( {"', '"for y in z {"'):
+            body = COUNT.replace("b' '", literal) + "\npub fn after<'a>(x: &'a str, y: &'a str) -> u8 { 'top: loop { break 'top; } 0 }\n"
+            found = list(fill.functions(body))
+            self.assertEqual([f.name for f in found], ["count_words", "after"], literal)
+            self.assertEqual([loop.name for loop in fill.loops(found[0])], ["byte"], literal)
+            self.assertEqual(fill.tail(found[0].body), "count", literal)
+
+    def test_a_literal_stays_as_it_is_written(self):
+        said = "fn f<'a>(x: &'a u8) { g('x', ':', \"a, (b) // c\", b'\\n') }"
+        self.assertEqual(fill.strip_comments(said + " // end '"), said + " ")
+        # A clause is pasted into proofs/: a blanked literal would make it say something else.
+        f = next(fill.functions("fn f(x: u8) -> u8 ensures { result ≡ specs.g ':' \"a,b\" x } { x }"))
+        self.assertEqual(f.clauses, ["result ≡ specs.g ':' \"a,b\" x"])
+
+    def test_block_comments_nest(self):
+        said = 'fn f() /* a /* b */ 6" { */ { g("x") }'
+        self.assertEqual(fill.strip_comments(said), 'fn f()  { g("x") }')
+        self.assertEqual([f.body.strip() for f in fill.functions(said)], ['g("x")'])
+
+    def test_the_root_of_a_crate_may_be_a_rs_file(self):
+        for root in ("lib.rs", "main.rs", None):
+            with tempfile.TemporaryDirectory() as folder:
+                package = Path(folder)
+                (package / "src").mkdir()
+                (package / "proofs").mkdir()
+                (package / "Rattle.json").write_text('{"name": "p"}', encoding="utf-8")
+                (package / "proofs/Lib.antt").write_text(fill.DEFAULT + "\n", encoding="utf-8")
+                if root:
+                    (package / "src" / root).write_text("fn f() {}\n", encoding="utf-8")
+                # The search reads the root before it runs a prover, and there is none to run here.
+                said = fill.fill(package, "no-such-cargo-rattle")
+                self.assertEqual(said[0], None)
+                self.assertIn("a trial run stopped" if root else "there is no src/", said[1], root)
+
     def test_the_contract_is_said_of_what_the_loop_has_passed(self):
         f, loop = one(LARGEST)
         self.assertEqual((loop.name, loop.kind, loop.list), ("n", "for", "now.args.numbers.now"))
