@@ -19,7 +19,8 @@ import json
 import sys
 from pathlib import Path
 
-DEFAULT_LIMIT = 2.0        # percent change in instructions (builds and programs)
+DEFAULT_EVENT = "instructions:u"
+DEFAULT_LIMIT = 2.0        # percent change in builds and programs (instructions or wall seconds)
 DEFAULT_PROOF_LIMIT = 10.0  # percent change in proof time (seconds)
 DEFAULT_FALLBACK_LIMIT = 0  # absolute change in fallback count
 
@@ -39,8 +40,24 @@ def compare(base, head, limit=DEFAULT_LIMIT, proof_limit=DEFAULT_PROOF_LIMIT, fa
     """Compare two commit result dicts.
 
     Returns a dict with:
-      base_commit, head_commit, limits, moved, regressions, improvements, added, removed, failed.
+      base_commit, head_commit, event, metric, limits, moved, regressions, improvements, added, removed, failed.
+    Raises ValueError when base and head have invalid section types, mismatched events
+    (e.g. instructions:u vs seconds), or no baseline benchmark entries to compare.
     """
+    if not isinstance(base, dict) or not isinstance(head, dict):
+        raise ValueError("both benchmark inputs must be JSON objects")
+    for label, doc in (("base", base), ("head", head)):
+        for section in ("builds", "programs", "proofs"):
+            if section in doc and not isinstance(doc[section], dict):
+                raise ValueError(f"invalid {label} {section!r} section: expected an object")
+    if not any(base.get(section) for section in ("builds", "programs", "proofs")):
+        raise ValueError("baseline has no benchmark entries to compare")
+    base_event = base.get("event", DEFAULT_EVENT)
+    head_event = head.get("event", DEFAULT_EVENT)
+    if base_event != head_event:
+        raise ValueError(f"mismatched benchmark events: base has {base_event!r}, head has {head_event!r}")
+    metric_field = "seconds" if base_event == "seconds" else "instructions"
+
     moved = []
     added = []
     removed = []
@@ -70,7 +87,14 @@ def compare(base, head, limit=DEFAULT_LIMIT, proof_limit=DEFAULT_PROOF_LIMIT, fa
             "regression": delta > 0,
         })
 
-    for section, field, pct_lim in (("builds", "instructions", limit), ("programs", "instructions", limit)):
+    def valid_fallbacks(ent, section, name, label):
+        if "fallbacks" not in ent:
+            return
+        val = ent["fallbacks"]
+        if not isinstance(val, int) or isinstance(val, bool) or val < 0:
+            raise ValueError(f"invalid {label} fallbacks count in {section}.{name}: {val!r}")
+
+    for section, field, pct_lim in (("builds", metric_field, limit), ("programs", metric_field, limit)):
         b_sec = base.get(section, {})
         h_sec = head.get(section, {})
         for name in sorted(set(b_sec) | set(h_sec)):
@@ -87,6 +111,11 @@ def compare(base, head, limit=DEFAULT_LIMIT, proof_limit=DEFAULT_PROOF_LIMIT, fa
                                "head_status": h_ent.get("status", "invalid") if isinstance(h_ent, dict) else "invalid"})
                 continue
             check_metric(section, name, field, b_ent[field], h_ent[field], pct_limit=pct_lim)
+            if section == "builds":
+                valid_fallbacks(b_ent, "builds", name, "base")
+                valid_fallbacks(h_ent, "builds", name, "head")
+                if b_ent.get("fallbacks") is not None and h_ent.get("fallbacks") is not None:
+                    check_metric("builds", name, "fallbacks", b_ent["fallbacks"], h_ent["fallbacks"], abs_limit=fallback_limit)
 
     b_proofs = base.get("proofs", {})
     h_proofs = head.get("proofs", {})
@@ -104,13 +133,17 @@ def compare(base, head, limit=DEFAULT_LIMIT, proof_limit=DEFAULT_PROOF_LIMIT, fa
                            "head_status": h_ent.get("status", "invalid") if isinstance(h_ent, dict) else "invalid"})
             continue
         check_metric("proofs", name, "seconds", b_ent["seconds"], h_ent["seconds"], pct_limit=proof_limit)
-        if isinstance(b_ent.get("fallbacks"), int) and isinstance(h_ent.get("fallbacks"), int):
+        valid_fallbacks(b_ent, "proofs", name, "base")
+        valid_fallbacks(h_ent, "proofs", name, "head")
+        if b_ent.get("fallbacks") is not None and h_ent.get("fallbacks") is not None:
             check_metric("proofs", name, "fallbacks", b_ent["fallbacks"], h_ent["fallbacks"], abs_limit=fallback_limit)
 
     return {
         "base_commit": base.get("commit", "unknown"),
         "head_commit": head.get("commit", "unknown"),
-        "limits": {"instructions_pct": limit, "proof_seconds_pct": proof_limit, "fallbacks": fallback_limit},
+        "event": base_event,
+        "metric": metric_field,
+        "limits": {f"{metric_field}_pct": limit, "proof_seconds_pct": proof_limit, "fallbacks": fallback_limit},
         "moved": moved,
         "regressions": [m for m in moved if m["regression"]],
         "improvements": [m for m in moved if not m["regression"]],
@@ -138,9 +171,11 @@ def render_text(report):
     b_sha = str(report["base_commit"])[:12]
     h_sha = str(report["head_commit"])[:12]
     lim = report["limits"]
+    metric = report.get("metric", "instructions")
+    pct_lim = lim.get(f"{metric}_pct", lim.get("instructions_pct"))
     lines = [
         f"bench compare: {b_sha} -> {h_sha} "
-        f"(limits: instructions >{lim['instructions_pct']}%, proofs >{lim['proof_seconds_pct']}%, fallbacks >{lim['fallbacks']})"
+        f"(limits: {metric} >{pct_lim}%, proofs >{lim['proof_seconds_pct']}%, fallbacks >{lim['fallbacks']})"
     ]
     if report["moved"]:
         lines.append("")
@@ -195,7 +230,7 @@ def main(argv=None, out=None):
     ap.add_argument("--proof-limit", type=float, default=DEFAULT_PROOF_LIMIT,
                     help=f"proof seconds percent threshold (default: {DEFAULT_PROOF_LIMIT})")
     ap.add_argument("--fallbacks-limit", type=int, default=DEFAULT_FALLBACK_LIMIT,
-                    help=f"proof fallback count threshold (default: {DEFAULT_FALLBACK_LIMIT})")
+                    help=f"build and proof fallback count threshold (default: {DEFAULT_FALLBACK_LIMIT})")
     ap.add_argument("--regressions-only", action="store_true", help="exit 1 only on regressions (slower / more fallbacks) or failures")
     ap.add_argument("--allow-removed", action="store_true", help="a benchmark that is in BASE only is meant")
     ap.add_argument("--markdown", action="store_true", help="format output as Markdown")
@@ -210,7 +245,11 @@ def main(argv=None, out=None):
     if not isinstance(base_data, dict) or not isinstance(head_data, dict):
         print("compare.py: both input files must be JSON objects", file=sys.stderr)
         return 2
-    report = compare(base_data, head_data, limit=args.limit, proof_limit=args.proof_limit, fallback_limit=args.fallbacks_limit)
+    try:
+        report = compare(base_data, head_data, limit=args.limit, proof_limit=args.proof_limit, fallback_limit=args.fallbacks_limit)
+    except ValueError as exc:
+        print(f"compare.py: {exc}", file=sys.stderr)
+        return 2
     if args.json:
         out.write(json.dumps(report, indent=2, sort_keys=True) + "\n")
     elif args.markdown:
