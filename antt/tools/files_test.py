@@ -91,10 +91,10 @@ class Files(unittest.TestCase):
         self.assertFalse(os.path.lexists(self.at("in")))
         self.assertEqual(self.got("outside/file"), "mine\n")
 
-    def library_paths(self, *dirs):
+    def library_paths(self, *dirs, check=False):
         said = []
         tool_ = tool("own-library-paths/own_library_paths.py")
-        status = tool_.run(list(dirs), [], [], [], False, False, say=said.append)
+        status = tool_.run(list(dirs), [], [], [], check, False, say=said.append)
         return tool_, status, said
 
     def project(self, text="use B.{b}\n"):
@@ -129,7 +129,8 @@ class Files(unittest.TestCase):
     def test_own_library_paths_keeps_a_file_name_on_one_line(self):
         self.project()
         self.put("p/src/x\nforged: 1 line.antt", "use B.{b}\n")
-        _, _, said = self.library_paths(self.at("p"))
+        _, _, said = self.library_paths(self.at("p"), check=True)
+        self.assertTrue([line for line in said if "forged" in line], said)
         self.assertFalse([line for line in said if "\n" in line], said)
 
     def run_tool(self, path, *words):
@@ -171,11 +172,12 @@ class Files(unittest.TestCase):
 
     def test_sketch_sweep_empties_the_folder_that_it_looked_at(self):
         self.put("tree/sketches/keep")
+        self.put("tree/t.antt", "data N : Type where\n  z : N\n  s : N \u2192 N\n\nf : N \u2192 N\nf z = z\nf (s n) = f n\n")
         os.makedirs(self.at("other/sub"))
         self.link("other/sub", "tree/link")
         # the system reads this as 'other'; dropping 'link/..' from the text would give 'tree'
         work = self.at("tree/link") + "/.."
-        self.run_tool("sketch-sweep/sweep.py", "--tree", self.at("tree"), "--work", work, "--base", "/bin/true", "--head", "/bin/true")
+        self.run_tool("sketch-sweep/sweep.py", "--tree", self.at("tree"), "--work", work, "--base", "/bin/true", "--head", "/bin/true", "--only", "*", "--text", "t.antt")
         self.assertEqual(self.got("tree/sketches/keep"), "mine\n")
 
     def test_second_reading_writes_its_control_project_through_no_link(self):

@@ -1467,7 +1467,7 @@ def cases():
             (status("late"), oct(os.stat(d + "/late/src/A.antt").st_mode & 0o777)),
             (0, "0o640"),
         )
-        moves, os.replace = os.replace, lambda *_: (_ for _ in ()).throw(OSError("no"))
+        moves, os.replace = os.replace, lambda *_, **__: (_ for _ in ()).throw(OSError("no"))
         try:
             replace(d + "/late/src/A.antt", "half")
         except OSError:
