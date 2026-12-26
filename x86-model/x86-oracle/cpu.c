@@ -214,6 +214,7 @@ static int can_land(uint64_t at) {
 
 int main(int count, char **arguments) {
   if (count > 1 && !strcmp(arguments[1], "cpuid")) { print_cpuid(); return 0; }
+  if (count > 1 && !strcmp(arguments[1], "avx")) { printf("%d\n", has_avx()); return 0; }
   // INT3 wherever no case has put code, so that a jump to a wrong place stops the program.
   memset(pages(AROUND, AROUND_SIZE, 1), 0xCC, AROUND_SIZE);
   memset(pages(FAR_PAGE, PAGE, 1), 0xCC, PAGE);

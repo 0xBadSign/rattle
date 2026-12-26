@@ -341,7 +341,9 @@ def untilDone (once : Regs → Contents → Except String (List Ending)) (most :
     if (seen ++ kept.map (·.1)).contains (state r m) then kept else kept ++ [(state r m, r, m)]
   match most with
   | 0 => .error "it starts again too often"
-  | n + 1 => return done ++ (← next.mapM fun (_, r, m) => untilDone once n seen r m).flatten
+  | n + 1 =>
+    let all := done ++ (← next.mapM fun (_, r, m) => untilDone once n seen r m).flatten
+    if all.isEmpty then .error "it starts again and never ends" else return all
 
 /-- One instruction, which is all of `code`. If it leaves a register or the memory open on one processor there is no
 answer: a store in pieces, say, has to come to the same as a whole one. -/
@@ -403,9 +405,9 @@ def answer (h : Held) (line : String) : Except String String := do
   let either := more.foldl (·.zipWith (· ||| ·) ·) first
   let rules := (all.flatMap (·.rules)).eraseDups.map fun (rule, opcode) => s!"{rule}.{opcode}"
   -- An element that is a mix of two NaNs is none of them, so here is each outcome too.
-  let outcomes := match all.findSome? (·.rules.findSome? dotProduct) with
-    | some bits => toString bits :: (first :: more).flatten.map hex
-    | none => []
+  let outcomes := match vectors, all.findSome? (·.rules.findSome? dotProduct) with
+    | _ :: _, some bits => toString bits :: (first :: more).flatten.map hex
+    | _, _ => []
   return " ".intercalate (",".intercalate rules :: (exception.map toString).getD "none" :: (both ++ either).map hex ++ outcomes)
 
 /-- `LEAF.SUBLEAF.EAX.EBX.ECX.EDX` with commas between, in hexadecimal. -/

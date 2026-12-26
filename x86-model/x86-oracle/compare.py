@@ -695,15 +695,18 @@ LEFT_OUT = {0xF52: BOUNDED, 0xF53: BOUNDED, 0xFF7: MANY_WAYS}
 # What may have no cases, by the reason. Intel's manual lets a scalar instruction with VEX.L set do anything, and AMD's has
 # VPERMQ and VPERMPD only with W set, so the model does not decode these.
 SCALAR = (0xF10, 0xF11, 0xF2A, 0xF2C, 0xF2D, 0xF51, 0xF58, 0xF59, 0xF5A, 0xF5C, 0xF5D, 0xF5E, 0xF5F, 0xFC2)
+MMX = (0xF2C, 0xF2D, 0xF6E, 0xF6F, 0xF70, 0xF7E, 0xF7F, 0xFC4, 0xFC5, 0xFD7, 0xFE7)
 NO_CASES = {
-    "it uses the MMX registers": lambda e: e.kind == "sse",
+    "it uses the MMX registers": lambda e: e.kind == "sse" and (e.first in MMX and e.prefix == "np"
+                                                                or e.first == 0xFD6 and e.prefix in ("F3", "F2")),
     "the model does not decode it": lambda e: e.kind == "vex" and e.long and (
         e.first in SCALAR and e.prefix in ("F3", "F2") or e.first in (0xF2E, 0xF2F) or e.first in (0xF3A00, 0xF3A01) and e.w == "0"),
     "it asks for more than registers and memory": lambda e: e.first in (0x7F6, 0x7F8)}  # other registers of the system
 # PCMPESTRM and PCMPESTRI with VEX: AMD's processors may take the lengths from 32 bits although W is set.
 LENGTH_OPEN = (0xF3A60, 0xF3A61)
-# As in Main.lean.
-OUTSIDE, MORE_OPEN = "it reaches memory outside the window", "one instruction leaves more open than flags"
+# As in Main.lean. A candidate without an answer for any other reason than the first three is a difference.
+OUTSIDE, ON_MMX = "it reaches memory outside the window", "it uses the MMX registers"
+OTHER_STATE, MORE_OPEN = "it asks for more than registers and memory", "one instruction leaves more open than flags"
 VECTOR_FORMS = ["sse_0f", "sse_0f38", "sse_0f3a", "vex_0f", "vex_0f38", "vex_0f3a", "vex_map5", "vex_map6", "vex_map7"]
 
 
@@ -832,10 +835,12 @@ def vector_cases(oracle, name, cpuid, forms, count, seed):
                 why[e]["the model does not decode it"] = True
         tried = [x for x in tried if x[1].code]
         for (e, c, inside), m in zip(tried, on_model(oracle, name, cpuid, [c for _, c, _ in tried]), strict=True):
-            if (m == OUTSIDE and inside or m == MORE_OPEN and e.first not in LENGTH_OPEN) and len(got[e]) < count:
-                got[e].append(c)  # the model is wrong, which the comparison then shows
-            elif isinstance(m, str):
-                why[e][m] = True
+            if isinstance(m, str):
+                if (m == OUTSIDE and not inside or m in (ON_MMX, OTHER_STATE)
+                        or m == MORE_OPEN and e.kind == "vex" and e.first in LENGTH_OPEN):
+                    why[e][m] = True
+                elif len(got[e]) < count:
+                    got[e].append(c)  # the model is wrong, which the comparison then shows
             elif c.regs[4] and m[0] != "none":
                 why[e]["it faults with a stack pointer of its own"] = True
             elif m[3][0][0] != e.rule:
@@ -1069,8 +1074,7 @@ def main():
         processor, cpuid = about(program)
         held = held_to(oracle, processor, a.chip)
         each = max(8, a.count // 50)
-        basic = next(int(leaf.split(".")[4], 16) for leaf in cpuid.split(",") if leaf.startswith("1.0."))
-        avx = basic >> 27 & basic >> 28 & 1
+        avx = run([program, "avx"], []).stdout.strip() == "1"
         if not avx:
             print("no vectors are compared, since the processor has no AVX or the system does not enable it")
         for n in names:

@@ -8,10 +8,14 @@
 A comparison that has never failed has not shown that it can. Run `lake build` first: the copy starts from
 what is built. `--part 1/3` takes the first bug of each three, so that three runs can share the work. Exit
 status 0 if every bug is found in a form that it can reach and the forms with several instructions notice one
-or more, if there are bugs for them in this part, 1 if not, 2 if a bug cannot be planted."""
+or more, if there are at least four bugs for them in this part, 1 if not, 2 if a bug cannot be planted or the
+model already differs without one. The bugs in vectors need a processor with AVX and AVX2."""
 import argparse, os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True
+sys.path.insert(0, HERE)  # `python3 -I` leaves it out
+import compare  # noqa: E402
 MEMORY = r"_r?m"
 ROWS = ["row", "row_div", "row_loop", "row_call"]
 # what the bug is, the file under X86/, the text, its replacement, a pattern for the form that shows it, or
@@ -45,14 +49,14 @@ BUGS = [
     ("the remainder of IDIV has the sign of the divisor", "Insn/General/Arithmetic.lean",
      "negateIf (sign.negative a) (dividend % divisor)", "negateIf (sign.negative b) (dividend % divisor)", "idiv_"),
     ("an offset counts from the start of the jump", "Insn/General/Branch.lean",
-     "(← regs).rip + offset", "(← startRegs).rip + offset", "j|loop|call"),
+     "(← regs).rip + offset", "(← startRegs).rip + offset", "^(j|loop|call)"),
     ("JLE and JG leave out ZF", "Arith/Scalar.lean",
      "| .lessOrEqual => f.zf || f.sf != f.of", "| .lessOrEqual => f.sf != f.of", "jcc_"),
     ("LOOPNE does not look at ZF", "Arith/Scalar.lean", "| .loopne => !f.zf", "| .loopne => true", "loopne"),
     ("JECXZ tests all of RCX", "Insn/General/Branch.lean",
      "(← readGpr counter.size .rcx).toNat == 0", "(← readGpr .b64 .rcx).toNat == 0", "jrcxz"),
     ("CALL saves its own address", "Insn/General/Branch.lean",
-     "let next := Bits.zext size.bits r.rip", "let next := Bits.zext size.bits (← startRegs).rip", "call"),
+     "let next := Bits.zext size.bits r.rip", "let next := Bits.zext size.bits (← startRegs).rip", "^call"),
     ("RET n takes only the address off the stack", "Insn/General/Branch.lean",
      "moveStack (Bits.zext 64 popBytes)", "moveStack 0#64", "ret_i"),
     ("a division raises #UD", "State/Interrupt.lean", ".divideError => 0#8", ".divideError => 6#8", "div_"),
@@ -102,6 +106,18 @@ def look(program, given, *options):
     return r, "" if at is None else "\n        ".join([lines[at], lines[at + 1].strip()])
 
 
+def mixed_nan_is_noticed():
+    """Whether compare.py refuses an element that has some bits of one NaN that the model allows and some of another."""
+    state = [0] * (1 + len(compare.NAMES))
+    at = 1 + compare.NAMES.index("ymm3[63:0]")
+    nans = [0x7FC00001, 0x7FC00002]
+    states = [state[:at] + [nan] + state[at + 1:] for nan in nans]
+    model = ("none", states[0][:at] + [nans[0] & nans[1]] + state[at + 1:], states[0][:at] + [nans[0] | nans[1]] + state[at + 1:],
+             [], (32, states))
+    differs = [bool(compare.differences(("none", state[:at] + [nan] + state[at + 1:]), model)[0]) for nan in [*nans, 0x7FC00003]]
+    return differs == [False, False, True]
+
+
 def part_of(text):
     m = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", text)
     if not m or int(m[1]) > int(m[2]):
@@ -114,14 +130,25 @@ def main():
     p.add_argument("--part", type=part_of, default=(1, 1), metavar="N/M", help="only the Nth of each M bugs")
     a, given = p.parse_known_args()
     n, m = a.part
+    if n > len(BUGS + VECTOR_BUGS):
+        p.error(f"part {n} of {m} has none of the {len(BUGS + VECTOR_BUGS)} bugs")
     bugs = [(bug, number >= len(BUGS)) for number, bug in enumerate(BUGS + VECTOR_BUGS)][n - 1::m]
-    rows_expected = any(not vectors for _, vectors in bugs)
+    # A single bug may well not show in a random row.
+    rows_expected = sum(not vectors for _, vectors in bugs) >= 4
+    if not mixed_nan_is_noticed():
+        print("a dot product that mixes two NaNs is not noticed")
+        return 1
     found = in_rows = 0
     with tempfile.TemporaryDirectory() as folder:
         for part in (("x86", "lean"), ("x86-oracle",)):
             shutil.copytree(os.path.join(HERE, "..", *part), os.path.join(folder, *part))
         ours = os.path.join(folder, "x86-oracle")
         program = os.path.join(ours, ".lake", "build", "bin", "x86-oracle" + ".exe" * (os.name == "nt"))
+        b = subprocess.run(["lake", "build"], cwd=ours, capture_output=True, text=True, encoding="utf-8")
+        r, first = look(program, given)
+        if b.returncode or r.returncode:
+            print(f"the model without a bug already differs or does not run:\n{first}\n{b.stderr[-1000:]}{r.stderr[-1000:]}", file=sys.stderr)
+            return 2
         for (name, source, old, new, forms), vectors in bugs:
             path = os.path.join(folder, "x86", "lean", "X86", *source.split("/"))
             with open(path, encoding="utf-8", newline="") as f:

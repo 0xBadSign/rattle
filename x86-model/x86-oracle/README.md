@@ -11,7 +11,8 @@ after them. Anyone can run it, and the report names the processor. Issue [#137](
     python3 plant.py --part 1/3                         # the first of each three
 
 It needs Lean (through elan), Python 3.10 or later and a C compiler that takes GNU assembly (`gcc` or `clang`),
-on Linux or Windows. On Windows, git must check out symbolic links, since parts of the model are links.
+on Linux or Windows. `plant.py` also needs a processor with AVX and AVX2. On Windows, git must check out symbolic
+links, since parts of the model are links.
 
 | File | Contents |
 |---|---|
@@ -135,7 +136,7 @@ The model says how long an instruction is and whether it stays in the registers 
 A case that is left out for that could hide a bug, so an operand that has to stay inside, at the start of the window or
 of a gather, is compared even if the model says that it does not. The report ends with the encodings that have too few
 cases, and why. One without any case counts as a difference, unless it is among those that `NO_CASES` in `compare.py`
-expects. A line that is not in the opcode maps at all is not noticed.
+expects or `LEFT_OUT` does not try. A line that is not in the opcode maps at all is not noticed.
 
 Only two kinds of instructions may leave a part of a vector open (`open: registers or memory`). A dot product may give
 any NaN among its inputs, and each element of the result has to be one that the model allows, not a mix of two. After
