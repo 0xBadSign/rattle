@@ -24,7 +24,7 @@ fn main() {
         drop(closure);
         print!("; ");
     }
-    println!();
+    println!(".");
     {
         let pair = Pair { first: Loud(3), second: Loud(4), count: 7 };
         let closure = move || pair.count;
@@ -32,7 +32,7 @@ fn main() {
         drop(closure);
         print!("; ");
     }
-    println!();
+    println!(".");
     {
         let mut pair = Pair { first: Loud(5), second: Loud(6), count: 0 };
         let mut closure = || pair.count += 1;
@@ -49,5 +49,5 @@ fn main() {
         add();
         print!("{total} ");
     }
-    println!();
+    println!(".");
 }
