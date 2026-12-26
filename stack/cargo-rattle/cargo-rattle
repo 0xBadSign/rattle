@@ -7621,6 +7621,11 @@ class Build:
 # read other text. With no list from the compiler, only the second rule is left.
 
 STATUS_FORMAT = 1
+# The theorem step has one target, independent of the host and the build target.
+PROOF_TARGET = "x86_64-linux"
+# Module replacements in driver/src/modules.rt, including the two ARM64 ports.
+_OTHER_TARGET_FILES = (".windows.rt", ".arm64-macos.rt", ".aarch64-linux.rt")
+
 # What a clause starts with (rattle/docs/REFERENCE.md, "Each clause"), and the marks that give a
 # function a contract without one.
 _CLAUSES = ("requires", "ensures", "total_if", "panics_only_if", "canceled", "always", "spec")
@@ -8287,6 +8292,9 @@ def _load_record(project, target):
         ok = False
     if not ok:
         return None, "the record of the last proof (%s) is damaged, cut short or not this project's" % file
+    # Earlier format 1 records predate this field and could only prove x86_64-linux.
+    if data.get("target", "x86_64-linux") != PROOF_TARGET:
+        return None, "the last proof does not name the expected target " + PROOF_TARGET
     return data, None
 
 
@@ -8421,6 +8429,12 @@ def status_report(project, target, everything=False, compiler=None):
                     if name in closure(p)]
             state, why = "unproved", "no verdict covers this library (a library alone is not enough)" + (
                 "; " + "; ".join(over) if over else "")
+        # The scan follows the ordinary module files, so it misses the replacements.
+        # List source files by convention, without counting them as functions or
+        # changing which inputs must still agree with the record.
+        sources = _proof_input_files(name, c.folder, program=True)
+        unproved_files = sorted(_shown(p, c.folder) for p in sources.values()
+                                if p.name.endswith(_OTHER_TARGET_FILES))
         functions = []
         # The functions that the proof names. `proved` comes only from them: what the scan finds and the
         # proof does not name was perhaps never compiled (a `cfg` that is off), and a verdict says
@@ -8436,6 +8450,9 @@ def status_report(project, target, everything=False, compiler=None):
             notes = list(fn.notes)
             if fn.kind == "foreign":
                 word = "foreign"
+            elif fn.file.endswith(_OTHER_TARGET_FILES):
+                word = "unproved"
+                notes.append("file for another target")
             elif state == "proved":
                 if fn.doubts:
                     why_not_seen = "under " + ", ".join(fn.doubts) + ", so the compiler may not have seen it as written"
@@ -8462,9 +8479,11 @@ def status_report(project, target, everything=False, compiler=None):
             functions.append(item)
         report_crates.append({"name": name, "package": c.package.name, "kind": c.kind,
                               "state": state, "why": why, "files": scan.files,
+                              "unproved_files": unproved_files,
                               "macros": scan.macros, "problems": scan.problems,
                               "functions": functions})
     report = {"format": STATUS_FORMAT, "package": {"name": own.name, "version": own.version},
+              "proof_target": PROOF_TARGET,
               "summary": counts, "assumptions": assumptions, "rests_on": _RESTS_ON,
               # what the list of assumptions may lack: a macro that may write a foreign function, a file that was not read
               "assumptions_may_lack": sum(s.macros_with_extern + len(s.problems) for s in scans.values()),
@@ -8496,12 +8515,15 @@ def status_lines(report):
 
 def status_text(report):
     out = ["%s v%s" % (report["package"]["name"], report["package"]["version"])]
+    out.append("proof target: " + report["proof_target"])
     for c in report["crates"]:
         out.append("")
         out.append("%s (%s, %d file%s): %s" % (c["name"], "program" if c["kind"] == "bin" else
                                                  "library", c["files"], "" if c["files"] == 1 else "s",
                                                  c["state"]))
         out.append("  " + c["why"])
+        for path in c["unproved_files"]:
+            out.append("  unproved  %s (file for another target)" % path)
         if c["macros"]:
             out.append("  %d macro%s here may write functions that are not listed"
                        % (c["macros"], "" if c["macros"] == 1 else "s"))
@@ -10596,6 +10618,7 @@ class Prove:
                              "features": {c: self.project.crate_features(c) for c in closure},
                              "named": None if any(v is None for v in lists.values()) else lists}
         record = {"format": RECORD_FORMAT, "compiler_sha256": self.kit.data["compiler_sha256"],
+                  "target": PROOF_TARGET,
                   "kit_sha256": self.kit.json_sha, "programs": entries}
         if self.cache is not None and self.cache.reused:
             record["reused"] = self.cache.reused  # steps that took what an earlier run kept (see `status`)
@@ -10610,8 +10633,9 @@ class Prove:
 
     def finish(self, order, results):
         what = "rechecked from its texts" if self.recheck_dir else "taken from the proof kit, which was checked when it was made"
-        say("Proved", "%s (%d steps, %.1fs)" % (", ".join("`%s`" % n for n in order), self.ran,
-                                                  time.monotonic() - self.started), False)
+        names = ", ".join("`%s`" % n for n in order)
+        say("Proved", "%s (%d steps, %.1fs) for %s" % (
+            names, self.ran, time.monotonic() - self.started, PROOF_TARGET), False)
         if self.cache is not None:
             for note in self.cache.notes:
                 say("Note", note, self.quiet)

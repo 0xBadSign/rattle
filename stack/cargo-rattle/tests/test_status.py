@@ -211,6 +211,28 @@ class StatusTests(ProveBase):
         self.verdict()
         self.assertEqual(self.states(), {"app::main": "proved", "app::quiet": "no-contract"})
 
+    def test_status_names_unproved_target_files_even_with_a_fresh_verdict(self):
+        files = ["src/io.aarch64-linux.rt", "src/io.arm64-macos.rt", "src/io.windows.rt",
+                 "src/nested/extra.windows.rt"]
+        write_package(self.dir, {"app": {"path": ".", "deps": ["std"]}},
+                      {"src/main.rt": "mod io;\n#[total]\nfn main() {}\n",
+                       "src/io.rt": "#[total]\nfn read() {}\n"})
+        for path in reversed(files):
+            self.edit(path, "#[total]\nfn read() {}\n")
+        self.edit("src/io.windows.rt.bak", "")
+        self.assertEqual(self.report()["crates"][0]["unproved_files"], files)
+        self.verdict()
+        report, text = self.report(), self.status()
+        self.assertEqual(report["proof_target"], "x86_64-linux")
+        self.assertIn("proof target: x86_64-linux", text)
+        self.assertEqual(report["crates"][0]["unproved_files"], files)
+        for path in files:
+            self.assertIn("unproved  " + path, text)
+        self.assertEqual(self.states(), {"app::main": "proved", "app::io::read": "proved"})
+        with mock.patch.object(cargo_rattle, "IS_WINDOWS", True):
+            self.assertEqual(self.report()["crates"][0]["unproved_files"], files)
+            self.assertEqual(self.proved_count(), 0)
+
     def test_an_axiom_behind_a_dependency_makes_the_program_proved_only_up_to_it(self):
         write_package(self.dir, {
             "app": {"path": ".", "deps": ["std", "sys"]},
@@ -346,9 +368,20 @@ class StatusTests(ProveBase):
         self.stand()
         self.assert_needs_linux()
 
+    def test_only_legacy_or_matching_proof_targets_count(self):
+        self.stand()
+        record = self.stored_record()
+        self.assertEqual(record.pop("target"), "x86_64-linux")
+        self.keep(record)
+        self.assertGreater(self.proved_count(), 0)
+        for target in ("arm64-macos", "x86_64-windows", None):
+            self.keep(dict(record, target=target))
+            self.assert_unproved("expected target x86_64-linux")
+
     def test_prove_records_the_sum_of_what_it_read_and_of_its_tools(self):
         self.stand()
         record = self.stored_record()
+        self.assertEqual(record["target"], "x86_64-linux")
         self.assertEqual(json.loads((self.dir / "target/prove/record.json").read_text(encoding="utf-8")), record)
         entry = record["programs"]["app"]
         self.assertEqual(sorted(entry["files"]), ["app:specs/Lib.antt", "app:src/main.rt",

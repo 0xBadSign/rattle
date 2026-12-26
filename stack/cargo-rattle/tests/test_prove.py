@@ -183,6 +183,7 @@ class Steps(ProveBase):
         self.assertEqual(status, 0, err)
         self.assertEqual(self.exec.steps(), ["interface", "theorem", "contracts", "theorem", "typing"])
         self.assertIn("Proved `sift`", err)
+        self.assertRegex(err, r"Proved `sift` \(\d+ steps, \d+\.\d+s\) for x86_64-linux")
         # the tests' theorem has the proofs, the specs and --tests; the crate's own has --contracts of its own
         tests = self.exec.calls[1][0]
         self.assertIn("--tests", tests)
@@ -294,6 +295,7 @@ class LibraryAndProgram(ProveBase):
         status, out, err = self.prove(pkg)
         self.assertEqual(status, 0, err)
         self.assertIn("Proved `sift`, `sift_main`", err)
+        self.assertRegex(err, r"Proved `sift`, `sift_main` .* for x86_64-linux")
         names = [Path(c[c.index("--output") + 1]).name for c, _ in self.exec.calls if c[1] == "interface"]
         self.assertEqual(names, ["sift.rti", "sift_main.rti"])
         self.assertTrue((pkg / "target/prove/bin/sift_main").is_file())
@@ -705,6 +707,7 @@ class Hardening(ProveBase):
         status, out, err = self.prove(pkg, "-q")
         self.assertEqual(status, 0, err)
         self.assertIn("Proved", err)  # -q hides the steps, never the yes or its note
+        self.assertRegex(err, r"Proved .* for x86_64-linux")
         self.assertIn("not itself verified", err)
         self.assertIn("nothing about whether they say enough", err)
         self.assertIn("proved a library alone", err)
@@ -725,6 +728,7 @@ class LibraryAlone(ProveBase):
         self.assertEqual(status, 0, err)
         end = json.loads(out.splitlines()[-1])
         self.assertEqual((end["reason"], end["verdict"]), ("prove-finished", "proved"))
+        self.assertRegex(err, r"Proved .* for x86_64-linux")
         return end.get("alone"), err
 
     def test_a_library_beside_a_program_is_named(self):
