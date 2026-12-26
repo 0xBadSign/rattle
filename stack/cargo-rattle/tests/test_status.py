@@ -20,7 +20,7 @@ import unittest
 from pathlib import Path
 
 from test_cargo_rattle import cargo_rattle, run_cargo_rattle
-from test_build import make_compiler
+from test_build import Fake, make_compiler
 from test_prove import Exec, ProveBase, make_kit, seal
 from unittest import mock
 
@@ -208,6 +208,47 @@ class StatusTests(ProveBase):
         line = self.watch_line()
         self.assertIn("NOT PROVED", line)
         self.assertIn("src/main.rt", line)  # the reason that `status` gives
+
+    def watched(self, change):
+        """The last `proof-state` that a reader of one `watch` has: for the files as they are, and after CHANGE."""
+        out, told, steps = io.StringIO(), [], []
+        w = cargo_rattle.Watch(argparse.Namespace(
+            manifest_path=str(self.dir / "Rattle.json"), compiler=str(self.compiler), message_format="json"), out)
+
+        def known():
+            end = time.monotonic() + 20
+            while w.proof["state"] in ("unknown", "looking"):
+                self.assertLess(time.monotonic(), end, "the files were not read")
+                time.sleep(0.01)
+
+        def last_word():
+            lines = [json.loads(line) for line in out.getvalue().splitlines()]
+            told.append([line for line in lines if line["reason"] == "proof-state"][-1])
+
+        def stop():
+            raise KeyboardInterrupt
+        steps += [known, last_word, change, known, last_word, stop]
+        w.sleep = lambda seconds: None if seconds == cargo_rattle._WATCH_SETTLE else steps.pop(0)()
+        with mock.patch.object(cargo_rattle, "run_compiler", Fake()):
+            w.run()
+        return told
+
+    def test_watch_takes_the_word_back_when_a_file_of_the_proof_changes(self):
+        """Not only a source: `proved` is said of the files as they are, and a proof reads specs/, lemmas/ and proofs/ too."""
+        write_package(self.dir, {"app": {"path": ".", "deps": ["std"]}},
+                      {"src/main.rt": "fn main() {}\n", "specs/Lib.antt": "-- a\n", "proofs/Lib.antt": "-- a\n"})
+        self.verdict()
+        for change, why in ((lambda: self.edit("specs/Lib.antt", "-- b\n"), "`specs/Lib.antt` of the crate `app` changed"),
+                            (lambda: self.edit("proofs/Lib.antt", "-- b\n"), "`proofs/Lib.antt` of the crate `app` changed"),
+                            (lambda: self.edit("lemmas/More.antt", "-- b\n"), "`lemmas/More.antt` of the crate `app` was added"),
+                            ((self.dir / "proofs/Lib.antt").unlink, "`proofs/Lib.antt` of the crate `app` was removed")):
+            with self.subTest(why):
+                before, after = self.watched(change)
+                self.assertEqual((before["state"], after["state"]), ("proved", "stale"))
+                self.assertEqual(after["why"], why + " after the proof")
+            shutil.rmtree(self.dir / "lemmas", ignore_errors=True)
+            for rel in ("specs/Lib.antt", "proofs/Lib.antt"):
+                self.edit(rel, "-- a\n")
 
     def test_watch_says_proved_of_a_program_that_states_no_contract(self):
         write_package(self.dir, {"app": {"path": ".", "deps": ["std"]}}, {"src/main.rt": "fn main() {}\n"})

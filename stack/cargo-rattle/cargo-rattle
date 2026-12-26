@@ -15352,13 +15352,14 @@ def _problem_text(code):
 
 
 def watch_roots(project):
-    """(folders, files) whose contents decide a check: each crate's `src/`, its root file, and the
+    """(folders, files) whose contents decide a check, or whether the last proof is still of these files: each
+    crate's `src/`, what `prove` reads beside it (`specs/`, `lemmas/`, `proofs/`), its root file, and the
     Rattle.json of the project and of each package that is a folder of yours. Packages that were
     downloaded are not looked at: they cannot change without Rattle.json changing."""
     folders, files = [], []
     for crate in project.crates.values():
         if crate.package.source == "path":
-            folders.append(Path(crate.folder) / "src")
+            folders += [Path(crate.folder) / part for part in ("src",) + _PROOF_FOLDERS]
         files.append(Path(crate.root))
     for package in project.packages:
         files.append(Path(package.folder) / MANIFEST)
