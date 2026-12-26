@@ -534,11 +534,15 @@ fn project_file_above(folder: &Path) -> Option<PathBuf> {
         })
 }
 
+/// The longest project file that is read, in bytes.
+const MOST_OF_A_PROJECT_FILE: u64 = 1 << 26;
+
 /// The text of the project file at `file`. Only a regular file, or a link to one, is opened: to read a pipe of that
-/// name would wait for ever.
+/// name would wait for ever. A link may lead to a file that the system counts as regular and that has no end, so no more than
+/// [`MOST_OF_A_PROJECT_FILE`] is read.
 fn text_of(file: &Path) -> std::io::Result<String> {
     match std::fs::metadata(file)?.is_file() {
-        true => std::fs::read_to_string(file),
+        true => crate::input::text_of_at_most(file, MOST_OF_A_PROJECT_FILE),
         false => Err(std::io::Error::other("it is not a regular file")),
     }
 }
@@ -1377,6 +1381,16 @@ mod tests {
     /// [`Indexed`] answers each question as [`Project`] does. The projects: a library that declares more than a short list
     /// holds, a chain, a library that nothing declares, a module named as a library; and the same with two libraries of
     /// one name, which only a host's value can have.
+    #[test]
+    fn a_project_file_beyond_the_bound_is_not_read() {
+        let at = std::env::temp_dir().join(format!("antt-long-project-{}", std::process::id()));
+        let file = std::fs::File::create(&at).expect("made");
+        file.set_len(super::MOST_OF_A_PROJECT_FILE + 1).expect("its length");
+        let refused = super::text_of(&at).expect_err("too long").to_string();
+        std::fs::remove_file(&at).expect("removed");
+        assert!(refused.contains("more than"), "{refused}");
+    }
+
     #[test]
     fn the_index_answers_as_the_project_does() {
         let library = |name: &str, deps: Vec<usize>| {

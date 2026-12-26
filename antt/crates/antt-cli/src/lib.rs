@@ -603,7 +603,7 @@ fn fmt(
             refused = true;
             continue;
         }
-        let src = match std::fs::read_to_string(file) {
+        let src = match antt_elab::input::text(file) {
             Ok(s) => s,
             Err(e) => {
                 say(format_args!("antt: cannot read {file}: {e}"));
@@ -3778,7 +3778,7 @@ fn json_line(file: &std::path::Path, named: bool) -> Option<Result<String, Refus
         (&mut f).take(PACK.len() as u64).read_to_end(&mut bytes)?;
         match bytes == PACK {
             true => Ok(0),
-            false => f.read_to_end(&mut bytes),
+            false => (&mut f).take(antt_elab::input::MOST_BYTES).read_to_end(&mut bytes),
         }
     });
     if let Err(e) = read {
@@ -3876,7 +3876,7 @@ fn front_ends<'a>(
 fn report(file: &str, opts: CheckOptions) -> ExitCode {
     use antt_elab::report::span_json;
     use serde_json::json;
-    let src = match std::fs::read_to_string(file) {
+    let src = match antt_elab::input::text(file) {
         Ok(s) => s,
         Err(e) => {
             say(format_args!("antt report: cannot read {file}: {e}"));
@@ -5030,7 +5030,7 @@ fn info(
     if let Err(code) = natives_looked_at_with(&file, natives) {
         return code;
     }
-    let src = match std::fs::read_to_string(&file) {
+    let src = match antt_elab::input::text(&file) {
         Ok(s) => s,
         Err(e) => {
             say(format_args!("antt: cannot read {file}: {e}"));
@@ -5232,7 +5232,7 @@ fn info_of_file(
     if let Err(code) = natives_looked_at_with(file, natives) {
         return code;
     }
-    let src = match std::fs::read_to_string(file) {
+    let src = match antt_elab::input::text(file) {
         Ok(s) => s,
         Err(e) => {
             say(format_args!("antt: cannot read {file}: {e}"));
@@ -5291,7 +5291,7 @@ fn tokens(
     type_limit: Option<usize>,
     (natives, kernel): (NativeSet, Option<kernel::Given>),
 ) -> ExitCode {
-    let src = match std::fs::read_to_string(file) {
+    let src = match antt_elab::input::text(file) {
         Ok(s) => s,
         Err(e) => {
             say(format_args!("antt: cannot read {file}: {e}"));
@@ -6571,7 +6571,7 @@ fn command(kernel: Option<kernel::Given>) -> ExitCode {
             ));
             return ExitCode::from(2);
         }
-        let bytes = match std::fs::read(&file) {
+        let bytes = match antt_elab::input::bytes(&file) {
             Ok(b) => b,
             Err(e) => {
                 say(format_args!("antt: cannot read {file}: {e}"));
@@ -6585,7 +6585,7 @@ fn command(kernel: Option<kernel::Given>) -> ExitCode {
             print_artifact(&file, bytes, out)
         };
     }
-    let src = match std::fs::read_to_string(&file) {
+    let src = match antt_elab::input::text(&file) {
         Ok(s) => s,
         Err(e) => {
             say(format_args!("antt: cannot read {file}: {e}"));
