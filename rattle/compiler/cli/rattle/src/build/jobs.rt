@@ -8,7 +8,7 @@ use crate::bodies::read_own;
 use base::ItemId;
 use cli::arguments::{Level, Target};
 use cli::exports::Export;
-use cli::header::{self, Kind};
+use cli::header::Reader;
 use cli::{messages, render, stored};
 use driver::{Diagnostic, Loaded, Scratches, Session};
 use engine::Mode;
@@ -330,14 +330,20 @@ fn read_code(
         }
         Level::Dev => {
             let (mut versions, object) = stored::Input::open(&format!("{stem}.rts"), limits, pool)?;
-            let (exported, export) = Export::open(&format!("{stem}.rtg"), limits)?;
+            let (exported, export) = Export::open(
+                &format!("{stem}.rtg"),
+                limits,
+                Reader::Build(target),
+            )?;
             versions.add_dependency(&exported);
             Ok(Compiled::Built(versions, object, Some(export)))
         }
         Level::O3 => {
-            let path = format!("{stem}.rtb");
-            let (made, versions, bodies) = read_own(&path, limits)?;
-            header::check_for_build(&path, made, Kind::Bodies, target)?;
+            let (_, versions, bodies) = read_own(
+                &format!("{stem}.rtb"),
+                limits,
+                Reader::Build(target),
+            )?;
             Ok(Compiled::BuiltBodies(versions, bodies))
         }
     }

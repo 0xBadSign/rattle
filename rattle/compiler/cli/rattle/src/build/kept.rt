@@ -12,8 +12,8 @@ use crate::config;
 use backend::Generator;
 use base::Name;
 use cli::arguments::{Arguments, Target};
-use cli::disk;
-use cli::header::{self, Kind};
+use cli::header::Reader;
+use cli::{disk, exports};
 use codegen::Unit;
 use driver::{KeptBodies, Scratches, Session};
 use engine::Mode;
@@ -103,7 +103,7 @@ impl<'a> Job for Turn<'a> {
             Step::Interfaces(below) => kept.update_interfaces(listed, &below, pool),
             Step::Object => kept.compile(pool),
             Step::Specialize(below) => kept.specialize(listed.name, below, pool),
-            Step::Arm64Mir => kept.compile_arm64(listed.target, pool),
+            Step::Arm64Mir => kept.compile_arm64(pool),
         };
         (listed, kept, outcome)
     }
@@ -121,6 +121,7 @@ impl Kept {
                 stamps: Vec::new(),
                 is_unread: true,
                 is_arm64,
+                target: arguments.target,
             }),
             None => {
                 let mut session = jobs::new_session(Mode::Incremental, listed, limits, effort);
@@ -315,7 +316,7 @@ impl Kept {
     /// for source crates, or reading `.rtb` once for prebuilt library crates).
     #[never_panics]
     #[unconfined]
-    fn compile_arm64(&mut self, target: Target, pool: &Pool) -> Result<(), String> {
+    fn compile_arm64(&mut self, pool: &Pool) -> Result<(), String> {
         let Some(arm64) = &mut self.arm64 else {
             return Ok(());
         };
@@ -340,8 +341,9 @@ impl Kept {
             }
             Origin::Built(files) => {
                 let path = format!("{}.rtb", files.stem);
-                let (made, mut versions, bodies) = crate::bodies::read_own(&path, files.limits)?;
-                header::check_for_build(&path, made, Kind::Bodies, target)?;
+                let reader = Reader::Build(files.target);
+                let (_, mut versions, bodies) =
+                    crate::bodies::read_own(&path, files.limits, reader)?;
                 if let Some(interfaces) = &self.interfaces {
                     interfaces.add_to(&mut versions);
                 }
@@ -384,6 +386,8 @@ struct BuiltFiles {
     /// Whether they have changed since a build last got as far as this crate.
     is_unread: bool,
     is_arm64: bool,
+    /// The one that is built for.
+    target: Target,
 }
 
 impl BuiltFiles {
@@ -430,7 +434,10 @@ impl BuiltFiles {
     #[never_panics]
     #[unconfined]
     fn read_export(&self) -> Result<(Versions, StoredBodies), String> {
-        disk::read_with_limits(&format!("{}.rtg", self.stem), Kind::Bodies, self.limits)
+        let path = format!("{}.rtg", self.stem);
+        let reader = Reader::Build(self.target);
+        let (_, versions, export) = exports::read_whole(&path, self.limits, reader)?;
+        Ok((versions, export))
     }
 
     #[never_panics]

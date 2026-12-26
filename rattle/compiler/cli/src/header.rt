@@ -122,7 +122,36 @@ pub fn for_target(kind: Kind, made: MadeFor, versions: Versions) -> Vec<u8> {
     file
 }
 
-/// Returns the file's versions, and what follows its header.
+/// Who reads a crate's bodies, which decides what they may be made for.
+#[derive(Clone, Copy)]
+pub enum Reader {
+    /// A `build` for this target ([`check_for_build`]).
+    Build(Target),
+    /// `object`, which makes code for x86-64. No object says a target, so none is made of an ARM64 crate.
+    Object,
+    /// One that writes down again what they are made for, that only takes advice from them, or that makes other code.
+    Any,
+}
+
+/// As [`check`], for bodies and exports: every reader of those comes here.
+pub fn check_bodies<'a>(
+    path: &str,
+    file: &'a [u8],
+    reader: Reader,
+) -> Result<(MadeFor, Versions, &'a [u8]), String> {
+    let (made, rest) = split(path, file, Kind::Bodies)?;
+    match reader {
+        Reader::Build(target) => check_for_build(path, made, Kind::Bodies, target)?,
+        Reader::Object => check_for_object(path, made)?,
+        Reader::Any => {}
+    }
+    match split_versions(rest) {
+        Some((versions, rest)) => Ok((made, versions, rest)),
+        None => Err(damaged(path)),
+    }
+}
+
+/// Returns the file's versions, and what follows its header. Bodies go to [`check_bodies`].
 pub fn check<'a>(path: &str, file: &'a [u8], kind: Kind) -> Result<(Versions, &'a [u8]), String> {
     let (_, rest) = split(path, file, kind)?;
     split_versions(rest).ok_or_else(|| damaged(path))
@@ -164,8 +193,8 @@ pub fn check_for_proof(path: &str, made: MadeFor, kind: Kind) -> Result<(), Stri
 
 /// A `build` takes no crate that is already built for another target, or over one that was, if one of the two targets is an
 /// ARM64 one. Each has an `std` with numbers of its own, and nothing else would say that a program's `cfg` picks others.
-/// Between Linux and Windows on x86-64 it takes a mix. And it can't refuse what it doesn't read: for x86-64 Linux without
-/// `-O3`, a crate that no crate given as source lists as a dependency. No source gets a value from that one.
+/// Between Linux and Windows on x86-64 it takes a mix. And it can't refuse what it doesn't read: with `--baseline`,
+/// for x86-64, a crate that no crate given as source lists as a dependency. No source gets a value from that one.
 pub fn check_for_build(path: &str, made: MadeFor, kind: Kind, target: Target) -> Result<(), String> {
     let is_over_another = match made.over {
         Some(other) => is_refused(other, target),
@@ -186,6 +215,20 @@ pub fn check_for_build(path: &str, made: MadeFor, kind: Kind, target: Target) ->
         kind.name(),
         made.target.name(),
         target.name()
+    ))
+}
+
+/// `object` takes what a `build` for x86-64 Linux takes, for Windows too.
+fn check_for_object(path: &str, made: MadeFor) -> Result<(), String> {
+    let over = match made.over {
+        Some(other) if is_arm64(other) => format!(" over a crate for `{}`", other.name()),
+        _ if is_arm64(made.target) => String::new(),
+        _ => return Ok(()),
+    };
+    Err(format!(
+        "error: {path} is the `{}` for `{}`{over}, and `object` makes x86-64 code; a `build` for an ARM64 target reads such a file itself",
+        Kind::Bodies.name(),
+        made.target.name()
     ))
 }
 

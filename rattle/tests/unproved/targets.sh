@@ -180,7 +180,7 @@ built() {
 over_core() { echo --interface "built/$1/core.rti" --codegen-interface "built/$1/core.rtc"; }
 # built_crate NAME TARGET SOURCE [OPTION...]
 built_crate() {
-    local options=(--target "$2" --crate-name "${1#*/}" --library-crates core "${@:4}")
+    local options=(--target "$2" --crate-name "${1##*/}" --library-crates core "${@:4}")
     "$rattle" interface "${options[@]}" --codegen-output "built/$1.rtc" --output "built/$1.rti" "$3"
     "$rattle" bodies "${options[@]}" --output "built/$1.rtb" "$3"
 }
@@ -241,17 +241,111 @@ for own in x86_64-linux arm64-macos aarch64-linux; do
     done
 done
 
+# A crate's interfaces can be the same for two targets when its code isn't. Then only the header of its bodies tells: `.rtb` for `-O3`
+# and an ARM64 `build`, and `.rtg` for the other two levels of x86-64 Linux, which copy generic code from it. `object` makes
+# x86-64 code, and an object says no target, so it takes no bodies for an ARM64 one. Nor does it take exports of them.
+mkdir -p same/{alike,differ}
+cat > same/low.rt << 'END'
+mod own;
+pub fn generic<T: Copy>(it: T) -> u8 { own::generic(it) }
+pub fn plain() -> u8 { own::plain() }
+END
+for file in own own.windows own.arm64-macos own.aarch64-linux; do
+    value=2
+    [[ $file != own ]] || value=1
+    echo "pub fn generic<T: Copy>(_: T) -> u8 { 1 } pub fn plain() -> u8 { $value }" > same/alike/$file.rt
+    echo "pub fn generic<T: Copy>(_: T) -> u8 { $value } pub fn plain() -> u8 { 1 }" > same/differ/$file.rt
+done
+echo 'fn main() -> u8 { low::generic(0u8).wrapping_add(low::plain()) }' > same/app.rt
+linux=built/x86_64-linux
+linux_core=(--interface built/x86_64-linux/core.rti --codegen-interface built/x86_64-linux/core.rtc)
+"$rattle" export --crate-name core --output built/x86_64-linux/core.rtg built/x86_64-linux/core.rtb
+"$rattle" object --crate-name core --library-crates core --output built/x86_64-linux/core.rts built/x86_64-linux/core.rtb
+for kind in alike differ; do
+    cp same/low.rt same/$kind
+    for made in "${all[@]}"; do
+        folder=$kind/$made
+        mkdir -p built/$folder
+        below=("${linux_core[@]}")
+        [[ $made != a* ]] || read -ra below <<< "$(over_core $made)"
+        built_crate $folder/low $made same/$kind/low.rt "${below[@]}"
+        "$rattle" export --crate-name low --output built/$folder/low.rtg built/$folder/low.rtb
+        # Past the first line, both interfaces are the same.
+        for file in rti rtc; do
+            cmp <(LC_ALL=C tail -n +2 built/$folder/low.$file) <(LC_ALL=C tail -n +2 built/$kind/x86_64-linux/low.$file)
+        done
+        if [[ $made == a* ]]; then
+            for level in "" -O3 "-O3 --whole-program"; do
+                refuses "error: built/$folder/low.rtb is the \`bodies\` for \`$made\`, and \`object\` makes x86-64 code" \
+                    object $level built/$folder/low.rtb $linux/core.rtb
+            done
+            refuses "error: built/$folder/low.rtg is the \`bodies\` for \`$made\`, and \`object\` makes x86-64 code" \
+                object $linux/core.rtb built/$folder/low.rtg
+            for level in -O3 "-O3 --whole-program"; do
+                refuses "error: built/$folder/low.rtb is the \`bodies\` for \`$made\`, and \`object\` makes x86-64 code" \
+                    object $level $linux/core.rtb built/$folder/low.rtb
+            done
+        else
+            "$rattle" object --crate-name low --library-crates core --output built/$folder/low.rts built/$folder/low.rtb $linux/core.rtg
+        fi
+    done
+    own=x86_64-linux
+    for made in "${all[@]}"; do
+        # mixed_low FILE...: Linux's files, and in the place of these the target's.
+        mixed_low() {
+            local file
+            cp built/$kind/$own/low.* built/mixed
+            for file in "$@"; do cp built/$kind/$made/low.$file built/mixed; done
+        }
+        low=(core=built/$own/core.rti low=built/mixed/low.rti,core app=same/app.rt,core,low)
+        if [[ $made == a* ]]; then
+            levels=("" --incremental)
+            mixed_low rtg
+            build_refuses mixed/low.rtg bodies $made "${low[@]}"
+            # Of a crate that no source lists, `build` reads no interface, but the export.
+            mixed_low rti rtc rtg rtb
+            build_refuses mixed/low.rtg bodies $made core=built/$own/core.rti low=built/mixed/low.rti,core app=uses.rt,core
+            levels=(-O3)
+            mixed_low rtb
+            build_refuses mixed/low.rtb bodies $made "${low[@]}"
+        else
+            # Between Linux and Windows `build` takes a mix, as before.
+            for level in "" --incremental -O3; do
+                mixed_low rts rtg rtb
+                step build app --unproved $level "${low[@]}" < /dev/null
+                [[ -s app.build ]] || { echo "no program over $made at '$level'"; exit 1; }
+                rm app.build
+            done
+        fi
+    done
+    # An ARM64 `build` reads `.rtb` at each level, and never an export.
+    for own in arm64-macos aarch64-linux; do
+        levels=("" --incremental -O3)
+        for made in "${all[@]}"; do
+            [[ $made != "$own" ]] || continue
+            mixed_low rtb
+            what=$made
+            [[ $made != x86_64-windows ]] || what="$made over x86_64-linux"
+            build_refuses mixed/low.rtb bodies "$what" "${low[@]/x86_64-linux/$own}"
+            mixed_low rtg
+            step build app --unproved --target $own "${low[@]/x86_64-linux/$own}"
+            [[ -s app.build ]] || { echo "no program for $own beside an export for $made"; exit 1; }
+            rm app.build
+        done
+    done
+done
+
 # An interface names one other target. Of several it is an ARM64 one, else a crate for Windows between would hide it from `build`, and the
-# program would have its values. linked_crate NAME TARGET SOURCE [DEPENDENCY...] writes the object too, so that nothing else stops the `build`.
-linked_crate() {
-    local dependency made_from=("$2" "$3") bodies=("built/chain/$1.rtb")
+# program would have its values. chained_crate NAME TARGET SOURCE [DEPENDENCY...] makes one of the chain.
+chained_crate() {
+    local dependency made_from=("$2" "$3")
     for dependency in "${@:4}"; do
         made_from+=(--interface "built/chain/$dependency.rti" --codegen-interface "built/chain/$dependency.rtc")
-        bodies+=("built/chain/$dependency.rtg")
     done
     built_crate "chain/$1" "${made_from[@]}"
-    "$rattle" export --crate-name "$1" --output "built/chain/$1.rtg" "built/chain/$1.rtb"
-    "$rattle" object -O3 --crate-name "$1" --library-crates core --output "built/chain/$1.rts" "${bodies[@]}"
+    # `object` and `build` take none of these, so another crate's are there. Only the interface should stop the `build`.
+    cp $linux/core.rts "built/chain/$1.rts"
+    cp $linux/core.rtg "built/chain/$1.rtg"
 }
 mkdir built/chain
 echo 'pub mod own; pub const VALUE: u8 = own::VALUE;' > lowest.rt
@@ -260,17 +354,19 @@ echo 'pub const VALUE: u8 = between::VALUE;' > highest.rt
 echo 'fn main() -> u8 { highest::VALUE }' > uses_highest.rt
 own=x86_64-linux
 levels=("" --incremental)
-linked_crate linux x86_64-linux low.rt
+chained_crate linux x86_64-linux low.rt
 for made in arm64-macos aarch64-linux; do
-    linked_crate lowest $made lowest.rt
+    chained_crate lowest $made lowest.rt
     # For Windows too, over one for Linux first, as `core` often is. Only a `rattle` on Windows has a `build` that reads this.
-    linked_crate between x86_64-windows between.rt linux lowest
+    chained_crate between x86_64-windows between.rt linux lowest
     says built/chain/between.rti "interface for x86_64-windows over $made"
+    refuses "error: built/chain/between.rtb is the \`bodies\` for \`x86_64-windows\` over a crate for \`$made\`, and \`object\` makes x86-64 code" \
+        object -O3 --target x86_64-windows built/chain/between.rtb
     # The other order: a later one for Linux doesn't take its place.
-    linked_crate between x86_64-windows between.rt lowest linux
+    chained_crate between x86_64-windows between.rt lowest linux
     says built/chain/between.rti "interface for x86_64-windows over $made"
-    linked_crate between x86_64-windows between.rt lowest
-    linked_crate highest x86_64-linux highest.rt between
+    chained_crate between x86_64-windows between.rt lowest
+    chained_crate highest x86_64-linux highest.rt between
     build_refuses chain/highest.rti interface "x86_64-linux over $made" lowest=built/chain/lowest.rti between=built/chain/between.rti,lowest \
         highest=built/chain/highest.rti,between app=uses_highest.rt,highest
 done

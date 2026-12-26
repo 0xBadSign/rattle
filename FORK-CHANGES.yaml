@@ -1564,6 +1564,7 @@ files:
   - {"path": "rattle/compiler/cli/src/header.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: the first line has the target, and `check_for_proof` refuses it"}
   - {"path": "rattle/compiler/cli/src/disk.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: writes it"}
   - {"path": "rattle/compiler/cli/src/exports.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: bodies say it too"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/fresh.rt", "change": "edited", "why": "Checks the target of an export that it reads"}
   - {"path": "rattle/compiler/cli/rattle/src/bodies.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: bodies say it too, and `read_own` returns it"}
   - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: also one made over such an interface; a step that makes or checks a proof refuses both kinds of interface"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: `checks_proofs` names the steps that refuse one"}
