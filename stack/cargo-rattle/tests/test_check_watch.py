@@ -633,6 +633,34 @@ class PhaseTests(Case):
         self.assertIn("run    ended with status 0", shown)
         self.assertIn("hello from the program", shown)
 
+    def test_prove_starts_by_itself_after_the_quiet_seconds(self):
+        """With the options as the command line gives them: nothing there says how many seconds."""
+        given = []
+        with mock.patch.object(cargo_rattle.Watch, "run", lambda watch: given.append(watch.args) or 0):
+            code, _, err = self.run_in(self.folder, "watch", "--prove", "--color", "never", "--compiler", str(self.compiler))
+        self.assertEqual(code, 0, err)
+        now, started = [0.0], []
+        w = cargo_rattle.Watch(given[0], io.StringIO(), clock=lambda: now[0])
+        says = json.dumps({"reason": "prove-finished", "verdict": "proved"})
+        w._command = lambda *words, flags=True: [sys.executable, "-c", "print(%r)" % says]
+        steps = [cargo_rattle._PROVE_AFTER - 0.1, cargo_rattle._PROVE_AFTER, None]
+
+        def sleep(seconds):
+            if seconds == cargo_rattle._WATCH_SETTLE:
+                return
+            started.append("prove" in w.phases)
+            if not steps:
+                raise KeyboardInterrupt
+            now[0] = steps.pop(0) or now[0]
+            if "prove" in w.phases:
+                self.assertTrue(w.phases["prove"].done.wait(20))
+
+        w.sleep = sleep
+        with _cwd(self.folder):
+            w.run()
+        self.assertEqual(started, [False, False, True, True])
+        self.assertIn("proof  PROVED", w._proof_line())
+
     def test_nothing_is_left_running_after_ctrl_c(self):
         out = io.StringIO()
         w = cargo_rattle.Watch(self.ns(run=True), out)

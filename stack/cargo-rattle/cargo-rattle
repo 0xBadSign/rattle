@@ -15794,7 +15794,8 @@ class Watch:
             self.phases["test"] = _Phase("test", self._command("test", flags=False), self.folder, 600).start()
         self.proof = {"state": "looking"}
         threading.Thread(target=self._scan, args=(self.scan_id, res.project), daemon=True).start()
-        self.prove_at = self.clock() + getattr(self.args, "prove_after", _PROVE_AFTER) if self.run_prove else None
+        after = getattr(self.args, "prove_after", None)  # None too when the command line does not give it
+        self.prove_at = self.clock() + (_PROVE_AFTER if after is None else after) if self.run_prove else None
 
     def _scan(self, scan_id, project):
         """The state of the proofs, read from the files (what `cargo rattle status` reads): in a thread, after the check was shown."""
