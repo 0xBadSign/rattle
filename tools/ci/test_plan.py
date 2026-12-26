@@ -1,11 +1,14 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 """plan.py: a change selects what it can break, and when unsure, everything."""
+import contextlib
+import io
 import json
 import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -539,6 +542,17 @@ class Rattle(unittest.TestCase):
     def test_every_job_the_plan_can_require_is_a_heavy_one_or_always_there(self):
         for job in ("rattle-select", "rattle-tests", "rattle-proofs", "rattle-compiler", "lean"):
             self.assertIn(job, P.HEAVY)
+
+
+class NoGraph(unittest.TestCase):
+    def test_a_graph_that_cannot_be_read_makes_no_plan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, gh = Path(tmp) / "plan.json", Path(tmp) / "outputs"
+            with mock.patch.object(P, "load_graph", lambda antt: None), mock.patch.object(sys, "stdin", io.StringIO("antt/a.rs\n")), \
+                    contextlib.redirect_stderr(io.StringIO()) as said:
+                code = P.main(["--stdin", "--out", str(out), "--github-output", str(gh)])
+            self.assertEqual((code, out.exists(), gh.exists()), (1, False, False))
+            self.assertIn("could not be read", said.getvalue())
 
 
 if __name__ == "__main__":

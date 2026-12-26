@@ -498,6 +498,10 @@ def main(argv):
     args = ap.parse_args(argv)
     root = Path(args.root).resolve() if args.root else ROOT
     graph = load_graph(root / "antt")
+    if graph is None:
+        # Without the list of crates no job can be named that tests them: a plan would require none, so there is no plan.
+        print("plan: the antt dependency graph could not be read (cargo metadata in antt/), so the tests cannot be chosen", file=sys.stderr)
+        return 1
     files = [l for l in sys.stdin.read().splitlines() if l] if args.stdin else changed_files(args.event, args.base, args.head, root)
     if args.event in ("push", "workflow_dispatch", "schedule") and not args.stdin:
         files = None  # main and manual runs test everything

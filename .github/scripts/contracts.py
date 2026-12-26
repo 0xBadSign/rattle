@@ -23,6 +23,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from collections import Counter, defaultdict
 
 MAX_BYTES = 2 * 1024 * 1024  # a larger file is not read, and is reported
@@ -31,6 +32,11 @@ MAX_ATOMS = 300  # per function and kind of clause
 MAX_CITED = 6  # contracts named under a changed definition
 MAX_NAMES = 150  # definitions looked up in contracts at once
 MAX_CITING_FILES = 3000
+MAX_STEPS = 12  # spec definitions that use each other, followed this far to a citing contract
+MAX_EXPANDED = 200_000  # tokens that the names of one BUILD file may add by being written out
+MAX_SHARED = 2_000_000  # words of `mutual` headers, copied into each definition of their block, in one file
+MAX_MACRO_DEPTH = 8  # `macro_rules!` inside `macro_rules!`
+MAX_SECONDS = 300  # the whole comparison; a run that needs longer says that it could not compare
 MAX_ROWS = 400  # rows printed; the verdict is computed on all of them
 CELL = 110  # characters of a before or after cell
 
@@ -257,7 +263,9 @@ def parse_rt(text):
     return parse_tokens(rt_tokens(text))
 
 
-def parse_tokens(toks):
+def parse_tokens(toks, macros=0):
+    if macros > MAX_MACRO_DEPTH:
+        raise ValueError("macros are nested too deeply")
     n = len(toks)
     result = RtFile()
     scopes = []  # (depth at which the scope's block closes, label)
@@ -354,7 +362,7 @@ def parse_tokens(toks):
             closer = {"{": "}", "(": ")", "[": "]"}.get(opener, "}")
             end = match_close(toks, j, opener, closer)
             body = [x[0] for x in toks[j + 1 : end]]
-            inner = Counter(c[:3] for f in parse_tokens(toks[j + 1 : end]).fns.values() for c in f.clauses)
+            inner = Counter(c[:3] for f in parse_tokens(toks[j + 1 : end], macros + 1).fns.values() for c in f.clauses)
             result.macros[unique("macro " + name)] = (body, line, inner)
             pending = {}
             i = end + 1
@@ -439,21 +447,17 @@ def parse_tokens(toks):
 
 def strip_parens(toks):
     toks = list(toks)
-    while len(toks) >= 2 and toks[0] == "(" and toks[-1] == ")" and _closes_last(toks):
-        toks = toks[1:-1]
-    return toks
-
-
-def _closes_last(toks):
-    depth = 0
+    closes = {}  # where the bracket that opens at a place is closed
+    opened = []
     for k, t in enumerate(toks):
-        if t in "([{" and len(t) == 1:
-            depth += 1
-        elif t in ")]}" and len(t) == 1:
-            depth -= 1
-            if depth == 0:
-                return k == len(toks) - 1
-    return False
+        if len(t) == 1 and t in "([{":
+            opened.append(k)
+        elif len(t) == 1 and t in ")]}" and opened:
+            closes[opened.pop()] = k
+    lo, hi = 0, len(toks)
+    while hi - lo >= 2 and toks[lo] == "(" and toks[hi - 1] == ")" and closes.get(lo) == hi - 1:
+        lo, hi = lo + 1, hi - 1
+    return toks[lo:hi]
 
 
 def split_top(toks, seps):
@@ -727,6 +731,7 @@ def parse_antt(text):
     items = {}
     seen = Counter()
     current = None
+    shared = 0  # words of `mutual` headers copied so far
     mods = []  # [indent of the `mod` or `mutual` line, indent of its first child or None, name, block or None]
 
     def close():
@@ -776,6 +781,9 @@ def parse_antt(text):
             key = qualified if seen[qualified] == 1 else "%s#%d" % (qualified, seen[qualified])
             current = key
             blocks = [m[3] for m in mods if m[3]]
+            shared += sum(len(b["head"]) + len(b["lines"]) for b in blocks)
+            if shared > MAX_SHARED:
+                raise ValueError("`mutual` headers are too long to copy into each definition")
             own = [word for b in blocks for word in b["head"] + b["lines"]]
             for b in blocks:
                 b["members"] += 1
@@ -890,13 +898,17 @@ def assignment_end(toks, i):
     return len(toks)
 
 
-def expand_names(tokens, consts):
-    """The tokens with each name that the file assigned at top level replaced by its value, in parentheses."""
+def expand_names(tokens, consts, room):
+    """The tokens with each name that the file assigned at top level replaced by its value, in parentheses.
+    `room` is a list of one number: the tokens that the file may still add."""
     for _ in range(3):
         out = []
         changed = False
         for k, t in enumerate(tokens):
             if t in consts and not (k + 1 < len(tokens) and tokens[k + 1] == "="):
+                room[0] -= len(consts[t]) + 2
+                if room[0] < 0:
+                    raise ValueError("the names of this file write out to too many tokens")
                 out += ["("] + consts[t] + [")"]
                 changed = True
             else:
@@ -946,19 +958,30 @@ def parse_bazel(text):
     first_call = {}
     calls_in = []
     consts = {}  # NAME = value at top level, so that `srcs = NAME` is read with its value
+    room = [MAX_EXPANDED]
+    scanned = [50 * n + 100_000]  # tokens that may be looked at again: calls inside calls cost their depth
+
+    def look(count):
+        scanned[0] -= count
+        if scanned[0] < 0:
+            raise ValueError("calls or brackets of this file are nested too deeply")
+
     while i < n:
         t = toks[i][0]
         if not opened and i + 2 < n and is_word(t[0]) and toks[i + 1][0] == "=" and toks[i + 2][0] != "=":
-            consts[t] = [x[0] for x in toks[i + 2 : assignment_end(toks, i)]][:5000]
+            after = assignment_end(toks, i)
+            look(after - i)
+            consts[t] = [x[0] for x in toks[i + 2 : after]][:5000]
         if t in ("[", "(", "{"):
             opened.append((i, len(calls_in)))
             if t == "(" and i > 0 and is_word(toks[i - 1][0][0]) and toks[i - 1][0] not in ("for", "in", "if", "not", "else", "and", "or"):
                 end = match_close(toks, i, "(", ")")
+                look(end - i)
                 args = split_top([x[0] for x in toks[i + 1 : end]], (",",))
                 attrs = {}
                 for arg in args:
                     if len(arg) >= 2 and arg[1] == "=" and is_word(arg[0][0]):
-                        attrs[arg[0]] = expand_names(arg[2:], consts) if consts else arg[2:]
+                        attrs[arg[0]] = expand_names(arg[2:], consts, room) if consts else arg[2:]
                 if "name" in attrs:
                     kind = toks[i - 1][0]
                     base = "%s %s" % (kind, " ".join(attrs["name"]))
@@ -970,6 +993,7 @@ def parse_bazel(text):
             if opened:
                 start, mark = opened.pop()
                 if t == "]":
+                    look(i - start)
                     # a comprehension: `for names in LIST` inside this bracket
                     depth = 0
                     for k in range(start + 1, i):
@@ -1241,10 +1265,12 @@ class Source:
         self.repo = repo
         self.links = []  # the changed paths that are, or were, a link or a submodule
 
-    def run(self, args, data=None):
+    def run(self, args, data=None, none=None):
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
         proc = subprocess.run(["git", "-c", "core.quotepath=off", "-c", "protocol.ext.allow=never"] + args, cwd=self.repo,
                               input=data, capture_output=True, env=env, timeout=600)
+        if proc.returncode == none and not proc.stderr:
+            return b""
         if proc.returncode != 0:
             raise RuntimeError("git %s failed: %s" % (args[0], printable(proc.stderr.decode("utf-8", "replace"))[:300]))
         return proc.stdout
@@ -1302,10 +1328,7 @@ class Source:
         args = ["grep", "-l", "-I", "-F", "--no-color", "-z"] + (["-w"] if whole_word else [])
         for w in words:
             args += ["-e", w]
-        try:
-            out = self.run(args + [rev, "--", glob])
-        except RuntimeError:
-            return []
+        out = self.run(args + [rev, "--", glob], none=1)
         prefix = (rev + ":").encode()
         paths = []
         for p in out.split(b"\0"):
@@ -1328,8 +1351,17 @@ class Source:
         got = self.blobs(shas)
         return {p: got.get(s) if s else None for p, s in zip(paths, shas)}
 
-    def merge_base(self, a, b):
-        return self.run(["merge-base", a, b]).decode().strip()
+    def compared(self, base, head):
+        """(old, new) to compare for a change from base to head. With one merge base that is the merge base and head. With
+        several, one of them can lack a contract that the merge would take away, so it is the base and the merged tree."""
+        bases = self.run(["merge-base", "--all", base, head]).decode().split()
+        if len(bases) == 1:
+            return bases[0], head
+        try:
+            tree = self.run(["merge-tree", "--write-tree", "--no-messages", base, head]).decode().split()[0]
+        except RuntimeError as error:
+            raise RuntimeError("there are several merge bases and no clean merge; merge the base into the branch (%s)" % error)
+        return base, tree
 
     def read(self, rev, path):
         try:
@@ -1596,21 +1628,32 @@ def words_of(text):
 
 
 def citations(source, rev, changed):
-    """{(crate, name): [text]} the contracts and spec definitions of rev that use each changed definition."""
+    """({(crate, name): [text]}, {(crate, name)}): the contracts and spec definitions of rev that use each changed
+    definition, and the changed definitions that a limit kept from being searched in full."""
     cited = defaultdict(list)
     affected = {}  # name -> crates that define it (changed, or reached through another definition)
     origin = {}  # (crate, name) -> the changed definition it goes back to
+    every = {(crate, name) for crate, name, _ in changed}
+    missed = {(crate, name) for crate, name, _ in changed[MAX_NAMES:]}
+    missed |= {(crate, name) for crate, name, _ in changed if len(name) < 2}  # one letter is no word to look for
     for crate, name, _ in changed[:MAX_NAMES]:
         if len(name) >= 2:
             affected.setdefault(name, set()).add(crate)
             origin[(crate, name)] = (crate, name)
+
+    def read(files):
+        texts = source.read_many(rev, files[:MAX_CITING_FILES])
+        if len(files) > MAX_CITING_FILES or None in texts.values():
+            missed.update(every)
+        return texts
+
     names = list(affected)
-    # through other spec definitions, three steps at most
-    for _ in range(3):
+    # through other spec definitions
+    for _ in range(MAX_STEPS):
         if not names:
             break
         files = source.grep(rev, names, ":(glob)**/specs/**/*.antt") + source.grep(rev, names, ":(glob)rattle/logic/**/*.antt")
-        texts = source.read_many(rev, list(dict.fromkeys(files))[:MAX_CITING_FILES])
+        texts = read(list(dict.fromkeys(files)))
         fresh = []
         for path, text in texts.items():
             if text is None:
@@ -1623,14 +1666,22 @@ def citations(source, rev, changed):
             for key, (kinds, toks, line) in parse_antt(text).items():
                 name = key.split("#")[0]
                 used = [a for a in seeing if a in set(toks) and a != name]
-                if used and crate not in affected.get(name, set()) and len(name) >= 2 and len(affected) < 2 * MAX_NAMES:
-                    affected.setdefault(name, set()).add(crate)
+                if used and crate not in affected.get(name, set()):
                     first = used[0]
-                    origin[(crate, name)] = origin.get((sorted(affected[first])[0], first), (crate, first))
-                    fresh.append(name)
+                    root = origin.get((sorted(affected[first])[0], first), (crate, first))
+                    if len(name) < 2:
+                        missed.add(root)
+                    elif len(affected) >= 2 * MAX_NAMES:
+                        missed.update(every)
+                    else:
+                        affected.setdefault(name, set()).add(crate)
+                        origin[(crate, name)] = root
+                        fresh.append(name)
         names = fresh
+    for name in names:  # reached at the last step: what uses them was not looked for
+        missed.update(origin.get((crate, name), (crate, name)) for crate in affected[name])
     files = source.grep(rev, list(affected), ":(glob)**/*.rt")
-    texts = source.read_many(rev, files[:MAX_CITING_FILES])
+    texts = read(files)
     for path, text in texts.items():
         if text is None:
             continue
@@ -1645,7 +1696,7 @@ def citations(source, rev, changed):
                     for c in affected[name]:
                         root = origin.get((c, name), (c, name))
                         cited[root].append("%s:%d %s" % (path, line, fn.name))
-    return cited
+    return cited, {m for m in missed if m[1] != "_"}  # `_` is a check without a name: nothing can cite it
 
 
 def _visible(def_crates, crate, tokens_here):
@@ -1696,13 +1747,15 @@ def analyze(source, base, head, cite_rev=None):
     changed = diff_snapshots(old, new, rows)
     same_name_crates(source, base, old, new, rows)
     if changed:
-        found = citations(source, cite_rev or head, changed)
+        found, missed = citations(source, cite_rev or head, changed)
         for row in rows:
             if row.kind.startswith("spec definition"):
                 crate = antt_crate(row.path)
                 hits = list(dict.fromkeys(found.get((crate, row.subject), [])))
                 row.cited = hits
-                if hits or row.path.endswith(READ_SPECS):
+                if (crate, row.subject) in missed and not hits:
+                    row.kind += " (not every citation was searched)"
+                if hits or (crate, row.subject) in missed or row.path.endswith(READ_SPECS):
                     row.tier = UNKNOWN
     rows.sort(key=Row.sort_key)
     return rows
@@ -1819,7 +1872,22 @@ def json_lines(rows, missing, base, head, status, message=None):
     return "\n".join(out) + "\n"
 
 
+def give_up():
+    os.write(2, b"contracts: could not compare: it took too long\n")
+    os._exit(2)
+
+
 def main(argv=None):
+    timer = threading.Timer(MAX_SECONDS, give_up)
+    timer.daemon = True
+    timer.start()
+    try:
+        return compare(argv)
+    finally:
+        timer.cancel()
+
+
+def compare(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--base", required=True)
     ap.add_argument("--head", required=True)
@@ -1844,8 +1912,8 @@ def main(argv=None):
         body = os.environ.get(args.body_env, "")[:1_000_000]
     try:
         source = Source(args.repo)
-        base = source.merge_base(args.base, args.head) if args.merge_base else args.base
-        rows = analyze(source, base, args.head, args.cite_rev)
+        base, head = source.compared(args.base, args.head) if args.merge_base else (args.base, args.head)
+        rows = analyze(source, base, head, args.cite_rev or args.head)
     except Exception as error:
         print("contracts: could not compare %s" % printable(str(error))[:300], file=sys.stderr)
         if wants_json:
