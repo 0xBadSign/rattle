@@ -384,6 +384,7 @@ impl CopyDirectory {
             use std::os::unix::fs::DirBuilderExt;
             dir.mode(0o700);
         }
+        remove_left_behind(work);
         // The caller controls the work directory itself. Create directly inside it so
         // no existing child is traversed or reused.
         for n in 0..128 {
@@ -398,6 +399,32 @@ impl CopyDirectory {
     }
 }
 
+/// Removes the copies of runs that were stopped before they could remove their own (Ctrl-C,
+/// kill), told by a process number that no process has any more. Where there is no /proc to ask,
+/// they stay.
+fn remove_left_behind(work: &Path) {
+    if !Path::new("/proc/self").exists() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(work) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let numbers = (name.to_str())
+            .and_then(|n| n.strip_prefix("libraries-copied-"))
+            .and_then(|n| n.split_once('-'));
+        if let Some((process, n)) = numbers
+            && process.parse::<u32>().is_ok()
+            && n.parse::<u32>().is_ok()
+            && !Path::new("/proc").join(process).exists()
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 impl Drop for CopyDirectory {
     fn drop(&mut self) {
         if let Err(e) = fs::remove_dir_all(&self.0) {
@@ -406,18 +433,19 @@ impl Drop for CopyDirectory {
     }
 }
 
+/// The directory of a library's .agda-lib file ('.' for a file named without one).
+fn source_dir(lib: &AgdaLib) -> &Path {
+    lib.file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
 /// Copies each library's directory (the one that holds its .agda-lib file) under 'work', and
 /// returns the libraries read from the copies: Agda writes interface files beside the sources it
 /// checks, and the sampler must not write into a directory it was only given to read. (Agda
 /// trusts a copied interface file by the hash of the source stored in it, not by times.)
 pub fn copied_libraries(libraries: &[AgdaLib], work: &Path) -> R<(CopyDirectory, Vec<AgdaLib>)> {
-    fn source_dir(lib: &AgdaLib) -> &Path {
-        lib.file
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."))
-    }
-
     // (`top`, the library's directory: a link that leads out of it would put a file that the
     // library does not hold into the copy)
     fn copy_dir(top: &Path, from: &Path, to: &Path) -> std::io::Result<()> {
@@ -817,6 +845,30 @@ mod tests {
             assert!(said.contains("outside its own directory"), "{said}");
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_library_named_without_a_directory_is_in_the_current_one() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let file = fixture.join("fixtures/modules/agda/modules.agda-lib");
+        let mut lib = AgdaLib::read(&file).unwrap();
+        lib.file = "modules.agda-lib".into();
+        assert_eq!(source_dir(&lib), Path::new("."));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_copies_of_a_stopped_run_are_removed() {
+        let work = crate::files::fresh_dir("agda2antt-sample-left");
+        let gone = work.join("libraries-copied-4294967295-0");
+        let running = work.join(format!("libraries-copied-{}-7", std::process::id()));
+        let other = work.join("libraries-copied-by-hand");
+        for dir in [&gone, &running, &other] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        remove_left_behind(&work);
+        assert!(!gone.exists() && running.is_dir() && other.is_dir());
+        let _ = fs::remove_dir_all(&work);
     }
 
     #[test]

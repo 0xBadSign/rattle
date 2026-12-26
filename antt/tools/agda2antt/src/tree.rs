@@ -12,7 +12,7 @@
 //! child from which its parent passes names on (emit/modules.rs).
 
 use crate::antt_library::Import;
-use crate::files::refuse_links;
+use crate::files::refuse_tree;
 use crate::residue::passed_on;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -47,9 +47,8 @@ pub fn only_mod_lines(text: &str) -> bool {
 
 fn files_under(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let p = entry.path();
-        if crate::files::is_folder(&entry)? {
+        let p = entry?.path();
+        if p.is_dir() {
             files_under(&p, out)?;
         } else if p.extension().is_some_and(|x| x == "antt") {
             out.push(p);
@@ -117,7 +116,7 @@ fn with_children(module: &str, text: &str, children: &BTreeSet<String>) -> Strin
 /// where they are missing, up to the root, and every file gets exactly the lines of the
 /// children that it has.
 pub fn lay(src: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    refuse_links(src, src)?;
+    refuse_tree(src)?;
     let mut files = Vec::new();
     files_under(src, &mut files)?;
     files.sort();
@@ -128,7 +127,6 @@ pub fn lay(src: &Path) -> Result<(), Box<dyn std::error::Error>> {
     for p in files {
         let text = std::fs::read_to_string(&p)?;
         if only_mod_lines(&text) {
-            refuse_links(src, p.parent().unwrap_or(src))?;
             std::fs::remove_file(&p)?;
             let license = &text[..text.len() - below_the_license(&text).len()];
             licenses.insert(p, license.to_string());

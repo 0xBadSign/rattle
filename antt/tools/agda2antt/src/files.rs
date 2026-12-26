@@ -45,6 +45,27 @@ pub fn refuse_links(root: &Path, path: &Path) -> io::Result<()> {
     }
 }
 
+/// Refuses a tree with a symbolic link anywhere in it, or that is one: asked before the first
+/// file of a run is written or removed, so that a link does not stop a run half way. A tree that
+/// is not there yet has none.
+pub fn refuse_tree(root: &Path) -> io::Result<()> {
+    refuse_links(root, root)?;
+    if !root.is_dir() {
+        return Ok(());
+    }
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            refuse_links(root, &entry.path())?;
+            if entry.file_type()?.is_dir() {
+                folders.push(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Writes the file `path` of the tree `root`, with the folders that lead to it.
 pub fn write(root: &Path, path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     refuse_links(root, path)?;
@@ -52,20 +73,6 @@ pub fn write(root: &Path, path: &Path, contents: impl AsRef<[u8]>) -> io::Result
         fs::create_dir_all(dir)?;
     }
     fs::write(path, contents)
-}
-
-/// Whether a walk of a tree goes into `entry`, a folder. A link to a folder is refused: what
-/// stands behind it is not the tree's.
-pub fn is_folder(entry: &fs::DirEntry) -> io::Result<bool> {
-    let kind = entry.file_type()?;
-    let path = entry.path();
-    if kind.is_symlink() && path.is_dir() {
-        return Err(refused(format!(
-            "{} is a symbolic link to a folder: agda2antt does not go through one",
-            path.display()
-        )));
-    }
-    Ok(kind.is_dir())
 }
 
 /// Makes `dir` for this user alone, or takes the one that is there if it is this user's and no
@@ -144,6 +151,7 @@ mod tests {
         }
         symlink(&tree, dir.join("linked")).unwrap();
         assert!(write(&dir.join("linked"), &dir.join("linked/D.antt"), "").is_err());
+        assert!(refuse_tree(&tree).is_err());
         write(&tree, &tree.join("E/F.antt"), "here\n").unwrap();
         assert_eq!(fs::read_to_string(outside.join("A.antt")).unwrap(), "mine\n");
         assert!(!outside.join("missing").exists() && !outside.join("new").exists());
