@@ -151,8 +151,9 @@ def stage(vol, head, plan, pj):
             pack = run(["git", "-C", str(ROOT), "pack-objects", "--revs", "--thin", "--stdout"], inp=f"{head}\n^{common_c}\n".encode()).stdout
             script = ("set -e; git config --global --add safe.directory '*'; mkdir -p /work/tree /work/pw /work/g; cd /work/g; git init -q --bare .; "
                       "echo /repo.git/objects > objects/info/alternates; head -c %d > /work/pack; git index-pack --stdin --fix-thin < /work/pack > /dev/null; "
-                      "rm -f /work/pack; git archive --format=tar %s %s | tar -C /work/tree -xf -; " % (len(pack), head, " ".join(paths))) + finish
+                      'rm -f /work/pack; git archive --format=tar "$@" | tar -C /work/tree -xf -; ' % len(pack)) + finish
             out = dk(*common[:-2], "--mount", f"type=bind,src={vm_repo},dst=/repo.git,readonly", "--entrypoint", "bash", IMAGE, "-c", script,
+                     "stage", head, *paths,  # arguments, never part of the script: the names are the tree's
                      inp=pack + extra, timeout=3600)
             return int(out.strip().splitlines()[-1])
     tree = run(["git", "-C", str(ROOT), "-c", "core.autocrlf=false", "archive", "--format=tar", head, *paths]).stdout
