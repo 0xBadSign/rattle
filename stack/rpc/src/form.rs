@@ -18,7 +18,7 @@ use http::origin::is_this_site;
 use http::response::Response;
 use http::router::percent_decode;
 use server::Call;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 pub const URLENCODED: &str = "application/x-www-form-urlencoded";
 pub const MULTIPART: &str = "multipart/form-data";
@@ -126,10 +126,11 @@ impl Form {
     /// A boundary found in no value, name or file.
     fn boundary(&self) -> String {
         // The numbers of the boundaries that the content holds, read in one pass over it: trying one boundary
-        // after another would read all of it once for each that it holds.
+        // after another would read all of it once for each that it holds. In a tree: the content picks the
+        // numbers, and Rattle's hash table has a fixed seed.
         let fields = self.fields.iter().flat_map(|(n, v)| [n.as_bytes(), v.as_bytes()]);
         let files = self.files.iter().flat_map(|f| [f.bytes.as_slice(), f.name.as_bytes(), f.field.as_bytes()]);
-        let used: HashSet<u64> = fields.chain(files).flat_map(|x| x.windows(BOUNDARY.len() + 16)).filter_map(boundary_number).collect();
+        let used: BTreeSet<u64> = fields.chain(files).flat_map(|x| x.windows(BOUNDARY.len() + 16)).filter_map(boundary_number).collect();
         let free = (0u64..).find(|n| !used.contains(n)).expect("some boundary is unused");
         format!("{BOUNDARY}{free:016x}")
     }
