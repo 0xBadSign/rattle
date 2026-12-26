@@ -244,6 +244,8 @@ fn a_file_with_a_wrong_word_is_an_error() {
                 let mut files = memory(&[(ROOT, "mod a;"), ("src/a.rt", ""), (beside, "")]);
                 let mut session = open_for(target);
                 assert!(session.load(&files, ROOT, &Pool::new(1)).is_ok());
+                let names: Vec<String> = words.iter().map(|it| format!("src/a.{it}.rt")).collect();
+                assert_eq!(session.modules()[1].wrong_paths(target), names);
                 files.insert(&wrong, Vec::new());
                 assert!(!session.is_in_place(&files, 1));
                 let outcome = open_for(target).load(&files, ROOT, &Pool::new(1));

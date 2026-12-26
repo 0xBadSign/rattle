@@ -119,6 +119,19 @@ impl Module {
         names
     }
 
+    /// The names that mean a submodule's file for this target, and that no target reads
+    /// ([`Target::wrong_file_words`]). A load for it fails if one is taken.
+    pub fn wrong_paths(&self, target: Target) -> Vec<String> {
+        let mut names = Vec::new();
+        if self.place.route == Route::ByPath {
+            return names;
+        }
+        for word in target.wrong_file_words() {
+            names.push(wrong_path(self.place.folder.as_str(), word));
+        }
+        names
+    }
+
     pub fn file(&self) -> &Arc<ParsedFile> {
         &self.contents.file
     }
@@ -582,7 +595,7 @@ fn file_for<F: Files>(
     let is_plain = target == Target::X86_64Linux;
     let twin = if is_plain { names_in(folder).0 } else { format!("{folder}.{}.rt", target.file_word()) };
     for word in target.wrong_file_words() {
-        let wrong = format!("{folder}.{word}.rt");
+        let wrong = wrong_path(folder, word);
         if exists(files, &wrong)? {
             return Err((wrong, LoadError::WrongFileWord(twin)));
         }
@@ -603,6 +616,10 @@ fn file_for<F: Files>(
     } else {
         Err((twin, LoadError::TwoFiles))
     }
+}
+
+fn wrong_path(folder: &str, word: &str) -> String {
+    format!("{folder}.{word}.rt")
 }
 
 fn exists<F: Files>(files: &F, path: &str) -> Result<bool, (String, LoadError)> {
