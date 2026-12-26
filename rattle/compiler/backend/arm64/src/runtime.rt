@@ -495,7 +495,7 @@ fn emit_openat_body(b: &mut CodeBuf) {
     b.emit(movz(X11, 3, 0));
     b.emit(and_reg(X10, X9, X11)); // O_ACCMODE
     for (linux, darwin) in OPEN_FLAGS {
-        map_flag(b, linux as u64, darwin as u64);
+        map_flag(b, u64::from(linux), u64::from(darwin));
     }
     b.emit(mov_reg(X2, X10));
     b.call_import(IMP_OPENAT);

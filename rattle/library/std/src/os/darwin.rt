@@ -25,14 +25,23 @@ const LINUX_ERRORS: [u8; 107] = [
     125, 43, 42, 84, 0, 74, 72, 61, 67, 63, 60, 71, 62, 95, 0, 131, 130, 0,
 ];
 
+/// Linux's number for macOS's error `darwin`, or `None` if Linux has no name for it, as for 0, which is no error.
+fn named(darwin: u32) -> Option<u32> {
+    let Ok(place) = usize::try_from(darwin) else { return None };
+    match LINUX_ERRORS.get(place) {
+        Some(&linux) if linux != 0 => Some(u32::from(linux)),
+        _ => None,
+    }
+}
+
 /// What the runtime gives for an error of a call to macOS.
 pub fn linux_error(darwin: u32) -> u32 {
     if darwin == 0 {
         return 0;
     }
-    match LINUX_ERRORS.get(darwin as usize) {
-        Some(&linux) if linux != 0 => linux as u32,
-        _ => darwin.wrapping_add(ONLY_DARWINS),
+    match named(darwin) {
+        Some(linux) => linux,
+        None => darwin.wrapping_add(ONLY_DARWINS),
     }
 }
 
@@ -43,7 +52,7 @@ pub fn darwin_error(linux: i32) -> Option<i32> {
     }
     let linux = linux.cast_unsigned();
     // A later macOS may have more errors than this table, and the runtime gives them this way too.
-    if linux > ONLY_DARWINS + LAST_ERROR {
+    if linux > ONLY_DARWINS.wrapping_add(LAST_ERROR) {
         return Some(linux.wrapping_sub(ONLY_DARWINS).cast_signed());
     }
     let mut darwin: u32 = 1;
@@ -61,9 +70,9 @@ pub fn named_in_linux(darwin: i32) -> Option<i32> {
     if darwin <= 0 {
         return None;
     }
-    match LINUX_ERRORS.get(darwin.cast_unsigned() as usize) {
-        Some(&linux) if linux != 0 => Some(linux as i32),
-        _ => None,
+    match named(darwin.cast_unsigned()) {
+        Some(linux) => Some(linux.cast_signed()),
+        None => None,
     }
 }
 
