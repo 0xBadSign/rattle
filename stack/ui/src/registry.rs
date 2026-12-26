@@ -4,8 +4,8 @@
 //! directory, and `install` copies one into a project's `components` directory
 //! without replacing an existing file.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 /// Lists the component names in `registry`, sorted by name.
@@ -39,7 +39,8 @@ pub fn list(registry: &Path) -> io::Result<Vec<String>> {
 ///
 /// The source is read before anything is written. Canonical paths keep the
 /// source inside the registry and the destination inside the project, even
-/// when a folder is a link. An existing destination is refused, so installing
+/// when a folder is a link, and on Linux also when one becomes a link while
+/// this runs. An existing destination is refused, so installing
 /// a component cannot overwrite local work.
 pub fn install(registry: &Path, name: &str, project: &Path) -> io::Result<PathBuf> {
     if !valid_name(name) {
@@ -53,7 +54,8 @@ pub fn install(registry: &Path, name: &str, project: &Path) -> io::Result<PathBu
     let source = registry_root.join(format!("{name}.rs"));
     let source = canonical_path(&source)?;
     contain(&source, &registry_root)?;
-    let bytes = fs::read(&source).map_err(|error| at(&source, error))?;
+    let mut bytes = Vec::new();
+    open_inside(&source, &registry_root)?.read_to_end(&mut bytes).map_err(|error| at(&source, error))?;
 
     fs::create_dir_all(project).map_err(|error| at(project, error))?;
     let project_root = canonical_path(project)?;
@@ -83,13 +85,62 @@ pub fn install(registry: &Path, name: &str, project: &Path) -> io::Result<PathBu
         }
         Err(error) => return Err(at(&requested_destination, error)),
     };
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&destination)
-        .map_err(|error| at(&destination, error))?;
+    let mut file = create_inside(&destination, &project_root)?;
     file.write_all(&bytes).map_err(|error| at(&destination, error))?;
     Ok(requested_destination)
+}
+
+/// Opens `source`, a canonical path in `root`, and then asks what was opened:
+/// who can write the tree can put a link there, or a linked folder above it,
+/// between the check of the path and the open. Unix sees a link at the end of
+/// the path, and Linux, which can name what a handle holds, one above it too.
+pub(crate) fn open_inside(source: &Path, root: &Path) -> io::Result<File> {
+    let file = File::open(source).map_err(|error| at(source, error))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let held = file.metadata().map_err(|error| at(source, error))?;
+        let named = fs::symlink_metadata(source).map_err(|error| at(source, error))?;
+        if (held.dev(), held.ino()) != (named.dev(), named.ino()) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is a link to what may be outside {}", source.display(), root.display()),
+            ));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    contain(&held_path(&file)?, root)?;
+    #[cfg(not(unix))]
+    let _ = root;
+    Ok(file)
+}
+
+/// Creates the new file `destination`, whose folder was found to be in `root`.
+/// On Linux the folder is opened first, looked at through that handle, and the
+/// file is made through it too, so a link put in the folder's place afterwards
+/// changes nothing. Elsewhere there is a moment between the check and this.
+pub(crate) fn create_inside(destination: &Path, root: &Path) -> io::Result<File> {
+    let mut create = OpenOptions::new();
+    create.write(true).create_new(true);
+    #[cfg(target_os = "linux")]
+    if let (Some(folder), Some(name)) = (destination.parent(), destination.file_name()) {
+        use std::os::fd::AsRawFd;
+        let held = File::open(folder).map_err(|error| at(folder, error))?;
+        contain(&held_path(&held)?, root)?;
+        let through = PathBuf::from(format!("/proc/self/fd/{}", held.as_raw_fd())).join(name);
+        return create.open(through).map_err(|error| at(destination, error));
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = root;
+    create.open(destination).map_err(|error| at(destination, error))
+}
+
+/// Where the file that `file` holds is now.
+#[cfg(target_os = "linux")]
+fn held_path(file: &File) -> io::Result<PathBuf> {
+    use std::os::fd::AsRawFd;
+    let link = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+    fs::read_link(&link).map_err(|error| at(&link, error))
 }
 
 /// Canonicalizes a path and keeps its path in any error.

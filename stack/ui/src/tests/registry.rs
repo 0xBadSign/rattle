@@ -179,3 +179,38 @@ fn an_installed_fixture_compiles_and_renders() {
     assert_eq!(String::from_utf8(ran.stdout).unwrap(), "<section class=\"card\">Hello</section>\n");
     fs::remove_dir_all(&work).unwrap();
 }
+
+// What another writer can leave between the check of a path and its use:
+// a link where the checked file or folder was.
+#[test]
+#[cfg(all(unix, panic = "unwind"))]
+fn a_link_put_in_place_after_the_check_is_seen_at_the_open() {
+    use crate::registry::{create_inside, open_inside};
+    let work = folder("swapped");
+    let registry = work.join("registry");
+    let project = work.join("project");
+    let outside = work.join("outside");
+    fixture(&registry);
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("card.rs"), "secret").unwrap();
+    let root = fs::canonicalize(&registry).unwrap();
+    assert!(open_inside(&root.join("card.rs"), &root).is_ok());
+
+    std::os::unix::fs::symlink(outside.join("card.rs"), root.join("swapped.rs")).unwrap();
+    let error = open_inside(&root.join("swapped.rs"), &root).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+
+    if cfg!(target_os = "linux") {
+        std::os::unix::fs::symlink(&outside, root.join("sub")).unwrap();
+        let error = open_inside(&root.join("sub/card.rs"), &root).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+
+        let root = fs::canonicalize(&project).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("components")).unwrap();
+        let error = create_inside(&root.join("components/new.rs"), &root).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+        assert!(!outside.join("new.rs").exists());
+    }
+    fs::remove_dir_all(&work).unwrap();
+}
