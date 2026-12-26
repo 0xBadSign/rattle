@@ -1861,3 +1861,4 @@ files:
   - {"path": "antt/tools/match-faults/run.py", "change": "edited", "why": "Scratch folders are emptied and written only where they were checked; no write goes through a link"}
   - {"path": "antt/tools/second-reading/run.py", "change": "edited", "why": "Scratch folders are emptied and written only where they were checked; no write goes through a link"}
   - {"path": "antt/tools/statement-faults/run.py", "change": "edited", "why": "Scratch folders are emptied and written only where they were checked; no write goes through a link"}
+  - {"path": "antt/tools/shown-private/migrate.py", "change": "edited", "why": "migrate edits only files in ROOT or in a folder named with --also"}

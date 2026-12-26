@@ -2,7 +2,7 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
-"""migrate.py [--abbrev-users pub|abbrev] [--dry-run] ROOT < OUTPUT-OF-antt-check
+"""migrate.py [--abbrev-users pub|abbrev] [--dry-run] [--also DIR]... ROOT < OUTPUT-OF-antt-check
 
 Mends the texts that antt now refuses: something private where other modules can come to see it. That is the body of an 'abbrev pub' or
 'unfoldable pub' definition, what unfolds in it, and the signature of a 'pub' declaration.
@@ -17,12 +17,15 @@ For each refusal it takes one of the ways out that the refusal names:
   * an 'unfold … in' opens what the line does not: the names go onto the line. MIND: that seals an 'abbrev' that had no line.
 Which way is right is the author's to say: read the diff. Run 'antt check' again afterward, and the tool again, until nothing is refused: a refusal lists the
 names of one definition at a time, and what is put on a line is held to the rule in its turn.
+A refusal's file is taken from a line of text, which a file's own name can imitate: a file is edited only if it lies in ROOT, links
+resolved. Where texts of ROOT are links into another folder, name that folder with --also.
 A private definition of ANOTHER file (a module above) is not mended: "the signature of p was not found", and the tool exits 1.
 
 --self-test runs the tool on texts of its own."""
 
 import os
 import re
+import stat
 import sys
 import tempfile
 
@@ -30,8 +33,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # (importing antt_words must leave no __pycache__ in the source tree)
 sys.dont_write_bytecode = True
 try:
+    from .. import antt_files
     from ..antt_words import ANY_MARKS, MARKS
 except ImportError:  # run by its path
+    import antt_files
     from antt_words import ANY_MARKS, MARKS
 
 # (antt writes 'FILE:L:C: Scope: in `x`: …' or '… (in `x`)'; Rattle's driver writes 'FILE:L:C: error: `x`: …'. The names are a list and nothing else.)
@@ -161,15 +166,21 @@ def marked(lines, name, word, at):
     return None
 
 
-def migrate(root, output, word, dry):
+def migrate(root, output, word, dry, also=()):
     by_file, said = {}, []
     for f, line, names, user, how, offers in refusals(output):
         by_file.setdefault(f, []).append(
             (line, names, user, how, word if offers else "pub")
         )
     for f, found in sorted(by_file.items()):
-        path = os.path.join(root, f)
-        lines = open(path, encoding="utf-8").read().split("\n")
+        path = os.path.realpath(os.path.join(root, f))
+        if not any(antt_files.within(path, top) for top in (root, *also)):
+            said.append(
+                "%s: left: it leads out of %s (--also names a folder that links may lead into)"
+                % (antt_files.one_line(f), root)
+            )
+            continue
+        lines = antt_files.read_text(path).split("\n")
         # (from the bottom up, so that a line that is put in moves nothing that is still to be found by its number)
         for line, names, user, how, word in sorted(found, reverse=True):
             if how != "mark":
@@ -186,7 +197,8 @@ def migrate(root, output, word, dry):
                         % (f, wrong or "done", word, n, user)
                     )
         if not dry:
-            open(path, "w", encoding="utf-8").write("\n".join(lines))
+            mode = stat.S_IMODE(os.lstat(path).st_mode)
+            antt_files.write(path, "\n".join(lines), mode=mode)
     return said
 
 
@@ -225,6 +237,14 @@ def self_test():
         open(os.path.join(d, "src/A.antt"), "w", encoding="utf-8").write(text)
         said = migrate(d, out, "pub", False)
         got = open(os.path.join(d, "src/A.antt"), encoding="utf-8").read()
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "root/src"))
+        outside = os.path.join(d, "outside.antt")
+        open(outside, "w", encoding="utf-8").write(text)
+        out_of_root = out.replace("src/A.antt", "../outside.antt")
+        said_out = migrate(os.path.join(d, "root"), out_of_root, "pub", False)
+        assert len(said_out) == 1 and ": left: " in said_out[0], said_out
+        assert open(outside, encoding="utf-8").read() == text
     assert got == want, "\n" + got
     assert len(said) == 10 and all(": done: " in s for s in said), said
     print("shown-private: self-test passed")
@@ -242,11 +262,18 @@ if __name__ == "__main__":
         del args[k : k + 2]
         if word not in ("pub", "abbrev"):
             sys.exit("--abbrev-users takes pub or abbrev")
+    also = []
+    while "--also" in args:
+        k = args.index("--also")
+        if k + 1 == len(args):
+            sys.exit("--also takes a folder")
+        also.append(args[k + 1])
+        del args[k : k + 2]
     dry = "--dry-run" in args
     args = [a for a in args if a != "--dry-run"]
     if len(args) != 1:
         sys.exit(__doc__)
-    said = migrate(args[0], sys.stdin.read(), word, dry)
+    said = migrate(args[0], sys.stdin.read(), word, dry, also)
     for s in said:
         print(s)
     sys.exit(0 if all(": done: " in s for s in said) else 1)
