@@ -1719,7 +1719,7 @@ CONTROLS = [
      "!selection.isEmpty ? await",
      "editor::the_extension_formats_and_translates_with_the_real_program"),
     ("ui", "ui/editor/extension.js",
-     "if (said) vscode.window.showWarningMessage(`ui: ${said}`);",
+     "if (said) vscode.window.showWarningMessage(plain(said));",
      "void said;",
      "editor::the_extension_formats_and_translates_with_the_real_program"),
     ("ui", "ui/editor/package.json",
