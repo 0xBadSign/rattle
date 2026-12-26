@@ -82,6 +82,31 @@ impl<X: Clone + Eq + Hash> PerItem<X> {
     }
 }
 
+/// An id that gets a row is below this. The table of rows is as long as its highest id (globals.rs), so an id costs what those below
+/// it do: here a few MB of each copy of the table, and 75 MB at 2^31.
+const ID_END: u64 = 1 << 26;
+/// The pages of 4096 ids that may hold rows, beside one for each 16 items. A page takes up to 32 KB of each copy of the table.
+const FREE_PAGES: usize = 512;
+
+/// The pages that hold rows, by table and by id over 4096, and how many parts have put a row there.
+#[derive(Default)]
+struct Pages {
+    open: HashSet<(u8, u64)>,
+    rows: usize,
+}
+
+/// The table and page of the row that a part writes under its own id.
+fn page_of(p: &Part) -> Option<(u8, u64)> {
+    let table = match p.body {
+        Body::Def(..) | Body::BuiltIn(_) => 0,
+        Body::Data(..) => 1,
+        Body::Record(..) => 2,
+        Body::BindOp(..) => 3,
+        _ => return None,
+    };
+    Some((table, p.id >> 12))
+}
+
 /// What the grammar knows of an item.
 #[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub enum Item {
@@ -109,6 +134,9 @@ pub struct Items {
     /// the data declarations that an item's texts eliminate or have literals of
     pub uses: Arc<PerItem<Arc<[u64]>>>,
     bound: Arc<[OnceLock<u64>; 3]>,
+    /// for books::reach, what it has found of an item
+    pub reach: Arc<PerItem<u64>>,
+    pages: Arc<Mutex<Pages>>,
     /// `bound`, as it was at the last `refresh`
     pub sorts: [Option<u64>; 3],
     /// how many parts came on trust
@@ -136,6 +164,8 @@ impl Items {
             all: self.all.clone(),
             uses: self.uses.clone(),
             bound: self.bound.clone(),
+            reach: self.reach.clone(),
+            pages: self.pages.clone(),
             sorts: self.sorts,
             trusted: 0,
         }
@@ -162,7 +192,26 @@ impl Items {
         want(ok, NO_FRAME)
     }
 
+    /// Whether the table of rows may grow for this part. It can only refuse, with the limit of ids, and stores nothing.
+    fn room(&self, p: &Part) {
+        let Some(page) = page_of(p) else {
+            return;
+        };
+        let pages = self.pages.lock().expect("pages");
+        let full = !pages.open.contains(&page) && pages.open.len() >= FREE_PAGES + pages.rows / 16;
+        // (the lock is let go first: a stop that unwinds through it would poison it for the next reader)
+        drop(pages);
+        if p.id >= ID_END || full {
+            stop(Stop::Limit(6))
+        }
+    }
+
     pub fn add(&mut self, p: &Part) {
+        if let Some(page) = page_of(p) {
+            let mut pages = self.pages.lock().expect("pages");
+            pages.open.insert(page);
+            pages.rows += 1;
+        }
         match &p.body {
             Body::Def(_, 3, ..) => self.all.set(0, p.id, Item::Symbol),
             Body::Def(_, kind, ..) => self.all.set(0, p.id, Item::Def(p.arity, *kind == 4)),
@@ -975,6 +1024,7 @@ pub fn walk(
     bytes: u64,
 ) -> Res<(Vec<usize>, Res)> {
     items.takes(p)?;
+    items.room(p);
     count_u32(p.nodes.len());
     let own = if let Body::Data(_, params, sorts, cons) = &p.body {
         Some(counts(p, params, sorts, cons))
@@ -1076,5 +1126,42 @@ mod tests {
             let why = std::panic::catch_unwind(|| count_u32(over)).unwrap_err();
             assert!(matches!(why.downcast_ref::<Stop>(), Some(Stop::Limit(0))));
         }
+    }
+
+    /// The start of the answer to the axiom `Type 0` under this id. The first part of a door tells the level.
+    fn axiom(door: &mut crate::Door, id: u64, first: bool) -> [u8; 2] {
+        let level: &[u64] = if first { &[4, 0, 0, 0] } else { &[4, 0] };
+        let (mut frame, mut answer) = (Vec::new(), Vec::new());
+        let head = [1 << 21, 1 << 21, 1, id, 1];
+        crate::books::put(&mut frame, &[&head[..], level, &[0, 0, 1, 0]].concat());
+        assert!(door.exchange(&frame, 0, &mut answer));
+        [answer[0], answer[1]]
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "too long for Miri")]
+    fn an_id_far_above_all_others_meets_the_limit_of_ids() {
+        let mut door = crate::Kernel::open().connect();
+        assert_eq!(axiom(&mut door, ID_END - 1, true)[0], 0);
+        for id in [ID_END, (1 << 31) - 1] {
+            assert_eq!(axiom(&mut door, id, false), [3, 6]);
+        }
+        assert_eq!(axiom(&mut door, 0, false)[0], 0);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "too long for Miri")]
+    fn ids_spread_over_many_pages_meet_the_limit_of_ids() {
+        let mut door = crate::Kernel::open().connect();
+        // (546 is the first count of rows, each on a page of its own, that reaches 512 and one for each 16)
+        for k in 0..546 {
+            assert_eq!(axiom(&mut door, k * 4096, k == 0)[0], 0, "page {k}");
+        }
+        assert_eq!(axiom(&mut door, 546 * 4096, false), [3, 6]);
+        // (a page that is open takes more, and each 16 rows open another)
+        for id in 1..17 {
+            assert_eq!(axiom(&mut door, id, false)[0], 0);
+        }
+        assert_eq!(axiom(&mut door, 546 * 4096, false)[0], 0);
     }
 }

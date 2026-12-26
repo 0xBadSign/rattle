@@ -246,7 +246,7 @@ files:
   - {"path": "x86-model/x86-run/docs/DETAILS.md", "change": "edited", "why": "x86-run bars TIOCSTI keystroke injection (#455)"}
   - {"path": "rattle/compiler/backend/refinement/linux/tests/src/lib.rt", "change": "edited", "why": "SPDX header on the refinement test crates (#479) (#479)"}
   - {"path": "rattle/compiler/backend/refinement/x86/tests/src/lib.rt", "change": "edited", "why": "SPDX header on the refinement test crates (#479) (#479)"}
-  - {"path": "antt/docs/kernel/proved.md", "change": "edited", "why": "The proved kernel runs on macOS"}
+  - {"path": "antt/docs/kernel/proved.md", "change": "edited", "why": "The proved kernel runs on macOS; names that limit of ids; says where steps beside wide numerals count for more; says what of a walk counts"}
   - {"path": "antt/crates/antt-elab/src/tests/elab.rs", "change": "edited", "why": "Mutual blocks cut by call components (#488)"}
   - {"path": "antt/crates/antt-elab/src/tests/matches_words_of_texts.rs", "change": "edited", "why": "Mutual blocks cut by call components (#488); the refused `unfold … in` names a variable bound inside the form, and one over a call's result is admitted (#31)"}
   - {"path": "antt/crates/antt-elab/src/tests/matter_matches.golden.txt", "change": "edited", "why": "Mutual blocks cut by call components (#488)"}
@@ -1425,8 +1425,8 @@ files:
   - {"path": "antt/kernels/proved/Cargo.toml", "change": "edited", "why": "Two test programs, for frames that are refused"}
   - {"path": "antt/kernels/proved/src/lib.rs", "change": "edited", "why": "Tables are made after the grammar has taken a part, limits are read within the refusal of a frame, and the trial for overflow checks loses no panic hook"}
   - {"path": "antt/kernels/proved/src/census.rs", "change": "edited", "why": "A closed or unknown table is counted as absent"}
-  - {"path": "antt/kernels/proved/kernel/src/advice/cof.rs", "change": "edited", "why": "The memo of opened faces is cleared at the start of every task"}
-  - {"path": "antt/kernels/proved/kernel/src/advice/native.rs", "change": "edited", "why": "The reads of a definition of id 0 are noted too"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/cof.rs", "change": "edited", "why": "The memo of opened faces is cleared at the start of every task; its own work is no walk: counts it with spend"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/native.rs", "change": "edited", "why": "The reads of a definition of id 0 are noted too; a power with exponent zero counts the reading of its base; the other work of a task that has met a wide numeral counts for more; a walk beside a wide numeral counts for more, not every step"}
   - {"path": "antt/kernels/judge/src/bind.rs", "change": "edited", "why": "Bindings happen one at a time, under the lock of the gifts"}
   - {"path": "antt/kernels/judge/src/door.rs", "change": "edited", "why": "Every build counts the frames in progress, which a binding asks for, and a test shows that an overflow panics"}
   - {"path": "antt/kernels/judge/src/globals.rs", "change": "edited", "why": "The count of frames in progress"}
@@ -1440,7 +1440,7 @@ files:
   - {"path": "antt/crates/antt-text/src/wire.rs", "change": "edited", "why": "A number with more bits than 64 is refused, not cut"}
   - {"path": "antt/crates/antt-tree/src/bytes.rs", "change": "edited", "why": "A number with more bits than fit is refused, not cut"}
   - {"path": "antt/crates/antt-values/src/globals/load.rs", "change": "edited", "why": "A number with more bits than fit is refused, not cut"}
-  - {"path": "antt/kernels/proved/src/books.rs", "change": "edited", "why": "A rank of more than 128 bits is refused"}
+  - {"path": "antt/kernels/proved/src/books.rs", "change": "edited", "why": "A rank of more than 128 bits is refused; keeps for each item whether texts occur and how wide its written numerals are, and reports the steps as counted; reach keeps the widest written numeral only"}
   - {"path": "rattle/compiler/antt-facade/src/compute.rs", "change": "edited", "why": "Bytes are read from a whole list only"}
   - {"path": "rattle/bazel/proofs.bzl", "change": "edited", "why": "The two file words and the logic word go through one check for an equals sign"}
   - {"path": "rattle/bazel/dev.bzl", "change": "edited", "why": "A word for the compiler goes through the check for an equals sign"}
@@ -1598,7 +1598,7 @@ files:
   - {"path": "antt/crates/antt-terms/src/error.rs", "change": "edited", "why": "A refusal keeps its reads in first-read order when it meets what was found."}
   - {"path": "antt/crates/antt-terms/src/tests.rs", "change": "edited", "why": "Tests for the order of a refusal's reads."}
   - {"path": "antt/crates/antt-terms/src/trace.rs", "change": "edited", "why": "A refusal keeps its reads in first-read order when it meets what was found."}
-  - {"path": "antt/kernels/proved/src/grammar.rs", "change": "edited", "why": "A grammar count that overflows is refused instead of wrapping, the lock is let go before a count stops the walk, and casts stay out of the grammar."}
+  - {"path": "antt/kernels/proved/src/grammar.rs", "change": "edited", "why": "A grammar count that overflows is refused instead of wrapping, the lock is let go before a count stops the walk, and casts stay out of the grammar.; the table of items grows with the items, not with their ids: a limit of ids, and its tests; holds what books::reach finds of an item"}
   - {"path": "rattle/compiler/syntax/expand/src/contracts.rt", "change": "edited", "why": "A macro contract with 0b1010, 0o17 or 0x_ff is read."}
   - {"path": "rattle/compiler/syntax/expand/src/rs_text.rt", "change": "edited", "why": "A bare carriage return in a plain comment of a .rs file is read."}
   - {"path": "rattle/compiler/syntax/expand/tests/src/characters.rt", "change": "edited", "why": "Tests for the syntax mends."}
@@ -1921,3 +1921,12 @@ files:
   - {"path": "antt/crates/antt-elab/src/session/options.rs", "change": "edited", "why": "A module name that is no single file name lies under the cache folder by its hash"}
   - {"path": "antt/crates/antt-elab/src/lib.rs", "change": "edited", "why": "The module that reads a named file up to a bound"}
   - {"path": "antt/crates/antt-export/src/main.rs", "change": "edited", "why": "A core file is read up to a bound"}
+  - {"path": "antt/kernels/judge/src/load.rs", "change": "edited", "why": "A part whose stated types name more than 2^24 items together meets the limit of rows"}
+  - {"path": "antt/kernels/judge/tests/door.rs", "change": "edited", "why": "A test of that limit"}
+  - {"path": "antt/docs/kernel/wire.md", "change": "edited", "why": "Names that limit of rows; states the proved kernel's limit of ids; states the proved kernel's count beside wide numerals; the same, for the steps reported"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/check.rs", "change": "edited", "why": "its own work is no walk: counts it with spend"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/code.rs", "change": "edited", "why": "its own work is no walk: counts it with spend"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/conv.rs", "change": "edited", "why": "its own work is no walk: counts it with spend"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/data.rs", "change": "edited", "why": "its own work is no walk: counts it with spend"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/kan.rs", "change": "edited", "why": "its own work is no walk: counts it with spend"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/mod.rs", "change": "edited", "why": "tick counts a walk in bulk beside a wide numeral; spend is for advice itself"}
