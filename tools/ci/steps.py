@@ -132,6 +132,8 @@ def script_steps():
         PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_notices_sh.py"], skip=linux)
     add("tests-windows-sh", "scripts", "unit tests of the script that builds the compiler for Windows",
         PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_windows_sh.py"], skip=linux)
+    add("tests-image-sh", "scripts", "unit tests of the build of the compiler's image",
+        PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_image_sh.py"], skip=linux)
     add("tests-check-image", "scripts", "unit tests of the independent reader of PE images",
         PY + ["-m", "unittest", "discover", "-s", "rattle/compiler/backend/pe/check", "-p", "test_*.py"])
     add("tests-build-name", "scripts", "which crate name the release's build.sh gives a program",
