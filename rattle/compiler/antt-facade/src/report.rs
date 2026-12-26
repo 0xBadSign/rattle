@@ -23,6 +23,7 @@ use crate::handles::Handles;
 use crate::outline::Names;
 use crate::pieces::without_pieces;
 use crate::project::JOINER;
+use crate::values;
 
 /// The location id of an error that isn't in a file, a snippet or a definition.
 pub const NO_LOCATION: u32 = u32::MAX;
@@ -86,6 +87,8 @@ pub struct Error {
     /// The bytes at fault, if the error is in a file or a snippet.
     range: Option<Range<u32>>,
     is_undefined: bool,
+    /// Whether the message gives values at which a goal fails.
+    has_values: bool,
     message: String,
 }
 
@@ -114,6 +117,10 @@ impl Error {
         &self.message
     }
 
+    pub(crate) fn has_values(&self) -> bool {
+        self.has_values
+    }
+
     pub(crate) fn has_location(&self) -> bool {
         self.location_id != NO_LOCATION
     }
@@ -123,6 +130,7 @@ impl Error {
             location_id,
             range: Some(range),
             is_undefined: false,
+            has_values: false,
             message: message.to_string(),
         }
     }
@@ -132,6 +140,7 @@ impl Error {
             location_id: NO_LOCATION,
             range: None,
             is_undefined: false,
+            has_values: false,
             message,
         }
     }
@@ -203,6 +212,7 @@ pub(crate) fn errors_in(
     for error in found.chain(&module.stopped).filter(|error| is_cause(error)) {
         errors.push(Error {
             is_undefined: error.hosts() == Some(UNDEFINED),
+            has_values: values::are_in(error),
             ..error_at(error.span, explain(error))
         });
     }

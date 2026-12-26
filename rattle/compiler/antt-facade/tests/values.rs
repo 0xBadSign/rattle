@@ -1,0 +1,288 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Values at which a refused goal fails, in the names and the notation of a host's authors.
+
+use std::path::PathBuf;
+
+use antt_facade::Error;
+use antt_facade::Fields;
+use antt_facade::Files;
+use antt_facade::Module;
+use antt_facade::NO_LOCATION;
+use antt_facade::Path;
+use antt_facade::Project;
+use antt_facade::Term;
+
+/// By their names in antt, by which the facade knows the values of the host's types.
+const LIBRARIES: [(&str, &str, &str); 8] = [
+    ("std", "Path", "infix 4 ◌≡◌
+abbrev pub ◌≡◌ {ℓ} : {A : Type ℓ} → A → A → Type ℓ
+◌≡◌ {A} a b = Path A a b
+"),
+    ("std", "Bool", "pub data Bool : Type 0 where
+  false true : Bool
+"),
+    ("std", "List/Defs", "infixr 5 ◌∷◌
+pub data List {ℓ} (A : Type ℓ) : Type ℓ where
+  [] : List A
+  ◌∷◌ : A → List A → List A
+"),
+    ("std", "List", "pub mod Defs
+pub from std.List.Defs use List, [], ◌∷◌
+"),
+    ("std", "Option", "pub data Option {ℓ} (A : Type ℓ) : Type ℓ where
+  none : Option A
+  some : A → Option A
+"),
+    ("native", "List", "from Prim.Native.Nat use suc, zero, ℕ
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub length {ℓ} : {A : Type ℓ} → List A → ℕ
+length [] = zero
+length (_ ∷ rest) = suc (length rest)
+
+abbrev pub get_elem? {ℓ} : {A : Type ℓ} → List A → ℕ → Option A
+get_elem? [] _ = none
+get_elem? (first ∷ _) zero = some first
+get_elem? (_ ∷ rest) (suc i) = get_elem? rest i
+"),
+    ("RattleIntegers", "Integer", "from Prim.Native.Nat use ℕ
+pub data ℤ : Type 0 where
+  pos negsuc : ℕ → ℤ
+"),
+    ("RattleIeee", "Float", "from Prim.Native.Nat use ℕ
+from RattleIntegers.Integer use ℤ
+from std.Bool use Bool
+pub data Float : Type 0 where
+  nan : Bool → Bool → ℕ → Float
+  inf : Bool → Float
+  fin : Bool → ℕ → ℤ → Float
+"),
+];
+
+const NAMES: &str = "pub from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌, ◌<◌
+pub from RattleIntegers.Integer use ℤ, negsuc, pos
+pub from RattleIeee.Float use Float, fin, inf, nan
+pub from native.List use get_elem?, length
+pub from std.Bool use Bool, false, true
+pub from std.List use List, [], ◌∷◌
+pub from std.Option use Option, none, some
+pub from std.Path use ◌≡◌
+
+unfoldable pub shut : ℕ → ℕ
+shut n = n
+";
+
+const START: &str = "all that is known holds, and the goal fails, at ";
+
+fn path(names: &[&str]) -> Path {
+    let mut path = Path::default();
+    names.iter().for_each(|name| path.push(name));
+    path
+}
+
+fn cache(test: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("antt-facade-values-{}-{test}", std::process::id()))
+}
+
+/// The libraries that the host's goals mention.
+fn add_logic(project: &mut Project) {
+    for library in ["std", "native", "RattleIntegers", "RattleIeee"] {
+        let (mut files, mut lines) = (Files::default(), String::new());
+        for (_, module, text) in LIBRARIES.iter().filter(|it| it.0 == library) {
+            files.add(&format!("{module}.antt"), text, NO_LOCATION);
+            if !module.contains('/') {
+                lines.push_str(&format!("pub mod {module}\n"));
+            }
+        }
+        files.add("Lib.antt", &lines, NO_LOCATION);
+        project.add_files(&path(&[library]), files);
+    }
+
+    let mut files = Files::default();
+    files.add("Lib.antt", NAMES, NO_LOCATION);
+    project.add_files(&path(&["Host", "names"]), files);
+}
+
+/// Adds the calls that the host's default tactic makes for each claim.
+fn add_calls(project: &mut Project, claims: &[&str], unfolds: bool) {
+    let names = path(&["Host", "names"]);
+
+    // The host puts each step's facts in a record that opens the one of the step before.
+    let steps = path(&["Host", "steps"]);
+    let mut records = Module::default();
+    records.open(names.clone());
+    let text = |it| Term::snippet(it, 0, NO_LOCATION, "");
+    let mut first = Fields::default();
+    first.push("args", text("record {a : ℕ}"));
+    first.push("if-a", text("record {value : ℕ}"));
+    records.define("First", Term::Universe(0), Term::Declared(first), false, NO_LOCATION);
+    let mut second = Fields::default();
+    second.push("before", Term::opened(Term::global(steps.clone(), "First")));
+    second.push("is", text("before.if-a.value ≡ before.args.a"));
+    records.define("Second", Term::Universe(0), Term::Declared(second), false, NO_LOCATION);
+
+    let mut calls = Module::default();
+    calls.open(names.clone());
+    calls.open(steps.clone());
+    if unfolds {
+        calls.unfold_for_values(names.clone(), "shut");
+    }
+    for (claim, at) in claims.iter().zip(0..) {
+        let ty = Term::snippet(claim, 0, NO_LOCATION, "");
+        let call = |name: &str| Term::tactic(name, Fields::default());
+        let mut both = Fields::default();
+        for name in ["grind_qf", "omega"] {
+            both.push("", call(name));
+        }
+        let mut call = Term::tactic("first_of", both);
+        if claim.starts_with("(known") {
+            call = Term::lambda("known", call);
+        }
+        calls.define(&format!("goal-{at}"), ty, call, true, at);
+    }
+
+    project.add_module(&steps, records);
+    project.add_module(&path(&["Host", "calls"]), calls);
+}
+
+/// Has those calls prove each claim, and returns the errors in their order.
+fn refusals(test: &str, claims: &[&str], unfolds: bool) -> Vec<Error> {
+    let mut project = Project::default();
+    add_logic(&mut project);
+    add_calls(&mut project, claims, unfolds);
+    errors_of(project, test)
+}
+
+fn errors_of(project: Project, test: &str) -> Vec<Error> {
+    let report = antt_facade::check(project, cache(test).to_str().unwrap(), 2);
+    let mut errors = Vec::from_iter((0..report.error_count()).map(|index| report.error(index)));
+    errors.sort_by_key(Error::location_id);
+    errors
+}
+
+/// The values in the first line of each refusal, where it has them.
+fn values(errors: &[Error]) -> Vec<Option<&str>> {
+    let first = errors.iter().map(|it| it.message().lines().next());
+    first.map(|it| it?.strip_prefix(START)).collect()
+}
+
+fn goal(args: &str, facts: &str, claim: &str) -> String {
+    format!("(known : record {{args : record {{{args}}}{facts}}}) → {claim}")
+}
+
+#[test]
+fn says_values_as_an_author_writes_them() {
+    let cases = [
+        (goal("a : ℕ", "; small : args.a ≤ 4", "known.args.a ≤ 3"), "a = 4"),
+        (goal("o : Option ℕ", "", "known.args.o ≡ some 0"), "o = None"),
+        (goal("o : Option ℕ", "; is : args.o ≡ some 2", "known.args.o ≡ none"), "o = Some(2)"),
+        (
+            goal("v : record {now : List ℕ}", "; is : args.v.now ≡ 7 ∷ 9 ∷ []", "known.args.v.now ≡ []"),
+            "v = [7, 9]",
+        ),
+        (
+            goal("b : Bool; n : ℤ", "; is : args.n ≡ negsuc 1", "(known.args.b ≡ true) × (known.args.n ≡ pos 1)"),
+            "b = false, n = -2",
+        ),
+        (
+            goal("x : Float", "; is : args.x ≡ fin true 3 (negsuc 0)", "known.args.x ≡ inf false"),
+            "x = -1.5",
+        ),
+        (
+            goal("x : Float", "; is : args.x ≡ nan false true 0", "known.args.x ≡ inf true"),
+            "x = NaN (quiet, payload 0)",
+        ),
+        (goal("x : Float", "; is : args.x ≡ inf true", "known.args.x ≡ inf false"), "x = -inf"),
+        (
+            goal("", "; loop-i : record {i : ℕ; i-initial : ℕ; same : i ≡ i-initial}", "known.loop-i.i ≤ 5"),
+            "now.i = 6",
+        ),
+        (goal("", "; if-a : record {value : ℕ}", "known.if-a.value ≤ 5"), "if-a.value = 6"),
+    ];
+
+    let claims = Vec::from_iter(cases.iter().map(|it| it.0.as_str()));
+    let errors = refusals("notation", &claims, false);
+    let expected = Vec::from_iter(cases.iter().map(|it| Some(it.1)));
+    assert_eq!(values(&errors), expected, "{errors:#?}");
+}
+
+/// The length and the elements that a goal names, where it doesn't name the list itself.
+#[test]
+fn says_the_parts_of_a_list() {
+    let facts = "; three : length args.v.now ≡ 3; first : get_elem? args.v.now 0 ≡ some 7; at : ℕ";
+    let claims = [goal("v : record {now : List ℕ}", facts, "known.at ≤ 5")];
+    let errors = refusals("parts", &claims.each_ref().map(String::as_str), false);
+    assert_eq!(values(&errors), [Some("v.len() = 3, v[0] = 7, at = 6")], "{errors:#?}");
+}
+
+#[test]
+fn leaves_out_the_records_that_a_goal_opens() {
+    let claim = "(known : Second) → known.if-a.value ≤ 5";
+    let errors = refusals("opened", &[claim], false);
+    assert_eq!(values(&errors), [Some("a = 6, if-a.value = 6")], "{errors:#?}");
+}
+
+/// antt computes nothing with `shut` until it unfolds.
+#[test]
+fn unfolds_only_to_look_for_values() {
+    let fact = "; small : args.a ≤ shut 4";
+    let (is_false, is_true) = (
+        goal("a : ℕ", fact, "known.args.a ≤ 3"),
+        goal("a : ℕ", fact, "known.args.a ≤ 4"),
+    );
+    let claims = [is_false.as_str(), &is_true, "0 ≤ 1"];
+
+    let plain = refusals("shut", &claims, false);
+    assert_eq!(values(&plain), [None, None], "{plain:#?}");
+
+    // What would be proved with more unfolded is still refused, in the same words.
+    let errors = refusals("unfolded", &claims, true);
+    assert_eq!(values(&errors), [Some("a = 4"), None], "{errors:#?}");
+    assert_eq!(errors[1], plain[1]);
+}
+
+/// A step of a build gets the logic from a lower step, and hands its own goals on.
+#[test]
+fn unfolds_over_an_interface() {
+    let mut lower = Project::default();
+    add_logic(&mut lower);
+    for library in ["std", "native", "RattleIntegers", "RattleIeee"] {
+        lower.export(&path(&[library]));
+    }
+    lower.export(&path(&["Host", "names"]));
+    let logic = antt_facade::check(lower, cache("lower").to_str().unwrap(), 2);
+    assert_eq!(logic.error_count(), 0, "{:?}", logic.error(0));
+
+    let mut step = Project::default();
+    step.add_interface(logic.interface());
+    let claim = goal("a : ℕ", "; small : args.a ≤ shut 4", "known.args.a ≤ 3");
+    add_calls(&mut step, &[&claim], true);
+    step.export(&path(&["Host", "calls"]));
+    let errors = errors_of(step, "step");
+    assert_eq!(values(&errors), [Some("a = 4")], "{errors:#?}");
+}
+
+/// The run that looks for values leaves the cache as it was, so the next check still finds all in it.
+#[test]
+fn leaves_the_cache_alone() {
+    let claim = goal("a : ℕ", "; small : args.a ≤ shut 4", "known.args.a ≤ 3");
+    let claims = [claim.as_str(), "0 ≤ 1"];
+    let files_after = |unfolds| {
+        let test = format!("cache-{unfolds}");
+        refusals(&test, &claims, unfolds);
+        let (mut names, mut open) = (Vec::new(), vec![cache(&test)]);
+        while let Some(folder) = open.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                names.push(path.file_name().unwrap().to_owned());
+                open.extend(path.is_dir().then_some(path));
+            }
+        }
+        names.sort();
+        names
+    };
+    assert_eq!(files_after(true), files_after(false));
+}
