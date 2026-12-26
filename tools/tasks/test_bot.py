@@ -196,6 +196,47 @@ class Claiming(World):
         self.assertIsNone(self.state(n))
 
 
+class Progress(World):
+    def reads(self, start):
+        return [p for m, p in self.g.log[start:] if m == "GET" and p.split("?")[0].endswith("/reactions")]
+
+    def test_commands_that_were_done_are_not_asked_about_again_and_again(self):
+        n = self.task()
+        for _ in range(30):
+            self.g.advance(minutes=5)
+            self.send(n, "alice", "/claim")
+        start = len(self.g.log)
+        self.g.advance(minutes=5)
+        self.send(n, "alice", "/claim")
+        self.assertLessEqual(len(self.reads(start)), 3, self.reads(start))
+        start = len(self.g.log)
+        self.g.advance(minutes=5)
+        self.sweep()
+        self.assertLessEqual(len(self.reads(start)), 2, self.reads(start))
+
+    def test_an_old_comment_that_an_edit_made_a_command_is_still_done(self):
+        n = self.task()
+        event = self.g.say(n, "alice", "a word")
+        self.g.advance(minutes=5)
+        self.send(n, "bob", "/release")
+        self.g.advance(minutes=5)
+        c = self.g.comments[event["comment"]["id"]]
+        c.update(body="/claim", updated_at=self.g.stamp())
+        self.sweep()
+        self.assertEqual(self.holder(n), ["alice"])
+
+    def test_a_pull_request_does_not_take_a_task_that_waits_for_another(self):
+        n, open_b = self.task(), self.task("Open")
+        self.g.issues[n]["blocked"].append(open_b)
+        self.g.say(n, "alice", "I would like this")     # GitHub assigns only people who have commented
+        self.g.add_pr("alice", f"Fixes #{n}")
+        self.sweep()
+        self.assertEqual(self.holder(n), [])
+        self.g.issues[open_b].update(state="closed", state_reason="completed")
+        self.sweep()
+        self.assertEqual(self.holder(n), ["alice"])
+
+
 class Limits(World):
     def test_a_newcomer_holds_one_task_then_more_after_merged_pull_requests(self):
         a, c, d = self.task(), self.task(), self.task()
