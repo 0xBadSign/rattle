@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # unpack.test.sh: unpack.sh takes an archive with the pinned files, and no archive that has more.
-# Needs bsdtar and gcc. The tools that unpack.sh sets up first are stand-ins.
+# Needs Linux, bsdtar and make. The tools that unpack.sh sets up first are stand-ins.
 set -euo pipefail
 here=$(dirname "$(realpath "$0")")
 work=$(mktemp -d)

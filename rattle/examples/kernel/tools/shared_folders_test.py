@@ -2,12 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """What the harness does with a shared SCRATCH, a project name that is a path, and a library that nothing can be mutated in:
     python3 tools/shared_folders_test.py
-It plants folders of another account, so it runs as root on Linux only, as in a container."""
+The planted folders are open to everybody's writing, and as root they are also another account's, as an attacker's would be. Unix only."""
 import os, subprocess, sys, tempfile
 from pathlib import Path
 tools = Path(__file__).resolve().parent
-if not hasattr(os, "geteuid") or os.geteuid() != 0:
-    sys.exit("run as root on Linux: it makes folders that another account owns")
+if not hasattr(os, "getuid"):
+    sys.exit("needs Unix: the check is of a folder's owner and mode")
+def plant(folder):
+    if os.geteuid() == 0:
+        os.chown(folder, 65534, 65534)
+    folder.chmod(0o777)
 failed = []
 def run(code, scratch, seconds=60):
     env = dict(os.environ, SCRATCH=str(scratch), PYTHONDONTWRITEBYTECODE="1")
@@ -23,7 +27,7 @@ def say(good, what):
 base = Path(tempfile.mkdtemp()); base.chmod(0o755)
 victim = base / "victim"; victim.write_text("keep")
 for name in ("rattle-kernel-mutants", f"rattle-kernel-mutants-{os.getuid()}"):
-    d = base / name; d.mkdir(); os.symlink(victim, d / "x.level.0.core.antt"); os.chown(d, 65534, 65534); d.chmod(0o777)
+    d = base / name; d.mkdir(); os.symlink(victim, d / "x.level.0.core.antt"); plant(d)
 done = run("import mutate, fixtures as f\nmutate.mutated_files = lambda: [f.OWN / 'x']\nf.in_parallel = lambda g, xs: [g(x) for x in xs]\n"
            "f.name_of = lambda p: 'x.core.antt'\nmutate.mutants_of = lambda p: [('level', 0, 'planted')]\nmutate.written()\n", base)
 say(victim.read_text() == "keep" and done.returncode != 0, "60 another account's mutants folder is refused")
@@ -31,7 +35,7 @@ say(victim.read_text() == "keep" and done.returncode != 0, "60 another account's
 for name in ("rattle-kernel-controls", "rattle-kernel-programs"):
     base = Path(tempfile.mkdtemp()); base.chmod(0o755)
     for d in (base / name, base / f"{name}-{os.getuid()}"):
-        d.mkdir(); os.chown(d, 65534, 65534); d.chmod(0o777)
+        d.mkdir(); plant(d)
     env = f"import os; os.environ['TMPDIR'] = {str(base)!r}\n"
     done = run(env + "import controls, subprocess\nran = []\nsubprocess.run = lambda *a, **k: sys.exit('BUILD RAN')\nsys.argv = ['c', 'build']\ncontrols.main()\n", base)
     say("BUILD RAN" not in done.stderr and "only you" in done.stderr, f"53 another account's {name} is refused")

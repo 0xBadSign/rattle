@@ -19,6 +19,7 @@ exec "$@"
 """
 
 
+@unittest.skipUnless(hasattr(os, "wait4"), "bench.py measures with wait4")
 class PerfOutput(unittest.TestCase):
     def test_a_link_at_an_old_name_is_not_written_through(self):
         with tempfile.TemporaryDirectory() as folder:
