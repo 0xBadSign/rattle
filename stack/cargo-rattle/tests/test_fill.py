@@ -64,6 +64,18 @@ def one(source):
 
 
 class Fill(unittest.TestCase):
+    def test_a_bracket_in_a_literal_opens_nothing(self):
+        for literal in ("b'['", "'{'", "')'", "'\\''", "'\\u{7b}'", '"("', '"\\"{"', 'r#"}"{"#', "b'\\\\'", '"// {"', '"/* ("'):
+            body = COUNT.replace("b' '", literal) + "\npub fn after<'a>(x: &'a str, y: &'a str) -> u8 { 'top: loop { break 'top; } 0 }\n"
+            found = list(fill.functions(body))
+            self.assertEqual([f.name for f in found], ["count_words", "after"], literal)
+            self.assertEqual([loop.name for loop in fill.loops(found[0])], ["byte"], literal)
+            self.assertEqual(fill.tail(found[0].body), "count", literal)
+
+    def test_a_literal_with_no_bracket_and_a_lifetime_stay(self):
+        said = "fn f<'a>(x: &'a u8) { g('x', \"a b\", b'\\n') }"
+        self.assertEqual(fill.strip_comments(said + " // end '"), said + " ")
+
     def test_the_contract_is_said_of_what_the_loop_has_passed(self):
         f, loop = one(LARGEST)
         self.assertEqual((loop.name, loop.kind, loop.list), ("n", "for", "now.args.numbers.now"))

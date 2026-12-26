@@ -82,8 +82,19 @@ class Function:
         self.name, self.params, self.result, self.clauses, self.body = name, params, result, clauses, body
 
 
+# A comment, or a literal: a raw string, a string, a character. `'a` with no quote after it is a lifetime or a label.
+_COMMENT_OR_LITERAL = re.compile(
+    r"""//[^\n]*|/\*.*?\*/|\b[bc]?r(?P<hashes>\#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"|'(?:\\u\{[^}]*\}|\\x..|\\.|[^'\\])'""", re.S)
+_READ_AS_CODE = str.maketrans({c: "_" for c in "()[]{}<>;,|&=:"})
+
+
 def strip_comments(text):
-    return re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", text, flags=re.S))
+    """TEXT without its comments. What a literal holds is no code: its brackets and the like are blanked, so that
+    `b'['` or `"("` opens nothing."""
+    def plain(m):
+        said = m.group()
+        return "" if said.startswith("/") else said.translate(_READ_AS_CODE)
+    return _COMMENT_OR_LITERAL.sub(plain, text)
 
 
 def closing(text, at):
