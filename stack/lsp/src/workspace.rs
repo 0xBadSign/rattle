@@ -108,18 +108,19 @@ impl Workspace {
 
     /// The source files of the crate that a file is in: those below the closest
     /// folder with a `lib` or `main`, or else beside the file. Of a file outside
-    /// the workspace, only itself.
+    /// the workspace, only itself, also if a link in the workspace leads out.
     pub fn crate_of(&self, path: &Path) -> Vec<PathBuf> {
         self.under(&self.crate_folder(path), is_source)
     }
 
     pub fn crate_folder(&self, path: &Path) -> PathBuf {
-        if !path.starts_with(&self.root) {
+        if !path.starts_with(&self.root) || !self.holds(path) {
             return path.to_owned();
         }
         let mut above = path.ancestors().skip(1).take_while(|dir| dir.starts_with(&self.root));
         let root = above.find(|dir| ROOTS.iter().any(|name| self.has(&dir.join(name))));
-        root.or(path.parent()).unwrap_or(path).to_owned()
+        let folder = root.or(path.parent()).unwrap_or(path);
+        if self.holds(folder) { folder.to_owned() } else { path.to_owned() }
     }
 
     /// Whether a file's text has this in it, without reading what it declares.
@@ -135,7 +136,7 @@ impl Workspace {
     /// and `proofs` too.
     pub fn proof_folder(&self, path: &Path) -> PathBuf {
         let mut folder = self.crate_folder(path);
-        if folder.file_name().is_some_and(|name| name == "src") && folder != self.root {
+        if folder.file_name().is_some_and(|name| name == "src") && folder != self.root && folder.parent().is_some_and(|above| self.holds(above)) {
             folder.pop();
         }
         folder
