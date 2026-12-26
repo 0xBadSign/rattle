@@ -6,7 +6,7 @@ A proof about a Rattle function holds on every target that its crate allows. A p
 
 ## How far a proof reaches
 
-Each target row says how far its proofs reach.
+The aim on each processor target is a proof about the machine code (A3 or A2). Each target row says the level aimed at, not what holds today: today the compiler's verdict reaches the machine code on Linux x86-64 and on no other target (`arm64-model/` has theorems about a few small ARM64 programs, which say nothing about the compiler).
 
 | Level | What is proved | Reachable for |
 |---|---|---|
@@ -41,7 +41,7 @@ Borrowed from Rust's target tiers: a tier is a promise about what CI checks.
 | Python and PyTorch: proved Rattle code in wheels and custom operators | A1 | [#43](https://github.com/rattle-foundation/rattle/issues/43) |
 | Browser: JS and DOM calls, a UI library | A1: browser and system calls are trusted | [#38](https://github.com/rattle-foundation/rattle/issues/38) |
 
-macOS, Windows, iOS and Android have no stable system-call ABI, so their models describe library calls (`libSystem`, `ntdll`, `kernel32`). That is why they stop at A2.
+macOS, Windows, iOS and Android have no stable system-call ABI, so their models describe library calls (`libSystem`, `ntdll`, `kernel32`). That is why A2 is as far as they go: the machine code is proved, and what those library calls do is assumed.
 
 ## Linux distributions
 
