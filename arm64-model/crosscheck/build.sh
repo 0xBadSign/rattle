@@ -7,7 +7,7 @@ set -euo pipefail
 export MSYS_NO_PATHCONV=1
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${REPO_ROOT:-$(cd "$HERE/../.." && pwd)}"
-dk() { bash "$ROOT/.dev/vm/docker.sh" "$@"; }
+dk() { ${DOCKER:-docker} "$@"; }
 # theirs: a package of its own on top of their `Arm64` library
 (cd "$HERE/dmoracle" && tar -cf - .) | dk run --rm -i --network none --cpus 6 --cpu-shares 128 -m 10g -v w25-arm64cmp:/v fp-ubuntu24:py3 bash -c \
   'mkdir -p /v/dmoracle && cd /v/dmoracle && tar -x && export PATH=/v/lean-4.36.0-linux/bin:$PATH && lake build dm-oracle 2>&1 | grep -v "^✔" | tail -20'
