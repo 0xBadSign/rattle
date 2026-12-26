@@ -79,7 +79,7 @@ BAZELISK = ("https://github.com/bazelbuild/bazelisk/releases/download/v1.28.0/ba
             "1d03e564dab205d7da72fbbf506679931ab2b33bc2bc92d1dc886dfedb6ef8a7")
 TOP = "rattle-x86_64-linux"
 # What a package or a product may cost the one who checks it. The partner's code writes the product, so its sizes are its word.
-MAX_PACKAGE = 4 << 30        # bytes of a package when it is unpacked
+MAX_PACKAGE = 8 << 30        # bytes of a package when it is unpacked (preview 4's Linux package: 3.5 GB)
 MAX_MEMBERS = 100_000        # members of a package
 MAX_HEADER = 1 << 20         # bytes of one extended header of a member
 MAX_PRODUCT = 4 << 30        # bytes of one product, all files together (a sparse file counts with its whole length)
