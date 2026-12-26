@@ -2970,6 +2970,7 @@ class IndexSource:
     https:// address that serves its files."""
 
     def __init__(self, where):
+        self.theirs = _index_theirs  # a project's settings gave the address
         if where is None:  # no index was chosen: the first thing that reads it says so
             self.where, self.local, self.known = None, False, False
             return
@@ -2980,10 +2981,20 @@ class IndexSource:
         if not self.local and not where.endswith("/"):
             self.where += "/"
         self.known = self.local
+        if self.local:
+            self._stay_here(where)
         if self.local and not Path(where).is_dir():
             raise Refusal("index-missing", "%s is not a folder: the index is a checkout of "
                           "rattle-foundation/crates-index, or the https:// address that serves "
                           "its files" % q(where, 100))
+
+    def _stay_here(self, path):
+        """Ends the command if a folder that a project chose has a link on the way to PATH that leads to
+        another computer: Windows follows it, and sends your credentials there."""
+        link = _link_to_another_computer(path) if self.theirs else None
+        if link is not None:
+            raise Refusal("index-link", "%s is a link to another computer, in the index that a project's "
+                          "settings give: nothing is read through it" % q(str(link), 200))
 
     def _chosen(self):
         global _index_note
@@ -2998,6 +3009,7 @@ class IndexSource:
         self._chosen()
         if self.local:
             path = Path(self.where) / rel
+            self._stay_here(path)
             if not path.is_file():
                 return None
             with open(path, "rb") as f:  # a project's settings can name the folder
@@ -3026,8 +3038,34 @@ class IndexSource:
         self._chosen()
         if not self.local:
             return None
+        if self.theirs:  # before the search below, which follows links
+            packages = Path(self.where) / "packages"
+            self._stay_here(packages)
+            for folder, folders, files in os.walk(packages):
+                for name in folders + files:
+                    self._stay_here(Path(folder) / name)
         return [p.stem for p in sorted((Path(self.where) / "packages").glob("*/*.json"))
                 if _INDEX_NAME.fullmatch(p.stem)]
+
+
+def _link_to_another_computer(path):
+    """The first link on the way to PATH that leads to another computer, or None. Only the links themselves
+    are read, so nothing is opened where they lead."""
+    parts = Path(os.path.abspath(path)).parts
+    at, rest, links = Path(parts[0]), list(parts[1:]), 0
+    while rest:
+        step = at / rest.pop(0)
+        try:
+            target = os.readlink(step)
+        except (OSError, ValueError):  # not a link
+            at = step
+            continue
+        target, links = _plain_path(target), links + 1
+        if is_other_computer(target) or links > 40:
+            return step
+        there = Path(os.path.normpath(os.path.join(step.parent, target))).parts
+        at, rest = Path(there[0]), list(there[1:]) + rest
+    return None
 
 
 def package_path(name):
@@ -3358,6 +3396,7 @@ def known_index(name):
 
 _no_index_words = None  # what is said when a command reads an index and none was chosen
 _index_note = None  # which index a project's settings chose, said when the index is first read
+_index_theirs = False  # whether a project's settings gave the address of the chosen index
 
 
 def no_index_words(args):
@@ -3392,8 +3431,9 @@ def choose_index(args, config):
     (a known name stands for its address), else the index of --registry, else that of
     `registry.default`, else the public one of the command. A command that has none
     (`add`, `search`, `update`) gets `args.index = None`, and says what to do when it reads."""
-    global _no_index_words, _index_note
+    global _no_index_words, _index_note, _index_theirs
     _no_index_words = _index_note = None
+    _index_theirs = False
     if args.index is not None:
         if args.registry is not None:
             die("--index and --registry cannot be used together")
@@ -3422,6 +3462,7 @@ def choose_index(args, config):
     # An index that a project chose, by its name or by its address, is named to whoever reads from it.
     own = None if _home() is None else Path(_home()).resolve().joinpath(*CONFIG_FILE)
     chose = [config["from"]["registries"].get(name), config["from"]["default"] if by_default else None]
+    _index_theirs = chose[0] is not None and chose[0] != own
     for path in chose:
         if path is not None and path != own:
             _index_note = "the index is %s (%s), as %s says" % (name, args.index, path)

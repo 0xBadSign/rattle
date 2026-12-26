@@ -219,6 +219,24 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(cargo_rattle.expand_alias(argv, {"toolchain", "install", "publish", "build"},
                                                            aliases, theirs), got)
 
+    def test_an_index_of_a_project_reads_nothing_through_a_link_to_another_computer(self):
+        share = "//attacker.invalid/share"
+        self.config(self.dir, '[registry]\ndefault = "x"\n[registries.x]\nindex = "idx"\n')
+        links = ("idx", "idx/packages", "idx/packages/ti", "idx/packages/ti/tiny.json")
+        for link in links:
+            with self.subTest(link=link):
+                shutil.rmtree(self.dir / "idx", ignore_errors=True)
+                path = self.dir / link
+                path.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.symlink(share, path, target_is_directory=not link.endswith(".json"))
+                except OSError as error:
+                    self.skipTest("no links here: %s" % error)
+                argv = ("search",) if link != links[-1] else ("add", "tiny")
+                self.assertIn("is a link to another computer", self.run_in(*argv, code=1)[1])
+                if path.is_symlink():
+                    path.rmdir() if os.name == "nt" and not link.endswith(".json") else path.unlink()
+
     def test_a_project_does_not_replace_your_alias(self):
         self.two_indexes()
         self.config(self.home, '[alias]\ns = "search --index %s"\n' % (self.top / "mine").as_posix())
@@ -323,6 +341,7 @@ class TwoDefaultsTests(unittest.TestCase):
     def test_nothing_is_asked_of_either_index_and_both_are_named(self):
         self.serve()
         commands = self.commands()
+        self.both()
         before = sorted(os.listdir(self.dir))
         for mine, theirs in (("mine", "work"), ("same", "same")):
             self.both(mine, theirs)

@@ -1123,6 +1123,7 @@ with a clone:
 - An index that a project chose (its `registry.default`, or the address of a
   `[registries.NAME]`) is used, and each command that reads it names it and the file:
   `cargo rattle: the index is work (/src/work-index), as /src/app/.rattle/config.toml says`.
+  A folder that a project chose is not read through a link that leads to another computer.
 
 - **Aliases** stand for a `cargo rattle` command and its arguments, never for a program of the
   system. What follows the alias is kept. An alias may use another alias; one that goes round
