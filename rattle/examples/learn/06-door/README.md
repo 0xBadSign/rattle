@@ -13,7 +13,7 @@
 $ cargo rattle prove
 error: `step` has goals that its tactic doesn't prove
     goal returns, line 26 : ⟦result.open ≡ true → result.locked ≡ false⟧ where result = match-event.value
-      -- `known.match-event.value.open` = `std.Bool.true`, `known.args.door.locked` = `std.Bool.false`, `known.args.door.open` = `std.Bool.true`, `known.args.event` = `Rattle.door.types.Lock`
+      -- Take `known.match-event.value.locked` = `std.Bool.true`, `known.match-event.value.open` = `std.Bool.true`, `known.args.door.locked` = `std.Bool.false`, `known.args.door.open` = `std.Bool.true`, `known.args.event` = `Rattle.door.types.Lock`…
 ```
 
 The checker names the event, `Lock`, and the door that it breaks.
