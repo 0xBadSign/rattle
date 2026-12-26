@@ -8,6 +8,7 @@ author and a user run outside Bazel:
 
 ```console
 $ cargo rattle new NAME         # start a package in a new folder (init: in this one)
+$ cargo rattle import-bazel     # make Rattle.json from a Bazel project's BUILD files
 $ cargo rattle run [-- ARGS]    # build the program with its dependencies, and run it
 $ cargo rattle build            # build, with no proofs (also: check, clean)
 $ cargo rattle prove            # prove the package's contracts, with the compiler package's proof kit (Linux only)
@@ -274,6 +275,38 @@ above it, which reads the same `src/` ([GUIDE.md](GUIDE.md) says what each comma
 A package is a `.zip` of source files with a manifest, `Rattle.json`, at the
 root of its one top folder. Nothing in it runs when it is fetched.
 
+## Use an existing Bazel project
+
+From the folder that `//` means in your BUILD files:
+
+```sh
+cargo rattle import-bazel --dry-run   # see the manifest first, even if you already have one
+cargo rattle import-bazel             # create just Rattle.json
+cargo rattle check
+cargo rattle watch                    # check again at each save; Ctrl+C stops it
+cargo rattle prove                    # Linux, with the proof kit
+```
+
+No Bazel install is needed. `import-bazel [PATH]` reads `BUILD.bazel` (or `BUILD`) as text. It runs
+nothing in them, fetches nothing and never replaces a file. It follows no link to a folder, and leaves
+out what `.bazelignore` names and other Bazel projects below this one. Your Bazel build still works as before.
+The package starts at `0.1.0` and takes the folder's name (`--name NAME` to choose another).
+The two builds don't read each other's settings. After editing a BUILD file, use `--dry-run` to
+compare with your manifest.
+
+For example, a `rattle_binary(name = "draw", deps = ["//geometry", "@rattle//library/std"])`
+at the root and a `rattle_library(name = "geometry", deps = ["@rattle//library/std"])` in
+`geometry/` give two crates. `draw` depends on `geometry` and `std`. Both rules must be loaded
+from `@rattle//bazel:rules.bzl`. Names and dependency lists must be literal. Each folder must have
+just one `src/main.rt` or `src/lib.rt` (`.rs` works too). The usual `specs/`, `lemmas/` and
+`proofs/` stay where they are. `large`, `threads`, `proof_megabytes` and `const_eval` carry over.
+
+Read the `Skipping` lines. A custom rule, generated sources, a dependency on the compiler or a
+setting such as `axioms`, `crate_features` or `proved = False` cannot be translated. The target
+and anything that needs it are left out. A separate `rattle_test` harness isn't a crate to import.
+If nothing is left, nothing is written. **A proof covers the imported crates, not the targets
+left out.** The import does not run a proof or check which version of Rattle Bazel would use.
+
 ## Try
 
 `cargo rattle try [FOLDER]` answers "how much of my own Rust project builds with Rattle, and what is in the way?"
@@ -423,7 +456,13 @@ library's proofs, which are taken from the proof kit, which was checked when it 
 
 `prove` runs no tests, and a `#[test]` that fails need not stop a proof, since a proof speaks of the stated
 contracts; run `cargo rattle test`. (A `#[total]` test in `src/` is proved not to panic; one in `tests/` is not.) Where the package has tests, `prove` says how many `#[test]` functions it did not
-run (`tests_not_run` in the last line of `--message-format json`).
+run (`tests_not_run` in the last line of `--message-format json`). It cannot count the tests that a macro makes, so
+where a macro call could make one, it says that there may be more (`tests_not_run_may_be_more`).
+
+Of another package that yours needs, nothing under `cfg(test)` is proved: where `prove` sees that it has
+`#[test]` functions, or may have, it names the package in
+a note (`tests_not_proved` in the JSON). `cargo rattle prove -p NAME` proves the tests of the package NAME too, one that the proof needs.
+All its other code is proved as before.
 
 A package that `cargo rattle new` made proves as it is. If a proof stops because the package has no default
 tactic (a `proofs/Lib.antt` with `pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic`), or because

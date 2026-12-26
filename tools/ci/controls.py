@@ -806,6 +806,38 @@ CONTROLS = [
      "test_bootstrap_crates", "test_a_small_graph_with_a_cycle_a_named_target_and_shared_crates"),
     ("rattle/bootstrap/steps.sh", "count = split(line, words)", "count = 1; words[1] = line",
      "test_bootstrap_crates", "test_a_small_graph_with_a_cycle_a_named_target_and_shared_crates"),
+    # --- the tests of another package: left out unless `-p` names it, and said
+    ("stack/cargo-rattle/cargo-rattle", "        return package is not self.project.package and package.name not in", "        return False and package.name not in",
+     "test_prove", ("test_they_are_left_out_and_said", "test_the_json_line_names_them", "test_a_macro_call_is_said_without_a_count",
+                    "test_a_test_under_another_spelling_is_said_too")),
+    ("stack/cargo-rattle/cargo-rattle", "                self.tests_left.append({", "                str({",
+     "test_prove", ("test_they_are_left_out_and_said", "test_the_json_line_names_them", "test_a_macro_call_is_said_without_a_count",
+                    "test_a_test_under_another_spelling_is_said_too")),
+    ("stack/cargo-rattle/cargo-rattle", "        self.check_named_packages(order)\n", "",
+     "test_prove", "test_a_name_that_is_not_in_the_proof_is_refused"),
+    # --- a test by a path or from a `cfg_attr` is a test too: left out of another package, it is said
+    ("stack/cargo-rattle/cargo-rattle", "                fn.is_test = any(map(_makes_a_test, outer))\n", '                fn.is_test = "test" in names\n',
+     "test_prove", "test_a_test_under_another_spelling_is_said_too"),
+    # --- import-bazel takes what Bazel builds from this root, and names a link that it does not follow
+    ("stack/cargo-rattle/cargo-rattle", "not in ignored)\n", "not in ())\n",
+     "test_import_bazel", "test_only_what_bazel_builds_from_this_root_is_imported"),
+    ("stack/cargo-rattle/cargo-rattle", '_BAZEL_ROOTS = ("MODULE.bazel", "REPO.bazel", ', '_BAZEL_ROOTS = ("MODULE.bazel", ',
+     "test_import_bazel", "test_only_what_bazel_builds_from_this_root_is_imported"),
+    ("stack/cargo-rattle/cargo-rattle", '                die("%s is inside the Bazel project at', '                str("%s is inside the Bazel project at',
+     "test_import_bazel", "test_only_what_bazel_builds_from_this_root_is_imported"),
+    ("stack/cargo-rattle/cargo-rattle", '                say("Skipping", "%s: a link to a folder is not followed"', '                str("%s: a link to a folder is not followed"',
+     "test_import_bazel", "test_no_links_out_of_the_project_even_for_a_missing_destination"),
+    # --- import-bazel names what it leaves out below another project and below `target`
+    ("stack/cargo-rattle/cargo-rattle", '            say("Skipping", "%s: another Bazel project starts here" % here)\n', "",
+     "test_import_bazel", "test_program_library_and_proofs_stay_where_they_are"),
+    ("stack/cargo-rattle/cargo-rattle", 'os.walk(here / "target", onerror', 'os.walk(here / "target" / "none", onerror',
+     "test_import_bazel", "test_a_package_in_a_folder_called_target_is_named"),
+    # --- tests that a macro makes are not counted, and that is said
+    ("stack/cargo-rattle/cargo-rattle", "                scan.item_calls += 1\n", "                pass\n",
+     "test_prove_json", "test_tests_that_a_macro_makes_are_not_passed_over_in_silence"),
+    # --- two test files of one name took the note on tests that did not run with them
+    ("stack/cargo-rattle/cargo-rattle", "        files = _integration_list(project.package.folder)  #", "        files = _integration_files(project.package.folder).items()  #",
+     "test_prove_json", "test_two_test_files_of_one_name_are_both_counted"),
     # --- `prove --fill` that is stopped: proofs/ back, no trial left running, and what a killed run left is named
     ("stack/cargo-rattle/cargo-rattle", "    with _stop_unwinds():", "    with contextlib.nullcontext():",
      "test_fill", "test_a_signal_in_the_proof_after_the_search_puts_every_byte_back"),

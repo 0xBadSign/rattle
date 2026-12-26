@@ -12,6 +12,7 @@ the index, by name (`cargo rattle add http`, rfcs/0000-packages.md, step 5).
 
   cargo rattle new PATH         start a package in a new folder (--lib for a library)
   cargo rattle init [PATH]      start a package in the folder you are in
+  cargo rattle import-bazel [PATH]  write Rattle.json for the crates of a Bazel project
   cargo rattle build            build the package with its dependencies (no proofs)
                                 (--lib --shared: also a shared object of a library)
   cargo rattle run [-- ARGS]    build the program and run it
@@ -4283,6 +4284,16 @@ class _TestTarget:
 def _integration_files(folder):
     """{name: file} for tests/NAME.rt and tests/NAME/main.rt (or .rs), as Cargo finds them."""
     found = {}
+    for name, file in _integration_list(folder):
+        if name in found:
+            die("two test programs are named `%s`: %s and %s" % (name, found[name], file))
+        found[name] = file
+    return found
+
+
+def _integration_list(folder):
+    """[(name, file)] of those files, also two that have one name."""
+    found = []
     tests = folder / "tests"
     if not tests.is_dir():
         return found
@@ -4294,11 +4305,7 @@ def _integration_files(folder):
         else:
             files = [entry] if entry.suffix in (".rt", ".rs") else []
             name = entry.stem
-        for file in files:
-            if file.is_file():
-                if name in found:
-                    die("two test programs are named `%s`: %s and %s" % (name, found[name], file))
-                found[name] = file
+        found += [(name, file) for file in files if file.is_file()]
     return found
 
 
@@ -8923,6 +8930,24 @@ class _Scan:
         self.crate, self.functions, self.macros, self.problems = crate, [], 0, []
         self.macros_with_extern = 0  # those that hold the word `extern`, and so may write a foreign function
         self.files = 0
+        self.item_calls = 0  # macro calls where an item stands, also by a path: they may write `#[test]` functions
+
+
+def _makes_a_test(body):
+    """Whether the outer attribute BODY, as its lexemes, may make its function a test: `#[test]`, the same by a path
+    (`#[::core::prelude::v1::test]`), or one that a `cfg_attr` adds (a `.rs` file may have that)."""
+    if body[:2] == ["cfg_attr", "("]:
+        depth, added = 0, False
+        for k, word in enumerate(body[1:], 1):
+            depth += (word in "([{") - (word in ")]}")
+            added = added or (depth == 1 and word == ",")
+            if added and word == "test" and body[k - 1] in (",", "::") and body[k + 1] in (",", ")"):
+                return True
+        return False
+    last = 1 if body[:1] == ["::"] else 0  # the last name of `a::b::name`
+    while body[last + 1:last + 2] == ["::"] and last + 2 < len(body):
+        last += 2
+    return body[last:] == ["test"]
 
 
 def _module_file(folder, name):
@@ -9170,7 +9195,7 @@ def _scan_text(scan, file, folder, text, path, defaults, root_folder, read, in_t
                                 and not (m == "total" and "partial" in names)]
                 if "test" in names or in_test:
                     fn.kind = "test"
-                fn.is_test = "test" in names
+                fn.is_test = any(map(_makes_a_test, outer))
                 if "unconfined" in names:
                     fn.notes.append("unconfined")
                 for body in outer:
@@ -9217,6 +9242,11 @@ def _scan_text(scan, file, folder, text, path, defaults, root_folder, read, in_t
                 scan.macros_with_extern += any(x[0] == "extern" for x in lexemes[i:end])
                 i = end
                 continue
+            last = i + 1 if word == "::" else i  # the last name of `a::b::name!`
+            while last + 2 < n and lexemes[last + 1][0] == "::":
+                last += 2
+            if last + 1 < n and lexemes[last + 1][0] == "!" and re.fullmatch(r"[A-Za-z_]\w*", lexemes[last][0]):
+                scan.item_calls += 1
             if i + 1 < n and lexemes[i + 1][0] == "!" and re.fullmatch(r"[A-Za-z_]\w*", word or ""):
                 scan.macros += 1  # a call at item level may write functions
                 end = skip_item(i)
@@ -11063,6 +11093,8 @@ class Prove:
         self.alone = []  # the libraries that no program with a verdict uses: they were proved, and in no program
         self.assumed_may_lack = 0  # places that may have more of them, which the scan of the source does not see
         self.tests_not_run = None  # `#[test]` functions of the package, none of which a proof runs
+        self.tests_may_be_more = False  # a macro call, or a file that was not read, may hold more of them
+        self.tests_left = []  # [{"package": .., "tests": ..}]: other packages whose `#[test]` functions are not proved
         self.step_failed = False  # a step ran and said no: the message above it is the compiler's
         self.reporter = JsonReport(self.source_line, self.shown)
         if getattr(args, "message_format", "human") == "json":
@@ -11716,7 +11748,7 @@ class Prove:
             self.run_step(["bodies", "--crate-name", name, "--threads", 1, "--output", pc.rtb]
                           + feats + compile_ifaces + ["--export-output", pc.rtg, root],
                           self.project.folder, "bodies of `%s`" % name, [pc.rtb, pc.rtg])
-        # the tests: every proved build proves them too
+        # the tests: those of your own package are proved too, those of another one only if `-p` names it
         alone = proof_words + self.antt_words(crate, "--spec", "specs", spec_option)
         tests = (["theorem", "--crate-name", name, "--tests", "--output", pc.tests]
                  + feats + self.common(item) + iface + contract_words + alone + ["--untracked", root],
@@ -11727,12 +11759,16 @@ class Prove:
                                  self.project.folder, "proof of `%s`" % name, [pc.theorem]))
             return
         lib_words = (["--library-crates", ",".join(library)] if library else [])
-        self.run_two(tests, (["contracts", "--crate-name", name] + feats + lib_words + ["--output", pc.contracts]
-                             + self.common(item) + iface + contract_words
-                             + self.antt_words(crate, "--antt", "specs", spec_option) + ["--untracked", root],
-                             self.project.folder, "contracts of `%s`" % name,
-                             [pc.contracts, Path(str(pc.contracts) + ".below"), Path(str(pc.contracts) + ".layouts"),
-                              Path(str(pc.contracts) + ".records")]))
+        contracts = (["contracts", "--crate-name", name] + feats + lib_words + ["--output", pc.contracts]
+                     + self.common(item) + iface + contract_words
+                     + self.antt_words(crate, "--antt", "specs", spec_option) + ["--untracked", root],
+                     self.project.folder, "contracts of `%s`" % name,
+                     [pc.contracts, Path(str(pc.contracts) + ".below"), Path(str(pc.contracts) + ".layouts"),
+                      Path(str(pc.contracts) + ".records")])
+        if self.leaves_tests(crate):  # a program is always your own, so only a library comes here
+            self.run_step(*contracts)
+        else:
+            self.run_two(tests, contracts)
         own = contract_words + ["--contracts", pc.contracts]
         self.run_step(["theorem", "--crate-name", name, "--then-typing", "--output", pc.theorem]
                       + feats + self.common(item) + iface + own + proof_words + ["--untracked", root],
@@ -11746,6 +11782,19 @@ class Prove:
                       + self.common(item) + [w for c in below for w in ("--contracts", self.contracts_of(c))]
                       + [pc.theorem],
                       self.project.folder, "typing of `%s`" % name, [pc.typing])
+
+    def leaves_tests(self, crate):
+        """Whether the `#[test]` functions of CRATE are not proved: it is of another package than yours, and
+        `-p` does not name that package."""
+        package = crate.package
+        return package is not self.project.package and package.name not in (getattr(self.args, "package", None) or ())
+
+    def check_named_packages(self, order):
+        names = {self.project.crates[name].package.name for name in order} | {self.project.package.name}
+        for name in getattr(self.args, "package", None) or ():
+            if name not in names:
+                die("no package %s in this proof; its packages are: %s. To prove another member of a workspace, "
+                    "go into its folder" % (q(name), ", ".join(sorted(names))))
 
     def program_hint(self, crate):
         """The one case that stays refused: a program that shares its folder with a library has the library's
@@ -11931,6 +11980,7 @@ class Prove:
     def run_steps(self):
         wanted = pick_targets(self.project, self.args, "prove")
         order = crate_order(self.project, wanted)
+        self.check_named_packages(order)
         self.kit.logic_words(False, self.project.folder)  # says so if the kit lies where the compiler can't name it
         compiler_word("Lib.antt", self.path(self.out / "in"), self.project.folder)
         self.take_lock()
@@ -11964,6 +12014,15 @@ class Prove:
         self.stamp_copies()
         self.tell_left_out()
         programs = []
+        skipped = {}  # {a package whose tests are not proved: its crates in this proof}
+        for name in order:
+            crate = self.project.crates[name]
+            if self.leaves_tests(crate):
+                skipped.setdefault(crate.package.name, []).append(crate)
+        for name, crates in sorted(skipped.items()):
+            count, more = _count_tests(crates)
+            if count or more:
+                self.tests_left.append({"package": name, "tests": count, **({"may_be_more": True} if more else {})})
         for name in order:
             try:
                 self.prove_crate(self.items[name])
@@ -12054,11 +12113,25 @@ class Prove:
               file=sys.stderr)
         if source_dialect(self.project.folder) == "rust":
             print(RUST_DIALECT_NOTE, file=sys.stderr)
-        self.tests_not_run = _tests_not_run(self.project)
-        if self.tests_not_run:
-            print("note: `prove` ran no tests, and this package has %d `#[test]` function%s: a test that fails need "
-                  "not stop a proof. Run them with `cargo rattle test`."
-                  % (self.tests_not_run, "" if self.tests_not_run == 1 else "s"), file=sys.stderr)
+        self.tests_not_run, self.tests_may_be_more = _tests_not_run(self.project)
+        if self.tests_not_run or self.tests_may_be_more:
+            has = "this package has %d `#[test]` function%s" % (self.tests_not_run,
+                                                               "" if self.tests_not_run == 1 else "s")
+            if self.tests_may_be_more:
+                unseen = "that the source does not show (a macro may make them)"
+                has = "%s, and may have more %s" % (has, unseen) if self.tests_not_run else \
+                    "this package may have `#[test]` functions %s" % unseen
+            print("note: `prove` ran no tests, and %s: a test that fails need not stop a proof. Run them with "
+                  "`cargo rattle test`." % has, file=sys.stderr)
+        for left in self.tests_left:
+            count = left["tests"]
+            what = "%d `#[test]` function%s" % (count, "" if count == 1 else "s")
+            if left.get("may_be_more"):
+                what = ("%s, and maybe more that the source does not show" % what) if count else \
+                    "there may be some that a macro makes"
+            print("note: the tests of the package `%s` were not proved (%s), so nothing is said of them; "
+                  "`cargo rattle prove -p %s` proves them too" % (left["package"], what, left["package"]),
+                  file=sys.stderr)
         self.assumed, self.assumed_may_lack = _foreign_assumed(self.project, self.args)
         if self.assumed:
             many = len(self.assumed) != 1
@@ -12300,7 +12373,8 @@ class JsonReport:
         self.ids += 1
         self.errors += 1
 
-    def finish(self, verdict, exit_status, message=None, assumed=None, may_lack=False, alone=None, tests_not_run=None):
+    def finish(self, verdict, exit_status, message=None, assumed=None, may_lack=False, alone=None, tests_not_run=None,
+               tests_not_proved=None, tests_may_be_more=False):
         line = {"reason": "prove-finished", "verdict": verdict, "exit_status": exit_status,
                 "goals": self.goals, "errors": self.errors, "message": message}
         if assumed:  # `proved` is up to these: their contracts are axioms (see `status`)
@@ -12311,6 +12385,10 @@ class JsonReport:
             line["alone"] = alone
         if tests_not_run:  # none of them was run
             line["tests_not_run"] = tests_not_run
+        if tests_may_be_more:
+            line["tests_not_run_may_be_more"] = True
+        if tests_not_proved:  # of other packages
+            line["tests_not_proved"] = tests_not_proved
         if self.errors_found:  # the compiler printed only some: the lines above are not all there is
             line["errors_found"], line["errors_listed"] = self.errors_found, self.errors_listed
         if self.left_out:  # files that no step read: the `left-out` line names them
@@ -13276,29 +13354,43 @@ def _foreign_assumed(project, args):
         return [], 1  # the source could not be read, so nothing says that there are none
 
 
+def _count_tests(crates):
+    """(how many `#[test]` functions the source of CRATES shows, whether there may be more): a macro call may
+    make some, and a file that could not be read may hold some."""
+    count, more = 0, False
+    for crate in crates:
+        try:
+            scan = _scan_crate(crate, crate.folder if _under(crate.root, crate.folder) else crate.root.parent)
+        except (OSError, ValueError, KeyError, IndexError, SystemExit):
+            more = True
+            continue
+        count += sum(fn.is_test for fn in scan.functions)
+        more = more or bool(scan.item_calls or scan.problems)
+    return count, more
+
+
 def _tests_not_run(project):
-    """How many `#[test]` functions the package's own crates and its tests/ have, as the source shows them; None if
-    the source could not be read. `prove` runs none of them. It proves that a `#[total]` one of the package's own crates does not panic, and of
+    """(how many `#[test]` functions the package's own crates and its tests/ have, as the source shows them; whether
+    there may be more). `prove` runs none of them. It proves that a `#[total]` one of the package's own crates does not panic, and of
     the others a proof need not say anything."""
+    own = [c for c in project.crates.values() if c.package is project.package]
     try:
-        own = [c for c in project.crates.values() if c.package is project.package]
-        scans = [_scan_crate(c, c.folder if _under(c.root, c.folder) else c.root.parent) for c in own]
-        scans += [_scan_crate(types.SimpleNamespace(name=name, root=file), file.parent)
-                  for name, file in _integration_files(project.package.folder).items()]
-        return sum(fn.is_test for scan in scans for fn in scan.functions)
-    except (OSError, ValueError, KeyError, IndexError, SystemExit):
-        return None
+        files = _integration_list(project.package.folder)  # all of them: nothing here has to tell them apart
+    except (OSError, ValueError, SystemExit):
+        return _count_tests(own)[0], True
+    return _count_tests(own + [types.SimpleNamespace(name=name, root=file, folder=file.parent)
+                               for name, file in files])
 
 
 def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed=None, may_lack=False,
-                    alone=None, tests_not_run=None):
+                    alone=None, tests_not_run=None, tests_not_proved=None, tests_may_be_more=False):
     """The last line of `--message-format json`, whatever way `prove` ended. A command that stopped before
     its steps (no proof kit, a bad setting) has no job to count with, and still says how it ended."""
     if not wants_json:
         return
     report = job.json if job is not None and job.json is not None else JsonReport(None, str)
     report.finish(verdict, exit_status, message, assumed=assumed, may_lack=may_lack, alone=alone,
-                  tests_not_run=tests_not_run)
+                  tests_not_run=tests_not_run, tests_not_proved=tests_not_proved, tests_may_be_more=tests_may_be_more)
 
 
 def _prove_fill(args, job):
@@ -13536,7 +13628,8 @@ def cmd_prove(args):
                 lock.close()  # the locks are only for the steps
     job.finish(order, results)  # first: it finds out what the proof takes on trust
     _prove_json_end(job, wants_json, "proved", 0, assumed=job.assumed, may_lack=bool(job.assumed_may_lack),
-                    alone=job.alone, tests_not_run=job.tests_not_run)
+                    alone=job.alone, tests_not_run=job.tests_not_run, tests_not_proved=job.tests_left,
+                    tests_may_be_more=job.tests_may_be_more)
 
 
 def exit_text(code):
@@ -16909,6 +17002,232 @@ def cmd_init(args):
               "the dependencies of the Cargo package are not taken over. Crates from crates.io can't be used "
               "yet. To look for a Rattle package by name, run `cargo-rattle search NAME --index maraca` (an "
               "index that others run; `cargo-rattle search NAME` says more)" % name, file=sys.stderr)
+
+
+# --- import-bazel: read a BUILD file as data, never run it ----------------------------------------
+
+
+def _bazel_label(package, dep):
+    """Keep the package until the whole graph is known: //a:util cannot stand in for //b:util."""
+    if dep.startswith("@"):
+        path = dep.partition(":")[0]
+        name = path.rsplit("/", 1)[-1]
+        if name in _DOC_LIBRARIES and path == "@rattle//library/" + name and dep in (path, path + ":" + name):
+            return name
+        raise ValueError("dependency %s is not a crate of the shipped standard library" % q(dep))
+    if dep.startswith("//"):
+        return dep if ":" in dep else dep + ":" + dep.rsplit("/", 1)[-1]
+    return package + ":" + dep.removeprefix(":")
+
+
+def _bazel_crate(folder, package, kind, fields):
+    """The parts of rules.bzl's _defaults that the package reader can reproduce."""
+    import ast
+
+    settings = {}
+    for key, node in fields.items():
+        if key in ("name", "deps", "root", "visibility", "tags"):
+            continue
+        value = node.value if isinstance(node, ast.Constant) else None
+        if key == "proved" and value is True:
+            continue
+        if key in _PROVE_SETTINGS_IGNORED:
+            if (type(value) is bool if key in _PROVE_BOOLEAN_SETTINGS
+                    else type(value) is int and 1 <= value <= _PROVE_MOST):
+                settings[key] = value
+                continue
+        raise ValueError("cannot carry `%s` over to %s" % (key, MANIFEST))
+
+    deps = []
+    if "deps" in fields:
+        items = fields["deps"]
+        if not isinstance(items, ast.List) or not all(isinstance(d, ast.Constant) and type(d.value) is str
+                                                     for d in items.elts):
+            raise ValueError("`deps` is not a list of literal labels")
+        deps = [_bazel_label(package, d.value) for d in items.elts]
+        if len(set(deps)) != len(deps):
+            raise ValueError("a dependency is named twice")
+
+    src = folder / "src"
+    if is_link(src):
+        raise ValueError("src is a link")
+    roots = [src / name for name in ("lib.rt", "lib.rs", "main.rt", "main.rs") if os.path.lexists(src / name)]
+    stem = "lib" if kind == "rattle_library" else "main"
+    if len(roots) != 1 or roots[0].stem != stem or is_link(roots[0]) or not roots[0].is_file():
+        raise ValueError("need just one ordinary src/%s.rt or .rs, and no other crate root" % stem)
+    if "root" in fields:
+        root = fields["root"]
+        if not isinstance(root, ast.Constant) or root.value not in ("src/" + roots[0].name, ":src/" + roots[0].name):
+            raise ValueError("`root` is not the file that %s would use" % MANIFEST)
+    return deps, settings
+
+
+def _bazel_targets(root, build):
+    """Only calls to the two rules loaded from Rattle. Python and Starlark share this much syntax."""
+    import ast
+
+    folder = build.parent
+    path = folder.relative_to(root).as_posix()
+    package = "//" + (path if path != "." else "")
+    data = read_regular(build, MOST_MANIFEST)
+    if data is None:
+        say("Skipping", "%s: need a plain BUILD file of at most %d bytes" % (build, MOST_MANIFEST))
+        return
+    try:
+        statements = ast.parse(data.decode("utf-8-sig")).body
+    except (SyntaxError, ValueError, RecursionError) as e:
+        say("Skipping", "%s: %s" % (build, e))
+        return
+
+    rules = {}
+    for statement in statements:
+        if not isinstance(statement, ast.Expr) or not isinstance(statement.value, ast.Call):
+            if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant):
+                continue  # a docstring
+            say("Skipping", "%s:%d: not a direct rule call" % (build, statement.lineno))
+            continue
+        call = statement.value
+        func = call.func.id if isinstance(call.func, ast.Name) else None
+        if func == "load":
+            if call.args and isinstance(call.args[0], ast.Constant) and call.args[0].value == "@rattle//bazel:rules.bzl":
+                for arg in call.args[1:]:
+                    if isinstance(arg, ast.Constant) and type(arg.value) is str:
+                        rules[arg.value] = arg.value
+                for kw in call.keywords:
+                    if kw.arg and isinstance(kw.value, ast.Constant):
+                        rules[kw.arg] = kw.value.value
+            continue
+        if func in ("package", "exports_files", "licenses"):
+            continue
+        kind = rules.get(func)
+        fields = {kw.arg: kw.value for kw in call.keywords}
+        node = fields.get("name", call.args[0] if call.args else None)
+        if not isinstance(node, ast.Constant) or type(node.value) is not str:
+            say("Skipping", "%s:%d: no literal target name" % (build, call.lineno))
+            continue
+        name = node.value
+        label = package + ":" + name
+        try:
+            if kind not in ("rattle_library", "rattle_binary"):
+                raise ValueError("not a Rattle library or program (%s)" % (func or "custom rule"))
+            if (len(fields) != len(call.keywords) or None in fields or len(call.args) > 1
+                    or (call.args and "name" in fields)):
+                raise ValueError("need named arguments after the target name, each given once")
+            if not _CRATE_NAME.fullmatch(name) or len(name) > 200 or package_name_problem(name):
+                raise ValueError("not an available crate name")
+            if ":" in path or "\\" in path:
+                raise ValueError("not a package path")
+            deps, settings = _bazel_crate(folder, package, kind, fields)
+        except ValueError as e:
+            say("Skipping", "%s: %s" % (label, e))
+            continue
+        yield label, kind, name, path, deps, settings
+
+
+_BAZEL_ROOTS = ("MODULE.bazel", "REPO.bazel", "WORKSPACE.bazel", "WORKSPACE")  # where a `//` of its own starts
+
+
+def _bazel_ignored(root):
+    """The folders that .bazelignore takes out of the project: Bazel builds nothing in them."""
+    file = root / ".bazelignore"
+    if not os.path.lexists(file):
+        return set()
+    data = read_regular(file, MOST_MANIFEST)
+    if data is None:
+        die("%s is not a plain file that can be read" % file)
+    lines = (line.strip() for line in data.decode("utf-8-sig", "replace").splitlines())
+    return {line.rstrip("/") for line in lines if line and not line.startswith("#")}
+
+
+def _bazel_crates(root):
+    from graphlib import CycleError, TopologicalSorter
+
+    targets, names = {}, {}
+    ignored = _bazel_ignored(root)
+    for folder, dirs, files in os.walk(root, onerror=lambda e: say("Skipping", str(e))):
+        here = Path(folder)
+        if here != root and any(marker in files for marker in _BAZEL_ROOTS):
+            say("Skipping", "%s: another Bazel project starts here" % here)
+            dirs.clear()  # its // is another folder
+            continue
+        if "target" in dirs and not is_link(here / "target"):  # what a build writes, but it may hold packages
+            for below, _, inside in os.walk(here / "target", onerror=lambda e: say("Skipping", str(e))):
+                for filename in ("BUILD.bazel", "BUILD"):
+                    if filename in inside:
+                        say("Skipping", "%s: folders called `target` are not read" % (Path(below) / filename))
+                        break
+        for d in sorted(dirs):  # `bazel-bin` and its like are Bazel's own links
+            if is_link(here / d) and not d.startswith("bazel-"):
+                say("Skipping", "%s: a link to a folder is not followed" % (here / d))
+        dirs[:] = sorted(d for d in dirs if d not in (".git", "target") and not is_link(here / d)
+                         and (here / d).relative_to(root).as_posix() not in ignored)
+        for filename in ("BUILD.bazel", "BUILD"):
+            if filename in files:
+                for label, kind, name, path, deps, settings in _bazel_targets(root, here / filename):
+                    targets[label] = kind, name, path, deps, settings
+                    names.setdefault(name, []).append(label)
+                break
+
+    # A missing, ambiguous or unsupported crate rules out every target above it, not its neighbours.
+    for name, labels in names.items():
+        if len(labels) > 1:
+            for label in labels:
+                say("Skipping", "%s: more than one crate called `%s`" % (label, name))
+                targets.pop(label, None)
+
+    graph = TopologicalSorter()
+    for label, (_, _, _, deps, _) in targets.items():
+        graph.add(label, *(d for d in deps if d.startswith("//")))
+    try:
+        graph.prepare()
+    except CycleError:
+        pass  # get_ready still gives every target that does not need a cycle
+    crates, libraries = {}, {}
+    while graph.is_active():
+        ready = graph.get_ready()
+        for label in ready:
+            if label not in targets:
+                continue
+            kind, name, path, deps, settings = targets.pop(label)
+            for dep in deps:
+                if dep.startswith("//") and dep not in libraries:
+                    say("Skipping", "%s: %s is not an imported library" % (label, dep))
+                    break
+            else:
+                crates[name] = {"path": path, "deps": [libraries.get(d, d) for d in deps], **settings}
+                if kind == "rattle_library":
+                    libraries[label] = name
+        graph.done(*ready)
+    for label in targets:
+        say("Skipping", "%s: its dependencies have a cycle" % label)
+    return crates
+
+
+def cmd_import_bazel(args):
+    root = _resolved(args.path)
+    if not root.is_dir():
+        die("%s is not a folder" % root)
+    if not any((root / marker).is_file() for marker in _BAZEL_ROOTS):
+        for above in root.parents:  # below a module's root, `//a` would be read as another folder's `a`
+            if any((above / marker).is_file() for marker in _BAZEL_ROOTS):
+                die("%s is inside the Bazel project at %s: import that folder, where `//` starts" % (root, above))
+    name = args.name or root.name
+    problem = package_name_problem(name)
+    if problem:
+        die(problem + "; name it with --name")
+    crates = _bazel_crates(root)
+    if not crates:
+        die("found no crates to import in %s; nothing written" % root)
+    text = json.dumps({"name": name, "version": "0.1.0", "crates": crates}, indent=2) + "\n"
+    if len(text) > MOST_MANIFEST:
+        die("the result is too large for %s" % MANIFEST)
+    if args.dry_run:
+        sys.stdout.write(text)
+        return
+    manifest = root / MANIFEST
+    if not create_only(manifest, text):
+        die("%s already exists; use --dry-run to see the new manifest" % manifest)
+    say("Wrote", "%s (%d %s)" % (manifest, len(crates), "crate" if len(crates) == 1 else "crates"))
 
 
 # --- try: how much of a Rust project builds with Rattle -------------------------------------------
@@ -20524,6 +20843,15 @@ def main():
     p.set_defaults(fn=cmd_init)
 
     p = sub.add_parser(
+        "import-bazel", help="make Rattle.json from a Bazel project's BUILD files",
+        description="Read the BUILD files below PATH without running them. Write only Rattle.json, "
+                    "never over an existing file. Name each target that could not be imported.")
+    p.add_argument("path", nargs="?", default=".", help="the Bazel project root (default: .)")
+    p.add_argument("--name", help="the package's name (default: the folder's name)")
+    p.add_argument("--dry-run", action="store_true", help="print the manifest instead of writing it")
+    p.set_defaults(fn=cmd_import_bazel)
+
+    p = sub.add_parser(
         "guide", help="print the guide for coding agents, or write AGENTS.md into a package",
         description="Print the guide to writing and proving Rattle with cargo rattle: the files of a "
                     "package, the loop, how contracts see values, the usual mistakes, and tested "
@@ -20625,6 +20953,9 @@ def main():
                     "program also gets a verdict, and is written to target/prove. Nothing is "
                     "said to be proved unless every step ran and passed.")
     build_flags(p)
+    p.add_argument("-p", "--package", action="append", default=[], metavar="NAME",
+                   help="prove the `#[test]` functions of this package too, one that the proof needs (repeatable). "
+                   "Without it, only your own package's tests are proved")
     p.add_argument("--recheck", action="store_true", help="check the logic and the standard "
                    "library again from their texts in the kit, and trust no result of the kit "
                    "(takes minutes, and gigabytes of disk in target)")

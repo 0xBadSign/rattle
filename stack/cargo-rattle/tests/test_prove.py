@@ -512,6 +512,61 @@ class LibraryAndProgram(ProveBase):
         self.assertIn("`sift`", err.split("sets `axioms`")[0][-40:])
 
 
+class TestsOfOtherPackages(ProveBase):
+    """A `#[test]` of a dependency is proved only if `-p` names its package, and a skipped one is said."""
+
+    def two(self, dependency="#[test]\nfn t() { assert!(false); }\n"):
+        self.package(self.work / "dep", {"dep": ("lib", ["std"], {"src/lib.rt": dependency})}, name="dep")
+        pkg = self.package(self.work / "p", {"app": ("lib", ["std", "dep"], {})})
+        data = json.loads((pkg / "Rattle.json").read_text())
+        data["packages"] = {"dep": {"version": "0.1.0", "path": "../dep"}}
+        write(pkg / "Rattle.json", json.dumps(data))
+        return pkg
+
+    def proved_tests(self):
+        return sorted(c[c.index("--crate-name") + 1] for c, _ in self.exec.calls if "--tests" in c)
+
+    def test_they_are_left_out_and_said(self):
+        status, out, err = self.prove(self.two())
+        self.assertEqual(status, 0, err)
+        self.assertEqual(self.proved_tests(), ["app"])
+        self.assertIn("the tests of the package `dep` were not proved (1 `#[test]` function)", err)
+        self.assertIn("cargo rattle prove -p dep", err)
+        # the rest of the dependency is proved as before
+        self.assertIn("dep", [c[c.index("--crate-name") + 1] for c, _ in self.exec.calls if c[1] == "theorem"])
+
+    def test_the_json_line_names_them(self):
+        status, out, err = self.prove(self.two(), "--message-format", "json")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(json.loads(out.splitlines()[-1])["tests_not_proved"], [{"package": "dep", "tests": 1}])
+
+    def test_a_macro_call_is_said_without_a_count(self):
+        status, out, err = self.prove(self.two("tests_of!(u8);\n"))
+        self.assertEqual(status, 0, err)
+        self.assertIn("the tests of the package `dep` were not proved (there may be some that a macro makes)", err)
+
+    def test_a_test_under_another_spelling_is_said_too(self):
+        status, out, err = self.prove(self.two("#[cfg_attr(test, test)]\nfn t() {}\n"
+                                               "#[::core::prelude::v1::test]\nfn u() {}\n"
+                                               "#[cfg_attr(test, allow(dead_code))]\nfn plain() {}\n"
+                                               "#[cfg(test)]\nfn helper() {}\n"))
+        self.assertEqual(status, 0, err)
+        self.assertIn("the tests of the package `dep` were not proved (2 `#[test]` functions)", err)
+
+    def test_a_named_package_has_its_tests_proved(self):
+        status, out, err = self.prove(self.two(), "-p", "dep")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(self.proved_tests(), ["app", "dep"])
+        self.assertNotIn("were not proved", err)
+
+    def test_a_name_that_is_not_in_the_proof_is_refused(self):
+        status, out, err = self.prove(self.two(), "-p", "nope")
+        self.assertEqual(status, 1, err)
+        self.assertIn('no package "nope" in this proof; its packages are: app, dep', err)
+        self.assertEqual(self.exec.calls, [])
+        self.assertNotIn("Proved", err)
+
+
 class Refusals(ProveBase):
     def prove_refused(self, pkg, text, status=1):
         got, out, err = self.prove(pkg)
