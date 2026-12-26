@@ -344,10 +344,41 @@ _TERMINAL_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u20
 _TERMINAL_CONTROL_IN_LINES = re.compile("(?!\n )" + _TERMINAL_CONTROL.pattern)  # each but the line end before an indented line
 
 
-def visible(text):
-    """Text of a manifest, an index or a file name, for the terminal: each control character is U+FFFD, so
-    that it can neither move the cursor nor start a line of its own."""
-    return _TERMINAL_CONTROL.sub("\ufffd", str(text))
+def visible(text, keep=""):
+    """Text that somebody else wrote (a manifest, an index, a source file, a file name, the compiler's words),
+    for the terminal: each control character is U+FFFD, the controls of direction too, so that it can neither
+    move the cursor nor change how a line reads. KEEP names those that the place means to have: with no "\\n"
+    the text cannot start a line of its own, and with it a CR before a line end goes away."""
+    text = str(text)
+    if "\n" in keep:
+        text = text.replace("\r\n", "\n")
+    return _TERMINAL_CONTROL.sub(lambda found: found[0] if found[0] in keep else "\ufffd", text)
+
+
+class _Screen:
+    """sys.stdout or sys.stderr while a command runs: whatever is written as text passes `visible`, so that no
+    message has to remember it. Bytes (`.buffer`) and what a program writes by itself go past it, and so do the
+    colors of `watch`, which writes to `.stream` and cleans what it shows with `_plain`."""
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def write(self, text):
+        self.stream.write(visible(text, "\t\n"))
+        return len(text)
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
+def _unfiltered(stream):
+    """The stream below a `_Screen`: for the output of a program that the command built and ran, and for text
+    with escape sequences of this command's own."""
+    return stream.stream if isinstance(stream, _Screen) else stream
 
 
 def calls(text):
@@ -2967,7 +2998,10 @@ class IndexSource:
         self._chosen()
         if self.local:
             path = Path(self.where) / rel
-            return path.read_bytes() if path.is_file() else None
+            if not path.is_file():
+                return None
+            with open(path, "rb") as f:  # a project's settings can name the folder
+                return f.read(MOST_FILE + 1)
         data = fetch(self.where + rel, MOST_FILE + 1, missing_ok=True)
         if data is None:
             self.require()
@@ -3114,6 +3148,21 @@ def _home():
         return None
 
 
+def _refuse_alias_network_paths(aliases, path):
+    """Ends the command if an alias of the project's settings file `path` passes a path on another computer.
+    A label of Bazel starts with `//` too: it may follow `--target`, or filter the tests."""
+    for name, value in aliases.items():
+        words = value.split() if type(value) is str else value if type(value) is list else []
+        before = ""
+        for word in (w for w in words if type(w) is str):
+            flag, _, given = word.partition("=") if word.startswith("-") else (before, "", word)
+            label = flag == "--target" or (words[0] == "test" and not flag.startswith("-"))
+            if is_other_computer(given) and not label:
+                die("`alias.%s` of %s has %s, a path on another computer: type the command in full, if you "
+                    "trust it" % (name, path, given))
+            before = word if word.startswith("-") and "=" not in word else ""
+
+
 def read_config(folder, home):
     """{"alias": {NAME: [ARG...]}, "registries": {NAME: INDEX}, "default": NAME or None}
     from the settings files of FOLDER, or die with the file and the key that is wrong. An
@@ -3143,6 +3192,8 @@ def read_config(folder, home):
                     _config_warning(path, "%s.%s" % (table, key))
         for key in sorted(set(data) - set(CONFIG_TABLES)):
             _config_warning(path, key)
+        if home is None or path.parent.parent != Path(home).resolve():
+            _refuse_alias_network_paths(data["alias"], path)
         for name, value in data["alias"].items():
             words = value.split() if type(value) is str else value
             if type(words) is not list or not words or any(type(w) is not str for w in words):
@@ -4438,7 +4489,7 @@ class _TestRun:
                         out.write(chunk)
                         out.flush()
                     else:
-                        sys.stdout.write(chunk.decode("utf-8", "replace"))
+                        _unfiltered(sys.stdout).write(chunk.decode("utf-8", "replace"))
                 except OSError:
                     pass  # nobody reads any more: go on reading, so that the test can end
         pipe.close()
@@ -4509,7 +4560,7 @@ class _TestRun:
                 print(mark, end="", flush=True)
                 return
             note = " - should panic" if test[2] == "panics" else ""
-            print("test %s%s ... %s" % (test[1], note, word), flush=True)
+            print("test %s%s ... %s" % (test[1], note, visible(word)), flush=True)
 
 
 def report_tests(results, filtered_out, seconds, opts):
@@ -4521,14 +4572,14 @@ def report_tests(results, filtered_out, seconds, opts):
     if shown:
         print("\nsuccesses:\n")
         for test, _, output, _ in shown:
-            print("---- %s stdout ----\n%s" % (test[1], output))
+            print("---- %s stdout ----\n%s" % (test[1], output), file=_unfiltered(sys.stdout))
         print("\nsuccesses:\n" + "".join("    %s\n" % r[0][1] for r in shown).rstrip("\n"))
     if failed:
         print("\nfailures:\n")
         for test, _, output, note in failed:
             text = output + (note + "\n" if note else "")
             if text:
-                print("---- %s stdout ----\n%s" % (test[1], text))
+                print("---- %s stdout ----\n%s" % (test[1], text), file=_unfiltered(sys.stdout))
         print("\nfailures:\n" + "".join("    %s\n" % r[0][1] for r in failed).rstrip("\n"))
     print("\ntest result: %s. %d passed; %d failed; %d ignored; 0 measured; %d filtered out; finished in %.2fs\n"
           % ("FAILED" if failed else "ok", sum(r[1] is True for r in results), len(failed),
@@ -4554,8 +4605,9 @@ def run_package_tests(args):
     if args.doc:
         if args.lib or args.bin or args.bins or args.test or args.tests:
             die("--doc runs only the doc tests, so it takes no --lib, --bin, --test or --tests")
+        list_only = _doc_list_only(args)
         args.filter = opts.filters[0] if opts.filters else None
-        return run_doc_command(args)
+        return run_doc_command(args, list_only=list_only)
     job = Build(args, "test")
     job.extra_sums = {}
     targets = test_targets(job.project, args)
@@ -4652,7 +4704,10 @@ def cmd_test(args):
                     and "crates" in _json_object(package / MANIFEST)):
         return run_package_tests(args)
     if args.doc:
-        return run_doc_command(args)
+        list_only = _doc_list_only(args)
+        if args.filter and args.filter.startswith("-"):
+            args.filter = None
+        return run_doc_command(args, list_only=list_only)
     for name in ("lib", "bin", "bins", "test", "tests", "json", "release", "unchecked", "no_fail_fast",
                  "target_dir", "example", "examples", "bench", "benches", "all_targets"):
         if getattr(args, name, None):
@@ -5136,7 +5191,19 @@ def run_doc_test(test, compiler, crates, folder, index, features=None):
     return "ok", ""
 
 
-def run_doc_command(args, only_if_package=False):
+def _doc_list_only(args):
+    """For `test --doc`: True for `-- --list`, which names the examples and runs none. Ends the command for a
+    wish to run none, or not all, that the doc tests cannot grant: they would run code that was not asked for."""
+    if getattr(args, "no_run", False):
+        die("--doc takes no --no-run: a doc example is built and run in one step (`-- --list` names them)")
+    words = [w for w in [getattr(args, "filter", None), *getattr(args, "rest", [])] if w]
+    for word in words:
+        if word.partition("=")[0] in ("--ignored", "--exact", "--skip"):
+            die("the doc tests take no %s: a name filters them" % word.partition("=")[0])
+    return "--list" in words
+
+
+def run_doc_command(args, only_if_package=False, list_only=False):
     """The doc tests of the package that you are in; exit 101 if one fails."""
     package = package_root(Path.cwd().resolve())
     if package is None:
@@ -5145,6 +5212,13 @@ def run_doc_command(args, only_if_package=False):
         die("no %s in %s or above it: doc tests belong to a package" % (MANIFEST, Path.cwd()))
     if getattr(args, "locked", False) and not only_if_package:
         check_locked(package, None)
+    if list_only:
+        tests = [t for found in collect_doc_tests(package).values() for t in found
+                 if not args.filter or args.filter in t.name]
+        for test in tests:
+            print("%s: test" % visible(test.name))
+        print("\n%d test%s, 0 benchmarks" % (len(tests), "" if len(tests) == 1 else "s"))
+        return
     passed, failed, ignored = run_doc_tests(package, args)
     if not (passed or failed or ignored) and not only_if_package:
         print("cargo rattle: no doc tests in %s" % package)
@@ -5217,7 +5291,9 @@ def run_doc_tests(package, args):
         if failures:
             print("\nfailures:")
             for test, text in failures:
-                print("\n---- %s stdout ----\n%s" % (visible(test.name), text.rstrip()))
+                print("\n---- %s stdout ----" % visible(test.name))
+                built = text.startswith("the example did not compile")  # the compiler's words, else the example's
+                print(text.rstrip(), file=sys.stdout if built else _unfiltered(sys.stdout))
             print("\nfailures:")
             for test, _ in failures:
                 print("    %s" % visible(test.name))
@@ -5454,6 +5530,7 @@ def _run_failure(shown, status, text):
 
 def run_bench(name, program, package, seconds_warming, size, micro):
     """Warm `program` up, time `size` runs and print the report. Returns an error text, or None."""
+    name = visible(name)  # of a file in benches/
     print("Benchmarking %s: Warming up for %s" % (name, format_time(seconds_warming * 1e9)
                                                   if seconds_warming else "0 s (one run)"))
     try:
@@ -9602,7 +9679,9 @@ def cmd_status(args):
     report = status_report(project, target_dir(project, args), getattr(args, "all", False),
                            getattr(args, "compiler", None))
     if getattr(args, "json", False):
-        print(json.dumps(report, indent=2, ensure_ascii=False))
+        # JSON has escapes for what is in its strings: the data is the same, and no control character is raw.
+        print(_TERMINAL_CONTROL.sub(lambda found: "\n" if found[0] == "\n" else "\\u%04x" % ord(found[0]),
+                                    json.dumps(report, indent=2, ensure_ascii=False)))
     else:
         print(status_text(report))
 
@@ -9862,7 +9941,8 @@ def contracts_text(lines):
             ("the clauses of `%s` are not known here" % line["contract_from"], not line["clauses_complete"])) if holds]
         out += ["", "  %s  %s:%s%s" % (line["path"], at.get("file"), at.get("line"),
                                          "  (%s)" % "; ".join(notes) if notes else "")]
-        out += ["      " + text for text in ["#[%s]" % mark for mark in line["marks"]] + line["header"].split("\n")]
+        header = line["header"].replace("\r\n", "\n").split("\n")
+        out += ["      " + text for text in ["#[%s]" % mark for mark in line["marks"]] + header]
         for clause in line["clauses"]:
             head = clause["kind"] + ("*" if clause["starred"] else "") + (" " + clause["name"] if clause["name"] else "")
             values = ", ".join("%s = %s" % pair for pair in clause["values"].items())
@@ -9873,7 +9953,7 @@ def contracts_text(lines):
                 out += ["          %s {" % head]
                 out += ["              " + line.strip() for line in clause["text"].split("\n")]
                 out.append("          }" + values)
-    return "\n".join(out[1:])
+    return "\n".join(visible(text, "\t") for text in out[1:])  # each entry is one line
 
 
 def cmd_contracts(args):
@@ -13872,14 +13952,19 @@ def _st_constructors(functions):
     return found
 
 
+_ST_MOST_FIELDS = 32  # of a struct that `strength` makes values of
+
+
 class _StTypes:
     def __init__(self, structs, numbers, consts=None, closed=(), defs=None, models=(), enums=None, ctors=None):
         self.structs, self.numbers, self.consts = structs, numbers, consts or {}
         self.closed = set(closed)  # structs with a field that is not `pub`
         self.defs, self.models = defs or {}, set(models)
         self.enums, self.ctors = enums or {}, ctors or {}
+        self.made = {}  # (type, depth): what `values` found, or why it found nothing
 
-    def carries(self, kind, seen=()):
+    def carries(self, kind, seen=None):
+        seen = set() if seen is None else seen  # each type once: what it holds is the same on every way
         """What in a value of this type can be changed without the value being compared, or None."""
         found = _ST_BORROWS.search(kind) or next(
             (m for m in _ST_SHARED.finditer(kind) if m.group(0) not in self.defs), None)
@@ -13888,22 +13973,25 @@ class _StTypes:
         for name, borrowed in re.findall(r"\b([A-Za-z_]\w*)\b(\s*<\s*')?", kind):
             if name in self.defs:
                 if name not in seen:
+                    seen.add(name)
                     for inner in self.defs[name]:
-                        found = self.carries(inner, seen + (name,))
+                        found = self.carries(inner, seen)
                         if found:
                             return found
             elif borrowed:
                 return name  # a type of another package that borrows: what it may change isn't known
         return None
 
-    def modeled(self, kind, seen=()):
+    def modeled(self, kind, seen=None):
+        seen = set() if seen is None else seen  # each type once: what it holds is the same on every way
         """A type with a model that a value of this type is made of, or None."""
         for name in re.findall(r"\w+", kind):
             if name in self.models:
                 return name
             if name in self.defs and name not in seen:
+                seen.add(name)
                 for inner in self.defs[name]:
-                    found = self.modeled(inner, seen + (name,))
+                    found = self.modeled(inner, seen)
                     if found:
                         return found
         return None
@@ -13932,14 +14020,16 @@ class _StTypes:
                         "model apart" % found)
         return None
 
-    def hidden(self, kind, seen=()):
+    def hidden(self, kind, seen=None):
+        seen = set() if seen is None else seen  # each type once: what it holds is the same on every way
         """A struct with a private field that a value of this type is made of, or None."""
         for name in re.findall(r"\w+", kind):
             if name in self.closed:
                 return name
             if name in self.structs and name not in seen:
+                seen.add(name)
                 for _, inner in self.structs[name]:
-                    found = self.hidden(inner, seen + (name,))
+                    found = self.hidden(inner, seen)
                     if found:
                         return found
         return None
@@ -13951,6 +14041,17 @@ class _StTypes:
 
     def values(self, kind, depth=0):
         """A few values of a type, the plainest first."""
+        if (kind, depth) not in self.made:
+            try:
+                self.made[kind, depth] = self._values(kind, depth)
+            except _StNoValues as why:
+                self.made[kind, depth] = why
+        found = self.made[kind, depth]
+        if isinstance(found, _StNoValues):
+            raise _StNoValues(*found.args)
+        return found
+
+    def _values(self, kind, depth):
         if depth > 3:
             raise _StNoValues(kind)
         if kind in _ST_UINTS or kind in _ST_SINTS:
@@ -14009,6 +14110,8 @@ class _StTypes:
                 return made
         if kind in self.structs:
             fields = self.structs[kind]
+            if len(fields) > _ST_MOST_FIELDS:  # a value holds all of them, at each depth
+                raise _StNoValues(kind)
             return [{"struct": kind, "fields": list(zip([n for n, _ in fields], values))}
                     for values in self.product([self.values(t, depth + 1) for _, t in fields])]
         raise _StNoValues(kind)
@@ -14822,7 +14925,7 @@ def _st_report(args, job, verdicts, passed_over, seconds):
         if v.why:
             print("       " + v.why.replace("\n", "\n       "))
         if f.reason:
-            print("       marked loose on purpose: %s%s" % (f.reason, "" if v.verdict != "fixed" else
+            print("       marked loose on purpose: %s%s" % (visible(f.reason), "" if v.verdict != "fixed" else
                                                            "  (but it is fixed: the mark can go)"))
     if args.message_format == "json":
         return
@@ -15162,7 +15265,6 @@ def _function_hashes(project, report):
     return out
 
 
-_CONTROL = re.compile("[\x00-\x08\x0a-\x1f\x7f-\x9f]")
 _OUR_SGR = re.compile("\x1b\\[[0-9;]*m")
 
 
@@ -15170,7 +15272,7 @@ def _plain(text):
     """Text that somebody else wrote (a program's output, a compiler message, a file name), for the terminal:
     every control character but the tab is dropped, so that it cannot move the cursor, clear the screen, set a
     title, or start a sequence that a cut then leaves open."""
-    return _CONTROL.sub("", str(text))
+    return _TERMINAL_CONTROL.sub(lambda found: "\t" if found[0] == "\t" else "", str(text))
 
 
 def _cut_visible(text, width, color):
@@ -15262,7 +15364,7 @@ class Watch:
     """`cargo rattle watch`: see the comment at the head of this section."""
 
     def __init__(self, args, out=None, sleep=time.sleep, clock=time.monotonic):
-        self.args, self.out, self.sleep, self.clock = args, out or sys.stdout, sleep, clock
+        self.args, self.out, self.sleep, self.clock = args, out or _unfiltered(sys.stdout), sleep, clock
         self.json = getattr(args, "message_format", "human") == "json"
         self.most_errors = max(1, getattr(args, "errors", None) or _WATCH_ERRORS)
         self.poll = (getattr(args, "poll", None) or _WATCH_POLL * 1000) / 1000.0
@@ -15800,13 +15902,22 @@ def _fmt_walk(folder, boundary, found, skipped, seen):
             found.append((path, target))
 
 
+def _leads_out_by_a_link(path):
+    """Whether PATH is named below the folder you are in and a link on its way leads out of that folder: a
+    cloned project can have `src -> ../../other`."""
+    here, named = Path.cwd(), Path(os.path.abspath(path))
+    return here in named.parents and not _resolved(named).is_relative_to(_resolved(here))
+
+
 def fmt_files(args):
     """([(shown name, real path)], [(path, why)]): the files of the package, or those that were named."""
     found, skipped, seen, wrong = [], [], set(), []
     if args.paths:
         for text in args.paths:
             path = Path(text)
-            if path.is_dir():
+            if _leads_out_by_a_link(path):
+                wrong.append((path, "a link on the way leads out of this folder: name the place where it leads"))
+            elif path.is_dir():
                 _fmt_walk(path, _resolved(path), found, skipped, seen)
             elif path.is_file():
                 found.append((path, _resolved(path)))
@@ -15949,7 +16060,7 @@ def cmd_fmt(args):
             sys.stdout.buffer.write(got)
             sys.stdout.buffer.flush()
         else:
-            sys.stdout.write(got.decode("utf-8", "replace"))
+            _unfiltered(sys.stdout).write(got.decode("utf-8", "replace"))  # the file as it is
         return
     files, skipped, wrong = fmt_files(args)
     failed = bool(wrong)
@@ -17166,9 +17277,11 @@ def _try_read_manifest(path):
     if data is None:
         return None
     try:
-        return tomllib.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        table = tomllib.loads(data.decode("utf-8"))
+        refuse_network_paths(table)  # before anything opens one: `try` reads projects that are not yet trusted
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
         return None
+    return table
 
 
 def _try_workspace_root(folder):
@@ -18467,7 +18580,17 @@ def _try_wrap(text, indent, width=98):
     return textwrap.fill(text, width=width, initial_indent=indent, subsequent_indent=indent)
 
 
+def _try_shown(data):
+    """DATA with each text in it as `visible` gives it, one line each."""
+    if isinstance(data, str):
+        return visible(data, "\t")
+    if isinstance(data, dict):
+        return {_try_shown(key): _try_shown(value) for key, value in data.items()}
+    return [_try_shown(value) for value in data] if isinstance(data, (list, tuple)) else data
+
+
 def _try_text(result):
+    result = _try_shown(result)  # names, paths and source lines of a project that is not Rattle's
     out = []
     p = out.append
     packages = result["packages"]
@@ -19912,6 +20035,7 @@ class _Parser(argparse.ArgumentParser):
         super()._print_message(calls(message) if message else message, file)
 
     def error(self, message):
+        message = visible(message)  # it repeats words of the command line, which a project's alias can give
         found = re.match(r"argument cmd: invalid choice: '([^']*)'", message)
         if found and self._subparsers is not None and "maybe you meant" not in message:
             names = [n for a in self._subparsers._group_actions for n in a.choices]
@@ -20571,6 +20695,9 @@ def main():
         argv, rest = argv[:cut], argv[cut + 1:]
     args = ap.parse_args(argv)
     args.rest = rest
+    # After the parser, whose help has colors of its own on a new Python.
+    if not isinstance(sys.stdout, _Screen):
+        sys.stdout, sys.stderr = _Screen(sys.stdout), _Screen(sys.stderr)
     if "public_index" in args:
         choose_index(args, read_config(Path.cwd(), _home()) if args.index is None else None)
     if _plus_toolchain is not None and getattr(args, "compiler", None):
