@@ -866,7 +866,7 @@ CONTROLS = [
      "test_network_addresses", "test_a_project_cannot_name_an_index_on_another_computer"),
     # --- two default indexes that differ, and a link in the index folder that a project chose
     ('stack/cargo-rattle/cargo-rattle', '    if by_default and config["conflict"] is not None and _takes_from_an_index(args):', '    if False:',
-     'test_config', 'test_nothing_is_asked_of_either_index_and_both_are_named'),
+     'test_config', ('test_nothing_is_asked_of_either_index_and_both_are_named', 'test_a_known_index_and_a_project_that_only_names_another_are_two')),
     ('stack/cargo-rattle/cargo-rattle', '            if not _same_index(here, there) and not (name == other and here is None):', '            if name != other:',
      'test_config', ('test_nothing_is_asked_of_either_index_and_both_are_named', 'test_one_index_under_two_names_or_under_one_is_no_conflict')),
     ('stack/cargo-rattle/cargo-rattle', '        if is_other_computer(target) or links > 40:', '        if links > 40:',
