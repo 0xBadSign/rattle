@@ -1801,9 +1801,9 @@ files:
   - {"path": "antt/devloop.sh", "change": "edited", "why": "the checks that only read files run side by side"}
   - {"path": "antt/devloop.sh", "change": "edited", "why": "the release profile is compiled once, by clippy, which denies warnings in every crate it reads"}
   - {"path": "antt/devloop.sh", "change": "edited", "why": "with DEVLOOP_SERIAL=1 the running lane is ended with the script"}
-  - {"path": "antt/crates/antt-elab/src/scope.rs", "change": "edited", "why": "A header glob's name covers no library below the header (R111, Open Rattle #1915)"}
-  - {"path": "antt/crates/antt-elab/src/scope/late_lines.rs", "change": "edited", "why": "A constructor through a type's name must be that type's own (R101), and a glob's name covers no library (R111); Open Rattle #1913, #1915"}
-  - {"path": "antt/docs/elaborator/codes/Scope-d-l.md", "change": "edited", "why": "The code glob-covers-a-library (R111, Open Rattle #1915)"}
+  - {"path": "antt/crates/antt-elab/src/scope.rs", "change": "edited", "why": "A header glob's name covers no library below the header (R111, the origin's #1915)"}
+  - {"path": "antt/crates/antt-elab/src/scope/late_lines.rs", "change": "edited", "why": "A constructor through a type's name must be that type's own (R101), and a glob's name covers no library (R111); the origin's #1913, #1915"}
+  - {"path": "antt/docs/elaborator/codes/Scope-d-l.md", "change": "edited", "why": "The code glob-covers-a-library (R111, the origin's #1915)"}
   - {"path": "rattle/library/third_party/rust/core/src/macros.rt", "change": "edited", "why": "`r#try!`, which crates of older editions write"}
   - {"path": "rattle/library/core/src/prelude.rt", "change": "edited", "why": "Export `r#try!` from the prelude"}
   - {"path": "rattle/library/std/src/lib.rt", "change": "edited", "why": "Re-export `r#try!`"}
@@ -1857,3 +1857,15 @@ files:
   - {"path": "rattle/compiler/typeck/src/checker/methods/search.rt", "change": "edited", "why": "In the dialect, lookup pins no value that dereferences to another"}
   - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Take out the front-end bug about `Future::poll` on a `Box`, which is fixed (test added)"}
   - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Lookup pins no value that dereferences to another"}
+  - {"path": "rattle/library/core/src/convert/references.rt", "change": "edited", "why": "AsRef::as_ref has a ghost member, so that each impl can say what it gives"}
+  - {"path": "rattle/library/std/src/rc.rt", "change": "edited", "why": "as_ref of an Rc says that it gives the value"}
+  - {"path": "rattle/library/third_party/hashbrown/std/src/collections/hash_map/methods.rt", "change": "edited", "why": "the next of extract_if says which entry it takes"}
+  - {"path": "rattle/library/third_party/rust/std/src/borrow/cow.rt", "change": "edited", "why": "as_ref of a Cow says that it gives the contents"}
+  - {"path": "rattle/library/third_party/rust/std/src/fs/directory.rt", "change": "edited", "why": "DirEntry::file_name and path say what they give"}
+  - {"path": "rattle/library/third_party/rust/std/src/path.rt", "change": "edited", "why": "Path::to_string_lossy says what it gives"}
+  - {"path": "rattle/library/third_party/rust/std/src/sync/arc.rt", "change": "edited", "why": "as_ref of an Arc says that it gives the value"}
+  - {"path": "rattle/compiler/typeck/src/checker/methods/probing.rt", "change": "edited", "why": "A library's extra method, such as Vec::try_push, gives way to the same name of a trait of the program's, as in Rust"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "The gotcha about extra library methods says which now give way to a trait's"}
+  - {"path": "rattle/compiler/typeck/proofs/Answers/Checker/Methods/Probing.antt", "change": "edited", "why": "The goal of the new test whether a library's method is passed over"}
+  - {"path": "rattle/compiler/typeck/src/checker/methods/missing.rt", "change": "edited", "why": "A call that passes over a library's extra method says to write Type::name(..)"}
+  - {"path": "rattle/compiler/typeck/src/message/details.rt", "change": "edited", "why": "The new error of a passed-over library method shows its receiver's type"}

@@ -106,6 +106,9 @@ def script_steps():
         PY + ["-m", "unittest", "discover", "-s", "rattle/bazel", "-p", "test_*.py"])
     add("tests-cargo-rattle", "scripts", "unit tests of cargo-rattle",
         PY + ["-m", "unittest", "discover", "-s", "stack/cargo-rattle/tests", "-p", "test_*.py"])
+    add("tests-stack", "scripts", "unit tests of stack/rattle.sh and of each crate's Rattle.json",
+        PY + ["-m", "unittest", "discover", "-s", "stack", "-p", "test_*.py"],
+        need="bash", hint="bash is not installed")
     add("tests-learn", "scripts", "ten small proofs: the pages are true (and the proofs too, with a compiler)",
         PY + ["-m", "unittest", "discover", "-s", "rattle/examples/learn", "-p", "test_*.py"])
 
@@ -135,7 +138,6 @@ BY_HAND = {
     "rattle/bootstrap/release": "a published release, and up to 4 GB of disk for it",
     "rattle/examples/ptx": "an NVIDIA GPU",
     "rattle/examples/pytorch": "PyTorch and NumPy",
-    "rattle/docs/book": "a released compiler package (BOOK_KIT), Linux and Python 3.11",
     "stack/ui-web": "Chrome, and rustc with its wasm target",
 }
 

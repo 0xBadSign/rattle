@@ -74,9 +74,9 @@ pub fn add_std_names<'a>(
                      here it calls this method. Call it as `{trait_name}::{name}(&x)`, which means the same in both{note}"
                 ),
                 Kind::Adds => format!(
-                    "here, `x.{name}()` on a `{ty}` calls the library's own `{ty}::{name}`, which Rust's `std` lacks, \
-                     and not this method; in Rust this one runs. Call it as `{trait_name}::{name}(&x)`, which means the \
-                     same in both{note}"
+                    "the library's `{ty}` has a method `{name}` of its own, which Rust's `std` lacks, so `x.{name}()` may \
+                     not mean here what it means in Rust. Call it as `{trait_name}::{name}(&x)`, which means the same in \
+                     both{note}"
                 ),
                 Kind::Shadows => format!(
                     "here, `x.{name}()` on a `{ty}` calls the library's own `{ty}::{name}`, which Rust has only as \

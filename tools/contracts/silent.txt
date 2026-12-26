@@ -98,7 +98,7 @@ core::convert::fallible::<TryFromSliceError as From<Infallible>>::from: result
 core::convert::fallible::by_from!::<$To as TryFrom<$From>>::try_from: result
 core::convert::references::AsMut::as_mut: result, self
 core::convert::references::AsMutSlice::as_mut: result, self
-core::convert::references::AsRef::as_ref: result
+core::convert::references::objects::dyn_views!::<&(dyn AsRef<T> + $marker + '_) as AsRef<T>>::as_ref: result  # a `dyn` hides which impl it is
 core::convert::references::objects::dyn_views!::<&(dyn AsSlice<T> + $marker + '_) as AsSlice<T>>::as_ref: result
 core::convert::references::objects::dyn_views!::<&(dyn AsStr + $marker + '_) as AsStr>::as_ref: result
 core::default::<() as Default>::default: result
@@ -239,7 +239,6 @@ std::collections::binary_heap::<BinaryHeap<T> as Debug>::fmt: result, f
 std::collections::binary_heap::<BinaryHeap<T> as Extend<&'a T>>::extend: self
 std::collections::binary_heap::<BinaryHeap<T> as Extend<T>>::extend: self
 std::collections::binary_heap::drain::<Drain<'_, T> as Debug>::fmt: result, f
-std::collections::binary_heap::methods::<BinaryHeap<T>>::retain: self
 std::collections::btree_map::<BTreeMap<K, V> as Debug>::fmt: result, f
 std::collections::btree_map::iter::shows!::<$Name<'_, K, V> as Debug>::fmt: result, f
 std::collections::btree_map::raw_entry::<Entry<'a, K, V>>::and_modify: result
@@ -269,7 +268,6 @@ std::collections::hash_map::map::<HashMap<K, V, S>>::try_reserve: result
 std::collections::hash_map::methods::<Entry<'a, K, V>>::insert_entry: result
 std::collections::hash_map::methods::<Entry<'a, K, V>>::key: result
 std::collections::hash_map::methods::<Entry<'a, K, V>>::or_insert_with_key: result
-std::collections::hash_map::methods::<ExtractIf<'_, K, V, F> as Iterator>::next: result, self
 std::collections::hash_map::methods::<VacantEntry<'a, K, V>>::into_key: result
 std::collections::hash_map::random_state::<BuildHasherDefault<H> as Debug>::fmt: result, f
 std::collections::hash_map::random_state::<FoldState as Debug>::fmt: result, f
@@ -459,10 +457,8 @@ std::fs::directory::<Names<'a> as Iterator>::next: result, self
 std::fs::directory::<Names<'a>>::new: result
 std::fs::directory::<ReadDir as Debug>::fmt: result, f
 std::fs::directory::<ReadDir as Iterator>::next: result, self
-std::fs::directory::DirEntry::file_name: result
 std::fs::directory::DirEntry::file_type: result
 std::fs::directory::DirEntry::metadata: result
-std::fs::directory::DirEntry::path: result
 std::fs::directory::DirEntryExt::ino: result
 std::fs::directory::read_dir: result
 std::fs::file::<File as Debug>::fmt: result, f
@@ -814,7 +810,6 @@ std::panic::location::<Location<'a>>::line: result
 std::path::<RefPath<'_> as Debug>::fmt: result, f
 std::path::<RefPath<'a>>::display: result
 std::path::<RefPath<'a>>::file_prefix: result
-std::path::<RefPath<'a>>::to_string_lossy: result
 std::path::<RefPath<'b> as DerefUnsized<'a>>::deref: result
 std::path::boxed::<BoxPath as Debug>::fmt: result, f
 std::path::buffer::<PathBuf as Debug>::fmt: result, f
@@ -853,26 +848,9 @@ std::process::child::Child::kill: result, self
 std::process::child::Child::try_wait: result, self
 std::process::child::Child::wait: result, self
 std::process::child::Child::wait_with_output: result
-std::process::command::<CommandArgs<'a> as Iterator>::next: result, self
-std::process::command::<CommandEnvs<'a> as Iterator>::next: result, self
-std::process::command::Command::arg: result, self
-std::process::command::Command::args: result, self
-std::process::command::Command::current_dir: result, self
 std::process::command::Command::env: result, self
-std::process::command::Command::env_clear: result, self
 std::process::command::Command::env_remove: result, self
 std::process::command::Command::envs: result, self
-std::process::command::Command::get_args: result
-std::process::command::Command::get_current_dir: result
-std::process::command::Command::get_envs: result
-std::process::command::Command::get_program: result
-std::process::command::Command::new: result
-std::process::command::Command::stderr: result, self
-std::process::command::Command::stdin: result, self
-std::process::command::Command::stdout: result, self
-std::process::command::Stdio::inherit: result
-std::process::command::Stdio::null: result
-std::process::command::Stdio::piped: result
 std::process::id: result
 std::process::launch::Command::output: result, self
 std::process::launch::Command::spawn: result, self
@@ -1013,9 +991,6 @@ std::task::raw::RawWaker::new: result
 std::task::raw::RawWakerVTable::new: result
 std::third_party::equivalent::traits::LooseComparable::compare: result
 std::third_party::equivalent::traits::LooseEquivalent::equivalent: result
-std::thread::builder::Builder::name: result
-std::thread::builder::Builder::new: result
-std::thread::builder::Builder::stack_size: result
 std::thread::current::<Thread as Debug>::fmt: result, f
 std::thread::current::Thread::id: result
 std::thread::current::Thread::name: result

@@ -96,7 +96,9 @@ impl<'a> RefPath<'a> {
         self.as_os_str().to_str()
     }
 
-    pub fn to_string_lossy(self) -> CowStr<'a> {
+    pub fn to_string_lossy(self) -> CowStr<'a>
+        ensures { specs.IsMarked self.bytes.now result }
+    {
         self.as_os_str().to_string_lossy()
     }
 

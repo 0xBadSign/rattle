@@ -560,8 +560,9 @@ below=()
 
 # A method that rustc and the library read differently: the warning is at the `impl`, if the crate has a call `.name(`, or
 # if the trait is `pub`. rustc runs `std`'s `String::as_mut_str`, which the library lacks; the library runs its own
-# `Vec::try_push`, `File::close` and `Box::as_ref`, which `std` lacks or has only as a trait's. A path call is the same
-# in both, a type of the crate's own named `Vec` is no `std` type, and `allow` silences it.
+# `Box::as_ref`, which `std` has only as a trait's. `Vec::try_push` and `File::close`, which `std` lacks, give way to a
+# trait that fits, and the warning says only that a call may differ. A path call is the same in both, a type of the
+# crate's own named `Vec` is no `std` type, and `allow` silences it.
 for file in std_names.rs std_names.rt; do
     cat > $file <<'END'
 use std::fs::File;
@@ -589,7 +590,7 @@ fn main() {
 }
 END
     marked $file std_name_collision
-    grep -qF 'warning: here, `x.try_push()` on a `Vec` calls the library'"'"'s own `Vec::try_push`, which Rust'"'"'s `std` lacks' printed
+    grep -qF 'warning: the library'"'"'s `Vec` has a method `try_push` of its own, which Rust'"'"'s `std` lacks' printed
     grep -qF 'nobody here calls it that way, but its trait is `pub`, so another crate may' printed
     grep -qF 'which Rust has only as `AsRef::as_ref`' printed
     [[ $(grep -c '\[std_name_collision\]' printed) == 3 ]]
