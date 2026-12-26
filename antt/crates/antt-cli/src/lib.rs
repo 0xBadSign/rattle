@@ -5832,25 +5832,60 @@ fn cache_opt(no_cache: bool, jobs: Option<usize>) -> Option<antt_elab::session::
         |k| std::env::var_os(k),
         |note| say(format_args!("antt: {note}")),
     )?;
-    // (a directory that the user named is theirs to make: it may be meant for others)
-    if std::env::var_os("ANTT_CACHE_DIR").is_none_or(|named| dir != named) {
-        made_for_its_owner_alone(&dir);
-    }
+    made_for_its_owner_alone(&dir, std::env::var_os("ANTT_CACHE_DIR").as_deref());
     Some(antt_elab::session::Cache { dir, threads })
 }
 
 /// Makes the directory `dir`, if it is not there, and what is missing above it, for its owner alone, as the XDG base directory
-/// specification asks: cached files hold what the sources say, which others may not be let read. A directory that stands is left
-/// as it is, and a failure is told when something is written there.
-fn made_for_its_owner_alone(dir: &std::path::Path) {
+/// specification asks: cached files hold what the sources say, which others may not be let read. A default directory that stands,
+/// as an earlier antt left it open to others, is closed to them ([`closed_to_others`]). The directory that `ANTT_CACHE_DIR`
+/// names (`named`) is the user's to make, since it may be meant for others: it is not touched. A failure to make one is told
+/// when something is written there.
+fn made_for_its_owner_alone(dir: &std::path::Path, named: Option<&std::ffi::OsStr>) {
+    if named.is_some_and(|named| dir == named) {
+        return;
+    }
     #[cfg(unix)]
     {
         let mut it = std::fs::DirBuilder::new();
         std::os::unix::fs::DirBuilderExt::mode(it.recursive(true), 0o700);
         let _ = it.create(dir);
+        if let Err(e) = closed_to_others(dir) {
+            say(format_args!(
+                "antt: {} stays open to other users: {e}",
+                dir.display()
+            ));
+        }
     }
-    #[cfg(not(unix))]
-    let _ = dir;
+}
+
+/// Takes the rights of the group and of others from the directory `dir`, whose files are reached through it alone. It does so
+/// only if `dir` is a directory itself, not a link, and this user's. The change is made on the directory that is held open, so
+/// that it is the one that was looked at. No right is given.
+#[cfg(unix)]
+fn closed_to_others(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let Ok(named) = std::fs::symlink_metadata(dir) else {
+        return Ok(()); // (it could not be made)
+    };
+    if !named.is_dir() || named.mode() & 0o077 == 0 {
+        return Ok(());
+    }
+    let held = std::fs::File::open(dir)?;
+    let it = held.metadata()?;
+    if (it.dev(), it.ino()) != (named.dev(), named.ino()) {
+        return Ok(());
+    }
+    // whose a file is that this run makes: the user's own number. Where none can be made, nothing is cached either
+    let Ok((probe, file)) = create_temp_beside(&dir.join("owner")) else {
+        return Ok(());
+    };
+    let user = file.metadata().map(|it| it.uid());
+    std::fs::remove_file(probe)?;
+    if user? != it.uid() {
+        return Ok(());
+    }
+    held.set_permissions(std::fs::Permissions::from_mode(it.mode() & 0o7700))
 }
 
 /// The cache directory from the environment `var`: `$ANTT_CACHE_DIR`, else
@@ -7997,15 +8032,33 @@ mod replace_tests {
     fn the_cache_directory_is_its_owners_alone() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let dir = TempDir::new("cache");
-        let [above, made, open] = ["above", "above/antt", "open"].map(|it| dir.0.join(it));
-        super::made_for_its_owner_alone(&made);
+        let [above, made, open, named, link] =
+            ["above", "above/antt", "open", "named", "link"].map(|it| dir.0.join(it));
+        let mode = |at: &std::path::Path| fs::metadata(at).expect("there").mode() & 0o7777;
+        let folder = |at: &std::path::Path, bits| {
+            fs::create_dir(at).expect("a folder");
+            fs::set_permissions(at, fs::Permissions::from_mode(bits)).expect("its mode");
+        };
+        super::made_for_its_owner_alone(&made, None);
         for it in [above, made] {
             assert_eq!(fs::metadata(it).expect("made").mode() & 0o077, 0);
         }
-        fs::create_dir(&open).expect("a folder");
+        // one that an earlier antt made is closed, and nothing is left in it
+        folder(&open, 0o755);
+        super::made_for_its_owner_alone(&open, None);
+        assert_eq!(mode(&open), 0o700);
+        assert_eq!(fs::read_dir(&open).expect("there").count(), 0);
+        // rights are only taken: the owner's stay as few as they were
         fs::set_permissions(&open, fs::Permissions::from_mode(0o750)).expect("its mode");
-        super::made_for_its_owner_alone(&open);
-        assert_eq!(fs::metadata(open).expect("there").mode() & 0o777, 0o750);
+        super::made_for_its_owner_alone(&open, None);
+        assert_eq!(mode(&open), 0o700);
+        // the one that the user named, and what a link leads to, stay as they are
+        folder(&named, 0o755);
+        super::made_for_its_owner_alone(&named, Some(named.as_os_str()));
+        assert_eq!(mode(&named), 0o755);
+        std::os::unix::fs::symlink(&named, &link).expect("a link");
+        super::made_for_its_owner_alone(&link, None);
+        assert_eq!(mode(&named), 0o755);
     }
 
     /// `setfacl` with these arguments. `false`: the machine has none, or the file system keeps no access list.
