@@ -17147,13 +17147,15 @@ def _bazel_crates(root):
     for folder, dirs, files in os.walk(root, onerror=lambda e: say("Skipping", str(e))):
         here = Path(folder)
         if here != root and any(marker in files for marker in _BAZEL_ROOTS):
-            dirs.clear()  # another project's // starts here
+            say("Skipping", "%s: another Bazel project starts here" % here)
+            dirs.clear()  # its // is another folder
             continue
-        if "target" in dirs and not is_link(here / "target"):  # what a build writes, but it may be a package
-            for filename in ("BUILD.bazel", "BUILD"):
-                if (here / "target" / filename).is_file():
-                    say("Skipping", "%s: folders called `target` are not read" % (here / "target" / filename))
-                    break
+        if "target" in dirs and not is_link(here / "target"):  # what a build writes, but it may hold packages
+            for below, _, inside in os.walk(here / "target", onerror=lambda e: say("Skipping", str(e))):
+                for filename in ("BUILD.bazel", "BUILD"):
+                    if filename in inside:
+                        say("Skipping", "%s: folders called `target` are not read" % (Path(below) / filename))
+                        break
         for d in sorted(dirs):  # `bazel-bin` and its like are Bazel's own links
             if is_link(here / d) and not d.startswith("bazel-"):
                 say("Skipping", "%s: a link to a folder is not followed" % (here / d))

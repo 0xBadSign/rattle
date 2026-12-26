@@ -825,6 +825,11 @@ CONTROLS = [
      "test_import_bazel", "test_only_what_bazel_builds_from_this_root_is_imported"),
     ("stack/cargo-rattle/cargo-rattle", '                say("Skipping", "%s: a link to a folder is not followed"', '                str("%s: a link to a folder is not followed"',
      "test_import_bazel", "test_no_links_out_of_the_project_even_for_a_missing_destination"),
+    # --- import-bazel names what it leaves out below another project and below `target`
+    ("stack/cargo-rattle/cargo-rattle", '            say("Skipping", "%s: another Bazel project starts here" % here)\n', "",
+     "test_import_bazel", "test_program_library_and_proofs_stay_where_they_are"),
+    ("stack/cargo-rattle/cargo-rattle", 'os.walk(here / "target", onerror', 'os.walk(here / "target" / "none", onerror',
+     "test_import_bazel", "test_a_package_in_a_folder_called_target_is_named"),
     # --- tests that a macro makes are not counted, and that is said
     ("stack/cargo-rattle/cargo-rattle", "                scan.item_calls += 1\n", "                pass\n",
      "test_prove_json", "test_tests_that_a_macro_makes_are_not_passed_over_in_silence"),

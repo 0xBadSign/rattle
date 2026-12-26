@@ -62,7 +62,10 @@ lib("coord", deps = ["@rattle//library/std"], root = "src/lib.rs", const_eval = 
         expected = {"draw": {"path": ".", "deps": ["shape", "coord", "std"]},
                     "shape": {"path": "shape", "deps": ["coord"]},
                     "coord": {"path": "crates/point", "deps": ["std"], "const_eval": True, "threads": 2}}
-        self.assertEqual(self.preview(), (expected, ""))
+        crates, err = self.preview()
+        self.assertEqual(crates, expected)
+        self.assertEqual([line.strip() for line in err.splitlines()],
+                         ["Skipping %s: another Bazel project starts here" % (self.root / "other")])
         code, _, err = run_cargo_rattle("import-bazel", str(self.root))
         self.assertEqual(code, 0, err)
         self.assertEqual(files(), {**before, self.manifest: self.manifest.read_bytes()})
@@ -126,9 +129,11 @@ open("touched", "w").close()
     def test_a_package_in_a_folder_called_target_is_named(self):
         self.library("real", 'rattle_library(name="real")')
         self.library("tools/target", 'rattle_library(name="hidden")')
+        self.library("target/sub", 'rattle_library(name="deeper")')
         crates, err = self.preview()
         self.assertEqual(set(crates), {"real"})
         self.assertIn(str(self.root / "tools" / "target" / "BUILD.bazel"), err)
+        self.assertIn(str(self.root / "target" / "sub" / "BUILD.bazel"), err)
 
     def test_only_what_bazel_builds_from_this_root_is_imported(self):
         self.library("real", 'rattle_library(name="real")')
