@@ -11,6 +11,7 @@
 use crate::frame::{self, setting, ErrorCode, Frame, FrameError, DEFAULT_MAX_FRAME_SIZE, LARGEST_MAX_FRAME_SIZE};
 use crate::hpack::{Decoder, Encoder, Header, DEFAULT_TABLE_SIZE};
 use crate::stream::{State, Streams, DEFAULT_WINDOW};
+use std::collections::BTreeSet;
 
 /// The header octets (name, value and 32 for each field, as RFC 9113 section 6.5.2 counts them) that one
 /// `recv` hands on before it leaves out the streams that are reset in the same call. The stream limit bounds
@@ -79,6 +80,9 @@ pub struct Connection {
     closed: bool,
     /// The header octets in the events of the `recv` that runs.
     held: usize,
+    /// The streams whose request is in those events and that have not been reset. Only for one of them are the
+    /// events gone through: a client can draw a stream error on an old stream with every frame.
+    fresh: BTreeSet<u32>,
 }
 
 impl Connection {
@@ -104,6 +108,7 @@ impl Connection {
             peer_max_frame_size: DEFAULT_MAX_FRAME_SIZE,
             closed: false,
             held: 0,
+            fresh: BTreeSet::new(),
         };
         let params = vec![
             (setting::ENABLE_PUSH, 0),
@@ -145,6 +150,7 @@ impl Connection {
     pub fn recv(&mut self, bytes: &[u8]) -> Vec<Event> {
         let mut events = Vec::new();
         self.held = 0;
+        self.fresh = BTreeSet::new();
         if self.closed {
             return events;
         }
@@ -316,6 +322,9 @@ impl Connection {
         let new = self.streams.state(stream) == State::Idle;
         self.streams.recv_headers(stream, end_stream)?;
         self.held += list_size(&headers);
+        if new {
+            self.fresh.insert(stream);
+        }
         events.push(if new {
             Event::Request { stream, headers, end_stream }
         } else {
@@ -328,7 +337,8 @@ impl Connection {
     /// out the events of a request that the caller has not seen yet, gives its body's room back to the
     /// connection, and says so: the caller then has nothing to be told a reset of.
     fn forget(&mut self, stream: u32, events: &mut Vec<Event>) -> bool {
-        if self.held <= MAX_RESET_HEADERS {
+        // Only the first reset: after a `Reset` that was handed on, its request stays too.
+        if !self.fresh.remove(&stream) || self.held <= MAX_RESET_HEADERS {
             return false;
         }
         let Some(at) = events.iter().rposition(|e| matches!(e, Event::Request { stream: s, .. } if *s == stream)) else {

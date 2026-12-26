@@ -1366,3 +1366,27 @@ fn requests_reset_in_one_call_do_not_pile_up_their_header_lists() {
     let handed_on: usize = events.iter().map(|e| match e { Event::Data { data, .. } => data.len(), _ => 0 }).sum();
     assert_eq!(returned as usize + handed_on, 200 * 100);
 }
+
+#[test]
+fn a_request_is_not_left_out_after_its_reset_was_told() {
+    let mut client = Client::new();
+    let mut conn = ready(Config::default(), vec![]);
+    let big = "v".repeat(3000);
+    let mut list = vec![(":method", "POST"), (":path", "/")];
+    list.extend([("x-big", big.as_str()); 20]);
+    let head = |client: &mut Client, stream| {
+        let block = client.block(&list);
+        Frame::Headers { stream, end_stream: false, end_headers: true, priority: None, block }
+    };
+    // Reset while little is held: its request and the reset are both handed on.
+    let mut bytes = enc(&[head(&mut client, 1), Frame::RstStream { stream: 1, code: ErrorCode::CANCEL }]);
+    for i in 1..=20_u32 {
+        bytes.extend(enc(&[head(&mut client, 2 * i + 1)]));
+    }
+    // Now much is held, and a WINDOW_UPDATE of 0 makes the server reset the same stream again.
+    bytes.extend(raw(4, 0x8, 0, 1, &[0; 4]));
+    let events = conn.recv(&bytes);
+    assert!(!conn.is_closed());
+    assert!(matches!(events.first(), Some(Event::Request { stream: 1, .. })));
+    assert!(events.contains(&Event::Reset { stream: 1, code: ErrorCode::CANCEL }));
+}
