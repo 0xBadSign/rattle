@@ -214,3 +214,39 @@ fn a_link_put_in_place_after_the_check_is_seen_at_the_open() {
     }
     fs::remove_dir_all(&work).unwrap();
 }
+
+// Rattle's std can't start a program: see html.rs.
+#[test]
+#[cfg(all(unix, panic = "unwind"))]
+fn the_program_keeps_each_name_on_its_line() {
+    use std::process::Command;
+    // This file is ui/src/tests/registry.rs.
+    let folder_of_ui = std::path::Path::new(file!()).ancestors().nth(3).unwrap();
+    let rlib = std::env::current_exe().unwrap().with_file_name("libui.rlib");
+    assert!(rlib.exists(), "no {}: run through stack/test.sh", rlib.display());
+    let work = folder("names");
+    let program = work.join("ui");
+    let built = Command::new("rustc")
+        .args(["--edition", "2024", "--crate-name", "ui", "-o"])
+        .arg(&program)
+        .arg("--extern")
+        .arg(format!("ui={}", rlib.display()))
+        .arg(folder_of_ui.join("src/main.rs"))
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let registry = work.join("registry");
+    fixture(&registry);
+    fs::write(registry.join("a\nb.rs"), CARD).unwrap();
+    let run = |args: &[&str]| {
+        let ran = Command::new(&program).args(args).current_dir(&work).output().unwrap();
+        String::from_utf8(ran.stdout).unwrap() + &String::from_utf8(ran.stderr).unwrap()
+    };
+    assert_eq!(run(&["component-registry", "list", "registry"]), "a\\u{a}b\ncard\n");
+    assert_eq!(run(&["component-registry", "add", "registry", "a\nb", "out\n"]), "out\\u{a}/components/a\\u{a}b.rs\n");
+    for args in [&["lint", "no\nfile"][..], &["component-registry", "list", "no\nfolder"]] {
+        let said = run(args);
+        assert_eq!(said.matches('\n').count(), 1, "{said:?}");
+    }
+    fs::remove_dir_all(&work).unwrap();
+}
