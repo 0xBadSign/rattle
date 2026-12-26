@@ -1856,3 +1856,4 @@ files:
   - {"path": "antt/crates/antt-matches/src/elim.rs", "change": "edited", "why": "A constructor search of a case counts its steps"}
   - {"path": "antt/crates/antt-matches/src/tree/cases.rs", "change": "edited", "why": "A constructor search of a split counts its steps"}
   - {"path": "antt/crates/antt-matches/src/tree/grammar.rs", "change": "edited", "why": "The second use of a name is found without comparing every pair of names"}
+  - {"path": "antt/crates/antt-lsp/src/lib.rs", "change": "edited", "why": "Control characters are written as escapes to a terminal and to the log"}
