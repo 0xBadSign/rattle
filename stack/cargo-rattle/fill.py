@@ -583,8 +583,12 @@ def fill(package, cargo_rattle, parallel=4, threads=2, log=lambda line: None, co
 
 def search(package, prover, parallel, log):
     crate = json.loads((package / "Rattle.json").read_text(encoding="utf-8-sig"))["name"].replace("-", "_")
-    root = package / "src/lib.rt"
-    source = (root if root.is_file() else package / "src/main.rt").read_text(encoding="utf-8-sig")
+    # The crate's root, in cargo-rattle's order: a `.rs` file is one too.
+    roots = [package / "src" / name for name in ("lib.rt", "lib.rs", "main.rt", "main.rs")]
+    root = next((p for p in roots if p.is_file()), None)
+    if not root:
+        return None, "there is no src/lib.rt or src/main.rt, and no .rs one, to read"
+    source = root.read_text(encoding="utf-8-sig")
     ghosts = [g.strip() for g in re.findall(r"ghost\s*\{\s*(from [^;}]+?)\s*;?\s*\}\s*;", strip_comments(source))]
     specs_file = package / "specs/Lib.antt"
     specs_text = specs_file.read_text(encoding="utf-8-sig") if specs_file.is_file() else ""

@@ -85,6 +85,21 @@ class Fill(unittest.TestCase):
         self.assertEqual(fill.strip_comments(said), 'fn f()  { g("x") }')
         self.assertEqual([f.body.strip() for f in fill.functions(said)], ['g("x")'])
 
+    def test_the_root_of_a_crate_may_be_a_rs_file(self):
+        for root in ("lib.rs", "main.rs", None):
+            with tempfile.TemporaryDirectory() as folder:
+                package = Path(folder)
+                (package / "src").mkdir()
+                (package / "proofs").mkdir()
+                (package / "Rattle.json").write_text('{"name": "p"}', encoding="utf-8")
+                (package / "proofs/Lib.antt").write_text(fill.DEFAULT + "\n", encoding="utf-8")
+                if root:
+                    (package / "src" / root).write_text("fn f() {}\n", encoding="utf-8")
+                # The search reads the root before it runs a prover, and there is none to run here.
+                said = fill.fill(package, "no-such-cargo-rattle")
+                self.assertEqual(said[0], None)
+                self.assertIn("a trial run stopped" if root else "there is no src/", said[1], root)
+
     def test_the_contract_is_said_of_what_the_loop_has_passed(self):
         f, loop = one(LARGEST)
         self.assertEqual((loop.name, loop.kind, loop.list), ("n", "for", "now.args.numbers.now"))
