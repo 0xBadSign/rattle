@@ -1874,3 +1874,7 @@ files:
   - {"path": "antt/mathlib/tools/check.py", "change": "edited", "why": "A theorem's label is one file name"}
   - {"path": "antt/mathlib/tools/reach.py", "change": "edited", "why": "Stop if the old tree cannot be removed"}
   - {"path": "antt/mathlib/tools/port/over.sh", "change": "edited", "why": "Each name is one argument"}
+  - {"path": "antt/mathlib/tools/port/src/env.rs", "change": "edited", "why": "Refuse a dump whose terms name a part that is not an earlier node"}
+  - {"path": "antt/mathlib/tools/port/src/names.rs", "change": "edited", "why": "Refuse a module name that is no file name"}
+  - {"path": "antt/mathlib/tools/translate/src/env.rs", "change": "edited", "why": "Refuse a dump whose terms name a part that is not an earlier node"}
+  - {"path": "antt/mathlib/tools/translate/src/names.rs", "change": "edited", "why": "Refuse a module name that is no file name"}
