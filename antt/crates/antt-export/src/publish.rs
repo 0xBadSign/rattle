@@ -97,7 +97,7 @@ impl Folder {
     }
 
     /// Take hold of the folder, if it is still the one. ON UNIX THIS CHANGES THE CURRENT DIRECTORY OF THE
-    /// PROCESS: a relative path means something else afterwards.
+    /// PROCESS: a relative path means something else afterward.
     #[cfg(unix)]
     pub fn enter(&self) -> Result<Held, String> {
         std::env::set_current_dir(&self.spelled).map_err(|e| e.to_string())?;
