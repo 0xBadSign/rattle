@@ -816,6 +816,15 @@ CONTROLS = [
     # --- a test by a path or from a `cfg_attr` is a test too: left out of another package, it is said
     ("stack/cargo-rattle/cargo-rattle", "                fn.is_test = any(map(_makes_a_test, outer))\n", '                fn.is_test = "test" in names\n',
      "test_prove", "test_a_test_under_another_spelling_is_said_too"),
+    # --- import-bazel takes what Bazel builds from this root, and names a link that it does not follow
+    ("stack/cargo-rattle/cargo-rattle", "not in ignored)\n", "not in ())\n",
+     "test_import_bazel", "test_only_what_bazel_builds_from_this_root_is_imported"),
+    ("stack/cargo-rattle/cargo-rattle", '_BAZEL_ROOTS = ("MODULE.bazel", "REPO.bazel", ', '_BAZEL_ROOTS = ("MODULE.bazel", ',
+     "test_import_bazel", "test_only_what_bazel_builds_from_this_root_is_imported"),
+    ("stack/cargo-rattle/cargo-rattle", '                die("%s is inside the Bazel project at', '                str("%s is inside the Bazel project at',
+     "test_import_bazel", "test_only_what_bazel_builds_from_this_root_is_imported"),
+    ("stack/cargo-rattle/cargo-rattle", '                say("Skipping", "%s: a link to a folder is not followed"', '                str("%s: a link to a folder is not followed"',
+     "test_import_bazel", "test_no_links_out_of_the_project_even_for_a_missing_destination"),
     # --- tests that a macro makes are not counted, and that is said
     ("stack/cargo-rattle/cargo-rattle", "                scan.item_calls += 1\n", "                pass\n",
      "test_prove_json", "test_tests_that_a_macro_makes_are_not_passed_over_in_silence"),

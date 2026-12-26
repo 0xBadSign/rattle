@@ -288,7 +288,8 @@ cargo rattle prove                    # Linux, with the proof kit
 ```
 
 No Bazel install is needed. `import-bazel [PATH]` reads `BUILD.bazel` (or `BUILD`) as text. It runs
-nothing in them, fetches nothing and never replaces a file. Your Bazel build still works as before.
+nothing in them, fetches nothing and never replaces a file. It follows no link to a folder, and leaves
+out what `.bazelignore` names and other Bazel projects below this one. Your Bazel build still works as before.
 The package starts at `0.1.0` and takes the folder's name (`--name NAME` to choose another).
 The two builds don't read each other's settings. After editing a BUILD file, use `--dry-run` to
 compare with your manifest.

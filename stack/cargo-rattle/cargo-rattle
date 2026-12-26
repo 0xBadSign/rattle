@@ -17124,13 +17124,29 @@ def _bazel_targets(root, build):
         yield label, kind, name, path, deps, settings
 
 
+_BAZEL_ROOTS = ("MODULE.bazel", "REPO.bazel", "WORKSPACE.bazel", "WORKSPACE")  # where a `//` of its own starts
+
+
+def _bazel_ignored(root):
+    """The folders that .bazelignore takes out of the project: Bazel builds nothing in them."""
+    file = root / ".bazelignore"
+    if not os.path.lexists(file):
+        return set()
+    data = read_regular(file, MOST_MANIFEST)
+    if data is None:
+        die("%s is not a plain file that can be read" % file)
+    lines = (line.strip() for line in data.decode("utf-8-sig", "replace").splitlines())
+    return {line.rstrip("/") for line in lines if line and not line.startswith("#")}
+
+
 def _bazel_crates(root):
     from graphlib import CycleError, TopologicalSorter
 
     targets, names = {}, {}
+    ignored = _bazel_ignored(root)
     for folder, dirs, files in os.walk(root, onerror=lambda e: say("Skipping", str(e))):
         here = Path(folder)
-        if here != root and ("MODULE.bazel" in files or "WORKSPACE.bazel" in files or "WORKSPACE" in files):
+        if here != root and any(marker in files for marker in _BAZEL_ROOTS):
             dirs.clear()  # another project's // starts here
             continue
         if "target" in dirs and not is_link(here / "target"):  # what a build writes, but it may be a package
@@ -17138,7 +17154,11 @@ def _bazel_crates(root):
                 if (here / "target" / filename).is_file():
                     say("Skipping", "%s: folders called `target` are not read" % (here / "target" / filename))
                     break
-        dirs[:] = sorted(d for d in dirs if d not in (".git", "target") and not is_link(here / d))
+        for d in sorted(dirs):  # `bazel-bin` and its like are Bazel's own links
+            if is_link(here / d) and not d.startswith("bazel-"):
+                say("Skipping", "%s: a link to a folder is not followed" % (here / d))
+        dirs[:] = sorted(d for d in dirs if d not in (".git", "target") and not is_link(here / d)
+                         and (here / d).relative_to(root).as_posix() not in ignored)
         for filename in ("BUILD.bazel", "BUILD"):
             if filename in files:
                 for label, kind, name, path, deps, settings in _bazel_targets(root, here / filename):
@@ -17185,6 +17205,10 @@ def cmd_import_bazel(args):
     root = _resolved(args.path)
     if not root.is_dir():
         die("%s is not a folder" % root)
+    if not any((root / marker).is_file() for marker in _BAZEL_ROOTS):
+        for above in root.parents:  # below a module's root, `//a` would be read as another folder's `a`
+            if any((above / marker).is_file() for marker in _BAZEL_ROOTS):
+                die("%s is inside the Bazel project at %s: import that folder, where `//` starts" % (root, above))
     name = args.name or root.name
     problem = package_name_problem(name)
     if problem:
