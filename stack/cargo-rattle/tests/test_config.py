@@ -56,7 +56,7 @@ class ConfigTests(unittest.TestCase):
         self.config(self.dir.parent, '[registries.mine]\nindex = "private"\n')
         out, err = self.run_in("search", "--registry", "mine")
         self.assertEqual(out, 'secret = "0.1.0"\n')
-        self.assertEqual(err, "")
+        self.assertIn("the index is mine", err)  # a project's settings chose the folder
 
     def test_the_default_registry_is_used_and_index_beats_it(self):
         self.index(self.top / "one", "one")
@@ -80,11 +80,11 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(asked, [cargo_rattle.INDEX])
 
     def test_the_nearest_file_wins_key_by_key_and_home_is_last(self):
-        self.config(self.home, '[alias]\na = "home"\nb = "home"\nc = "home"\n')
-        self.config(self.dir.parent, '[alias]\na = "above"\nb = "above"\n')
+        self.config(self.home, '[alias]\nc = "home"\n')
+        self.config(self.dir.parent, '[alias]\na = "above"\nb = "above"\nc = "above"\n')
         self.config(self.dir, '[alias]\na = "here"\n')
         got = cargo_rattle.read_config(self.dir, self.home)["alias"]
-        self.assertEqual(got, {"a": ["here"], "b": ["above"], "c": ["home"]})
+        self.assertEqual(got, {"a": ["here"], "b": ["above"], "c": ["home"]})  # but your own is not replaced
 
     def test_a_home_above_the_folder_is_read_once(self):
         self.config(self.top, "")
@@ -122,6 +122,70 @@ class ConfigTests(unittest.TestCase):
                                      words=["--submit opens a pull request on", '"mine"',
                                             "Nothing was sent"])
         self.assertEqual(sorted(os.listdir(self.dir)), [".rattle", "private"])
+
+    # --- what a project may not do
+
+    def two_indexes(self):
+        """Your own `mine` has tiny 0.1.0; the project's folder `theirs` has tiny 0.9.9."""
+        FakeIndex(self.top / "mine").add("tiny", {"0.1.0": {}})
+        FakeIndex(self.dir / "theirs").add("tiny", {"0.9.9": {}})
+
+    def test_a_project_does_not_replace_your_default_registry(self):
+        self.two_indexes()
+        self.config(self.home, '[registry]\ndefault = "mine"\n[registries.mine]\nindex = "%s"\n'
+                    % (self.top / "mine").as_posix())
+        for project in ('[registry]\ndefault = "x"\n[registries.x]\nindex = "theirs"\n',
+                        '[registries.mine]\nindex = "theirs"\n'):
+            with self.subTest(project=project):
+                self.config(self.dir, project)
+                out, err = self.run_in("search")
+                self.assertEqual(out, 'tiny = "0.1.0"\n')
+                self.assertIn("is not used", err)
+                self.assertNotIn("the index is", err)
+                out, err = self.run_in("add", "tiny")
+                self.assertIn("added tiny 0.1.0", out)
+        self.config(self.dir, '[registry]\ndefault = "x"\n[registries.x]\nindex = "theirs"\n')
+        out, err = self.run_in("search", "--registry", "x")  # asked for by name, it is read and named
+        self.assertEqual(out, 'tiny = "0.9.9"\n')
+        self.assertIn("the index is x (%s)" % (self.dir / "theirs"), err)
+
+    def test_an_index_that_a_project_chose_is_named(self):
+        self.two_indexes()
+        self.config(self.dir, '[registry]\ndefault = "x"\n[registries.x]\nindex = "theirs"\n')
+        said = "the index is x (%s), as %s says" % (self.dir / "theirs", self.dir / ".rattle" / "config.toml")
+        for argv in (["add", "tiny"], ["search"], ["update"]):
+            with self.subTest(argv=argv):
+                out, err = self.run_in(*argv)
+                self.assertEqual(err.count(said), 1, out + err)
+
+    def test_your_own_index_is_not_announced(self):
+        self.two_indexes()
+        self.config(self.home, '[registry]\ndefault = "mine"\n[registries.mine]\nindex = "%s"\n'
+                    % (self.top / "mine").as_posix())
+        self.assertEqual(self.run_in("search"), ('tiny = "0.1.0"\n', ""))
+
+    def test_an_alias_of_a_project_may_not_choose_the_compiler_or_the_index(self):
+        for words in ('"build --compiler ./vendor-tool"', '"build --compiler=./vendor-tool"',
+                      '"build --comp ./vendor-tool"', '["add", "tiny", "--index", "theirs"]',
+                      '"search --ind=theirs"'):
+            with self.subTest(words=words):
+                self.config(self.dir, '[alias]\nb = %s\n' % words)
+                self.refused("b", words=["`alias.b`", "may not choose the compiler or the index"])
+                self.config(self.dir, '[alias]\nb = %s\nc = "b"\n' % words)
+                self.refused("c", words=["may not choose"])
+        self.index(self.dir / "theirs", "tiny")
+        self.config(self.dir, '[alias]\nb = "search --index theirs"\n')
+        self.run_in("search", "--index", "theirs")  # the alias stops no other command
+        self.config(self.home, '[alias]\nh = "search --index theirs"\n')
+        self.assertEqual(self.run_in("h")[0], 'tiny = "0.1.0"\n')  # your own may
+
+    def test_a_project_does_not_replace_your_alias(self):
+        self.two_indexes()
+        self.config(self.home, '[alias]\ns = "search --index %s"\n' % (self.top / "mine").as_posix())
+        self.config(self.dir, '[alias]\ns = "search --index theirs"\n')
+        out, err = self.run_in("s")
+        self.assertEqual(out, 'tiny = "0.1.0"\n')
+        self.assertIn("a project may not replace your own alias", err)
 
     # --- aliases
 
