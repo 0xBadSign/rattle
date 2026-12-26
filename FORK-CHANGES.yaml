@@ -1968,3 +1968,19 @@ files:
   - {"path": "antt/mathlib/tools/find.py", "change": "edited", "why": "Run on macOS, which has no `sched_getaffinity` (#616)"}
   - {"path": "x86-model/x86-run/confine.c", "change": "edited", "why": "A zero-length socket address names no peer (#208); a guest may not supply the code of an aimed signal; terminal-only ioctls are never passed to Linux"}
   - {"path": "rattle/examples/zlib/benchmark/unpack.sh", "change": "edited", "why": "Checks everything that a pinned files: download unpacks, and refuses special files and links out of it"}
+  - {"path": "rattle/compiler/types/src/settings.rt", "change": "edited", "why": "The setting `whole_captures`, for editions before 2021"}
+  - {"path": "rattle/compiler/resolve/src/collect/options.rt", "change": "edited", "why": "A `.rs` file of an older edition turns on `whole_captures`"}
+  - {"path": "rattle/compiler/syntax/expand/src/conditions.rt", "change": "edited", "why": "`has_whole_captures`: the edition is before 2021"}
+  - {"path": "rattle/compiler/elaborate/src/walk/functions.rt", "change": "edited", "why": "Pass `whole_captures` on to `find_captures`"}
+  - {"path": "rattle/third_party/rust/compiler/elaborate/src/closures/captures.rt", "change": "edited", "why": "Capture whole variables if the edition is before 2021"}
+  - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Older editions now capture whole variables, so the list of what they lack is shorter"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Say that closures capture whole variables before 2021"}
+  - {"path": "rattle/compiler/types/src/settings.rt", "change": "edited", "why": "The setting `never_fallback`, for edition 2024"}
+  - {"path": "rattle/compiler/syntax/expand/src/conditions.rt", "change": "edited", "why": "`has_never_fallback`: the edition is 2024 or later"}
+  - {"path": "rattle/compiler/resolve/src/collect/options.rt", "change": "edited", "why": "A `.rs` file of edition 2024 turns on `never_fallback`"}
+  - {"path": "rattle/compiler/typeck/src/checker/finish.rt", "change": "edited", "why": "A value of `?` that nothing decides is `!` if its bounds let it, as in rustc"}
+  - {"path": "rattle/compiler/typeck/src/context/goals.rt", "change": "edited", "why": "Read the values of `?`"}
+  - {"path": "rattle/compiler/typeck/src/checker/goals/solving.rt", "change": "edited", "why": "`unknowns_of` is used by the default of `?`"}
+  - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Say when the value of `?` that nothing decides is `!`"}
+  - {"path": "rattle/compiler/typeck/proofs/Invariants/Checker/Finish.antt", "change": "edited", "why": "Invariants of the new loops"}
+  - {"path": "rattle/compiler/elaborate/proofs/Answers/Closures/Captures.antt", "change": "edited", "why": "A goal about `usage` has another name"}
