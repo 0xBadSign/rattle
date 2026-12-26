@@ -387,3 +387,11 @@ fn a_text_of_a_million_open_brackets_is_not_read_a_million_times() {
     let html = receiver.recv_timeout(std::time::Duration::from_secs(20)).expect("it went on for twenty seconds");
     assert!(html.ends_with("and <a href=\"index.html#struct.Top\"><code>Top</code></a></p>\n"), "{}", &html[html.len() - 100..]);
 }
+
+#[test]
+fn a_raw_string_with_very_many_marks_is_read_at_once() {
+    let text = format!("const A: &str = r{}\"{};\n", "#".repeat(200_000), "\"".repeat(200_000));
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sender.send(source::parse(&text).items.len()));
+    assert!(receiver.recv_timeout(std::time::Duration::from_secs(20)).is_ok());
+}
