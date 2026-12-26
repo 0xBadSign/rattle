@@ -86,6 +86,11 @@ impl Configuration {
         settings
     }
 
+    /// Whether a value that nothing decides may be `!`.
+    pub fn has_never_fallback(&self) -> bool {
+        self.edition >= 2024
+    }
+
     /// Whether some temporaries are dropped later.
     pub fn has_late_temporaries(&self) -> bool {
         self.edition < 2024

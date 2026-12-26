@@ -1971,3 +1971,11 @@ files:
   - {"path": "rattle/third_party/rust/compiler/elaborate/src/closures/captures.rt", "change": "edited", "why": "Capture whole variables if the edition is before 2021"}
   - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Older editions now capture whole variables, so the list of what they lack is shorter"}
   - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Say that closures capture whole variables before 2021"}
+  - {"path": "rattle/compiler/types/src/settings.rt", "change": "edited", "why": "The setting `never_fallback`, for edition 2024"}
+  - {"path": "rattle/compiler/syntax/expand/src/conditions.rt", "change": "edited", "why": "`has_never_fallback`: the edition is 2024 or later"}
+  - {"path": "rattle/compiler/resolve/src/collect/options.rt", "change": "edited", "why": "A `.rs` file of edition 2024 turns on `never_fallback`"}
+  - {"path": "rattle/compiler/typeck/src/checker/finish.rt", "change": "edited", "why": "A value of `?` that nothing decides is `!` if its bounds let it, as in rustc"}
+  - {"path": "rattle/compiler/typeck/src/context/goals.rt", "change": "edited", "why": "Read the values of `?`"}
+  - {"path": "rattle/compiler/typeck/src/checker/goals/solving.rt", "change": "edited", "why": "`unknowns_of` is used by the default of `?`"}
+  - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Say when the value of `?` that nothing decides is `!`"}
+  - {"path": "rattle/compiler/typeck/proofs/Invariants/Checker/Finish.antt", "change": "edited", "why": "Invariants of the new loops"}
