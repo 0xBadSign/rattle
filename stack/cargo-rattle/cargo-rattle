@@ -8932,6 +8932,23 @@ class _Scan:
         self.item_calls = 0  # macro calls where an item stands, also by a path: they may write `#[test]` functions
 
 
+def _makes_a_test(body):
+    """Whether the outer attribute BODY, as its lexemes, may make its function a test: `#[test]`, the same by a path
+    (`#[::core::prelude::v1::test]`), or one that a `cfg_attr` adds (a `.rs` file may have that)."""
+    if body[:2] == ["cfg_attr", "("]:
+        depth, added = 0, False
+        for k, word in enumerate(body[1:], 1):
+            depth += (word in "([{") - (word in ")]}")
+            added = added or (depth == 1 and word == ",")
+            if added and word == "test" and body[k - 1] in (",", "::") and body[k + 1] in (",", ")"):
+                return True
+        return False
+    last = 1 if body[:1] == ["::"] else 0  # the last name of `a::b::name`
+    while body[last + 1:last + 2] == ["::"] and last + 2 < len(body):
+        last += 2
+    return body[last:] == ["test"]
+
+
 def _module_file(folder, name):
     """(file, why): the file of `mod NAME;` in a module whose children are in FOLDER, as the compiler
     finds it (`children_of` in driver/src/modules/paths.rt, `file_in` in driver/src/modules.rt): the
@@ -9177,7 +9194,7 @@ def _scan_text(scan, file, folder, text, path, defaults, root_folder, read, in_t
                                 and not (m == "total" and "partial" in names)]
                 if "test" in names or in_test:
                     fn.kind = "test"
-                fn.is_test = "test" in names
+                fn.is_test = any(map(_makes_a_test, outer))
                 if "unconfined" in names:
                     fn.notes.append("unconfined")
                 for body in outer:

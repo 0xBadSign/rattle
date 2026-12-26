@@ -813,6 +813,9 @@ CONTROLS = [
      "test_prove", ("test_they_are_left_out_and_said", "test_the_json_line_names_them", "test_a_macro_call_is_said_without_a_count")),
     ("stack/cargo-rattle/cargo-rattle", "        self.check_named_packages(order)\n", "",
      "test_prove", "test_a_name_that_is_not_in_the_proof_is_refused"),
+    # --- a test by a path or from a `cfg_attr` is a test too: left out of another package, it is said
+    ("stack/cargo-rattle/cargo-rattle", "                fn.is_test = any(map(_makes_a_test, outer))\n", '                fn.is_test = "test" in names\n',
+     "test_prove", "test_a_test_under_another_spelling_is_said_too"),
     # --- tests that a macro makes are not counted, and that is said
     ("stack/cargo-rattle/cargo-rattle", "                scan.item_calls += 1\n", "                pass\n",
      "test_prove_json", "test_tests_that_a_macro_makes_are_not_passed_over_in_silence"),

@@ -545,6 +545,14 @@ class TestsOfOtherPackages(ProveBase):
         self.assertEqual(status, 0, err)
         self.assertIn("the tests of the package `dep` were not proved (there may be some that a macro makes)", err)
 
+    def test_a_test_under_another_spelling_is_said_too(self):
+        status, out, err = self.prove(self.two("#[cfg_attr(test, test)]\nfn t() {}\n"
+                                               "#[::core::prelude::v1::test]\nfn u() {}\n"
+                                               "#[cfg_attr(test, allow(dead_code))]\nfn plain() {}\n"
+                                               "#[cfg(test)]\nfn helper() {}\n"))
+        self.assertEqual(status, 0, err)
+        self.assertIn("the tests of the package `dep` were not proved (2 `#[test]` functions)", err)
+
     def test_a_named_package_has_its_tests_proved(self):
         status, out, err = self.prove(self.two(), "-p", "dep")
         self.assertEqual(status, 0, err)

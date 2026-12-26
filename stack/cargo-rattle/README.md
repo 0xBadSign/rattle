@@ -426,8 +426,9 @@ contracts; run `cargo rattle test`. (A `#[total]` test in `src/` is proved not t
 run (`tests_not_run` in the last line of `--message-format json`). It cannot count the tests that a macro makes, so
 where a macro call could make one, it says that there may be more (`tests_not_run_may_be_more`).
 
-Of another package that yours needs, the `#[test]` functions are not proved either: `prove` names the package in
-a note (`tests_not_proved` in the JSON). `cargo rattle prove -p NAME` proves the tests of the package NAME too.
+Of another package that yours needs, nothing under `cfg(test)` is proved: where `prove` sees that it has
+`#[test]` functions, or may have, it names the package in
+a note (`tests_not_proved` in the JSON). `cargo rattle prove -p NAME` proves the tests of the package NAME too, one that the proof needs.
 All its other code is proved as before.
 
 A package that `cargo rattle new` made proves as it is. If a proof stops because the package has no default
