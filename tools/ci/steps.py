@@ -114,6 +114,9 @@ def script_steps():
 
     add("tests-rust-bench", "scripts", "unit tests of the comparison with Rust",
         PY + ["-m", "unittest", "discover", "-s", "rattle/benchmarks/rust", "-p", "test_*.py"])
+    linux = None if sys.platform.startswith("linux") else "needs Linux"
+    add("tests-kernel-folders", "scripts", "the kernel's harness writes only to folders of its own",
+        PY + ["rattle/examples/kernel/tools/shared_folders_test.py"], skip=linux)
     add("tests-everyday", "scripts", "ten everyday functions: the files are as the page says, and the count is right",
         PY + ["-m", "unittest", "discover", "-s", "rattle/benchmarks/everyday", "-p", "test_*.py"])
 
