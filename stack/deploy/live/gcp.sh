@@ -101,7 +101,8 @@ docker_config() {
     conf=$DOCKER_CONFIG_DIR
     if [ -z "${DOCKER:-}" ]; then
       [ -e "$conf" ] || mkdir -m 700 "$conf"
-      { [ -d "$conf" ] && [ ! -L "$conf" ] && [ -O "$conf" ] && [ -z "$(find "$conf" -maxdepth 0 -perm /077)" ]; } ||
+      # (`ls` shows a folder that is no link and that only its owner may enter as d???------.)
+      { [ -O "$conf" ] && [[ $(ls -ld -- "$conf") == d???------* ]]; } ||
         { echo "DOCKER_CONFIG_DIR must be a folder of your own that nobody else can enter (chmod 700)" >&2; exit 1; }
     fi
     return
@@ -121,7 +122,7 @@ build_push() {
   say "build and push"
   (cd "$root" && tar -cf - stack) | dk build -q -f "${3:-stack/cloud/Containerfile}" -t "$1" - >&2
   later "dk rmi $1 > /dev/null"
-  later "dk --config $conf logout $host >&2"
+  later "dk --config $(printf %q "$conf") logout $host >&2"
   login() { gc auth print-access-token --impersonate-service-account="$account_push" | dk --config "$conf" login -u oauth2accesstoken --password-stdin "$host" >&2; }
   account_push=$2
   retry login
