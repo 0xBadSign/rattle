@@ -89,3 +89,14 @@ fn a_line_comment_never_takes_the_brace_or_arrow_after_it() {
     let fine = format("fn a() { markup!(div { { /* why */ x /* too */ } }); }");
     assert!(fine.skipped.is_empty() && fine.text.contains("{ /* why */ x /* too */ }"), "{}", fine.text);
 }
+
+#[test]
+fn markup_nested_past_the_limit_is_left_as_written() {
+    let nested = |n: usize| format!("fn f() {{ markup!({}{}) }}\n", "div { ".repeat(n), "}".repeat(n));
+    assert!(format(&nested(128)).skipped.is_empty());
+    for n in [129, 100_000] {
+        let source = nested(n);
+        let out = format(&source);
+        assert_eq!((out.text == source, out.skipped), (true, vec![1]), "{n}");
+    }
+}
