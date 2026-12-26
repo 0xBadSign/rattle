@@ -10,6 +10,7 @@ Everything is measured one command at a time; the order inside every round is sh
 Each sample is the wall clock and the CPU time of the child (user + system, from wait4).
 """
 import argparse, json, os, platform, random, re, shutil, statistics, subprocess, sys, time
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROGRAMS = ["sha256", "sieve", "matmul", "nbody", "sort", "wordcount", "binary_trees", "numbers"]
@@ -47,7 +48,9 @@ def timed(cmd, env=None, cwd=None, stdout=None, pin=None, perf=False):
         full = ["taskset", "-c", str(pin)] + full
     pf = None
     if perf:
-        pf = f"/tmp/perf.{os.getpid()}.csv"
+        # perf follows a link that stands at this name: the file is made here, new, and only ours
+        fd, pf = tempfile.mkstemp(prefix="perf.", suffix=".csv")
+        os.close(fd)
         full = ["perf", "stat", "-x,", "-o", pf, "-e", "instructions,cycles"] + full
     t0 = time.perf_counter()
     p = subprocess.Popen(full, env=env, cwd=cwd, stdout=stdout or subprocess.DEVNULL, stderr=subprocess.DEVNULL)

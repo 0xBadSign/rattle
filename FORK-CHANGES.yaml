@@ -1966,3 +1966,5 @@ files:
   - {"path": "rattle/bootstrap/notices.sh", "change": "edited", "why": "Keep each discovered notice path intact when copying it into the release tree"}
   - {"path": "antt/mathlib/tools/check.py", "change": "edited", "why": "A theorem's label is one file name; Tell the workers the library names (#616); Run on macOS without `JOBS` (#616)"}
   - {"path": "antt/mathlib/tools/find.py", "change": "edited", "why": "Run on macOS, which has no `sched_getaffinity` (#616)"}
+  - {"path": "x86-model/x86-run/confine.c", "change": "edited", "why": "A zero-length socket address names no peer (#208); a guest may not supply the code of an aimed signal; terminal-only ioctls are never passed to Linux"}
+  - {"path": "rattle/examples/zlib/benchmark/unpack.sh", "change": "edited", "why": "Checks everything that a pinned files: download unpacks, and refuses special files and links out of it"}
