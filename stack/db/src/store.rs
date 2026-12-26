@@ -28,7 +28,8 @@
 //! A path that is a link stands for the file behind it, as it was when the
 //! `Database` was opened: commits write that file and leave the link.
 //!
-//! A new database file is for its owner alone (mode 0600 on Unix). A commit
+//! A new database file is for its owner alone (mode 0600 on Unix). A commit by
+//! root keeps the owner; anyone else who commits becomes the owner. A commit
 //! gives the new file the permissions and the group of the old one, so they
 //! can be changed with `chmod` and `chgrp` and stay that way; it fails where
 //! the group may read the file and can't be given to the new one.
@@ -66,6 +67,12 @@ pub struct Database {
 fn follow_links(path: &Path) -> std::io::Result<PathBuf> {
     let mut path = path.to_path_buf();
     for _ in 0..40 {
+        // Through the system first: `read_link` alone would get around what it refuses to follow (Linux's
+        // `protected_symlinks`: another user's link in a shared folder such as /tmp).
+        match fs::metadata(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
         if !fs::symlink_metadata(&path).is_ok_and(|there| there.file_type().is_symlink()) {
             return Ok(path);
         }
@@ -98,6 +105,11 @@ fn create_private(path: &Path) -> std::io::Result<fs::File> {
 #[cfg(unix)]
 fn keep_group(new: &fs::File, old: &fs::Metadata) -> std::io::Result<()> {
     use std::os::unix::fs::MetadataExt;
+    // The owner too, where this user may give a file away (root): else one run by root takes the file from the
+    // user it serves. Anyone else becomes the owner of what they write.
+    if new.metadata()?.uid() != old.uid() {
+        let _ = std::os::unix::fs::fchown(new, Some(old.uid()), None);
+    }
     if new.metadata()?.gid() != old.gid() {
         let given = std::os::unix::fs::fchown(new, None, Some(old.gid()));
         if old.mode() & 0o070 != 0 {

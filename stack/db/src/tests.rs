@@ -654,3 +654,37 @@ fn a_commit_through_a_link_writes_the_file_behind_it() {
     let rows = Database::open(&target).unwrap().execute("SELECT x FROM a", &[]).unwrap().rows;
     assert_eq!(rows, vec![vec![int(1)]]);
 }
+
+/// A commit by root must not take the file from the user it serves. Says nothing unless it runs as root.
+#[cfg(unix)]
+#[test]
+fn a_commit_by_root_keeps_the_owner() {
+    use std::os::unix::fs::MetadataExt;
+    let path = scratch("owner");
+    let mut db = Database::open(&path).unwrap();
+    db.execute("CREATE TABLE a (x INTEGER)", &[]).unwrap();
+    if std::os::unix::fs::chown(&path, Some(4321), None).is_err() {
+        return;
+    }
+    db.execute("INSERT INTO a VALUES (1)", &[]).unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().uid(), 4321);
+}
+
+/// Another user's link in a shared folder is not followed where the system would refuse to (Linux's
+/// `protected_symlinks`). Says nothing unless it runs as root on such a system.
+#[cfg(unix)]
+#[test]
+fn a_link_that_the_system_refuses_to_follow_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = scratch("planted");
+    let shared = path.parent().unwrap().join("shared");
+    fs::create_dir(&shared).unwrap();
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o1777)).unwrap();
+    let (link, target) = (shared.join("app.db"), path.parent().unwrap().join("own.db"));
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let planted = std::os::unix::fs::lchown(&link, Some(4321), None).is_ok();
+    let guarded = fs::read_to_string("/proc/sys/fs/protected_symlinks").is_ok_and(|on| on.trim() == "1");
+    if planted && guarded {
+        assert!(Database::open(&link).is_err(), "another user's link was followed");
+    }
+}

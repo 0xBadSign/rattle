@@ -429,6 +429,12 @@ fn private() -> OpenOptions {
 fn follow_links(path: &Path) -> std::io::Result<PathBuf> {
     let mut path = path.to_path_buf();
     for _ in 0..40 {
+        // Through the system first: `read_link` alone would get around what it refuses to follow (Linux's
+        // `protected_symlinks`: another user's link in a shared folder such as /tmp).
+        match std::fs::metadata(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
         if !std::fs::symlink_metadata(&path).is_ok_and(|there| there.file_type().is_symlink()) {
             return Ok(path);
         }
@@ -457,6 +463,11 @@ fn create_beside(path: &Path) -> std::io::Result<File> {
 #[cfg(unix)]
 fn keep_group(new: &File, old: &std::fs::Metadata) -> std::io::Result<()> {
     use std::os::unix::fs::MetadataExt;
+    // The owner too, where this user may give a file away (root): else one run by root takes the file from the
+    // user it serves. Anyone else becomes the owner of what they write.
+    if new.metadata()?.uid() != old.uid() {
+        let _ = std::os::unix::fs::fchown(new, Some(old.uid()), None);
+    }
     if new.metadata()?.gid() != old.gid() {
         let given = std::os::unix::fs::fchown(new, None, Some(old.gid()));
         if old.mode() & 0o070 != 0 {

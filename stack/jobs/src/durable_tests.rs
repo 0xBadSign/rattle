@@ -860,3 +860,38 @@ fn a_link_to_a_queue_is_the_same_queue() {
     assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link was replaced");
     assert_eq!(open(&target).unwrap().pending(), 2);
 }
+
+/// Compaction by root must not take the queue from the user it serves. Says nothing unless it runs as root.
+#[cfg(unix)]
+#[test]
+fn compaction_by_root_keeps_the_owner() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempdir("owner");
+    let path = dir.join("queue.log");
+    let mut q = open(&path).unwrap();
+    q.enqueue("a", b"1", 1).unwrap();
+    if std::os::unix::fs::chown(&path, Some(4321), None).is_err() {
+        return;
+    }
+    q.compact().unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().uid(), 4321);
+}
+
+/// Another user's link in a shared folder is not followed where the system would refuse to (Linux's
+/// `protected_symlinks`). Says nothing unless it runs as root on such a system.
+#[cfg(unix)]
+#[test]
+fn a_link_that_the_system_refuses_to_follow_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir("planted");
+    let shared = dir.join("shared");
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777)).unwrap();
+    let link = shared.join("queue.log");
+    std::os::unix::fs::symlink(dir.join("own.log"), &link).unwrap();
+    let planted = std::os::unix::fs::lchown(&link, Some(4321), None).is_ok();
+    let guarded = std::fs::read_to_string("/proc/sys/fs/protected_symlinks").is_ok_and(|on| on.trim() == "1");
+    if planted && guarded {
+        assert!(Durable::open(&link).is_err(), "another user's link was followed");
+    }
+}
