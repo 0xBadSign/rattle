@@ -802,6 +802,36 @@ fn accepts_that_keep_failing_end_the_server_with_the_last_error_after_the_patien
 }
 
 #[test]
+fn an_accept_that_finds_no_room_never_ends_the_server_and_a_stop_ends_the_wait() {
+    // EMFILE, and what Windows gives in its place.
+    let none_left = if cfg!(windows) { 10024 } else { 24 };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = Server::new(listener).unwrap();
+    let stopper = server.stopper();
+    stopper.0.fail_code.store(none_left, Ordering::SeqCst);
+    // Many more than the three that may fail in a row.
+    stopper.0.fail_accepts.store(50, Ordering::SeqCst);
+    let patience = crate::Patience { wait: Duration::from_millis(2), failures: 3 };
+    let served = std::thread::spawn(move || server.serve_async_with(router(Arc::new(AtomicUsize::new(0))), AsyncConfig { loops: 1, ..config(LONG) }, patience));
+    let out = ask(address, b"GET /hi HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n");
+    assert_eq!(status(&out), "200", "{out}");
+    assert_eq!(stopper.0.fail_accepts.load(Ordering::SeqCst), 0);
+    // And with no room that ever comes back, a stop still ends the server.
+    stopper.0.fail_accepts.store(u32::MAX, Ordering::SeqCst);
+    // (The accept in hand is made to look again by a connection.)
+    let _knock = TcpStream::connect(address).unwrap();
+    let until = Instant::now() + LONG;
+    while stopper.0.fail_accepts.load(Ordering::SeqCst) > u32::MAX - 5 {
+        assert!(Instant::now() < until, "the loop does not try again");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let report = stopper.stop(LONG);
+    assert!(report.woken, "{report:?}");
+    served.join().unwrap().unwrap();
+}
+
+#[test]
 fn a_configuration_that_cannot_run_is_refused() {
     for config in [
         AsyncConfig { loops: 0, ..config(LONG) },
