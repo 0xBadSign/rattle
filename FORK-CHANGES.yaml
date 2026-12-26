@@ -1897,3 +1897,16 @@ files:
   - {"path": "antt/mathlib/tools/port/src/names.rs", "change": "edited", "why": "Refuse a module name that is no file name"}
   - {"path": "antt/mathlib/tools/translate/src/env.rs", "change": "edited", "why": "Refuse a dump whose terms name a part that is not an earlier node"}
   - {"path": "antt/mathlib/tools/translate/src/names.rs", "change": "edited", "why": "Refuse a module name that is no file name"}
+  - {"path": "antt/crates/antt-terms/src/level.rs", "change": "edited", "why": "Normalizes many summands in one pass"}
+  - {"path": "antt/crates/antt-terms/src/scope.rs", "change": "edited", "why": "Counts work of long lists in the scope walk"}
+  - {"path": "antt/crates/antt-terms/tests/cofibration_readers_hand_over.rs", "change": "edited", "why": "Tests that shared nodes are read once"}
+  - {"path": "antt/crates/antt-values/src/globals/need.rs", "change": "edited", "why": "Roots that are to be built are counted as the other parts are"}
+  - {"path": "antt/crates/antt-values/src/write.rs", "change": "edited", "why": "Counts a long dimension list against the memory limit"}
+  - {"path": "antt/crates/antt-values/tests/machine.rs", "change": "edited", "why": "Test of the dimension count"}
+  - {"path": "antt/crates/antt-text/src/ide.rs", "change": "edited", "why": "The check of a core text takes the step limit"}
+  - {"path": "antt/crates/antt-text/src/scope.rs", "change": "edited", "why": "Counts work of long lists in the scope walk"}
+  - {"path": "antt/crates/antt-text/src/data.rs", "change": "edited", "why": "Bounds the index names that sorts repeat"}
+  - {"path": "antt/crates/antt-bytes/src/items.rs", "change": "edited", "why": "Shares copied names and bounds them counted at each use"}
+  - {"path": "antt/crates/antt-text/src/binary.rs", "change": "edited", "why": "Bounds copied names and the listing size"}
+  - {"path": "antt/crates/antt-core/src/direct.rs", "change": "edited", "why": "Bounds names counted at each use before hashing"}
+  - {"path": "antt/docs/listing.md", "change": "edited", "why": "States the limits of a listing"}
