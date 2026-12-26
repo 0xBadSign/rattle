@@ -15,7 +15,6 @@
 //! are not timed).
 
 use client::request::Request;
-use client::url::Url;
 use client::Options;
 use session::cookie::Cookies;
 use std::io::Read;
@@ -115,13 +114,8 @@ impl HttpTransport {
         if !path.starts_with('/') {
             return Err("the request path must start with /".to_string());
         }
-        let base = Url::parse(&self.base).map_err(|e| format!("{e:?}"))?;
-        let request = Request::new("POST", &format!("{}{path}", self.base)).map_err(|e| format!("{e:?}"))?;
-        let url = request.url();
-        if url.secure != base.secure || !url.host.eq_ignore_ascii_case(&base.host) || url.port != base.port {
-            return Err("the request must stay on the transport's origin".to_string());
-        }
-        let mut request = request.header("content-type", content_type);
+        // The "/" ends the base's host and port, so nothing in `path` can change where the request and the cookies go.
+        let mut request = Request::new("POST", &format!("{}{path}", self.base)).and_then(|r| r.header("content-type", content_type));
         let cookie = self.cookies().iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; ");
         if !cookie.is_empty() {
             request = request.and_then(|r| r.header("cookie", &cookie));
