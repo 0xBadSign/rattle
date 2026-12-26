@@ -72,18 +72,20 @@ build/hello
 
 Use the whole-program `build` command above for ARM64. The low-level
 `object`, `imports` and `link` commands implement the x86-64 pipeline, and
-refuse an ARM64 target. `arm64-link` takes no other, and has no default. Give
-each step of one program the same `--target`. `build` refuses a crate that is
-already built for another target. But a file of MIR doesn't say which target it
-was made for, so `arm64-link` takes a mix in silence, and the program then has
-the values of both.
+refuse an ARM64 target. `arm64-link` makes an ARM64 program: for Linux with
+`--target aarch64-linux`, and for macOS with `arm64-macos`, but also with
+`x86_64-linux` or no `--target`. It refuses `x86_64-windows`. Give each step of
+one program the same `--target`. `build` refuses a crate that is already built
+for another target; [REFERENCE.md](../../docs/REFERENCE.md) has the exceptions.
+A file of MIR doesn't say which target it was made for, so `arm64-link` takes a
+mix in silence, and the program then has the values of both.
 
 ## Numbers that Linux and Darwin give differently
 
 Built with `--unproved`, a program has macOS's numbers where Rust's `std` has them: in `raw_os_error`, `custom_flags`,
 `ExitStatusExt`, `dev` and `rdev`. `cfg` and `std::env::consts` say macOS too, so a program or a crate such as `libc` that
 picks a number by them is right for all that Rust's `std` has too. What only Rattle's `std` has, such as `std::os::linux`,
-`os::unproved` and `io::Errno`, takes Linux's numbers. [NUMBERS.md](NUMBERS.md) lists each place.
+`os::unproved` and `io::Errno`, takes Linux's numbers. [NUMBERS.md](NUMBERS.md) lists the places that are known.
 
 A program built with `--unproved` has macOS's numbers: `raw_os_error()` is 63 for a name that is too long, and `consts::OS`
 is "macos". A program with a proof is made with the `std` that is proved, x86-64 Linux's: there they are 36 and "linux".

@@ -64,8 +64,8 @@ fn a_crate_for_windows_has_windows_values() {
     }
 }
 
-/// `tests/dialect/conditions/targets` compares every value with rustc's. ARM64 Linux still has x86-64 Linux's, whose
-/// numbers `std` takes there.
+/// `tests/dialect/conditions/targets` compares the values with rustc's, but for those that `targets.sh` there leaves out
+/// or changes, with its reasons. ARM64 Linux still has x86-64 Linux's, whose numbers `std` takes there.
 #[test]
 fn a_crate_for_macos_has_its_own_values() {
     for (target, arch, os, vendor) in [(Target::Arm64Macos, "aarch64", "macos", "apple"), (Target::Arm64Linux, "x86_64", "linux", "unknown")] {

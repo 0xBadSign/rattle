@@ -3,8 +3,9 @@
 
 //! What a crate is compiled for, and which files that chooses.
 
-/// No `match` on it has a `_`, so a new target doesn't compile until each of them says what holds for it: its files,
-/// its values for `cfg`, and in `cli` the steps that take it.
+/// No `match` on it has a `_`, so a new target doesn't compile until each of them names it. Nothing asks for it in
+/// `TARGETS`, in `WORDS_FOR_EACH`, or where `matches!` or `==` picks some targets, as for the steps of `cli`: look
+/// through those by hand.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     X86_64Linux,

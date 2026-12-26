@@ -211,7 +211,7 @@ pub fn arm64_link(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> 
     check_ids(&units, arguments.crate_name)?;
     let os = match arguments.target {
         Target::Arm64Linux => arm64_macos::Arm64Os::Linux,
-        _ => arm64_macos::Arm64Os::Macos,
+        Target::Arm64Macos | Target::X86_64Linux | Target::X86_64Windows => arm64_macos::Arm64Os::Macos,
     };
     let cpu = match arguments.cpu {
         Some(Arm64Cpu::Armv80A) => arm64_macos::Arm64Cpu::Armv80A,

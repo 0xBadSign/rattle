@@ -164,7 +164,8 @@ pub fn check_for_proof(path: &str, made: MadeFor, kind: Kind) -> Result<(), Stri
 
 /// A `build` takes no crate that is already built for another target, or over one that was, if one of the two targets is an
 /// ARM64 one. Each has an `std` with numbers of its own, and nothing else would say that a program's `cfg` picks others.
-/// Between Linux and Windows on x86-64 it takes a mix.
+/// Between Linux and Windows on x86-64 it takes a mix. And it can't refuse what it doesn't read: for x86-64 Linux without
+/// `-O3`, a crate that no crate given as source lists as a dependency. No source gets a value from that one.
 pub fn check_for_build(path: &str, made: MadeFor, kind: Kind, target: Target) -> Result<(), String> {
     let is_over_another = match made.over {
         Some(other) => is_refused(other, target),
