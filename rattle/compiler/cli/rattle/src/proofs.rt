@@ -407,7 +407,11 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
                 is_sliced: arguments.is_sliced,
                 uses_avx512: arguments.uses_avx512,
                 is_trial: arguments.is_trial,
-                editor: arguments.antt_lsp.map(|_| &paths),
+                editor: arguments.antt_lsp.map(
+                    |_|
+                        panics_only_if { ⊥ }
+                    { &paths },
+                ),
                 skips_callees: arguments.skips_callees,
                 has_records: !arguments.records.is_empty(),
             },
