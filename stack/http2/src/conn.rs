@@ -257,11 +257,19 @@ impl Connection {
             }
             Frame::Continuation { .. } => Err(protocol),
             Frame::Data { stream, end_stream, data } => {
+                // Sent before the client saw our RST_STREAM: dropped, with no second one.
+                let late = self.streams.was_reset(stream);
                 if let Err(e) = self.streams.recv_data(stream, flow_len, end_stream) {
                     // A refused frame still used the connection window: give it back.
                     if let FrameError::Stream(..) = e {
                         for f in self.streams.release(0, flow_len)? {
                             self.queue(&f);
+                        }
+                        if late {
+                            if end_stream {
+                                self.streams.end_reset(stream);
+                            }
+                            return Ok(());
                         }
                     }
                     return Err(e);
@@ -324,6 +332,9 @@ impl Connection {
         let headers = self.decoder.decode(block).map_err(|_| FrameError::Connection(ErrorCode::COMPRESSION_ERROR))?;
         // Trailers that were on their way when the server reset the stream.
         if self.streams.was_reset(stream) {
+            if end_stream {
+                self.streams.end_reset(stream);
+            }
             return Ok(());
         }
         let new = self.streams.state(stream) == State::Idle;

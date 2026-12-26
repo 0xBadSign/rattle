@@ -1435,3 +1435,63 @@ fn trailers_that_cross_a_reset_of_ours_are_ignored() {
     let want = heads(&[(":method", "GET"), (":path", "/"), ("x-sum", "kept-in-the-table")]);
     assert_eq!(conn.recv(&enc(&[next])), vec![Event::Request { stream: 3, headers: want, end_stream: true }]);
 }
+
+/// A request whose body is still to come.
+fn open_post(client: &mut Client, stream: u32) -> Frame {
+    let block = client.block(&[(":method", "POST"), (":path", "/")]);
+    Frame::Headers { stream, end_stream: false, end_headers: true, priority: None, block }
+}
+
+fn trailers(client: &mut Client, stream: u32) -> Frame {
+    let block = client.block(&[("x-sum", "1")]);
+    Frame::Headers { stream, end_stream: true, end_headers: true, priority: None, block }
+}
+
+#[test]
+fn late_data_on_a_stream_we_reset_is_dropped_and_its_room_given_back() {
+    let mut client = Client::new();
+    let mut conn = ready(Config::default(), vec![]);
+    conn.recv(&enc(&[open_post(&mut client, 1), open_post(&mut client, 3)]));
+    conn.reset(1, ErrorCode::NO_ERROR);
+    conn.reset(3, ErrorCode::NO_ERROR);
+    conn.take_output();
+    // More frames of one stream than are remembered push no other stream out.
+    for _ in 0..200 {
+        assert_eq!(conn.recv(&enc(&[Frame::Data { stream: 1, end_stream: false, data: vec![7; 10] }])), vec![]);
+        assert_eq!(frames_of(&conn.take_output()), vec![Frame::WindowUpdate { stream: 0, increment: 10 }]);
+    }
+    assert_eq!(conn.recv(&enc(&[trailers(&mut client, 3)])), vec![]);
+    assert_eq!(conn.recv(&enc(&[Frame::Data { stream: 1, end_stream: true, data: vec![7] }])), vec![]);
+    assert!(!conn.is_closed());
+    conn.take_output();
+    // Its END_STREAM has come, so the stream is closed as any other.
+    conn.recv(&enc(&[trailers(&mut client, 1)]));
+    assert!(conn.is_closed());
+}
+
+#[test]
+fn headers_on_a_stream_that_had_ended_end_the_connection_even_after_late_data() {
+    let mut client = Client::new();
+    let mut conn = ready(Config::default(), vec![]);
+    conn.recv(&enc(&[open_post(&mut client, 1), trailers(&mut client, 1)]));
+    conn.send_headers(1, &heads(&[(":status", "200")]), true).unwrap();
+    conn.recv(&enc(&[Frame::Data { stream: 1, end_stream: false, data: vec![7] }]));
+    assert!(!conn.is_closed());
+    conn.recv(&enc(&[trailers(&mut client, 1)]));
+    assert!(conn.is_closed());
+}
+
+#[test]
+fn the_streams_we_reset_are_remembered_up_to_a_bound() {
+    for (late, closed) in [(1_u32, true), (3, false)] {
+        let mut client = Client::new();
+        let mut conn = ready(Config::default(), vec![]);
+        for i in 0..129_u32 {
+            let stream = 2 * i + 1;
+            conn.recv(&enc(&[open_post(&mut client, stream)]));
+            conn.reset(stream, ErrorCode::CANCEL);
+        }
+        conn.recv(&enc(&[trailers(&mut client, late)]));
+        assert_eq!(conn.is_closed(), closed, "stream {late}");
+    }
+}
