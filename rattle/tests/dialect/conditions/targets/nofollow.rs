@@ -29,9 +29,12 @@ fn main() -> u8 {
     let (target, link) = (format!("{folder}/target"), format!("{folder}/link"));
     std::fs::write(&target, "x").unwrap();
     std::os::unix::fs::symlink("target", &link).unwrap();
-    let error = |flag| std::fs::OpenOptions::new().read(true).custom_flags(flag).open(&link).err()?.raw_os_error();
-    let errors = [error(0), error(BY_CFG), error(by_name)];
+    let open = |flag| std::fs::OpenOptions::new().read(true).custom_flags(flag).open(&link);
+    // With no flag the link has to open. Then an error with a flag comes from the flag.
+    let followed = open(0).is_ok();
+    let error = |flag| open(flag).err()?.raw_os_error();
+    let errors = [error(BY_CFG), error(by_name)];
     std::fs::remove_dir_all(&folder).unwrap();
-    println!("the error with no flag: {:?}, with the flag by cfg: {:?}, by consts: {:?}", errors[0], errors[1], errors[2]);
-    if errors == [None, Some(ELOOP), Some(ELOOP)] { 0 } else { 1 }
+    println!("opened with no flag: {followed}, the error with the flag by cfg: {:?}, by consts: {:?}", errors[0], errors[1]);
+    if followed && errors == [Some(ELOOP), Some(ELOOP)] { 0 } else { 1 }
 }
