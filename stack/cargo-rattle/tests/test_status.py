@@ -256,6 +256,22 @@ class StatusTests(ProveBase):
         self.verdict()
         self.assertIn("proof  PROVED", self.watch_line())
 
+    def test_watch_says_what_a_proof_takes_on_trust_where_no_function_states_a_contract(self):
+        """The contract of a foreign function is an axiom, and a false one voids every guarantee: `prove` and `status` name it."""
+        macro = "macro_rules! out { ($n:ident) => { unsafe extern \"C\" { fn $n() -> u32; } }; }\n"
+        for text, names, may_lack, words in (
+                ('unsafe extern "C" {\n    fn getpid() -> i32;\n}\n', ["app::getpid"], None,
+                 "PROVED  the package, up to assumptions (foreign functions: `cargo rattle status`)"),
+                (macro, None, True,
+                 "PROVED  the package, up to assumptions (there may be foreign functions: `cargo rattle status`)"),
+                ("", None, None, "PROVED  the package")):
+            with self.subTest(words):
+                write_package(self.dir, {"app": {"path": ".", "deps": ["std"]}}, {"src/main.rt": text + "fn main() {}\n"})
+                self.verdict()
+                told = self.watched(lambda: None)[0]
+                self.assertEqual((told["state"], told.get("assumed"), told.get("assumed_may_lack")), ("proved", names, may_lack))
+                self.assertEqual(self.watch_line(), "proof  " + words)
+
     def test_watch_sends_nobody_to_prove_for_a_library_that_is_proved_alone(self):
         write_package(self.dir, {"app": {"path": ".", "deps": ["std"]}}, {"src/lib.rt": "#[total]\npub fn f() {}\n"})
         self.verdict()

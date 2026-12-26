@@ -15812,6 +15812,10 @@ class Watch:
             rest = [c for c in report["crates"] if c["state"] != "proved"]
             if not rest and not summary["unproved"]:
                 proof = {"state": "proved", "functions": held, "up_to": summary["proved-up-to"]}
+                if report["assumptions"]:  # as in the last line of `prove`: also with no function that states a contract
+                    proof["assumed"] = [a["name"] for a in report["assumptions"]]
+                if report.get("assumptions_may_lack"):
+                    proof["assumed_may_lack"] = True
                 if passed is not None:
                     proof["seconds"] = passed
                 kept = now
@@ -15983,6 +15987,9 @@ class Watch:
                 count = "%d function%s" % (s["functions"], "" if s["functions"] == 1 else "s")
             if s.get("up_to"):  # the words of `status`
                 count += ", %d of them proved up to assumptions (foreign functions: `cargo rattle status`)" % s["up_to"]
+            elif s.get("assumed") or s.get("assumed_may_lack"):
+                count += ", up to assumptions (%sforeign functions: `cargo rattle status`)" % (
+                    "" if s.get("assumed") else "there may be ")
             return p("good", "proof  PROVED") + "  %s%s" % (count, "  %.1f s" % s["seconds"] if s.get("seconds") else "")
         if state == "refused":
             return p("bad", "proof  NOT PROVED") + "  `cargo rattle prove` said %s (%d goal%s, %d error%s); run it to read them" % (
