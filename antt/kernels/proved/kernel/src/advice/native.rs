@@ -125,11 +125,23 @@ fn cost(op: u8, x: T, y: T) -> Option<u64> {
     Some(match op {
         OP_MUL | OP_DIV | OP_MOD if !is_power_of_two(y) => m + n + m * n / 16,
         OP_POW if bits(x) == 2 && is_power_of_two(x) => words(count)?,
-        OP_POW if bits(x) > 1 => words(bits(x).checked_mul(count?)).map(|w| w + w * w / 48)?,
+        OP_POW if bits(x) > 1 => power(bits(x), count?, m + n)?,
         OP_SHL if bits(x) > 0 => words(bits(x).checked_add(count?))?,
         // (wide::arith panics at a count past 32 bits)
         OP_SHR if count.is_some_and(|by| (1 << 32..bits(x)).contains(&by)) => return None,
         _ => m + n,
+    })
+}
+
+/// The work of a power of a base that is wider than one bit; `read` is what reading the two takes, which is all that
+/// remains where the answer is 1.
+fn power(base: u64, count: u64, read: u64) -> Option<u64> {
+    let bits = base.checked_mul(count).filter(|&all| all <= 1 << 30)?;
+    let words = bits / 64 + 1;
+    Some(if count == 0 {
+        read
+    } else {
+        words + words * words / 48
     })
 }
 
@@ -296,6 +308,15 @@ pub fn search(a: &mut Advice, s: &Vec<u64>, t: &Vec<u64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The answer is 1, and the base is still converted in full.
+    #[test]
+    fn a_power_with_exponent_zero_costs_the_reading_of_its_base() {
+        let words = 1 << 20;
+        assert_eq!(power(64 * words, 0, words + 2), Some(words + 2));
+        assert_eq!(power(2, 3, 2), Some(1));
+        assert_eq!(power(1 << 20, 1 << 20, 2), None);
+    }
 
     #[test]
     fn the_first_definition_is_noted_once_in_a_task() {

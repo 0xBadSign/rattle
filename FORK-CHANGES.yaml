@@ -1426,7 +1426,7 @@ files:
   - {"path": "antt/kernels/proved/src/lib.rs", "change": "edited", "why": "Tables are made after the grammar has taken a part, limits are read within the refusal of a frame, and the trial for overflow checks loses no panic hook"}
   - {"path": "antt/kernels/proved/src/census.rs", "change": "edited", "why": "A closed or unknown table is counted as absent"}
   - {"path": "antt/kernels/proved/kernel/src/advice/cof.rs", "change": "edited", "why": "The memo of opened faces is cleared at the start of every task"}
-  - {"path": "antt/kernels/proved/kernel/src/advice/native.rs", "change": "edited", "why": "The reads of a definition of id 0 are noted too"}
+  - {"path": "antt/kernels/proved/kernel/src/advice/native.rs", "change": "edited", "why": "The reads of a definition of id 0 are noted too; a power with exponent zero counts the reading of its base"}
   - {"path": "antt/kernels/judge/src/bind.rs", "change": "edited", "why": "Bindings happen one at a time, under the lock of the gifts"}
   - {"path": "antt/kernels/judge/src/door.rs", "change": "edited", "why": "Every build counts the frames in progress, which a binding asks for, and a test shows that an overflow panics"}
   - {"path": "antt/kernels/judge/src/globals.rs", "change": "edited", "why": "The count of frames in progress"}
