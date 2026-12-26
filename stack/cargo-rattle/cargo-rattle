@@ -364,6 +364,11 @@ def print(*words, **how):
     builtins.print(*[calls(w) if type(w) is str and not w.startswith("{") else w for w in words], **how)
 
 
+def unprefixed(text):
+    """TEXT of a `die`, without the name in front of it, in either spelling of `calls`."""
+    return re.sub(r"^cargo[ -]rattle: ", "", text)
+
+
 def die(msg):
     sys.exit(calls("cargo rattle: %s" % _TERMINAL_CONTROL_IN_LINES.sub("\ufffd", str(msg))))
 
@@ -9245,14 +9250,14 @@ def _tools_problem(record, option):
     try:
         compiler = locate_compiler(option)
     except SystemExit as e:
-        return "the compiler that proved it cannot be found (%s)" % str(e.code).replace("cargo rattle: ", "", 1)
+        return "the compiler that proved it cannot be found (%s)" % unprefixed(str(e.code))
     if compiler is None:
         return "no compiler was found to check the one that proved it (name it with --compiler)"
     try:
         kit = Kit.load(compiler)
     except SystemExit as e:
         return "the proof kit beside %s cannot be used: %s" % (
-            compiler.exe, str(e.code).replace("cargo rattle: ", "", 1))
+            compiler.exe, unprefixed(str(e.code)))
     if kit.data["compiler_sha256"] != record["compiler_sha256"]:
         return "the compiler %s is not the one that proved it" % compiler.exe
     if kit.json_sha != record["kit_sha256"]:
@@ -14702,7 +14707,7 @@ class CheckResult:
 
 def _problem_text(code):
     text = code if isinstance(code, str) else "stopped with status %s" % (code,)
-    return text[len("cargo rattle: "):] if text.startswith("cargo rattle: ") else text
+    return unprefixed(text)
 
 
 def watch_roots(project):
@@ -16004,7 +16009,7 @@ def _doctor_check_prove_kit(compiler, quick=False):
     try:
         kit = Kit.load(compiler, sealed=quick)
     except SystemExit as e:  # die() has the reason: a file missing, another compiler, a changed file
-        return ("error", "Proof kit", str(e).replace("cargo rattle: ", "", 1),
+        return ("error", "Proof kit", unprefixed(str(e)),
                 "use the cargo-rattle and the rattle of one Linux package from %s" % _INSTALL_URL)
     except OSError as e:
         return "error", "Proof kit", str(e), "unpack the package again from %s" % _INSTALL_URL
@@ -16197,7 +16202,7 @@ def _doctor_step(args, cwd, compiler):
             return None, "it took more than %d seconds" % _DOCTOR_SECONDS, "", time.time() - start
     out, err = out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
     said = [l.strip() for l in (err + "\n" + out).splitlines() if l.strip()]
-    errors = [l for l in said if l.startswith(("error", "cargo rattle:"))]
+    errors = [l for l in said if l.startswith(("error", "cargo rattle:", "cargo-rattle:"))]
     return proc.returncode, (errors or said or ["it said nothing"])[-1], out, time.time() - start
 
 

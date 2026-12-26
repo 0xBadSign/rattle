@@ -61,6 +61,15 @@ class TheCommandThatAMessageNames(unittest.TestCase):
                 self.assertIn("`cargo rattle new NAME` starts a package", self.said(where, path, *argv))
 
 
+class TheNameInFrontOfAMessage(unittest.TestCase):
+    """A message that is shown inside another one loses the command's name, in either spelling."""
+
+    def test_both_spellings_come_off_and_only_in_front(self):
+        for name in ("cargo rattle", "cargo-rattle"):
+            self.assertEqual(cargo_rattle._problem_text("%s: no kit: run `%s: x`" % (name, name)),
+                             "no kit: run `%s: x`" % name)
+
+
 class CountsOfOne(WatchCase):
     def test_watch_says_one_function_states_and_one_goal(self):
         w, _, _ = self.watch([])
