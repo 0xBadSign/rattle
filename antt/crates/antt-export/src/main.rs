@@ -48,7 +48,7 @@ fn of_core_files(files: &[String], limits: Limits) -> Result<Made, Failed> {
     let session = antt_elab::session::kernel::core_session_over(globals, natives);
     let mut session = session.map_err(|why| (2, why))?;
     for file in files {
-        let text = std::fs::read_to_string(file).map_err(|e| (2, format!("{file}: {e}")))?;
+        let text = antt_elab::input::text(file).map_err(|e| (2, format!("{file}: {e}")))?;
         (session.load(&text)).map_err(|e| {
             use antt_text::FrontErrorKind::{Kernel, ResourceLimit};
             let at_a_limit = matches!(
