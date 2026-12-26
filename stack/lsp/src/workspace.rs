@@ -114,7 +114,7 @@ impl Workspace {
     }
 
     pub fn crate_folder(&self, path: &Path) -> PathBuf {
-        if !path.starts_with(&self.root) || !self.holds(path) {
+        if !path.starts_with(&self.root) {
             return path.to_owned();
         }
         let mut above = path.ancestors().skip(1).take_while(|dir| dir.starts_with(&self.root));
