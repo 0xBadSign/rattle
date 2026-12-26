@@ -38,7 +38,10 @@ mod tests {
     #[test]
     fn what_acts_on_a_terminal_is_written_as_an_escape() {
         let said = "`-- \u{1b}[2J\u{9b}x\u{202e}\r`\n\té";
-        assert_eq!(super::lines(said), "`-- \\u{1b}[2J\\u{9b}x\\u{202e}\\u{d}`\n\té");
+        assert_eq!(
+            super::lines(said),
+            "`-- \\u{1b}[2J\\u{9b}x\\u{202e}\\u{d}`\n\té"
+        );
         assert_eq!(super::line("a\nb"), "a\\u{a}b");
     }
 }

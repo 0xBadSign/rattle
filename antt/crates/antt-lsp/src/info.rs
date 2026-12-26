@@ -548,8 +548,8 @@ impl Info {
         if self.refused.is_none() {
             // (of a stretch: the term's own stretch, in the form in which it can be asked again)
             out += &match &place.term {
-                Some(((to_l, to_c), _)) => format!("{}:{l}:{c}-{to_l}:{to_c}: ", path),
-                None => format!("{}:{l}:{c}: ", path),
+                Some(((to_l, to_c), _)) => format!("{path}:{l}:{c}-{to_l}:{to_c}: "),
+                None => format!("{path}:{l}:{c}: "),
             };
             // a text's first line only, so that every item stays on one line
             let first_line = |s: &str| {
@@ -652,8 +652,7 @@ impl Info {
         }
         if faults + others > 0 {
             out += &format!(
-                "  (elsewhere in the file: {faults} more errors or warnings, {others} goals or notes; antt check --allow-holes {} lists the errors, antt report everything)\n",
-                path
+                "  (elsewhere in the file: {faults} more errors or warnings, {others} goals or notes; antt check --allow-holes {path} lists the errors, antt report everything)\n"
             );
         }
         // (whatever else is said: a check of the front end's own failed)

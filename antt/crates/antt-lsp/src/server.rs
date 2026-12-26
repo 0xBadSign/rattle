@@ -68,9 +68,7 @@ pub(crate) fn written(line: std::fmt::Arguments<'_>) -> String {
 /// `eprintln!` panics if that write fails, which would end the session, so
 /// `clippy::print_stderr` denies it outside tests. A failure here is dropped: the log is an aside.
 fn log(line: std::fmt::Arguments<'_>) {
-    let _ = std::io::stderr()
-        .lock()
-        .write_all(written(line).as_bytes());
+    let _ = std::io::stderr().lock().write_all(written(line).as_bytes());
 }
 
 /// [`FrontEnd::analyze_near`], unless the `last` analysis was long. A panic (a bug in a front end) must not end the session or leave the document unregistered: it becomes the document's one diagnostic.

@@ -1438,7 +1438,11 @@ fn info_writes_no_control_character_to_a_terminal() {
     }
     let i = crate::info::info(&[&Stub], "/a\nb\u{7}.antt", "def", 0, &lc).expect("handled");
     let r = i.render();
-    assert!(!r.chars().any(|c| c != '\n' && (c.is_control() || c == '\u{202e}')), "{r:?}");
+    assert!(
+        !r.chars()
+            .any(|c| c != '\n' && (c.is_control() || c == '\u{202e}')),
+        "{r:?}"
+    );
     assert!(r.starts_with("/a\\u{a}b\\u{7}.antt:1:1: "), "{r:?}");
 }
 

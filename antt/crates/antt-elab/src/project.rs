@@ -1385,7 +1385,8 @@ mod tests {
     fn a_project_file_beyond_the_bound_is_not_read() {
         let at = std::env::temp_dir().join(format!("antt-long-project-{}", std::process::id()));
         let file = std::fs::File::create(&at).expect("made");
-        file.set_len(super::MOST_OF_A_PROJECT_FILE + 1).expect("its length");
+        file.set_len(super::MOST_OF_A_PROJECT_FILE + 1)
+            .expect("its length");
         let refused = super::text_of(&at).expect_err("too long").to_string();
         std::fs::remove_file(&at).expect("removed");
         assert!(refused.contains("more than"), "{refused}");

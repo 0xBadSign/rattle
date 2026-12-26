@@ -55,7 +55,9 @@ mod tests {
         std::fs::write(&at, "abcdé").expect("written");
         assert_eq!(text_of_at_most(&at, 6).expect("read"), "abcdé");
         for most in [5, 0] {
-            let refused = text_of_at_most(&at, most).expect_err("too long").to_string();
+            let refused = text_of_at_most(&at, most)
+                .expect_err("too long")
+                .to_string();
             assert!(refused.contains("more than"), "{refused}");
         }
         std::fs::remove_file(&at).expect("removed");

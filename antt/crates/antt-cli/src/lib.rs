@@ -3793,7 +3793,9 @@ fn json_line(file: &std::path::Path, named: bool) -> Option<Result<String, Refus
         (&mut f).take(PACK.len() as u64).read_to_end(&mut bytes)?;
         match bytes == PACK {
             true => Ok(0),
-            false => (&mut f).take(antt_elab::input::MOST_BYTES).read_to_end(&mut bytes),
+            false => (&mut f)
+                .take(antt_elab::input::MOST_BYTES)
+                .read_to_end(&mut bytes),
         }
     });
     if let Err(e) = read {
@@ -7982,7 +7984,10 @@ mod replace_tests {
     /// `setfacl` with these arguments. `false`: the machine has none, or the file system keeps no access list.
     #[cfg(target_os = "linux")]
     fn setfacl(args: &[&str], at: &std::path::Path) -> bool {
-        let run = std::process::Command::new("setfacl").args(args).arg(at).status();
+        let run = std::process::Command::new("setfacl")
+            .args(args)
+            .arg(at)
+            .status();
         run.is_ok_and(|it| it.success())
     }
 
