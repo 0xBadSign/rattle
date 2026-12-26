@@ -1964,3 +1964,10 @@ files:
   - {"path": "rattle/bootstrap/modules.sh", "change": "edited", "why": "`each` passes each input line to its function as one argument, never as shell text"}
   - {"path": "rattle/reference/stage0/stage0.sh", "change": "edited", "why": "A crate name has to be an identifier, as it becomes part of file names and AnTT text"}
   - {"path": "rattle/bootstrap/notices.sh", "change": "edited", "why": "Keep each discovered notice path intact when copying it into the release tree"}
+  - {"path": "rattle/compiler/types/src/settings.rt", "change": "edited", "why": "The setting `whole_captures`, for editions before 2021"}
+  - {"path": "rattle/compiler/resolve/src/collect/options.rt", "change": "edited", "why": "A `.rs` file of an older edition turns on `whole_captures`"}
+  - {"path": "rattle/compiler/syntax/expand/src/conditions.rt", "change": "edited", "why": "`has_whole_captures`: the edition is before 2021"}
+  - {"path": "rattle/compiler/elaborate/src/walk/functions.rt", "change": "edited", "why": "Pass `whole_captures` on to `find_captures`"}
+  - {"path": "rattle/third_party/rust/compiler/elaborate/src/closures/captures.rt", "change": "edited", "why": "Capture whole variables if the edition is before 2021"}
+  - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Older editions now capture whole variables, so the list of what they lack is shorter"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Say that closures capture whole variables before 2021"}

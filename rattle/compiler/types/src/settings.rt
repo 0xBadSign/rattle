@@ -40,6 +40,8 @@ pub struct Settings {
     pub unconfined_by_default: bool,
     /// Method lookup pins no value that dereferences to another, so a `Box<F>` runs `F`'s own `poll`.
     pub unpinned_pointers: bool,
+    /// A closure captures whole variables, and not only the parts that it uses.
+    pub whole_captures: bool,
 }
 
 impl Settings {
@@ -60,6 +62,7 @@ impl Settings {
             late_temporaries: false,
             unconfined_by_default: false,
             unpinned_pointers: false,
+            whole_captures: false,
         }
     }
 }
