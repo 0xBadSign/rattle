@@ -522,17 +522,21 @@ none, and `clean` removes it. Whoever can write to your cache folder can change 
 `--message-format json` prints the open goals as data for an editor or a script: one JSON object per line on standard
 output, with each goal's place, facts and the text to paste. [PROVE-JSON.md](PROVE-JSON.md) says what each line holds.
 
-**The numbers of a goal that does not follow.** When `grind_qf` or `omega` says that a goal does not follow, it prints
-numbers at which everything known holds and the goal fails, as terms of the prover (`known.args.a` = `2147483648`).
-`prove` reads them, puts your names on them (`a`, `balance.old`, `x.new`, `v.len()`, `now.i` for a loop's state) and says
-them in one line under the place of the function:
+**The values of a goal that does not follow.** When a tactic says that a goal does not follow, the compiler looks for
+values at which everything known holds and the goal fails, and has the prover's kernel check them. It says them in your
+names, under the goal: `all that is known holds, and the goal fails, at v = [7, 9], result = 9`. `balance.old` and `x.new`
+are a `&mut` before and after, `now.i` is a loop's state, and `result` is what the function returns. A list, an `Option`, a
+float, a struct and an enum are written as in your code. `usize::BITS = 32` says that the goal fails on a 32-bit
+target, which counts unless the crate's `#![targets]` leaves it out. Where it finds none, `grind_qf` and `omega` may still print
+numbers of their own, as terms of the prover (`known.args.a` = `2147483648`), and `prove` puts your names on them. It
+says either in one line under the place of the function:
 
 ```text
 values at this goal: in `midpoint` (src/lib.rt:10), "`+` stays in range" does not follow. a = 2147483648, b = 2147483648 fit everything that is known here, and the claim `(a + b) < (2 ^ 32)` is false for them ((2147483648 + 2147483648) < (2 ^ 32)). Either the code is wrong there, or an invariant or a `requires` is missing.
 ```
 
-Such numbers are a hint that something is missing, and not always a run of your program: a weak loop invariant gives
-numbers that the program never reaches. So that line never says "counterexample". `prove` never starts a function of
+Such values are a hint that something is missing, and not always a run of your program: a weak loop invariant gives
+values that the program never reaches. So that line never says "counterexample". `prove` never starts a function of
 your package by itself, because a package that you only downloaded to check it is not code that you chose to run. With
 `--run-values` it runs the function on those numbers, where it can: a plain `pub fn` at the top of a library crate, with
 whole numbers, bools and `&mut` of them as parameters, a number for each, a `requires` that computes true on them, and a
@@ -549,8 +553,8 @@ What speaks there is the run, not the prover's numbers. A build without proofs c
 as it runs, so on numbers that make a sum overflow the line says that the function panics. If the clause holds for the run, the line says that the numbers
 are no run of the program and that the facts lack something that the code never does; if `prove` cannot compute the
 clause (a list, a signed number, a function of your crate), it says so and shows nothing as false. A run is made at most
-four times in one `prove`, and a build that fails leaves the first kind of line. Many goals about lists get no line: the
-default tactic prints no numbers for them. `--no-values` prints the compiler's text as it was, and leaves `broken_by`
+four times in one `prove`, and a build that fails leaves the first kind of line. A goal
+for which nothing finds values gets no line. `--no-values` prints the compiler's text as it was, and leaves `broken_by`
 null in the JSON ([PROVE-JSON.md](PROVE-JSON.md)).
 
 **What a yes says, and what it does not.** It says that every contract in `specs/` holds for the code (and for a program, that it has no

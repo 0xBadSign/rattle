@@ -136,6 +136,40 @@ class Reading(unittest.TestCase):
         values, _, _ = cargo_rattle._bb_read([take, "All of that holds, and the goal fails, at `known.args.y` = 4"])
         self.assertEqual([(n, v) for _, n, _, v in values], [("y", 4)])
 
+    def test_the_values_that_the_compiler_says_are_taken_as_they_are(self):
+        start = "all that is known holds, and the goal fails, at "
+        read = lambda text: cargo_rattle._bb_read([start + text, "Take `known.args.a` = `5`: the hypotheses hold, "
+                                                                 "and the goal fails, since it does not hold"])
+        values, caveat, zero = read("v = [7, 9], p = { x: 1, y: -2 }, o = Some((3, 4)), balance.old = 5, "
+                                    "w.len() = 2, w[0] = 7, now.i = 6, if-a.value = NaN (quiet, payload 0), result = 2, usize::BITS = 32")
+        self.assertEqual([(n, v, g) for _, n, g, v in values], [
+            ("v", "[7, 9]", "arg"), ("p", "{ x: 1, y: -2 }", "arg"), ("o", "Some((3, 4))", "arg"),
+            ("balance.old", 5, "arg"), ("w.len()", 2, "arg"), ("w[0]", 7, "arg"), ("now.i", 6, "loop"),
+            ("if-a.value", "NaN (quiet, payload 0)", "step"), ("result", 2, "step"),
+            ("usize::BITS", 32, "step")])
+        self.assertEqual((caveat, zero), (None, False))
+        # a line that is cut off or has other words is not half read: the tactic's own values are
+        for broken in ("v = [7", "a is 3", "1a = 3"):
+            values, _, _ = read(broken)
+            self.assertEqual([(n, v) for _, n, _, v in values], [("a", 5)], broken)
+
+    def test_the_compilers_own_line_is_read_for_lists_options_floats_and_structs(self):
+        # `checked.txt` is what the compiler printed for `rattle/tests/prover/values.sh`
+        read = {function: cargo_rattle._bb_read(goal["notes"])[0] for function, goal in goals_of("checked")}
+        said = {function: values and [(n, v) for _, n, _, v in values] for function, values in read.items()}
+        self.assertEqual(said, {
+            "number": [("a", 3), ("usize::BITS", 32)],
+            "option": [("o", "None"), ("result", 0)],
+            "list": [("v", "[2, 0]"), ("result", 0), ("usize::BITS", 32)],
+            "array": [("a", "[2, 0, 0]"), ("result", 0), ("usize::BITS", 32)],
+            "larger": [("a", "-inf"), ("b", "inf"), ("result", "inf")],
+            "below": [("a", "-inf")],
+            "variant": [("s", "Line(1)"), ("result", 1)],
+            "field": [("p.y", 0), ("p.x", 0)],
+            "changed": [("x.new", 1), ("x.old", 0), ("p.0", 1)],
+            "whole": [("p.y", 0), ("q.y", 1), ("p.x", 0), ("q.x", 0)],
+            "unknown": None})
+
     def test_names_that_have_no_name_of_the_users_are_dropped(self):
         name = cargo_rattle._bb_name
         self.assertEqual(name("known.args.a"), ("arg", "a"))

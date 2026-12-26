@@ -10884,11 +10884,13 @@ class JsonReport:
 
 # --- broken by: the values that a refused goal shows, in the user's names ------------------------
 #
-# `grind_qf` and `omega` print values at which the facts of a goal hold and the goal fails, as terms of
-# the prover (`known.args.a` = `2147483648`). This reads them from the notes of a goal (the compiler
-# prints them only as text, so a test with the real wording of each tactic keeps this reader honest:
-# tests/test_broken_by.py), puts the user's own names on them (`a`, `balance.old`, `now.i`) and says
-# them in one line with the function, the clause and its place. Two ways to say them, and only two:
+# Where the prover's kernel has checked the values, the compiler says them first, in the user's names
+# (`v = [7, 9], result = 2`), and this takes them from there. Else `grind_qf` and `omega` may print values
+# at which the facts of a goal hold and the goal fails, as terms of the prover (`known.args.a` =
+# `2147483648`), and this puts the user's own names on them (`a`, `balance.old`, `now.i`). It reads the
+# notes of a goal (the compiler prints them only as text, so a test with the real wording of each keeps
+# this reader honest: tests/test_broken_by.py) and says the values in one line with the function, the
+# clause and its place. Two ways to say them, and only two:
 #   "ran": the function can be run on those values (whole numbers, bools and `&mut` of them, a plain
 #          function of the crate's library): it is built and run with `rattle build --unproved`, and what
 #          it returns is said, and held against the clause where this can be computed. The run is what
@@ -10898,6 +10900,8 @@ class JsonReport:
 #          counterexample: a weak invariant gives values that the program never reaches.
 # A tactic that gives up says nothing here, and neither does a goal with no values.
 
+_BB_CHECKED = "all that is known holds, and the goal fails, at "  # antt-facade/src/values.rs prints it
+_BB_CHECKED_NAME = re.compile(r"usize::BITS|[^\W\d][\w'-]*(?:\.[^\W\d][\w'-]*|\.\d+|\[\d+\])*(?:\.len\(\))?")
 _BB_MARKS = ("The hypotheses hold, and the goal fails", "All of that holds, and the goal fails",
              "All of that holds, and it fails", "All of that holds, and the part fails")
 _BB_PAIR = re.compile(r"`([^`]+)` = (`[^`]+`|-?\d+)")
@@ -10954,10 +10958,52 @@ def _bb_name(term):
     return None
 
 
+def _bb_split(text):
+    """The parts of `text` between the commas that are in no bracket, or none if a bracket is left open."""
+    parts, depth, start = [], 0, 0
+    for i, letter in enumerate(text):
+        if letter in "([{":
+            depth += 1
+        elif letter in ")]}":
+            depth -= 1
+        elif letter == "," and depth == 0:
+            parts.append(text[start:i].strip())
+            start = i + 1
+    return parts + [text[start:].strip()] if depth == 0 else []
+
+
+def _bb_checked(note):
+    """The values that the compiler says in the user's names, as `_bb_read` gives them, but with no prover's term.
+    A value is a number, or the text of any other. None if the note has no such values."""
+    if not note.startswith(_BB_CHECKED):
+        return None
+    out = []
+    for part in _bb_split(note[len(_BB_CHECKED):]):
+        name, equals, value = part.partition(" = ")
+        if not equals or not _BB_CHECKED_NAME.fullmatch(name):
+            return None
+        if name.startswith("now."):
+            group = "loop"
+        elif name in ("result", "usize::BITS") or "-" in name or name.endswith((".result", ".value")):
+            group = "step"
+        else:
+            group = "arg"
+        out.append((None, name, group, int(value) if re.fullmatch(r"-?\d+", value) else value))
+    return out or None
+
+
+def _bb_number(value):
+    """The number that a run or a clause can take for a value, or None."""
+    return {"true": 1, "false": 0}.get(value, value if isinstance(value, int) else None)
+
+
 def _bb_read(notes):
     """(values, caveat, zero) from the notes of a goal: values is [(prover's term, user's name, group, number)]
     in the order printed; caveat says what makes them a weaker claim, or is None; zero is whether the tactic
     said that every atom that it does not list is 0. (None, None, False) if no tactic printed values."""
+    checked = next(filter(None, map(_bb_checked, notes)), None)
+    if checked is not None:
+        return checked, None, False  # the kernel checked every fact at them
     start, taking = None, False
     for i, note in enumerate(notes):
         if _BB_TAKE.match(note):
@@ -11139,8 +11185,8 @@ def _bb_claim(message, values):
     the user's names, with the numbers put in, if it is false for them. {"claim", "numbers"}, or None."""
     env = {}
     for term, name, group, number in values:
-        if group == "arg" and term.startswith("known.args.") and number >= 0:
-            env[term[len("known."):]] = number
+        if group == "arg" and isinstance(number, int) and number >= 0 and "[" not in name and "(" not in name:
+            env["args." + name] = number
     if not env:
         return None
     try:
@@ -11365,7 +11411,7 @@ class BrokenBy:
         known = {}
         for _, n, g, v in values:
             if g == "arg":
-                known.setdefault(n.rpartition(".")[0] if n.endswith((".old", ".now")) else n, v)
+                known.setdefault(n.rpartition(".")[0] if n.endswith((".old", ".now")) else n, _bb_number(v))
         call = {}
         for param, kind, is_mut in params:
             number = known.get(param)

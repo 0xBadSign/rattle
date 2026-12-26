@@ -1084,6 +1084,10 @@ CONTROLS = [
      'test_broken_by', ('test_a_clause_that_cannot_be_computed_is_not_called_false', 'test_a_clause_that_holds_for_the_run_says_that_the_values_are_no_run_of_the_program', 'test_if_a_clause_always_held_a_wrong_run_would_be_called_right')),
     ('stack/cargo-rattle/cargo-rattle', '    if len(parts) == 2 and parts[0].startswith("loop-") and not parts[1].endswith("-initial"):', '    if len(parts) == 2 and parts[0].startswith("loop-"):',
      'test_broken_by', 'test_names_that_have_no_name_of_the_users_are_dropped'),
+    ('stack/cargo-rattle/cargo-rattle', '    checked = next(filter(None, map(_bb_checked, notes)), None)', '    checked = None',
+     'test_broken_by', ('test_the_compilers_own_line_is_read_for_lists_options_floats_and_structs', 'test_the_values_that_the_compiler_says_are_taken_as_they_are')),
+    ('stack/cargo-rattle/cargo-rattle', '    return parts + [text[start:].strip()] if depth == 0 else []', '    return parts + [text[start:].strip()]',
+     'test_broken_by', 'test_the_values_that_the_compiler_says_are_taken_as_they_are'),
 
     # A link that another link's path goes through is not kept.
     ('tools/ci/unread.py', '                        steps.add(head)\n', '                        pass\n',
