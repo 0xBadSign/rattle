@@ -31,7 +31,7 @@ let router = Router::new()
 | A second connection to a session takes it over; the first is closed | One tab drives a session at a time |
 | The app's code (a start, a handler, a view) runs with only its own session locked | A slow event holds up nobody else |
 | A handler that panics ends only its own session | Its state may be half changed |
-| A page of another site cannot open the socket (`Origin` must match `Host`) | Its page cannot drive a session in a visitor's browser |
+| A page of another site cannot open the socket (`Origin` must match `Host`, and `Sec-Fetch-Site`, where sent, be `same-origin` or `none`; `Live::over_tls` refuses `http://` origins too) | Its page cannot drive a session in a visitor's browser |
 | A dropped session is kept for `KEEP` (5 minutes), and at most `MAX_SESSIONS` are kept | Memory stays bounded |
 
 The events delivered are those `ui-web` delivers: click, input, submit and keydown. Any other is dropped. Whoever holds a session can send each of these for each element with a listener, whatever the page shows: `disabled`, `hidden` or a `maxlength` is no check. So a handler looks itself whether this visitor may do this now, as it would for a request. An input sends what `ui-web`'s would: a form field's checkbox its checked state, as `"true"` or `"false"`, and any other field its value. After an input's answer the field shows the server's view, so an edit the app refused is undone, unless a newer edit of the same field is still to be sent. A handled submit never leaves the page, because the server's answer comes too late to cancel it. The socket is plain `ws://` until the server has TLS: put a proxy that ends TLS in front of it.
