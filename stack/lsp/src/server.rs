@@ -520,7 +520,8 @@ impl Server {
         let path = ended.shadow.original(&self.workspace.root, Path::new(&place.path));
         let uri = self.uri(&path)?;
         let line = place.line - 1;
-        let source = self.workspace.source(&path);
+        // The path is the compiler's, which may name any share.
+        let source = if self.workspace.may_read(&path) { self.workspace.source(&path) } else { None };
         let shown = source.as_ref().map_or("", |s| s.lines.line(&s.text, line));
         // The report counts characters, and the protocol UTF-16 units.
         let column = |chars: usize| {

@@ -80,13 +80,23 @@ impl Workspace {
     /// `real` of a path, without a look at a path on a share that is not the
     /// workspace's: `root` is what the workspace's folder resolves to.
     fn real_near(&self, path: &Path, root: &Path) -> Option<PathBuf> {
-        if cfg!(windows) {
-            let roots = [self.root.to_str()?, root.to_str()?];
-            if !may_look(path.to_str()?, &roots) {
-                return None;
-            }
+        if self.is_near(path, root) { real(path) } else { None }
+    }
+
+    fn is_near(&self, path: &Path, root: &Path) -> bool {
+        if !cfg!(windows) {
+            return true;
         }
-        real(path)
+        match (path.to_str(), self.root.to_str(), root.to_str()) {
+            (Some(path), Some(written), Some(root)) => may_look(path, &[written, root]),
+            _ => false,
+        }
+    }
+
+    /// Whether a path that something else than the editor named may be read, even
+    /// outside the workspace: on Windows, not on a share that is not the workspace's.
+    pub fn may_read(&self, path: &Path) -> bool {
+        !cfg!(windows) || real(&self.root).is_some_and(|root| self.is_near(path, &root))
     }
 
     /// A file that keeps these from being changed. Either it is one of them, and

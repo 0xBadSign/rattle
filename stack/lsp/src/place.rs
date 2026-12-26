@@ -111,9 +111,14 @@ fn encoded(text: &str) -> String {
 /// The letter of a drive and a server's name are written one way, so that one
 /// file has one path. There is none for what Windows would read as a place that
 /// the text does not say: a drive with no `\` after it, which goes on from that
-/// drive's current folder, a `:` in a later name, `\\?\` and `\\.\`.
+/// drive's current folder, a `:` in a later name, `\\?\` and `\\.\`, and any
+/// `?`: no name holds one, and `\??\`, which Windows reads as `\\?\`, can also
+/// come about when `plain` drops a `.` or `..` before it.
 pub fn windows_path(server: &str, path: &str) -> Option<String> {
     let path = path.replace('/', "\\");
+    if path.contains('?') {
+        return None;
+    }
     if !server.is_empty() {
         return share(server, path.strip_prefix('\\')?);
     }
@@ -186,11 +191,11 @@ pub fn may_look(path: &str, roots: &[&str]) -> bool {
 
 /// The server and share that a Windows path goes to, in lower case, if it is not
 /// on a drive or volume of this machine: of `\\server\share\x` and of
-/// `\\?\UNC\server\share\x`. Another `\\?\` form than a drive or a volume, and
+/// `\\?\UNC\server\share\x`; `\??\` is read as `\\?\`. Another form of those than a drive or a volume, and
 /// `\\.\`, count as a share of their own.
 fn share_of(path: &str) -> Option<(String, String)> {
     let path = path.replace('/', "\\").to_ascii_lowercase();
-    let named = match path.strip_prefix("\\\\?\\") {
+    let named = match path.strip_prefix("\\\\?\\").or_else(|| path.strip_prefix("\\??\\")) {
         Some(verbatim) => match verbatim.strip_prefix("unc\\") {
             Some(named) => named,
             None => {

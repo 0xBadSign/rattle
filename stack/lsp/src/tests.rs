@@ -173,6 +173,10 @@ fn a_windows_uri_names_no_other_place_than_it_says() {
         ("server", "/"),
         ("a\\b", "/share/x"),
         ("server", "/../x"),
+        // `\??\`, which Windows reads as `\\?\`, as written or left by `..` and `.`.
+        ("", "/??/UNC/other/share/x"),
+        ("", "/./??/UNC/other/share/x"),
+        ("", "/c/../??/UNC/other/share/x"),
     ] {
         assert_eq!(windows_path(server, path), None, "{server} {path}");
     }
@@ -184,7 +188,7 @@ fn a_windows_uri_names_no_other_place_than_it_says() {
 #[test]
 fn a_share_that_is_not_the_workspaces_is_not_looked_into() {
     let roots = ["\\\\Server\\Share\\w", "\\\\?\\UNC\\server\\share\\w"];
-    for path in ["\\\\server\\share\\x", "\\\\SERVER\\SHARE\\w\\x", "\\\\?\\unc\\server\\share\\x", "C:\\x", "\\\\?\\C:\\x", "a\\b"] {
+    for path in ["\\\\server\\share\\x", "\\\\SERVER\\SHARE\\w\\x", "\\\\?\\unc\\server\\share\\x", "C:\\x", "\\\\?\\C:\\x", "\\??\\C:\\x", "a\\b"] {
         assert!(may_look(path, &roots), "{path}");
     }
     for path in [
@@ -195,6 +199,9 @@ fn a_share_that_is_not_the_workspaces_is_not_looked_into() {
         "\\\\.\\UNC\\server\\share\\x",
         "\\\\?\\GLOBALROOT\\Device\\Mup\\other\\share",
         "\\\\server",
+        "\\??\\UNC\\other\\share\\x",
+        "/??/UNC/other/share/x",
+        "\\??\\GLOBALROOT\\Device\\Mup\\other\\share",
     ] {
         assert!(!may_look(path, &roots), "{path}");
         assert!(!may_look(path, &["C:\\w", "\\\\?\\C:\\w"]), "{path}");
@@ -217,6 +224,11 @@ fn dots_in_a_windows_uri_stay_on_the_drive_or_share() {
         assert_eq!(path_of(uri).unwrap().to_str(), Some(path), "{uri}");
     }
     assert_eq!(path_of("file:///c%3Ax/a.rt"), None);
+    assert_eq!(path_of("file:///%3F%3F/UNC/other/share/x"), None);
+    let mut workspace = Workspace::default();
+    workspace.root = env::temp_dir();
+    assert!(workspace.may_read(&workspace.root.join("a.rt")));
+    assert!(!workspace.may_read(Path::new(r"\\host.invalid\share\a.rt")));
 }
 
 /// The server is asked as an editor asks it, about a file that is not open.
