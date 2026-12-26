@@ -962,6 +962,51 @@ class Build(Base):
         self.assertEqual(code, 101)
         self.assertIn("could not compile `hello`", err)
 
+    def test_a_source_saved_and_undone_before_a_dependent_crate_is_not_cached_as_fresh(self):
+        # `app_b` is saved before its turn and put back before `app` is checked: `app` was checked
+        # against the interface of the text in between, so the next check compiles it again.
+        folder = self.two_crates()
+        app_b = folder / "crates/app_b/src/lib.rt"
+        original_b = "pub fn b() -> u8 { 7 }\n"
+        changed_b = "pub fn b() -> u16 { 7 }\n"
+        app_b.write_text(original_b, encoding="utf-8")
+        edited = []
+
+        def edit_then_undo(command, cwd):
+            crate = command[command.index("--crate-name") + 1]
+            if command[1] == "bodies" and crate == "app_a" and "edit" not in edited:
+                edited.append("edit")
+                app_b.write_text(changed_b, encoding="utf-8")
+            elif command[1] == "interface" and crate == "app" and "undo" not in edited:
+                edited.append("undo")
+                app_b.write_text(original_b, encoding="utf-8")
+            return self.fake(command, cwd)
+
+        with mock.patch.object(cargo_rattle, "run_compiler", edit_then_undo):
+            code, _, err = self.run_in(folder, "check", "--compiler", str(self.compiler))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(edited, ["edit", "undo"])
+
+        # The next check must recompile `app` as well as `app_b` because `app` was checked
+        # against the intermediate `app_b` interface.
+        self.fake.calls.clear()
+        code, _, err = self.run_in(folder, "check", "--compiler", str(self.compiler))
+        self.assertEqual(code, 0, err)
+        rebuilt = [c[c.index("--crate-name") + 1] for c, _ in self.fake.calls if c[1] in ("interface", "bodies")]
+        self.assertEqual(rebuilt, ["app_b", "app_b", "app", "app"])
+
+    def test_unselected_cyclic_crates_do_not_block_building_an_unrelated_program(self):
+        folder = self.project("app")
+        write(folder / "crates/cyc_a/src/lib.rt", "pub fn a() {}\n")
+        write(folder / "crates/cyc_b/src/lib.rt", "pub fn b() {}\n")
+        manifest = {"name": "app", "version": "0.1.0", "crates": {
+            "app": {"path": ".", "deps": ["std"]},
+            "cyc_a": {"path": "crates/cyc_a", "deps": ["std", "cyc_b"]},
+            "cyc_b": {"path": "crates/cyc_b", "deps": ["std", "cyc_a"]}}}
+        write(folder / "Rattle.json", json.dumps(manifest))
+        code, _, err = self.build(folder, "--bin", "app", "-q")
+        self.assertEqual(code, 0, err)
+
     def test_a_package_by_path_is_built_before_the_program_and_announced(self):
         folder = self.project("hello", extra={"packages": {"extra": {"version": "1.2.3", "path": "../extra"}}})
         manifest = json.loads((folder / "Rattle.json").read_text())
