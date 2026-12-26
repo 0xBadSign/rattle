@@ -4283,6 +4283,16 @@ class _TestTarget:
 def _integration_files(folder):
     """{name: file} for tests/NAME.rt and tests/NAME/main.rt (or .rs), as Cargo finds them."""
     found = {}
+    for name, file in _integration_list(folder):
+        if name in found:
+            die("two test programs are named `%s`: %s and %s" % (name, found[name], file))
+        found[name] = file
+    return found
+
+
+def _integration_list(folder):
+    """[(name, file)] of those files, also two that have one name."""
+    found = []
     tests = folder / "tests"
     if not tests.is_dir():
         return found
@@ -4294,11 +4304,7 @@ def _integration_files(folder):
         else:
             files = [entry] if entry.suffix in (".rt", ".rs") else []
             name = entry.stem
-        for file in files:
-            if file.is_file():
-                if name in found:
-                    die("two test programs are named `%s`: %s and %s" % (name, found[name], file))
-                found[name] = file
+        found += [(name, file) for file in files if file.is_file()]
     return found
 
 
@@ -13351,11 +13357,11 @@ def _tests_not_run(project):
     the others a proof need not say anything."""
     own = [c for c in project.crates.values() if c.package is project.package]
     try:
-        files = _integration_files(project.package.folder)
+        files = _integration_list(project.package.folder)  # all of them: nothing here has to tell them apart
     except (OSError, ValueError, SystemExit):
         return _count_tests(own)[0], True
     return _count_tests(own + [types.SimpleNamespace(name=name, root=file, folder=file.parent)
-                               for name, file in files.items()])
+                               for name, file in files])
 
 
 def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed=None, may_lack=False,

@@ -389,6 +389,17 @@ class Ending(JsonBase):
         status, out, err = self.prove(self.pkg)
         self.assertNotIn("ran no tests", err)
 
+    def test_two_test_files_of_one_name_are_both_counted(self):
+        (self.pkg / "tests" / "twice").mkdir(parents=True)
+        for file in ("twice.rt", "twice/main.rt"):
+            (self.pkg / "tests" / file).write_text("#[test]\nfn t() { assert!(false); }\n", encoding="utf-8")
+        status, out, err = self.json()
+        self.assertEqual(status, 0, err)
+        self.assertEqual(lines_of(out)[-1]["tests_not_run"], 2)
+        self.assertNotIn("tests_not_run_may_be_more", lines_of(out)[-1])
+        status, out, err = self.prove(self.pkg)
+        self.assertIn("`prove` ran no tests, and this package has 2 `#[test]` functions", err)
+
     def test_a_proof_with_no_foreign_function_says_nothing_of_assumptions(self):
         status, out, err = self.json()
         self.assertNotIn("assumed", lines_of(out)[-1])
