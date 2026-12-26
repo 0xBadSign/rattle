@@ -269,15 +269,19 @@ the register undefined. -/
 def leavesVectorOpen (rule : Nat × Nat) : Bool :=
   (dotProduct rule).isSome || [0x0F78, 0x0F79].contains (firstOpcode rule)
 
+def dialect (r : Regs) (cpu : CpuModel) : Decode.Dialect :=
+  { cpu, mode := r.mode, apxEnabled := false, allSegments := false }
+
 /-- Whether an instruction that faults may flag more in MXCSR than what it faults for. AMD's manual lets the SSE
 instructions of several steps do so: HADDPS, HSUBPD and the like, DPPS and DPPD. VCVTPS2PH may flag what it would if
 the exception were masked. -/
-def mayFlagMore (rule : Nat × Nat) (code : List Byte) : Bool :=
-  let vex := [some 0xC4#8, some 0xC5#8].contains code.head?
-  (if vex then [0x0F3A1D] else [0x0F7C, 0x0F7D, 0x0F3A40, 0x0F3A41]).contains (firstOpcode rule)
-
-def dialect (r : Regs) (cpu : CpuModel) : Decode.Dialect :=
-  { cpu, mode := r.mode, apxEnabled := false, allSegments := false }
+def mayFlagMore (d : Decode.Dialect) (rule : Nat × Nat) (code : List Byte) : Bool :=
+  match feed (Decode.Head.parse d Decode.maxLength .empty) code with
+  | some (h, _) => match h.encoding with
+    | .legacy => d.cpu.vendor == .amd && [0x0F7C, 0x0F7D, 0x0F3A40, 0x0F3A41].contains (firstOpcode rule)
+    | .vex => firstOpcode rule == 0x0F3A1D
+    | .evex => false
+  | none => false
 
 /-- One way that the instructions can go: how it stands, the exception that ended it, and the rules used. -/
 structure Path where
@@ -300,7 +304,8 @@ differ too after #XM. -/
 def Path.agrees (mayFlag : Bool) (x y : Path) : Bool :=
   let rest (o : Path) :=
     if mayFlag && o.exception == some 19 then
-      (_root_.numbers { o.regs with mxcsr := .initial } o.memory o.vectors).tail
+      let mxcsr := { o.regs.mxcsr with raised := Table.const false }
+      (_root_.numbers { o.regs with mxcsr } o.memory o.vectors).tail
     else o.numbers.tail
   x.exception == y.exception && rest x == rest y
 
@@ -352,6 +357,7 @@ def runOne (h : Held) (code : List Byte) (o : Path) : Except String (List Path) 
     .error "the model does not decode it, or not with this length"
   let some rule := h.cpus.head?.bind fun cpu => ruleOf (dialect o.regs cpu) code
     | .error "no line of the opcode maps gives it"
+  let mayFlag := h.cpus.any fun cpu => mayFlagMore (dialect o.regs cpu) rule code
   let cpus := if (dotProduct rule).isSome then h.cpus ++ h.forDotProducts else h.cpus
   let ends ← cpus.mapM fun cpu => do
     let some i := decodeBytes (dialect o.regs cpu) code | .error "the model does not decode it"
@@ -362,11 +368,11 @@ def runOne (h : Held) (code : List Byte) (o : Path) : Except String (List Path) 
       return (← outcomes h.profile r false 65536 m run) ++ (← outcomes h.profile r true 65536 m run)
     let all ← if o.vectors then untilDone once 8 [] o.regs o.memory else once o.regs o.memory
     let paths := merged (all.map fun (exception, r, m) => .of exception r m (o.rules ++ [rule]).eraseDups o.vectors)
-    if paths.any fun x => paths.any fun y => !x.agrees (mayFlagMore rule code) y then
+    if paths.any fun x => paths.any fun y => !x.agrees mayFlag y then
       .error "one instruction leaves more open than flags"
     return paths
   let paths := merged ends.flatten
-  if !leavesVectorOpen rule && paths.any fun x => paths.any fun y => !x.agrees (mayFlagMore rule code) y then
+  if !leavesVectorOpen rule && paths.any fun x => paths.any fun y => !x.agrees mayFlag y then
     .error "one instruction leaves more open than flags"
   return paths
 
