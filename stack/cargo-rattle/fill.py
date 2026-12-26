@@ -13,6 +13,7 @@ are never written.
 The search is Houdini's: each candidate clause is tried alone beside the clauses that hold at any loop over a list;
 those that hold at entry and after a turn are kept, and then all of them together have to prove the function.
 """
+import functools
 import json
 import os
 import re
@@ -83,26 +84,49 @@ class Function:
 
 
 # A comment, or a literal: a raw string, a string, a character. `'a` with no quote after it is a lifetime or a label.
+# A block comment is matched by its start only: they nest.
 _COMMENT_OR_LITERAL = re.compile(
-    r"""//[^\n]*|/\*.*?\*/|\b[bc]?r(?P<hashes>\#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"|'(?:\\u\{[^}]*\}|\\x..|\\.|[^'\\])'""", re.S)
+    r"""//[^\n]*|/\*|\b[bc]?r(?P<hashes>\#*)".*?"(?P=hashes)|"(?:\\.|[^"\\])*"|'(?:\\u\{[^}]*\}|\\x..|\\.|[^'\\])'""", re.S)
+_BLOCK = re.compile(r"/\*|\*/")
 _READ_AS_CODE = str.maketrans({c: "_" for c in "()[]{}<>;,|&=:"})
 
 
 def strip_comments(text):
-    """TEXT without its comments. What a literal holds is no code: its brackets and the like are blanked, so that
-    `b'['` or `"("` opens nothing."""
-    def plain(m):
-        said = m.group()
-        return "" if said.startswith("/") else said.translate(_READ_AS_CODE)
-    return _COMMENT_OR_LITERAL.sub(plain, text)
+    """TEXT without its comments. A literal stays as it is: `"// x"` is no comment."""
+    out, kept, at = [], 0, 0
+    while True:
+        m = _COMMENT_OR_LITERAL.search(text, at)
+        if not m:
+            return "".join(out) + text[kept:]
+        at = m.end()
+        if m.group() == "/*":
+            depth = 1
+            for mark in _BLOCK.finditer(text, at):
+                depth += 1 if mark.group() == "/*" else -1
+                if not depth:
+                    out.append(text[kept:m.start()])
+                    kept = at = mark.end()
+                    break
+        elif m.group().startswith("//"):
+            out.append(text[kept:m.start()])
+            kept = at
+
+
+@functools.lru_cache(maxsize=64)
+def mask(text):
+    """TEXT, as long as it was, with what its literals hold blanked where it would read as code: `b'['` or `"("`
+    opens nothing. To search in; what is found is cut out of TEXT itself, so that a clause keeps its `':'`."""
+    return _COMMENT_OR_LITERAL.sub(
+        lambda m: m.group() if m.group().startswith("/") else m.group().translate(_READ_AS_CODE), text)
 
 
 def closing(text, at):
     """The index of the bracket that closes the one at `at`."""
     pairs = {"(": ")", "[": "]", "{": "}"}
     stack = []
-    for i in range(at, len(text)):
-        c = text[i]
+    code = mask(text)
+    for i in range(at, len(code)):
+        c = code[i]
         if c in pairs:
             stack.append(pairs[c])
         elif stack and c == stack[-1]:
@@ -114,8 +138,9 @@ def closing(text, at):
 
 def split_top(text, sep=","):
     parts, depth, last = [], 0, 0
-    for i, c in enumerate(text):
-        depth += (c in "([{<") - (c in ")]}>" and text[i - 1:i + 1] not in ("->", "=>"))
+    code = mask(text)
+    for i, c in enumerate(code):
+        depth += (c in "([{<") - (c in ")]}>" and code[i - 1:i + 1] not in ("->", "=>"))
         if c == sep and depth == 0:
             parts.append(text[last:i])
             last = i + 1
@@ -126,7 +151,8 @@ def split_top(text, sep=","):
 def functions(source):
     """The functions of a .rt file that have a body: their parameters, clauses and body."""
     text = strip_comments(source)
-    for m in re.finditer(r"\bfn\s+(\w+)\s*(<[^(]*>)?\s*\(", text):
+    code = mask(text)  # to search in: a `fn` or a `{` in a string is none
+    for m in re.finditer(r"\bfn\s+(\w+)\s*(<[^(]*>)?\s*\(", code):
         opening = m.end() - 1
         close = closing(text, opening)
         params = {}
@@ -135,26 +161,26 @@ def functions(source):
                 name, ty = p.split(":", 1)
                 params[name.replace("mut ", "").strip()] = ty.strip()
         rest, clauses, result = close + 1, [], ""
-        arrow = re.compile(r"\s*->\s*").match(text, rest)
+        arrow = re.compile(r"\s*->\s*").match(code, rest)
         word = re.compile(r"\s*(requires|ensures|always|canceled|panics_only_if|total_if|spec|where)\b\s*(\w+)?\s*")
         if arrow:
             end = arrow.end()
-            while end < len(text) and not word.match(text, end) and text[end] not in "{;":
-                end = closing(text, end) + 1 if text[end] in "([" else end + 1
+            while end < len(code) and not word.match(code, end) and code[end] not in "{;":
+                end = closing(text, end) + 1 if code[end] in "([" else end + 1
             result, rest = text[arrow.end():end].strip(), end
         while True:
-            clause = word.match(text, rest)
+            clause = word.match(code, rest)
             if not clause:
                 break
-            brace = text.find("{", clause.end())
+            brace = code.find("{", clause.end())
             if brace < 0:
                 break
             end = closing(text, brace)
             if clause.group(1) == "ensures":
                 clauses.append(" ".join(text[brace + 1:end].split()))
             rest = end + 1
-        brace = text.find("{", rest)
-        if brace < 0 or text[rest:brace].strip():
+        brace = code.find("{", rest)
+        if brace < 0 or code[rest:brace].strip():
             continue
         yield Function(m.group(1), params, result, clauses, text[brace + 1:closing(text, brace)])
 
@@ -170,8 +196,8 @@ def loops(f):
             loop.name = "%s-%d" % (loop.name, count)
         return loop
 
-    for m in re.finditer(r"(?:'(\w+)\s*:\s*)?\b(for|while|loop)\b([^{]*)\{", f.body):
-        label, word, header = m.group(1), m.group(2), m.group(3).strip()
+    for m in re.finditer(r"(?:'(\w+)\s*:\s*)?\b(for|while|loop)\b([^{]*)\{", mask(f.body)):
+        label, word, header = m.group(1), m.group(2), f.body[m.start(3):m.end(3)].strip()
         end = closing(f.body, m.end() - 1)
         if word == "for":
             h = re.match(r"(?:&?\s*)(?:mut\s+)?(\w+)\s+in\s+(.+)$", header, re.S)
@@ -222,7 +248,8 @@ def loops(f):
 
 def local_variables(f, loop):
     """The variables that live around the loop and that its body may change."""
-    before, inside = f.body[:loop.at], f.body[loop.at:loop.end]
+    code = mask(f.body)
+    before, inside = code[:loop.at], code[loop.at:loop.end]
     names = [m.group(1) for m in re.finditer(r"\blet\s+mut\s+(\w+)", before)]
     return [n for n in names if re.search(r"\b%s\b\s*([-+*/|&^]?=(?!=)|\.push)|&mut\s+%s\b" % (n, n), inside)]
 
@@ -245,7 +272,7 @@ def kinds(f, local):
     """variable -> its sort, from how it is declared."""
     found = {}
     for v in local:
-        m = re.search(r"\blet\s+mut\s+%s\s*(?::\s*([^=;]+?))?\s*=\s*([^;]+);" % v, f.body)
+        m = re.search(r"\blet\s+mut\s+%s\s*(?::\s*([^=;]+?))?\s*=\s*([^;]+);" % v, mask(f.body))
         ty, start = (m.group(1), m.group(2).strip()) if m else (None, "")
         if ty:
             found[v] = kind_of(ty)
@@ -267,7 +294,7 @@ def fits(a, b):
 def tail(body):
     """The last expression of a body: what the function returns after its loops."""
     depth, last = 0, 0
-    for i, c in enumerate(body):
+    for i, c in enumerate(mask(body)):
         depth += (c in "([{") - (c in ")]}")
         if depth == 0 and c in ";}":
             last = i + 1

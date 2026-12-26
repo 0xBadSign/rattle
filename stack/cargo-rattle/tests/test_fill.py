@@ -65,16 +65,25 @@ def one(source):
 
 class Fill(unittest.TestCase):
     def test_a_bracket_in_a_literal_opens_nothing(self):
-        for literal in ("b'['", "'{'", "')'", "'\\''", "'\\u{7b}'", '"("', '"\\"{"', 'r#"}"{"#', "b'\\\\'", '"// {"', '"/* ("'):
+        for literal in ("b'['", "'{'", "')'", "'\\''", "'\\u{7b}'", '"("', '"\\"{"', 'r#"}"{"#', "b'\\\\'", '"// {"', '"/* ("',
+                        '"fn x( {"', '"for y in z {"'):
             body = COUNT.replace("b' '", literal) + "\npub fn after<'a>(x: &'a str, y: &'a str) -> u8 { 'top: loop { break 'top; } 0 }\n"
             found = list(fill.functions(body))
             self.assertEqual([f.name for f in found], ["count_words", "after"], literal)
             self.assertEqual([loop.name for loop in fill.loops(found[0])], ["byte"], literal)
             self.assertEqual(fill.tail(found[0].body), "count", literal)
 
-    def test_a_literal_with_no_bracket_and_a_lifetime_stay(self):
-        said = "fn f<'a>(x: &'a u8) { g('x', \"a b\", b'\\n') }"
+    def test_a_literal_stays_as_it_is_written(self):
+        said = "fn f<'a>(x: &'a u8) { g('x', ':', \"a, (b) // c\", b'\\n') }"
         self.assertEqual(fill.strip_comments(said + " // end '"), said + " ")
+        # A clause is pasted into proofs/: a blanked literal would make it say something else.
+        f = next(fill.functions("fn f(x: u8) -> u8 ensures { result ≡ specs.g ':' \"a,b\" x } { x }"))
+        self.assertEqual(f.clauses, ["result ≡ specs.g ':' \"a,b\" x"])
+
+    def test_block_comments_nest(self):
+        said = 'fn f() /* a /* b */ 6" { */ { g("x") }'
+        self.assertEqual(fill.strip_comments(said), 'fn f()  { g("x") }')
+        self.assertEqual([f.body.strip() for f in fill.functions(said)], ['g("x")'])
 
     def test_the_contract_is_said_of_what_the_loop_has_passed(self):
         f, loop = one(LARGEST)
