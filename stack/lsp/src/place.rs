@@ -174,6 +174,38 @@ pub fn windows_uri(path: &str) -> Option<String> {
     }
 }
 
+/// Whether a Windows path may be looked at, to find out whether it is in the
+/// workspace with these roots. Looking into a share connects to its server and
+/// signs in there, so of shares only the workspace's own is looked into.
+pub fn may_look(path: &str, roots: &[&str]) -> bool {
+    match share_of(path) {
+        None => true,
+        Some(of) => roots.iter().any(|root| share_of(root).as_ref() == Some(&of)),
+    }
+}
+
+/// The server and share that a Windows path goes to, in lower case, if it is not
+/// on a drive or volume of this machine: of `\\server\share\x` and of
+/// `\\?\UNC\server\share\x`. Another `\\?\` form than a drive or a volume, and
+/// `\\.\`, count as a share of their own.
+fn share_of(path: &str) -> Option<(String, String)> {
+    let path = path.replace('/', "\\").to_ascii_lowercase();
+    let named = match path.strip_prefix("\\\\?\\") {
+        Some(verbatim) => match verbatim.strip_prefix("unc\\") {
+            Some(named) => named,
+            None => {
+                let first = verbatim.split('\\').next().unwrap_or("");
+                let is_here = (first.len() == 2 && first.ends_with(':')) || first.starts_with("volume{");
+                return if is_here { None } else { Some(("?".to_owned(), first.to_owned())) };
+            }
+        },
+        None => path.strip_prefix("\\\\")?,
+    };
+    let mut parts = named.split('\\');
+    let server = parts.next().unwrap_or("").to_owned();
+    Some((server, parts.next().unwrap_or("").to_owned()))
+}
+
 /// A path without `.` and `..`, read as text.
 pub fn plain(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();

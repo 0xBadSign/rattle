@@ -17,7 +17,7 @@ use crate::commands;
 use crate::goals::{answer, hover, read, Insert, Status};
 use crate::lexer::{lex, Kind};
 use crate::lookup::{completions, definitions, Found};
-use crate::place::{path_of, uri_of, windows_path, windows_uri, Lines};
+use crate::place::{may_look, path_of, uri_of, windows_path, windows_uri, Lines};
 use crate::report::{problems, Place};
 #[cfg(unix)]
 use crate::shadow::Shadow;
@@ -178,6 +178,26 @@ fn a_windows_uri_names_no_other_place_than_it_says() {
     }
     for path in ["c:x", "a\\b", "\\\\server"] {
         assert_eq!(windows_uri(path), None, "{path}");
+    }
+}
+
+#[test]
+fn a_share_that_is_not_the_workspaces_is_not_looked_into() {
+    let roots = ["\\\\Server\\Share\\w", "\\\\?\\UNC\\server\\share\\w"];
+    for path in ["\\\\server\\share\\x", "\\\\SERVER\\SHARE\\w\\x", "\\\\?\\unc\\server\\share\\x", "C:\\x", "\\\\?\\C:\\x", "a\\b"] {
+        assert!(may_look(path, &roots), "{path}");
+    }
+    for path in [
+        "\\\\other\\share\\x",
+        "\\\\server\\other\\x",
+        "//other/share/x",
+        "\\\\?\\UNC\\other\\share\\x",
+        "\\\\.\\UNC\\server\\share\\x",
+        "\\\\?\\GLOBALROOT\\Device\\Mup\\other\\share",
+        "\\\\server",
+    ] {
+        assert!(!may_look(path, &roots), "{path}");
+        assert!(!may_look(path, &["C:\\w", "\\\\?\\C:\\w"]), "{path}");
     }
 }
 
@@ -346,12 +366,12 @@ fn a_name_of_antt_is_not_taken_for_one_of_the_program() {
     }
 }
 
-/// The lines, from 1, of each place that the cursor's name has, with `!` at a declaration.
 /// A message or a path as the tests write it: with `/`, also where the system's separator is `\`.
 fn slashed(text: String) -> String {
     if cfg!(windows) { text.replace('\\', "/") } else { text }
 }
 
+/// The lines, from 1, of each place that the cursor's name has, with `!` at a declaration.
 fn used(files: &[(&str, &str)]) -> Vec<String> {
     at_cursor(files, |workspace, path, offset| {
         let line = |workspace: &mut Workspace, path: &Path, at| {

@@ -14,6 +14,7 @@ use std::time::SystemTime;
 use json::Value;
 
 use crate::lookup::Found;
+use crate::place::may_look;
 use crate::source::{Decl, Source};
 
 /// The most source files that are looked for, and the longest that is read.
@@ -73,7 +74,19 @@ impl Workspace {
 
     /// Whether a file is below the workspace's folder, wherever links lead.
     pub fn holds(&self, path: &Path) -> bool {
-        real(path).zip(real(&self.root)).is_some_and(|(path, root)| path.starts_with(root))
+        real(&self.root).is_some_and(|root| self.real_near(path, &root).is_some_and(|path| path.starts_with(root)))
+    }
+
+    /// `real` of a path, without a look at a path on a share that is not the
+    /// workspace's: `root` is what the workspace's folder resolves to.
+    fn real_near(&self, path: &Path, root: &Path) -> Option<PathBuf> {
+        if cfg!(windows) {
+            let roots = [self.root.to_str()?, root.to_str()?];
+            if !may_look(path.to_str()?, &roots) {
+                return None;
+            }
+        }
+        real(path)
     }
 
     /// A file that keeps these from being changed. Either it is one of them, and
@@ -87,13 +100,13 @@ impl Workspace {
         let is_straight = |path: &Path, real: &Path| path.strip_prefix(&self.root).is_ok_and(|inside| root.join(inside) == real);
         let mut all = HashSet::new();
         for path in changed {
-            match real(path).filter(|real| is_straight(path, real)) {
+            match self.real_near(path, &root).filter(|real| is_straight(path, real)) {
                 Some(real) => all.insert(real),
                 None => return Some(path.to_owned()),
             };
         }
         let mut open = self.open.iter().filter(|(path, open)| {
-            real(path).is_some_and(|real| {
+            self.real_near(path, &root).is_some_and(|real| {
                 let matters = all.contains(&real) || (real.starts_with(&root) && open.source.text.contains(name));
                 matters && !is_straight(path, &real)
             })
