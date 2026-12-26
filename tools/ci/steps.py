@@ -131,6 +131,8 @@ def script_steps():
         PY + ["-m", "unittest", "discover", "-s", "rattle/benchmarks/rust", "-p", "test_*.py"])
     add("tests-everyday", "scripts", "ten everyday functions: the files are as the page says, and the count is right",
         PY + ["-m", "unittest", "discover", "-s", "rattle/benchmarks/everyday", "-p", "test_*.py"])
+    add("tests-verus-contracts", "scripts", "twenty Verus/Rattle contract trials: files, counts, and runner checks",
+        PY + ["-m", "unittest", "discover", "-s", "rattle/benchmarks/verus-contracts", "-p", "test_*.py"])
 
     add("tests-from-rust", "scripts", "a Rust program that calls a proved Rattle function: the page is true (and the example too, with a compiler)",
         PY + ["-m", "unittest", "discover", "-s", "rattle/examples/from-rust", "-p", "test_*.py"])
