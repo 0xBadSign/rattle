@@ -448,10 +448,12 @@ fn is_one_address(value: &str) -> bool {
     !quoted && !literal && !angle && comments == 0
 }
 
-/// Whether no domain literal `[...]` of `value` holds a quote, a parenthesis, a bracket or a backslash,
-/// and no backslash stands outside quotes and comments. A domain literal has none of them (RFC 5322
-/// section 3.4.1), so a quote there opens nothing, and taking it for the start of a quoted string would
-/// hide the commas behind it from `is_one_address`.
+/// Whether no domain literal `[...]` of `value` holds a quote, a parenthesis, an angle or square bracket
+/// or a backslash, and no backslash stands outside quotes and comments. RFC 5322 section 3.4.1 allows
+/// no square bracket there and a backslash only in the obsolete syntax. It does allow the others, but a
+/// quote there opens nothing: taken for the start of a quoted string it would hide the commas behind it
+/// from `is_one_address`, and another reader may take it so. No address literal in use holds one
+/// (RFC 5321 section 4.1.3).
 fn plain_literals(value: &str) -> bool {
     let (mut quoted, mut literal, mut comments) = (false, false, 0usize);
     let mut chars = value.chars();
