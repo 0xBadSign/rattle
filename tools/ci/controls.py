@@ -808,9 +808,11 @@ CONTROLS = [
      "test_bootstrap_crates", "test_a_small_graph_with_a_cycle_a_named_target_and_shared_crates"),
     # --- the tests of another package: left out unless `-p` names it, and said
     ("stack/cargo-rattle/cargo-rattle", "        return package is not self.project.package and package.name not in", "        return False and package.name not in",
-     "test_prove", ("test_they_are_left_out_and_said", "test_the_json_line_names_them", "test_a_macro_call_is_said_without_a_count")),
+     "test_prove", ("test_they_are_left_out_and_said", "test_the_json_line_names_them", "test_a_macro_call_is_said_without_a_count",
+                    "test_a_test_under_another_spelling_is_said_too")),
     ("stack/cargo-rattle/cargo-rattle", "                self.tests_left.append({", "                str({",
-     "test_prove", ("test_they_are_left_out_and_said", "test_the_json_line_names_them", "test_a_macro_call_is_said_without_a_count")),
+     "test_prove", ("test_they_are_left_out_and_said", "test_the_json_line_names_them", "test_a_macro_call_is_said_without_a_count",
+                    "test_a_test_under_another_spelling_is_said_too")),
     ("stack/cargo-rattle/cargo-rattle", "        self.check_named_packages(order)\n", "",
      "test_prove", "test_a_name_that_is_not_in_the_proof_is_refused"),
     # --- a test by a path or from a `cfg_attr` is a test too: left out of another package, it is said
