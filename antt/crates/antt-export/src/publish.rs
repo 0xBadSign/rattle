@@ -8,7 +8,9 @@
 //!
 //! On Unix the hold is the current directory: names in it are resolved from the folder itself, wherever
 //! a path to it leads meanwhile. On Windows it is an open handle that does not share deletion, which keeps
-//! the folder, and each above it, from being renamed or removed, on a path with no link in it.
+//! the folder, and each above it, from being renamed or removed, on a path with no link in it. An
+//! empty folder can still be made a junction while it is held, so a new file is looked at once more
+//! after it is made: a folder with a file in it cannot be made one.
 
 use std::path::{Path, PathBuf};
 
@@ -31,6 +33,36 @@ impl Held {
     /// The path of `name` in the folder.
     fn at(&self, name: &str) -> PathBuf {
         self.base.join(name)
+    }
+}
+
+/// Makes the new file `at`.
+#[cfg(not(windows))]
+fn create(at: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(at)
+}
+
+/// Makes the new file `at`, in a held folder whose path had no link in it. While the handle lives the
+/// file cannot be removed. What landed elsewhere is taken away, unwritten.
+#[cfg(windows)]
+fn create(at: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(at)?;
+    match std::fs::canonicalize(at) {
+        Ok(real) if real == at => Ok(file),
+        real => {
+            drop(file);
+            let _ = std::fs::remove_file(at);
+            Err(real.err().unwrap_or_else(|| std::io::Error::other(ANOTHER)))
+        }
     }
 }
 
@@ -134,23 +166,20 @@ pub fn put(held: &Held, name: &str, out: &str, bytes: &[u8]) -> Result<(), Strin
         }
         _ => {}
     }
-    let anew = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&at_beside);
-    if let Err(e) = anew.and_then(|mut f| std::io::Write::write_all(&mut f, bytes)) {
-        // (what someone else has just made there is not this command's to remove)
-        if e.kind() != std::io::ErrorKind::AlreadyExists {
-            let _ = std::fs::remove_file(&at_beside);
-        }
-        return Err(format!(
-            "{beside}, which would then be moved onto {out}: {e}"
-        ));
-    }
-    std::fs::rename(&at_beside, &at).map_err(|e| {
+    let failed = |e| format!("{beside}, which would then be moved onto {out}: {e}");
+    let mut file = create(&at_beside).map_err(failed)?;
+    // (and once more with the new file there, which on Windows keeps the folder from becoming a junction)
+    let checked = match crate::in_the_way(&at, out, out) {
+        Some(why) => Err(why),
+        None => std::io::Write::write_all(&mut file, bytes).map_err(failed),
+    };
+    drop(file);
+    let moved =
+        checked.and_then(|()| std::fs::rename(&at_beside, &at).map_err(|e| format!("{out}: {e}")));
+    if moved.is_err() {
         let _ = std::fs::remove_file(&at_beside);
-        format!("{out}: {e}")
-    })
+    }
+    moved
 }
 
 #[cfg(all(test, unix))]
@@ -182,5 +211,47 @@ mod tests {
         let kept = std::fs::read_to_string(other.join("out.partial")).expect("there");
         assert_eq!(kept, "not to be touched");
         std::fs::remove_dir_all(dir).expect("removable");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    /// The held folder, and the one above it, can be neither renamed nor removed; what is put lands in
+    /// it. A folder reached through a junction takes no new file.
+    ///
+    /// This fails if the hold shares deletion, or if a new file is not looked at after it is made.
+    #[test]
+    fn a_held_folder_stays_and_takes_the_export() {
+        let dir = std::env::temp_dir().join(format!("antt-export-pin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let out_dir = dir.join("above").join("out-dir");
+        std::fs::create_dir_all(&out_dir).expect("made");
+        let held = Folder::of(&out_dir).expect("there").enter().expect("held");
+        for at in out_dir.ancestors().take(2) {
+            let moved = std::fs::rename(at, at.with_extension("moved"));
+            assert!(moved.is_err(), "renamed {}", at.display());
+        }
+        assert!(std::fs::remove_dir(&out_dir).is_err(), "removed");
+        let out = out_dir.join("out");
+        put(&held, "out", out.to_str().expect("UTF-8"), b"bytes").expect("written");
+        assert_eq!(std::fs::read(&out).expect("there"), b"bytes");
+        assert!(!out_dir.join("out.partial").exists());
+        drop(held);
+
+        let other = dir.join("other");
+        std::fs::create_dir(&other).expect("made");
+        let link = std::fs::canonicalize(&dir).expect("there").join("link");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(dir.join("link"))
+            .arg(&other)
+            .output()
+            .expect("mklink");
+        assert!(made.status.success(), "mklink /J");
+        assert!(create(&link.join("new")).is_err());
+        assert!(!other.join("new").exists(), "left behind");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
