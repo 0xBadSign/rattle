@@ -9016,8 +9016,8 @@ CONTROLS = [
      "secure::a_tls_error_while_a_copy_looks_at_what_the_server_sent_is_a_tls_error"),
     # bindgen: what the preprocessor lets through, and C allows, must not loop
     ("bindgen", "bindgen/src/parse.rs",
-     "if self.header.typedefs.contains_key(&name) && self.header.resolve(&kind) == self.header.resolve(&Type::Named(name.clone())) {",
-     "if false {",
+     "if self.header.typedefs.contains_key(&name) && (!matches!(kind, Type::Scalar(_) | Type::Void | Type::Refused(_)) || self.header.resolve(&kind) == self.header.resolve(&Type::Named(name.clone()))) {",
+     "if self.header.typedefs.contains_key(&name) && !matches!(kind, Type::Named(_)) {",
      "a_typedef_written_again_for_the_type_it_is_does_not_loop"),
     ("bindgen", "bindgen/src/parse.rs",
      "if holds_itself {", "if holds_itself && false {",
