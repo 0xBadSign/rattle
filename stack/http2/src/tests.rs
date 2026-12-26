@@ -936,7 +936,7 @@ fn a_header_block_spans_continuations_and_nothing_may_interleave() {
         assert_eq!(conn.recv(&enc(&split(middle))), vec![]);
         assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::PROTOCOL_ERROR, 0)]);
     }
-    // Nor may a frame that can't be parsed: a PRIORITY of four bytes, which alone would end only its stream.
+    // Nor may a frame that can't be parsed: a PRIORITY of four bytes, a stream error where no block is open.
     let mut conn = ready(Config::default(), vec![]);
     let mut bytes = enc(&split(Frame::Ping { ack: false, data: [0; 8] })[..1]);
     bytes.extend([0, 0, 4, 2, 0, 0, 0, 0, 3, 0, 0, 0, 0]);
@@ -1032,10 +1032,11 @@ fn a_broken_header_block_ends_the_connection_with_compression_error() {
     assert!(conn.is_closed());
     assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::COMPRESSION_ERROR, 1)]);
     // A HEADERS frame that depends on itself is a stream error, but its block
-    // is never read, so the whole connection ends.
+    // is never read, so the whole connection ends, also on an open stream.
     let mut conn = ready(Config::default(), vec![]);
+    conn.recv(&enc(&[get(3)]));
     conn.recv(&raw(5, 0x1, 0x20 | 0x4 | 0x1, 3, &[0, 0, 0, 3, 0]));
-    assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::PROTOCOL_ERROR, 0)]);
+    assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::PROTOCOL_ERROR, 3)]);
     // Other stream errors cost only their stream.
     let mut conn = ready(Config::default(), vec![]);
     conn.recv(&enc(&[get(3)]));
