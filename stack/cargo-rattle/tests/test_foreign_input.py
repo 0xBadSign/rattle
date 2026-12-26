@@ -66,17 +66,24 @@ class TryReadsNoOtherComputer(Base):
                 self.assertEqual(reached, [])
 
     def test_an_alias_of_a_project_passes_no_such_path(self):
-        self.write("project/.rattle/config.toml", '[alias]\nb = "build --target-dir %s"\n' % SHARE)
-        with self.assertRaises(SystemExit) as stop:
-            cargo_rattle.read_config(self.dir / "project", self.dir / "home")
-        self.assertIn("another computer", str(stop.exception))
+        self.write("project/.rattle/config.toml", '[alias]\nb = "build --target-dir %s"\n'
+                   'c = ["build", "--manifest-path=%s"]\nd = "b"\n' % (SHARE, SHARE))
+        config = cargo_rattle.read_config(self.dir / "project", self.dir / "home")  # no other command stops
+        for name in ("b", "c", "d"):
+            with self.subTest(name=name), self.assertRaises(SystemExit) as stop:
+                cargo_rattle.expand_alias([name], {"build"}, config["alias"], config["theirs"])
+            self.assertIn("another computer", str(stop.exception))
+            self.assertNotIn("type the command yourself, if you trust it: cargo rattle build --", str(stop.exception))
 
     def test_a_label_of_bazel_in_an_alias_and_your_own_share_stay(self):
         self.write("project/.rattle/config.toml",
-                   '[alias]\na = "test --target //pkg:tests"\nb = "test //pkg -- --jobs=1"\n')
-        self.write("home/.rattle/config.toml", '[alias]\nc = "build --target-dir %s"\n' % SHARE)
+                   '[alias]\na = "test --target //pkg:tests"\nb = "test //pkg -- --jobs=1"\n'
+                   't = "test"\nc = "t //pkg:x"\n')
+        self.write("home/.rattle/config.toml", '[alias]\ns = "build --target-dir %s"\n' % SHARE)
         config = cargo_rattle.read_config(self.dir / "project", self.dir / "home")
-        self.assertEqual(sorted(config["alias"]), ["a", "b", "c"])
+        for name in ("a", "b", "c", "s"):
+            with self.subTest(name=name):
+                cargo_rattle.expand_alias([name], {"build", "test"}, config["alias"], config["theirs"])
 
 
 class NothingControlsTheTerminal(Base):

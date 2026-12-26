@@ -3148,21 +3148,6 @@ def _home():
         return None
 
 
-def _refuse_alias_network_paths(aliases, path):
-    """Ends the command if an alias of the project's settings file `path` passes a path on another computer.
-    A label of Bazel starts with `//` too: it may follow `--target`, or filter the tests."""
-    for name, value in aliases.items():
-        words = value.split() if type(value) is str else value if type(value) is list else []
-        before = ""
-        for word in (w for w in words if type(w) is str):
-            flag, _, given = word.partition("=") if word.startswith("-") else (before, "", word)
-            label = flag == "--target" or (words[0] == "test" and not flag.startswith("-"))
-            if is_other_computer(given) and not label:
-                die("`alias.%s` of %s has %s, a path on another computer: type the command in full, if you "
-                    "trust it" % (name, path, given))
-            before = word if word.startswith("-") and "=" not in word else ""
-
-
 def read_config(folder, home):
     """{"alias": {NAME: [ARG...]}, "registries": {NAME: INDEX}, "default": NAME or None}
     from the settings files of FOLDER, or die with the file and the key that is wrong. An
@@ -3192,8 +3177,6 @@ def read_config(folder, home):
                     _config_warning(path, "%s.%s" % (table, key))
         for key in sorted(set(data) - set(CONFIG_TABLES)):
             _config_warning(path, key)
-        if home is None or path.parent.parent != Path(home).resolve():
-            _refuse_alias_network_paths(data["alias"], path)
         for name, value in data["alias"].items():
             words = value.split() if type(value) is str else value
             if type(words) is not list or not words or any(type(w) is not str for w in words):
@@ -3275,13 +3258,29 @@ def _flag_among(words, flags):
     return None
 
 
+def _network_path_among(words):
+    """The first path on another computer that the command line WORDS pass, or None. A label of Bazel starts
+    with `//` too: it may follow `--target` or `--bin`, or filter the tests."""
+    before = ""
+    for word in words:
+        flag, _, given = word.partition("=") if word.startswith("-") else (before, "", word)
+        label = flag in ("--target", "--bin") or (words[0] == "test" and not flag.startswith("-"))
+        if is_other_computer(given) and not label:
+            return given
+        before = word if word.startswith("-") and "=" not in word else ""
+    return None
+
+
 def _check_project_alias(name, path, argv, words):
     """Ends the command if ARGV, what the alias NAME of the project's file PATH came to, holds
     something that a project may not choose for you. WORDS is how many of ARGV are from aliases:
     what you typed after them is your own."""
     command, ours = argv[0], argv[:words]
     flag = _flag_among(ours, ("--compiler", "--index"))
-    if flag is not None:
+    far = _network_path_among(ours)
+    if far is not None:
+        why = "has %s, a path on another computer" % far
+    elif flag is not None:
         why = "has `%s`: an alias of a project may not choose the compiler or the index" % flag
     elif command.startswith("-"):
         why = "starts with `%s`: an alias of a project has to start with a command" % command
@@ -3292,7 +3291,7 @@ def _check_project_alias(name, path, argv, words):
     else:
         return
     # A command to copy: only words that no shell acts on are printed.
-    plain = all(re.fullmatch(r"[A-Za-z0-9._:/+=,@-]+", word) for word in argv)
+    plain = far is None and all(re.fullmatch(r"[A-Za-z0-9._:/+=,@-]+", word) for word in argv)
     shown = " ".join(argv) if plain else "%s ..." % (command if command.isalpha() else "COMMAND")
     die("`alias.%s` of %s %s. To run it, type the command yourself, if you trust it: cargo rattle %s"
         % (name, path, why, shown))
