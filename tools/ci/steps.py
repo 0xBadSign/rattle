@@ -127,6 +127,13 @@ def script_steps():
         PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_winget.py"])
     add("tests-release-files", "scripts", "unit tests of the check of a published release",
         PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_release_files.py"])
+    linux = None if sys.platform == "linux" else "needs Linux: bash with GNU tools"
+    add("tests-notices-sh", "scripts", "unit tests of the script that collects the notices",
+        PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_notices_sh.py"], skip=linux)
+    add("tests-windows-sh", "scripts", "unit tests of the script that builds the compiler for Windows",
+        PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_windows_sh.py"], skip=linux)
+    add("tests-check-image", "scripts", "unit tests of the independent reader of PE images",
+        PY + ["-m", "unittest", "discover", "-s", "rattle/compiler/backend/pe/check", "-p", "test_*.py"])
     add("tests-build-name", "scripts", "which crate name the release's build.sh gives a program",
         ["bash", "rattle/bootstrap/release/test-build-name.sh"], need="bash", hint="bash is not installed")
     add("tasks-controls", "scripts", "planted bugs in the task bot are caught", PY + ["tools/tasks/controls.py"])
