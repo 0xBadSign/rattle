@@ -813,6 +813,9 @@ CONTROLS = [
      "test_prove", ("test_they_are_left_out_and_said", "test_the_json_line_names_them", "test_a_macro_call_is_said_without_a_count")),
     ("stack/cargo-rattle/cargo-rattle", "        self.check_named_packages(order)\n", "",
      "test_prove", "test_a_name_that_is_not_in_the_proof_is_refused"),
+    # --- tests that a macro makes are not counted, and that is said
+    ("stack/cargo-rattle/cargo-rattle", "                scan.item_calls += 1\n", "                pass\n",
+     "test_prove_json", "test_tests_that_a_macro_makes_are_not_passed_over_in_silence"),
     # --- `prove --fill` that is stopped: proofs/ back, no trial left running, and what a killed run left is named
     ("stack/cargo-rattle/cargo-rattle", "    with _stop_unwinds():", "    with contextlib.nullcontext():",
      "test_fill", "test_a_signal_in_the_proof_after_the_search_puts_every_byte_back"),

@@ -8923,6 +8923,7 @@ class _Scan:
         self.crate, self.functions, self.macros, self.problems = crate, [], 0, []
         self.macros_with_extern = 0  # those that hold the word `extern`, and so may write a foreign function
         self.files = 0
+        self.item_calls = 0  # macro calls where an item stands, also by a path: they may write `#[test]` functions
 
 
 def _module_file(folder, name):
@@ -9217,6 +9218,11 @@ def _scan_text(scan, file, folder, text, path, defaults, root_folder, read, in_t
                 scan.macros_with_extern += any(x[0] == "extern" for x in lexemes[i:end])
                 i = end
                 continue
+            last = i + 1 if word == "::" else i  # the last name of `a::b::name!`
+            while last + 2 < n and lexemes[last + 1][0] == "::":
+                last += 2
+            if last + 1 < n and lexemes[last + 1][0] == "!" and re.fullmatch(r"[A-Za-z_]\w*", lexemes[last][0]):
+                scan.item_calls += 1
             if i + 1 < n and lexemes[i + 1][0] == "!" and re.fullmatch(r"[A-Za-z_]\w*", word or ""):
                 scan.macros += 1  # a call at item level may write functions
                 end = skip_item(i)
@@ -11063,6 +11069,7 @@ class Prove:
         self.alone = []  # the libraries that no program with a verdict uses: they were proved, and in no program
         self.assumed_may_lack = 0  # places that may have more of them, which the scan of the source does not see
         self.tests_not_run = None  # `#[test]` functions of the package, none of which a proof runs
+        self.tests_may_be_more = False  # a macro call, or a file that was not read, may hold more of them
         self.tests_left = []  # [{"package": .., "tests": ..}]: other packages whose `#[test]` functions are not proved
         self.step_failed = False  # a step ran and said no: the message above it is the compiler's
         self.reporter = JsonReport(self.source_line, self.shown)
@@ -12082,11 +12089,16 @@ class Prove:
               file=sys.stderr)
         if source_dialect(self.project.folder) == "rust":
             print(RUST_DIALECT_NOTE, file=sys.stderr)
-        self.tests_not_run = _tests_not_run(self.project)
-        if self.tests_not_run:
-            print("note: `prove` ran no tests, and this package has %d `#[test]` function%s: a test that fails need "
-                  "not stop a proof. Run them with `cargo rattle test`."
-                  % (self.tests_not_run, "" if self.tests_not_run == 1 else "s"), file=sys.stderr)
+        self.tests_not_run, self.tests_may_be_more = _tests_not_run(self.project)
+        if self.tests_not_run or self.tests_may_be_more:
+            has = "this package has %d `#[test]` function%s" % (self.tests_not_run,
+                                                               "" if self.tests_not_run == 1 else "s")
+            if self.tests_may_be_more:
+                unseen = "that the source does not show (a macro may make them)"
+                has = "%s, and may have more %s" % (has, unseen) if self.tests_not_run else \
+                    "this package may have `#[test]` functions %s" % unseen
+            print("note: `prove` ran no tests, and %s: a test that fails need not stop a proof. Run them with "
+                  "`cargo rattle test`." % has, file=sys.stderr)
         for left in self.tests_left:
             count = left["tests"]
             what = "%d `#[test]` function%s" % (count, "" if count == 1 else "s")
@@ -12338,7 +12350,7 @@ class JsonReport:
         self.errors += 1
 
     def finish(self, verdict, exit_status, message=None, assumed=None, may_lack=False, alone=None, tests_not_run=None,
-               tests_not_proved=None):
+               tests_not_proved=None, tests_may_be_more=False):
         line = {"reason": "prove-finished", "verdict": verdict, "exit_status": exit_status,
                 "goals": self.goals, "errors": self.errors, "message": message}
         if assumed:  # `proved` is up to these: their contracts are axioms (see `status`)
@@ -12349,6 +12361,8 @@ class JsonReport:
             line["alone"] = alone
         if tests_not_run:  # none of them was run
             line["tests_not_run"] = tests_not_run
+        if tests_may_be_more:
+            line["tests_not_run_may_be_more"] = True
         if tests_not_proved:  # of other packages
             line["tests_not_proved"] = tests_not_proved
         if self.errors_found:  # the compiler printed only some: the lines above are not all there is
@@ -13327,33 +13341,32 @@ def _count_tests(crates):
             more = True
             continue
         count += sum(fn.is_test for fn in scan.functions)
-        more = more or bool(scan.macros or scan.problems)
+        more = more or bool(scan.item_calls or scan.problems)
     return count, more
 
 
 def _tests_not_run(project):
-    """How many `#[test]` functions the package's own crates and its tests/ have, as the source shows them; None if
-    the source could not be read. `prove` runs none of them. It proves that a `#[total]` one of the package's own crates does not panic, and of
+    """(how many `#[test]` functions the package's own crates and its tests/ have, as the source shows them; whether
+    there may be more). `prove` runs none of them. It proves that a `#[total]` one of the package's own crates does not panic, and of
     the others a proof need not say anything."""
+    own = [c for c in project.crates.values() if c.package is project.package]
     try:
-        own = [c for c in project.crates.values() if c.package is project.package]
-        scans = [_scan_crate(c, c.folder if _under(c.root, c.folder) else c.root.parent) for c in own]
-        scans += [_scan_crate(types.SimpleNamespace(name=name, root=file), file.parent)
-                  for name, file in _integration_files(project.package.folder).items()]
-        return sum(fn.is_test for scan in scans for fn in scan.functions)
-    except (OSError, ValueError, KeyError, IndexError, SystemExit):
-        return None
+        files = _integration_files(project.package.folder)
+    except (OSError, ValueError, SystemExit):
+        return _count_tests(own)[0], True
+    return _count_tests(own + [types.SimpleNamespace(name=name, root=file, folder=file.parent)
+                               for name, file in files.items()])
 
 
 def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed=None, may_lack=False,
-                    alone=None, tests_not_run=None, tests_not_proved=None):
+                    alone=None, tests_not_run=None, tests_not_proved=None, tests_may_be_more=False):
     """The last line of `--message-format json`, whatever way `prove` ended. A command that stopped before
     its steps (no proof kit, a bad setting) has no job to count with, and still says how it ended."""
     if not wants_json:
         return
     report = job.json if job is not None and job.json is not None else JsonReport(None, str)
     report.finish(verdict, exit_status, message, assumed=assumed, may_lack=may_lack, alone=alone,
-                  tests_not_run=tests_not_run, tests_not_proved=tests_not_proved)
+                  tests_not_run=tests_not_run, tests_not_proved=tests_not_proved, tests_may_be_more=tests_may_be_more)
 
 
 def _prove_fill(args, job):
@@ -13591,7 +13604,8 @@ def cmd_prove(args):
                 lock.close()  # the locks are only for the steps
     job.finish(order, results)  # first: it finds out what the proof takes on trust
     _prove_json_end(job, wants_json, "proved", 0, assumed=job.assumed, may_lack=bool(job.assumed_may_lack),
-                    alone=job.alone, tests_not_run=job.tests_not_run, tests_not_proved=job.tests_left)
+                    alone=job.alone, tests_not_run=job.tests_not_run, tests_not_proved=job.tests_left,
+                    tests_may_be_more=job.tests_may_be_more)
 
 
 def exit_text(code):

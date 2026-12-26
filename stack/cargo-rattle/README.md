@@ -423,7 +423,8 @@ library's proofs, which are taken from the proof kit, which was checked when it 
 
 `prove` runs no tests, and a `#[test]` that fails need not stop a proof, since a proof speaks of the stated
 contracts; run `cargo rattle test`. (A `#[total]` test in `src/` is proved not to panic; one in `tests/` is not.) Where the package has tests, `prove` says how many `#[test]` functions it did not
-run (`tests_not_run` in the last line of `--message-format json`).
+run (`tests_not_run` in the last line of `--message-format json`). It cannot count the tests that a macro makes, so
+where a macro call could make one, it says that there may be more (`tests_not_run_may_be_more`).
 
 Of another package that yours needs, the `#[test]` functions are not proved either: `prove` names the package in
 a note (`tests_not_proved` in the JSON). `cargo rattle prove -p NAME` proves the tests of the package NAME too.

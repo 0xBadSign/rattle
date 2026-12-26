@@ -367,6 +367,28 @@ class Ending(JsonBase):
         self.assertIn("`prove` ran no tests, and this package has 2 `#[test]` functions: a test that fails need not "
                       "stop a proof.", err)
 
+    def test_tests_that_a_macro_makes_are_not_passed_over_in_silence(self):
+        main = next(p for p in self.pkg.rglob("*.r[st]") if "target" not in p.parts)
+        text = main.read_text(encoding="utf-8")
+        for call in ("tests_of!(u8);\n", "helpers::tests_of!(u8);\n", "mod tests {\n    super::tests_of! {}\n}\n"):
+            with self.subTest(call=call):
+                main.write_text(text + call, encoding="utf-8")
+                status, out, err = self.json()
+                self.assertEqual(status, 0, err)
+                self.assertTrue(lines_of(out)[-1]["tests_not_run_may_be_more"])
+                status, out, err = self.prove(self.pkg)
+                self.assertIn("`prove` ran no tests, and this package may have `#[test]` functions that the source "
+                              "does not show (a macro may make them)", err)
+        main.write_text(text + "#[test]\nfn one() {}\ntests_of!(u8);\n", encoding="utf-8")
+        status, out, err = self.prove(self.pkg)
+        self.assertIn("this package has 1 `#[test]` function, and may have more that the source does not show", err)
+        # a macro that is only defined makes nothing
+        main.write_text(text + "macro_rules! unused { () => {}; }\n", encoding="utf-8")
+        status, out, err = self.json()
+        self.assertNotIn("tests_not_run_may_be_more", lines_of(out)[-1])
+        status, out, err = self.prove(self.pkg)
+        self.assertNotIn("ran no tests", err)
+
     def test_a_proof_with_no_foreign_function_says_nothing_of_assumptions(self):
         status, out, err = self.json()
         self.assertNotIn("assumed", lines_of(out)[-1])
