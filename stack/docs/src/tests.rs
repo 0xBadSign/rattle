@@ -395,3 +395,29 @@ fn a_raw_string_with_very_many_marks_is_read_at_once() {
     std::thread::spawn(move || sender.send(source::parse(&text).items.len()));
     assert!(receiver.recv_timeout(std::time::Duration::from_secs(20)).is_ok());
 }
+
+#[test]
+fn a_way_with_dot_dot_is_judged_by_where_it_leads() {
+    let dir = folder("dot-dot").join("krate");
+    let mine = dir.with_file_name("mine");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir(&mine).unwrap();
+    fs::write(dir.join("src/lib.rs"), "//! Root.\n").unwrap();
+    link(&mine, &dir.join("doc"));
+    let around = dir.with_file_name("new").join("..").join("krate");
+    let error = run::generate(&dir, &around.join("doc")).unwrap_err();
+    assert!(error.contains("is a link"), "{error}");
+    let error = run::generate(&dir, &dir.join("new/../src/pages")).unwrap_err();
+    assert!(error.contains("inside the crate's src"), "{error}");
+    assert_eq!(fs::read_dir(&mine).unwrap().count(), 0);
+    assert!(!dir.join("src/pages").exists());
+}
+
+#[test]
+fn a_module_that_is_declared_twice_is_read_once() {
+    let dir = folder("twice");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("src/lib.rs"), "pub mod a;\n".repeat(500)).unwrap();
+    fs::write(dir.join("src/a.rs"), "//! A.\n").unwrap();
+    assert_eq!(run::read_crate(&dir).unwrap().len(), 2);
+}
