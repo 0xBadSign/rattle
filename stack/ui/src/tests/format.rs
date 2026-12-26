@@ -75,3 +75,17 @@ fn a_quote_and_a_backslash_with_nothing_or_a_long_character_after_them_are_read(
     }
     assert_eq!(tokenize("'\\''").len(), 1);
 }
+
+#[test]
+fn a_line_comment_never_takes_the_brace_or_arrow_after_it() {
+    for body in ["{ x // why\n }", "if y // why\n { \"z\" }", "for a in b // why\n { \"z\" }",
+        "match y // why\n { _ => { \"z\" } }", "match y { _ // why\n => { \"z\" } }"]
+    {
+        let source = format!("fn a() {{\n    markup!(div {{ {body} }});\n}}\n");
+        let formatted = format(&source);
+        assert_eq!((formatted.text.as_str(), formatted.skipped), (source.as_str(), vec![2]), "{body}");
+    }
+    // Where no brace follows on its line, the comment stays and the markup is laid out.
+    let fine = format("fn a() { markup!(div { { /* why */ x /* too */ } }); }");
+    assert!(fine.skipped.is_empty() && fine.text.contains("{ /* why */ x /* too */ }"), "{}", fine.text);
+}
