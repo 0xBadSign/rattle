@@ -90,6 +90,17 @@ fn double(x: u8) -> u8
 fn main() {
     println!("Hello, Rattle! Twice 21 is {}.", double(21));
 }
+
+// `cargo rattle test` runs this. A test tries one input; the contract speaks for all of them.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doubles() {
+        assert_eq!(double(21), 42);
+    }
+}
 ```
 
 This is Rust with two additions. The contract of `double` has two clauses:
@@ -109,6 +120,7 @@ $ cargo rattle prove
       Proved `hello` (5 steps, 4.0s)
         Made the proved program target/prove/bin/hello
 note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (`requires`, `ensures`, and specs/ if there is one), and nothing about whether they say enough: read them.
+note: `prove` ran no tests, and this package has 1 `#[test]` function: a test that fails need not stop a proof. Run them with `cargo rattle test`.
 $ target/prove/bin/hello
 Hello, Rattle! Twice 21 is 42.
 ```
@@ -120,7 +132,7 @@ Hello, Rattle! Twice 21 is 42.
 - `proofs/Lib.antt` holds one line, `pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic`. It turns on the default tactic: a program that tries to prove every goal of your contracts. Without it, you answer each goal by hand in `proofs/`.
 - `#[unconfined]` above `main`. A function without a mark may not do input or output, and `println!` writes to the screen. `#[unconfined]` says that a function may do IO. Its contract can then say nothing about what it does, so `main` has none.
 
-To see what the checker says without them, take them away: move `proofs/Lib.antt` aside and delete the `#[unconfined]` line. `prove` then stops with two errors. Here is the first, shortened:
+To see what the checker says without them, take them away: move `proofs/Lib.antt` aside and delete the `#[unconfined]` line. `prove` then stops with three errors. Here are the first and the third, shortened:
 
 ```console
 $ cargo rattle prove
@@ -147,15 +159,17 @@ error: `double` has goals that proofs/ doesn't answer
       -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
       double-overflow_add-result known = grind_qf
 
+...
 error: the function around this uses `std::fmt::printing::output::impl-Arguments::begin`, which may do any IO
-  --> src/main.rt:12:5
+  --> src/main.rt:13:5
    |
-12 |     println!("Hello, Rattle! Twice 21 is {}.", double(21));
+13 |     println!("Hello, Rattle! Twice 21 is {}.", double(21));
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     mark the function `#[unconfined]`
 
-found 2 errors
+found 3 errors
 help: make proofs/Lib.antt with the line `pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic`
+...
 help: put `#[unconfined]` above the function that the error names (a package from `cargo rattle new` marks `main` so): it may then print, and no contract speaks for it
 error: the proof of `hello` with its tests failed, so nothing is proved
 ```
@@ -169,7 +183,7 @@ That is a refusal, and the normal answer to a package that lacks something. Read
 - `proofs/ doesn't answer` means that the folder `proofs/` holds no proof of these goals.
 - The next lines tell you what to do. The easy way is the default tactic, and its line is printed. The lines after `or answer each goal` show how to prove a goal by hand. You do not need them on this page.
 
-The second error is the one about `main`, and `cargo rattle` adds a `help:` line for each of the two. Put both back before you go on.
+The second error, left out above, is about the test `doubles`: `prove` checks your package's tests too, and `assert_eq!` there asks for the `requires` of `double`. The third error is the one about `main`, and `cargo rattle` adds `help:` lines that say what to do. Put both back before you go on.
 
 ## 4. A contract that says something
 
@@ -449,7 +463,7 @@ $ target/prove/bin/spikes
 
 The same tactic proves every goal now, because the invariant gave it the fact that it needed.
 
-You can also let `cargo rattle prove --fill` (preview 4 or later) guess the invariant. Take yours away and ask:
+You can also let `cargo rattle prove --fill` (preview 4 or later, Linux only) guess the invariant. Take yours away and ask:
 
 ```console
 $ rm proofs/Invariants.antt
