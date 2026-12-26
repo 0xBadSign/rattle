@@ -16,10 +16,20 @@ use crate::{complete, package, page, run, template, watch};
 mod deb;
 
 /// A fresh empty folder under the system's temporary folder.
+/// A new folder that only this user can look into. One that is there already, which may be anyone's, is
+/// never used or emptied: the next name is tried.
 fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("app-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let mut new = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
+    let dir = (0..)
+        .map(|number| std::env::temp_dir().join(format!("app-{}-{name}-{number}", std::process::id())))
+        .find(|dir| match new.create(dir) {
+            Ok(()) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
+            Err(error) => panic!("{}: {error}", dir.display()),
+        })
+        .unwrap();
     dir
 }
 
@@ -453,7 +463,7 @@ fn an_apps_settings_are_taken_whole_or_refused_with_the_key_at_fault() {
         assert!(with(key, good).is_ok(), "{key} {good:?} was refused");
     }
     let longer = "a".repeat(package::MAX_NAME + 1);
-    for (key, bad) in [("name", ""), ("name", ".Shop"), ("name", "Shop."), ("name", " Shop"), ("name", "a/b"), ("name", "a:b"), ("name", "a\nb"),
+    for (key, bad) in [("name", ""), ("name", ".Shop"), ("name", "Shop."), ("name", " Shop"), ("name", "a/b"), ("name", "a:b"), ("name", "..\\\\x"), ("name", "\\\\b"), ("name", "a\nb"),
                        ("name", ".."), ("name", &longer), ("id", "shop"), ("id", ""), ("id", "com..shop"), ("id", "com.shop."), ("id", "com.my_shop"),
                        ("id", "com.é"), ("version", ""), ("version", "1.2.3.4"), ("version", "1."), ("version", "v1"), ("version", "01"),
                        ("version", "1-beta"), ("macos", "11.x"), ("copyright", "a\0"), ("nmae", "Shop"),
@@ -1066,4 +1076,15 @@ fn a_bundle_takes_no_file_through_a_link() {
     assert!(run::bundle(&app, None).is_err());
     fs::remove_file(app.join("assets/notes.txt")).unwrap();
     assert!(run::bundle(&app, None).is_ok());
+}
+
+#[test]
+fn a_folder_that_is_there_is_left_alone() {
+    let first = folder("taken");
+    std::fs::write(first.join("theirs"), "x").unwrap();
+    let second = folder("taken");
+    assert_ne!(first, second);
+    assert!(first.join("theirs").is_file() && !second.join("theirs").exists());
+    std::fs::remove_dir_all(&first).unwrap();
+    std::fs::remove_dir_all(&second).unwrap();
 }

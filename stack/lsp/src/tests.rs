@@ -1406,3 +1406,36 @@ fn the_words_after_lsp_are_goals_and_a_check() {
         assert_eq!(got.is_err(), bad != "--goals a b c rattle", "{bad}: {got:?}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn an_open_file_that_a_link_leads_out_is_read_alone() {
+    use std::os::unix::fs::symlink;
+    let other = Folder::new(&[("lib.rt", "mod b;"), ("b.rt", "pub fn stay() {}")]);
+    let mut editor = Editor::new(&[], &[("src/lib.rt", "")]);
+    symlink(&other.0, editor.folder.0.join("linked")).unwrap();
+    let linked = editor.folder.uri("linked/a.rt");
+    let open = format!(r#"{{"method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{linked}","text":"fn go() {{ stay(); }}"}}}}}}"#);
+    editor.server.read(open.as_bytes());
+    let of_stay = format!(r#"{{"textDocument":{{"uri":"{linked}"}},"position":{{"line":0,"character":12}}}}"#);
+    for method in ["hover", "definition"] {
+        let answer = editor.ask(&format!("textDocument/{method}"), &of_stay);
+        assert!(answer.contains(r#""result":null"#), "{method}: {answer}");
+    }
+}
+
+#[test]
+fn a_raw_string_with_very_many_marks_is_read_at_once() {
+    let text = format!("r{}\"{}", "#".repeat(200_000), "\"".repeat(200_000));
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sender.send(Source::new(text).tokens.len()));
+    assert_eq!(receiver.recv_timeout(std::time::Duration::from_secs(20)), Ok(1));
+}
+
+#[test]
+fn the_members_of_a_block_share_its_name() {
+    let source = Source::new("trait T { fn a(); fn b(); }\nimpl S { fn c() {} fn d() {} }\nenum E { F, G }".to_owned());
+    let owners: Vec<_> = source.decls.iter().filter_map(|decl| decl.owner.clone()).collect();
+    let shared = owners.chunks(2).filter(|two| std::rc::Rc::ptr_eq(&two[0], &two[1])).count();
+    assert_eq!((owners.len(), shared), (6, 3), "{owners:?}");
+}

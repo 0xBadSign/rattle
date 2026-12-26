@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use crate::lexer::{Kind, Token};
 use crate::source::{Decl, Source, What, KEYWORDS};
@@ -187,7 +188,7 @@ fn starts_group(source: &Source, open: usize) -> bool {
 pub struct Declared {
     pub found: Found,
     file: PathBuf,
-    decl: (Option<String>, What, bool),
+    decl: (Option<Rc<str>>, What, bool),
 }
 
 /// Every declaration of a name in some files.
@@ -338,7 +339,7 @@ pub fn completions(workspace: &mut Workspace, path: &Path, offset: usize) -> (Ve
             offers.add(&bind.name, bind.is_type.then_some(What::Type), false, String::new);
         }
     }
-    let inside = source.owner_at(offset).map(str::to_owned);
+    let inside = source.owner_at(offset);
     for file in workspace.crate_of(path) {
         let Some(source) = workspace.source(&file) else {
             continue;
@@ -347,7 +348,7 @@ pub fn completions(workspace: &mut Workspace, path: &Path, offset: usize) -> (Ve
             let is_offered = match &reach {
                 Reach::Plain => {
                     decl.what == What::Macro
-                        || (!decl.member && (decl.owner.is_none() || (file == path && decl.owner == inside)))
+                        || (!decl.member && (decl.owner.is_none() || (file == path && decl.owner.as_deref() == inside)))
                 }
                 _ => {
                     let about = (decl.owner.as_deref(), decl.what, decl.member);

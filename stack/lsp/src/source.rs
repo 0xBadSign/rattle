@@ -6,6 +6,7 @@
 //! and a file that does not parse still gives what can be read.
 
 use std::cell::Cell;
+use std::rc::Rc;
 use std::ops::Range;
 
 use crate::lexer::{lex, Kind, Lexed, Token};
@@ -39,7 +40,8 @@ pub struct Decl {
     pub whole: Range<usize>,
     pub docs: String,
     /// The type, trait or module whose braces it is in.
-    pub owner: Option<String>,
+    /// Shared by the members of one block: a copy for each would multiply a long name by their number.
+    pub owner: Option<Rc<str>>,
     /// Whether that owner is a type or trait, so that it is named through one.
     pub member: bool,
     /// Whether it is a `mod NAME;`, whose items are in another file.
@@ -310,7 +312,7 @@ const STEPS_PER_TOKEN: usize = 100;
 const STEPS_BASE: usize = 100_000;
 
 /// The owner of the items that are being read, and whether it is a type or trait.
-type Owner<'a> = Option<(&'a str, bool)>;
+type Owner<'a> = Option<(&'a Rc<str>, bool)>;
 
 impl<'a> Reader<'a> {
     /// Whether `n` more steps of looking ahead are left, and if so, spends them.
@@ -378,7 +380,7 @@ impl<'a> Reader<'a> {
             shown: self.start(start)..last,
             whole: self.start(first)..self.end(all.saturating_sub(1).max(name)).max(last),
             docs: docs.join("\n"),
-            owner: owner.map(|(name, _)| name.to_owned()),
+            owner: owner.map(|(name, _)| Rc::clone(name)),
             member: owner.is_some_and(|(_, member)| member),
             elsewhere: what == What::Mod && self.is(end, ";"),
         });
@@ -496,14 +498,14 @@ impl<'a> Reader<'a> {
             && self.text[self.start(start)..self.end(close)].lines().count() <= MAX_SHOWN;
         let shown_to = if whole && close > stop { close + 1 } else { stop };
         self.declare(what, [first, start, name, shown_to, close + 1], owner);
-        let of = self.word(name).unwrap_or("");
+        let of: Rc<str> = self.word(name).unwrap_or("").into();
         match what {
             What::Fn if close > stop => self.items(stop + 1, close, None, depth + 1),
-            What::Struct | What::Union if close > stop => self.fields(stop + 1, close, of),
-            What::Enum if close > stop => self.variants(stop + 1, close, of),
+            What::Struct | What::Union if close > stop => self.fields(stop + 1, close, &of),
+            What::Enum if close > stop => self.variants(stop + 1, close, &of),
             What::Trait | What::Mod if close > stop => {
-                self.owners.push((of.to_owned(), self.start(stop)..self.start(close)));
-                self.items(stop + 1, close, Some((of, what == What::Trait)), depth + 1);
+                self.owners.push((of.to_string(), self.start(stop)..self.start(close)));
+                self.items(stop + 1, close, Some((&of, what == What::Trait)), depth + 1);
             }
             _ => {}
         }
@@ -563,11 +565,12 @@ impl<'a> Reader<'a> {
             self.owners.push((of.to_owned(), self.start(open)..self.start(close)));
         }
         // Of `impl T for ()`, the owner has no name.
-        self.items(open + 1, close, Some((of.unwrap_or(""), true)), depth + 1);
+        let of: Rc<str> = of.unwrap_or("").into();
+        self.items(open + 1, close, Some((&of, true)), depth + 1);
         close + 1
     }
 
-    fn fields(&mut self, mut at: usize, end: usize, of: &str) {
+    fn fields(&mut self, mut at: usize, end: usize, of: &Rc<str>) {
         while at < end {
             let start = self.attributes(at, end);
             let mut name = start;
@@ -595,7 +598,7 @@ impl<'a> Reader<'a> {
         at >= end || is_ghost || self.word(at) == Some("pub") || (self.word(at).is_some() && self.is(at + 1, ":") && !self.is(at + 1, "::"))
     }
 
-    fn variants(&mut self, mut at: usize, end: usize, of: &str) {
+    fn variants(&mut self, mut at: usize, end: usize, of: &Rc<str>) {
         while at < end {
             let start = self.attributes(at, end);
             let stop = self.find(start, end, &[","]);
