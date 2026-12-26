@@ -261,6 +261,20 @@ fn another_site_cannot_open_the_socket_and_sessions_are_capped() {
 }
 
 #[test]
+fn a_socket_is_refused_by_what_the_browser_says_of_its_page() {
+    let (address, _live) = serve(Live::new(|| 0).over_tls());
+    let url = format!("ws://{address}/live");
+    let open = |headers: &[(&str, &str)]| connect_with(&url, &[], headers, &Options::default()).is_ok();
+    let (plain, over_tls) = (format!("http://{address}"), format!("https://{address}"));
+    assert!(!open(&[("origin", &plain)]), "a page over plain HTTP, of an app reached over TLS");
+    assert!(open(&[("origin", &over_tls)]));
+    for site in ["cross-site", "same-site"] {
+        assert!(!open(&[("origin", &over_tls), ("sec-fetch-site", site)]), "{site}");
+    }
+    assert!(open(&[("origin", &over_tls), ("sec-fetch-site", "same-origin")]));
+}
+
+#[test]
 fn the_client_imports_only_what_the_renderer_it_is_served_with_exports() {
     let wanted = |text: &str, from: &str| -> Vec<String> {
         let list = text.split(from).nth(1).and_then(|rest| rest.split('}').next()).expect(from);

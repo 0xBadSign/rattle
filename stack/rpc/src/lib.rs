@@ -61,7 +61,7 @@ pub mod upload;
 
 pub use context::{BadStatus, Context};
 pub use download::Download;
-pub use form::{BadForm, File, Form};
+pub use form::{BadForm, File, Form, OverTls};
 pub use format::{Format, Malformed};
 pub use json::Value;
 pub use socket::{Socket, SocketError};

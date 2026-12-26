@@ -857,3 +857,12 @@ fn a_run_of_spaces_counts_as_one_and_a_header_given_twice_is_signed_once() {
     assert_eq!(signed, "host;my-header1");
     assert_eq!(canonical, "GET\n/\n\nhost:example.com\nmy-header1:a b c,d\n\nhost;my-header1\nhash");
 }
+
+#[test]
+fn a_scheme_in_capitals_never_turns_into_plain_http() {
+    let store = Store::new(test_config("HTTPS://s3.example.com".to_string()));
+    let url = store.presign_get("a", &example_date(), 60).unwrap();
+    assert!(url.starts_with("HTTPS://s3.example.com/my-bucket/a?"), "{url}");
+    let store = Store::new(test_config("ftp://s3.example.com".to_string()));
+    assert!(store.presign_get("a", &example_date(), 60).map_or(true, |url| url.starts_with("ftp://")));
+}

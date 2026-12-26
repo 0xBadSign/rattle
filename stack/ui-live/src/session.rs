@@ -6,6 +6,7 @@
 //! (`ws`).
 
 use crate::id;
+use http::origin::is_this_site;
 use http::request::Request;
 use http::response::Response;
 use json::{quote, Value};
@@ -39,6 +40,8 @@ pub struct Live<A: App> {
     start: Box<dyn Fn() -> A::State + Send + Sync>,
     keep: Duration,
     max: usize,
+    /// Browsers reach the app over TLS.
+    over_tls: bool,
     /// Locked for a look-up alone, never while an app's code runs or while
     /// waiting for a session: one visitor's slow handler holds up nobody else.
     sessions: Mutex<HashMap<String, Kept<A>>>,
@@ -88,13 +91,21 @@ where
 {
     /// An app whose sessions each start with `start()`.
     pub fn new(start: impl Fn() -> A::State + Send + Sync + 'static) -> Live<A> {
-        Live { start: Box::new(start), keep: KEEP, max: MAX_SESSIONS, sessions: Mutex::new(HashMap::new()), connections: AtomicU64::new(0) }
+        Live { start: Box::new(start), keep: KEEP, max: MAX_SESSIONS, over_tls: false, sessions: Mutex::new(HashMap::new()), connections: AtomicU64::new(0) }
     }
 
     /// Keep a dropped session for `keep`, and hold at most `max` at once.
     pub fn limits(mut self, keep: Duration, max: usize) -> Live<A> {
         self.keep = keep;
         self.max = max;
+        self
+    }
+
+    /// Say that browsers reach the app over TLS (served with `https`, or
+    /// behind a proxy that ends it): a socket then takes no `http://`
+    /// origin.
+    pub fn over_tls(mut self) -> Live<A> {
+        self.over_tls = true;
         self
     }
 
@@ -112,7 +123,7 @@ where
     fn answer(self: &Arc<Self>, call: &Call) -> Response {
         // A page of another site could open the socket in a visitor's
         // browser, with the visitor's cookies.
-        if from_elsewhere(call.request) {
+        if from_elsewhere(call.request, self.over_tls) {
             return Response::text(403, "a socket from a page of another site");
         }
         let handshake = match accept(call.request, &[]) {
@@ -316,14 +327,15 @@ fn tree_frame<A: App>(id: Option<&str>, session: &Session<A>) -> String {
 }
 
 /// Whether the browser says the page that opened the socket is of
-/// another site: an `Origin` whose host and port are not this `Host`.
-fn from_elsewhere(request: &Request) -> bool {
-    let Some(origin) = request.header("origin") else { return false };
-    let site = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://"));
-    match (site, request.header("host")) {
-        (Some(site), Some(host)) => !site.eq_ignore_ascii_case(host),
-        _ => true,
+/// another site: a `Sec-Fetch-Site` that is neither `same-origin` nor
+/// `none`, or an `Origin` whose host and port are not this `Host`, or,
+/// `over_tls`, that is not `https://`.
+fn from_elsewhere(request: &Request, over_tls: bool) -> bool {
+    if request.header("sec-fetch-site").is_some_and(|site| !matches!(site.trim(), "same-origin" | "none")) {
+        return true;
     }
+    let Some(origin) = request.header("origin") else { return false };
+    !request.header("host").is_some_and(|host| is_this_site(origin, host, over_tls))
 }
 
 /// The sessions, even after a panic elsewhere: a session a panic could
