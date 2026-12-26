@@ -278,7 +278,31 @@ class StatusTests(ProveBase):
         self.assertEqual(self.report()["crates"][0]["macros"], 2)
         self.assertIn("may write functions that are not listed", self.status())
 
-    def test_a_file_that_a_mod_names_and_is_missing_is_said(self):
+    def files_of(self, files):
+        write_package(self.dir, {"app": {"path": ".", "deps": ["std"]}}, files)
+        return sorted((name, at[1]) for name, at in self.functions().items())
+
+    def test_a_module_with_a_raw_name_is_read_from_the_file_without_the_mark(self):
+        self.assertEqual(self.files_of({"src/main.rt": "mod r#match;\n", "src/match.rt": "pub fn f() {}\n"}),
+                         [("app::r#match::f", "src/match.rt")])
+        self.assertNotIn("no file for", self.status())
+
+    def test_a_file_with_the_mark_in_its_name_is_not_the_module(self):
+        write_package(self.dir, {"app": {"path": ".", "deps": ["std"]}}, {
+            "src/main.rt": "mod r#match;\n", "src/match.rt": 'extern "C" {\n    fn getpid() -> i32;\n}\n',
+            "src/r#match.rt": "pub fn other() {}\n"})
+        self.assertEqual([a["name"] for a in self.report()["assumptions"]], ["app::r#match::getpid"])
+        self.assertNotIn("other", self.status())
+
+    def test_a_block_with_a_raw_name_reads_its_files_from_the_folder_without_the_mark(self):
+        self.assertEqual(self.files_of({"src/main.rt": "mod r#loop { mod r#in; }\n", "src/loop/in.rt": "pub fn f() {}\n",
+                                        "src/r#loop/in.rt": "pub fn other() {}\n"}),
+                         [("app::r#loop::r#in::f", "src/loop/in.rt")])
+
+    def test_a_rs_file_with_a_raw_module_is_read_the_same_way(self):
+        self.assertEqual(self.files_of({"src/main.rs": "mod r#match;\n", "src/match.rs": "pub fn f() {}\n"}),
+                         [("app::r#match::f", "src/match.rs")])
+
         write_package(self.dir, {"app": {"path": ".", "deps": ["std"]}},
                       {"src/main.rt": "mod gone;\nfn f() {}\n"})
         self.assertIn("no file for `mod gone;`", self.status())

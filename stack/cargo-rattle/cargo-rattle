@@ -4898,7 +4898,7 @@ _FENCE_IGNORE_FOR = re.compile(r"ignore-[\w-]+")
 
 _ITEM_HEAD = re.compile(
     r"(?:pub(?:\([^)]*\))?\s+)?(?:(?:unsafe|async|const|extern(?:\s+\"[^\"]*\")?|default)\s+)*"
-    r"(fn|struct|enum|union|trait|type|const|static|mod|macro_rules!)\s*([A-Za-z_]\w*)")
+    r"(fn|struct|enum|union|trait|type|const|static|mod|macro_rules!)\s*(?:r#)?([A-Za-z_]\w*)")
 _IMPL_HEAD = re.compile(r"(?:unsafe\s+)?impl\b")
 _NAMES_A_BLOCK = {"mod", "struct", "enum", "union", "trait"}  # their `{` opens a path part
 _MAIN = re.compile(r"\bfn\s+main\s*\(")
@@ -4964,7 +4964,7 @@ def _impl_name(head):
 def scan_doc_comments(text):
     """(blocks, modules): the doc comments of one source file, each with the path of the item
     that it is on (`("inner", "twice")`), and the `mod name;` lines, as (path of the
-    enclosing inline modules, name).
+    enclosing inline modules, name). The names have no `r#`, as the files of modules have none.
 
     This reads lines, not Rattle: braces in raw strings or in a macro can make a path wrong,
     and a path is only the name that a test is shown with."""
@@ -4996,7 +4996,7 @@ def scan_doc_comments(text):
         label = None
         if item:
             label = item.group(2)
-            if item.group(1) == "mod" and re.search(r"\bmod\s+\w+\s*;", head):
+            if item.group(1) == "mod" and re.search(r"\bmod\s+(?:r#)?\w+\s*;", head):
                 modules.append((tuple(n for _, n in names), item.group(2)))
         elif is_impl:
             label = _impl_name(head)
@@ -9208,15 +9208,17 @@ def _scan_text(scan, file, folder, text, path, defaults, root_folder, read, in_t
                 continue
             if word == "mod" and i + 1 < n:
                 name = lexemes[i + 1][0]
+                # the compiler takes the `r#` of `mod r#name;` off before it looks for the file or folder
+                bare = name.removeprefix("r#")
                 # a `.rs` file may move a module with `#[path]`; a `.rt` file's is ignored by the compiler
                 moved = is_rs and any(b[:1] == ["path"] for b in outer)
-                inner_folder = None if (moved or folder is None) else folder / name
+                inner_folder = None if (moved or folder is None) else folder / bare
                 if i + 2 < n and lexemes[i + 2][0] == "{":
                     i = items(i + 3, inner_folder, path + [name], set(flags), in_test or cfg_test, True,
                               trail + (name,), doubt + here)
                 else:
                     found, why = (None, "has a `#[path]`, which this scan does not follow") if moved else (
-                        (None, "its folder is not known") if folder is None else _module_file(folder, name))
+                        (None, "its folder is not known") if folder is None else _module_file(folder, bare))
                     if found is None:
                         scan.problems.append("%s:%d: %s" % (rel, lexemes[i][1], "`mod %s;` %s" % (name, why)
                                                           if why else "no file for `mod %s;`" % name))
@@ -13703,7 +13705,7 @@ _ST_WORDS = re.compile(
     |(?P<char>b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[^}]*\}|.)|[^'\\\n])')
     |(?P<life>'[A-Za-z_]\w*)
     |(?P<number>\d(?:[\w]|\.(?=\d))*)
-    |(?P<word>\$?[^\W\d]\w*)
+    |(?P<word>r\#[^\W\d]\w*|\$?[^\W\d]\w*)
     |(?P<sign>::|->|=>|[^\w\s])""", re.VERBOSE | re.DOTALL)
 _ST_CLAUSES = ("requires", "ensures", "always", "canceled", "panics_only_if", "total_if", "spec")
 _ST_ANTT = _ST_CLAUSES + ("ghost",)  # the braces after these hold AnTT, which isn't read as Rust
@@ -17250,8 +17252,8 @@ _TRY_MOST_FILE_BYTES = 16 << 20
 _TRY_MOST_ROUNDS = 60
 _TRY_MOST_PACKAGES = 60
 _TRY_SKIP_DIRS = frozenset(["node_modules", "__pycache__"])
-_TRY_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|[0-9][A-Za-z0-9_.]*|::|\S")
-_TRY_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+_TRY_TOKEN = re.compile(r"r#[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*|[0-9][A-Za-z0-9_.]*|::|\S")
+_TRY_IDENT = re.compile(r"(?:r#)?[A-Za-z_][A-Za-z0-9_]*\Z")
 _TRY_HEAD = re.compile(r"^error(?:\[([^\]]+)\])?: (.*)$")
 _TRY_ARROW = re.compile(r"^\s*--> (.+):(\d+):(\d+)\s*$")
 _TRY_ATTR = re.compile(r"#!?\[\s*([A-Za-z_][A-Za-z0-9_:]*)\s*(?:\((.*)\))?\s*(?:=.*)?\]\Z", re.S)
@@ -17640,7 +17642,8 @@ class _TryCrate:
                         self.left_out_fns += 1
             elif item.kind == "mod":
                 if item.inline:
-                    self._walk(file, item.children, owner + item.name + "::", off, child_dir / item.name, False)
+                    self._walk(file, item.children, owner + item.name + "::", off,
+                               child_dir / item.name.removeprefix("r#"), False)
                 else:
                     self._module_file(file, item, off, child_dir)
             elif item.kind in ("impl", "trait"):
@@ -17650,7 +17653,7 @@ class _TryCrate:
                 pass
 
     def _module_file(self, file, item, off, child_dir):
-        name = item.name
+        name = item.name.removeprefix("r#")  # as the compiler looks for the file
         moved = None
         for attr in item.attrs:
             n, args = _try_attr_parts(file.text, attr)

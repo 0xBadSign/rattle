@@ -714,6 +714,17 @@ class Layout(Base):
         code, data, _ = self.try_(folder, json_out=True)
         self.assertEqual((data["files"]["read"], data["functions"]["looked_at"]), (4, 3))
 
+    def test_a_module_with_a_raw_name_is_followed_to_the_file_without_the_mark(self):
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "src"
+            (src / "loop").mkdir(parents=True)
+            (src / "lib.rs").write_text("mod r#match;\nmod r#loop { mod r#in; }\n", encoding="utf-8")
+            (src / "match.rs").write_text("pub fn f() {}\n", encoding="utf-8")
+            (src / "loop" / "in.rs").write_text("pub fn g() {}\n", encoding="utf-8")
+            crate = cargo_rattle._TryCrate(folder, "src/lib.rs", set(), [])
+            self.assertEqual(sorted(crate.files), ["src/lib.rs", "src/loop/in.rs", "src/match.rs"])
+            self.assertEqual(crate.not_found, [])
+
     def test_a_module_with_no_file_is_set_aside_and_the_rest_is_still_tried(self):
         folder = self.project({"src/lib.rs": "mod missing;\nuse missing::Thing;\npub fn f() -> u32 { 1 }\n"})
         code, data, _ = self.try_(folder, json_out=True)
