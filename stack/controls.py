@@ -2397,7 +2397,7 @@ CONTROLS = [
     ("lsp", "lsp/src/place.rs",
      "if b.is_ascii_alphanumeric() || b\"/-._~\".contains(&b) {",
      "if b.is_ascii() {",
-     "a_uri_and_its_path_give_each_other"),
+     ("a_uri_and_its_path_give_each_other", "a_windows_uri_and_its_path_give_each_other")),
     ("lsp", "lsp/src/lexer.rs",
      "            depth += 1;",
      "            depth = 1;",
