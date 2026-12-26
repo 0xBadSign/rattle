@@ -136,24 +136,15 @@ class ConfigTests(unittest.TestCase):
         FakeIndex(self.top / "mine").add("tiny", {"0.1.0": {}})
         FakeIndex(self.dir / "theirs").add("tiny", {"0.9.9": {}})
 
-    def test_a_project_does_not_replace_your_default_registry(self):
+    def test_a_project_does_not_move_your_default_registry(self):
         self.two_indexes()
         self.config(self.home, '[registry]\ndefault = "mine"\n[registries.mine]\nindex = "%s"\n'
                     % (self.top / "mine").as_posix())
-        for project in ('[registry]\ndefault = "x"\n[registries.x]\nindex = "theirs"\n',
-                        '[registries.mine]\nindex = "theirs"\n'):
-            with self.subTest(project=project):
-                self.config(self.dir, project)
-                out, err = self.run_in("search")
-                self.assertEqual(out, 'tiny = "0.1.0"\n')
-                self.assertIn("is not used", err)
-                self.assertNotIn("the index is", err)
-                out, err = self.run_in("add", "tiny")
-                self.assertIn("added tiny 0.1.0", out)
-        self.config(self.dir, '[registry]\ndefault = "x"\n[registries.x]\nindex = "theirs"\n')
-        out, err = self.run_in("search", "--registry", "x")  # asked for by name, it is read and named
-        self.assertEqual(out, 'tiny = "0.9.9"\n')
-        self.assertIn("the index is x (%s)" % (self.dir / "theirs"), err)
+        self.config(self.dir, '[registries.mine]\nindex = "theirs"\n')  # no default of its own
+        out, err = self.run_in("search")
+        self.assertEqual(out, 'tiny = "0.1.0"\n')
+        self.assertIn("is not used", err)
+        self.assertNotIn("the index is", err)
 
     def test_an_index_that_a_project_chose_is_named(self):
         self.two_indexes()
@@ -280,6 +271,108 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(out, 'http = "0.1.0"\n')
         for key in ("build", "registry.token", "registries.m.extra"):
             self.assertIn('warning: unused key "%s"' % key, err)
+
+
+class TwoDefaultsTests(unittest.TestCase):
+    """Your `registry.default` and the project's name different indexes: a name that one of them
+    keeps private must reach neither until you have said which one you mean."""
+
+    MINE, THEIRS = "https://mine.invalid/index/", "https://theirs.invalid/index/"
+
+    setUp, config, run_in = ConfigTests.setUp, ConfigTests.config, ConfigTests.run_in
+
+    def serve(self):
+        """Both indexes, each request counted. Both have the package, so only the stop keeps it back."""
+        folder = self.top / "served"
+        shutil.copytree(FIXTURES / "index", folder)
+        FakeIndex(folder).add("secret", {"0.1.0": {}, "0.2.0": {}})
+        self.asked = []
+
+        def https_open(handler, request):
+            url = request.full_url
+            self.asked.append(url)
+            path = folder / url.partition("/index/")[2]
+            data = path.read_bytes() if "/index/" in url and path.is_file() else None
+            reply = urllib.response.addinfourl(io.BytesIO(data or b""), email.message.Message(), url,
+                                               404 if data is None else 200)
+            reply.msg = "Not Found" if data is None else "OK"
+            reply.read1 = reply.fp.read1
+            return reply
+
+        self.gh = FakeGh()
+        for patch in (mock.patch.object(urllib.request.HTTPSHandler, "https_open", https_open),
+                      mock.patch.object(cargo_rattle, "run_gh", self.gh)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def both(self, mine="mine", theirs="work", there=None):
+        self.config(self.home, '[registry]\ndefault = "%s"\n[registries.%s]\nindex = "%s"\n'
+                    % (mine, mine, self.MINE))
+        self.config(self.dir, '[registry]\ndefault = "%s"\n[registries.%s]\nindex = "%s"\n'
+                    % (theirs, theirs, there or self.THEIRS))
+
+    def commands(self):
+        make_package(self.dir, name="app", version="0.1.0")
+        make_package(self.dir / "secret", name="secret", version="0.3.0")
+        url = "https://github.com/someone/secret/releases/download/v0.3.0/secret-0.3.0.zip"
+        publish = ["publish", "secret", "--license", "Apache-2.0", "--url", url]
+        return (["add", "secret"], ["add", "secret@0.1.0"], ["update"], ["search", "secret"], publish,
+                publish + ["--submit"], ["yank", "secret", "0.1.0", "broken"],
+                ["yank", "secret", "0.1.0", "broken", "--submit"], ["unyank", "secret", "0.1.0"])
+
+    def test_nothing_is_asked_of_either_index_and_both_are_named(self):
+        self.serve()
+        commands = self.commands()
+        before = sorted(os.listdir(self.dir))
+        for mine, theirs in (("mine", "work"), ("same", "same")):
+            self.both(mine, theirs)
+            for argv in commands:
+                with self.subTest(mine=mine, argv=argv):
+                    out, err = self.run_in(*argv, code=1)
+                    for word in ("different indexes", self.MINE, self.THEIRS, "--registry %s" % mine,
+                                 str(self.home / ".rattle" / "config.toml"),
+                                 str(self.dir / ".rattle" / "config.toml")):
+                        self.assertIn(word, err)
+                    self.assertIn("--registry work" if theirs == "work" else "--index " + self.THEIRS, err)
+        self.assertEqual((self.asked, self.gh.calls), ([], []))
+        self.assertEqual(sorted(os.listdir(self.dir)), before)  # nothing was packed or written
+
+    def test_a_known_index_and_a_project_that_only_names_another_are_two(self):
+        self.serve()
+        self.config(self.home, '[registry]\ndefault = "maraca"\n')
+        self.config(self.dir, '[registry]\ndefault = "work"\n[registries.work]\nindex = "%s"\n' % self.THEIRS)
+        self.assertIn("different indexes", self.run_in("add", "secret", code=1)[1])
+        self.assertEqual(self.asked, [])
+
+    def test_what_you_say_is_asked_and_the_other_is_not(self):
+        self.serve()
+        self.both()
+        make_package(self.dir, name="app", version="0.1.0")
+        for flags, host in ((["--registry", "work"], self.THEIRS), (["--registry", "mine"], self.MINE),
+                            (["--index", self.THEIRS], self.THEIRS)):
+            with self.subTest(flags=flags):
+                del self.asked[:]
+                self.run_in("add", "secret", *flags)
+                self.assertTrue(self.asked)
+                self.assertTrue(all(url.startswith(host) for url in self.asked), self.asked)
+
+    def test_one_index_under_two_names_or_under_one_is_no_conflict(self):
+        self.serve()
+        make_package(self.dir, name="app", version="0.1.0")
+        for theirs in ("work", "mine"):
+            with self.subTest(theirs=theirs):
+                self.both("mine", theirs, there=self.MINE.rstrip("/"))
+                self.run_in("add", "secret")
+
+    def test_what_takes_nothing_through_the_default_goes_on(self):
+        self.serve()
+        self.both()
+        make_package(self.dir, name="app", version="0.1.0")
+        make_package(self.dir / "near", name="near", version="0.1.0")
+        for argv in (["add", "--path", "near"], ["tree"], ["remove", "near"]):
+            with self.subTest(argv=argv):
+                self.run_in(*argv)
+        self.assertEqual(self.asked, [])
 
 
 class ProjectIndexGetsNoTokenTests(unittest.TestCase):

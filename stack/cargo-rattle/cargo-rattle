@@ -3124,7 +3124,8 @@ def read_reserved(index):
 # --- Settings: `.rattle/config.toml`, as Cargo has `.cargo/config.toml`. Read from the
 # folder you are in and every folder above it, then from your home folder; the nearest
 # file wins, key by key, except that a project replaces neither your own alias nor your own
-# `registry.default`. It names other indexes and gives commands short names. A build
+# `registry.default`, and that two defaults which name different indexes stop what would read the
+# index through one. It names other indexes and gives commands short names. A build
 # never reads it: what it chooses ends up in Rattle.json, as a url and a sha256.
 
 CONFIG_FILE = (".rattle", "config.toml")
@@ -3156,12 +3157,14 @@ def read_config(folder, home):
     The file in your home folder is your own; every other one is a project's. Your own alias
     and your own `registry.default` (with the index that your file gives that name) win over a
     project's. "from" says which file each entry is from, "theirs" which aliases are a
-    project's, "replaced" what to say of an alias, "moved" of a registry and "not_default" of a
-    project's default that is not used."""
+    project's, "replaced" what to say of an alias, "moved" of a registry. "conflict" is None, or
+    ((NAME, INDEX, file) of your own default, the same of the project's) when the two defaults
+    name different indexes."""
     config = {"alias": {}, "registries": {}, "default": None, "theirs": {}, "replaced": {},
-              "moved": {}, "not_default": None, "from": {"alias": {}, "registries": {}, "default": None}}
+              "moved": {}, "conflict": None, "from": {"alias": {}, "registries": {}, "default": None}}
     says = config["from"]
     mine = {"alias": {}, "registries": {}, "default": None}  # what your own file says
+    theirs = {"registries": {}, "default": None}  # what the projects' files say, the nearest first
     own = None if home is None else Path(home).resolve().joinpath(*CONFIG_FILE)
     for path in config_files(folder, home):
         try:
@@ -3212,6 +3215,8 @@ def read_config(folder, home):
                 config["registries"][name], says["registries"][name] = index, path
             if path == own:
                 mine["registries"][name] = index
+            else:
+                theirs["registries"].setdefault(name, index)
         default = data["registry"].get("default")
         if default is not None and type(default) is not str:
             die("`registry.default` of %s has to be a text" % path)
@@ -3219,6 +3224,8 @@ def read_config(folder, home):
             config["default"], says["default"] = default, path
         if path == own:
             mine["default"] = default
+        elif theirs["default"] is None and default is not None:
+            theirs["default"] = (default, path)
     for name, words in mine["alias"].items():
         if config["alias"][name] != words:
             config["replaced"][name] = ("`alias.%s` of %s is not used: a project may not replace your own "
@@ -3227,9 +3234,12 @@ def read_config(folder, home):
     config["theirs"] = {name: path for name, path in says["alias"].items() if path != own}
     name = mine["default"]
     if name is not None:
-        if config["default"] != name:
-            config["not_default"] = ("`registry.default` of %s is not used: a project may not replace your own, "
-                                     "`%s` in %s" % (says["default"], name, own))
+        if theirs["default"] is not None:
+            other, file = theirs["default"]
+            here = mine["registries"].get(name) or known_index(name) or theirs["registries"].get(name)
+            there = theirs["registries"].get(other) or mine["registries"].get(other) or known_index(other)
+            if not _same_index(here, there) and not (name == other and here is None):
+                config["conflict"] = ((name, here, own), (other, there, file))
         config["default"], says["default"] = name, own
         if name in mine["registries"]:
             if config["registries"][name] != mine["registries"][name]:
@@ -3237,6 +3247,46 @@ def read_config(folder, home):
                                          "`registry.default`, which %s gives" % (name, says["registries"][name], own))
             config["registries"][name], says["registries"][name] = mine["registries"][name], own
     return config
+
+
+def _same_index(one, other):
+    """Whether two addresses or folders of an index are one. None, a name that no file gives, is none."""
+    if one is None or other is None:
+        return False
+    if "://" in one or "://" in other:
+        return one.rstrip("/") == other.rstrip("/")
+    return os.path.normcase(os.path.abspath(one)) == os.path.normcase(os.path.abspath(other))
+
+
+def _takes_from_an_index(args):
+    """Whether the command reads an index or sends to one: all that have --registry, but `add`
+    of a URL or of a folder."""
+    if args.cmd != "add":
+        return True
+    return args.path is None and args.url is not None and not re.match(r"^(https://|file:///)", args.url)
+
+
+def _refuse_two_defaults(conflict):
+    """Ends the command: your `registry.default` and the project's name different indexes, and
+    which one was meant is not ours to guess. A private package's name must not reach the other."""
+    (name, here, own), (other, there, file) = conflict
+
+    def plain(text):  # a word that may be printed inside a command to copy
+        return text is not None and re.fullmatch(r"[A-Za-z0-9._~:/\\+=,@-]+", text) is not None
+
+    ways = []
+    for key, address, shadowed in ((name, here, False), (other, there, other == name)):
+        if not shadowed and plain(key):
+            ways.append("--registry %s" % key)
+        elif plain(address):
+            ways.append("--index %s" % address)
+    die("`registry.default` of yours and of this project name different indexes, so nothing was fetched or sent\n"
+        "  yours:          %s (%s), as %s says\n"
+        "  the project's:  %s (%s), as %s says\n"
+        "  for this command, add %s\n"
+        "  for good, change `registry.default` in %s, or take it out there: then the project's counts, and is named"
+        % (visible(name), visible(here or "no index given"), visible(own), visible(other),
+           visible(there or "no index given"), visible(file), " or ".join(ways) or "--index INDEX", visible(own)))
 
 
 # What an alias of a project may not run: these change your tools or what you installed. With
@@ -3352,8 +3402,8 @@ def choose_index(args, config):
         return
     by_default = args.registry is None
     name = config["default"] if by_default else args.registry
-    if by_default and config["not_default"] is not None:
-        print("cargo rattle: warning: %s" % visible(config["not_default"]), file=sys.stderr)
+    if by_default and config["conflict"] is not None and _takes_from_an_index(args):
+        _refuse_two_defaults(config["conflict"])
     if name is None:
         args.index = args.public_index
         if args.index is None:

@@ -1110,6 +1110,10 @@ of the wrong type, ends the command; a key that is not read gets a warning.
 The file in your home folder is your own; every other one is a project's, which may have come
 with a clone:
 
+- When your `registry.default` and the project's name different indexes, `add` of a package
+  name, `update`, `search`, `publish`, `yank` and `unyank` stop before they ask either: add
+  `--registry NAME` (or `--index`), or change your own line. Building, testing and proving read
+  no index and go on.
 - A project does not replace your own alias of the same name, nor your own `registry.default`
   or the index that your file gives that name. The command says what it does not use.
 - An alias of a project may not pass `--compiler` or `--index`, may not run `toolchain`,
