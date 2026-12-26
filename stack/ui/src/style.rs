@@ -131,6 +131,9 @@ pub fn scope(name: &str) -> Result<String, StyleError> {
     if is_name(name) { Ok(name.to_string()) } else { Err(StyleError::BadScope(name.to_string())) }
 }
 
+/// The most a sheet's selectors may grow to, in bytes.
+const MAX_SHEET: usize = 1 << 22;
+
 /// A style sheet of rules scoped to one component. A selector is taken to
 /// be inside an element carrying `data-scope="NAME"`; `&` stands for that
 /// element itself. This helps the author of a style and holds nobody back:
@@ -150,6 +153,13 @@ impl Sheet {
     /// can hold no string and no comment.
     pub fn rule(mut self, selectors: &str, list: &[(&str, &str)]) -> Result<Sheet, StyleError> {
         let root = format!("[{SCOPE_ATTR}=\"{}\"]", self.scope);
+        // Each `&`, and each part without one, takes a copy of the scope's name, so two inputs of
+        // modest size give a sheet as large as their product. Counted before any of it is made.
+        let copies = selectors.split(',').map(|part| part.matches('&').count().max(1)).sum::<usize>();
+        let grown = copies.saturating_mul(root.len()).saturating_add(self.css.len()).saturating_add(selectors.len());
+        if grown > MAX_SHEET {
+            return Err(StyleError::BadValue(format!("a sheet of more than {MAX_SHEET} bytes")));
+        }
         let mut scoped = Vec::new();
         // (an `&` in a comment is no place for the scope, and nor is a comma there the end of a part)
         if !closes_all(selectors) || selectors.contains("/*") {
