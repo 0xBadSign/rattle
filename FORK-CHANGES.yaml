@@ -1852,3 +1852,10 @@ files:
   - {"path": "rattle/library/core/tests/sequences/disjoint/src/lib.rt", "change": "edited", "why": "Caller ends_unchecked exercising get_disjoint_unchecked_mut beside ends"}
   - {"path": "rattle/library/third_party/rust/core/src/slice/disjoint.rt", "change": "edited", "why": "Adds slice get_disjoint_unchecked_mut with a contract; it still checks indices and its abort is proved out of reach"}
   - {"path": "rattle/library/core/tests/sequences/disjoint/proofs/Lib.antt", "change": "edited", "why": "Prove the lent clause of `ends_unchecked`"}
+  - {"path": "rattle/library/core/src/convert/references.rt", "change": "edited", "why": "AsRef::as_ref has a ghost member, so that each impl can say what it gives"}
+  - {"path": "rattle/library/std/src/rc.rt", "change": "edited", "why": "as_ref of an Rc says that it gives the value"}
+  - {"path": "rattle/library/third_party/hashbrown/std/src/collections/hash_map/methods.rt", "change": "edited", "why": "the next of extract_if says which entry it takes"}
+  - {"path": "rattle/library/third_party/rust/std/src/borrow/cow.rt", "change": "edited", "why": "as_ref of a Cow says that it gives the contents"}
+  - {"path": "rattle/library/third_party/rust/std/src/fs/directory.rt", "change": "edited", "why": "DirEntry::file_name and path say what they give"}
+  - {"path": "rattle/library/third_party/rust/std/src/path.rt", "change": "edited", "why": "Path::to_string_lossy says what it gives"}
+  - {"path": "rattle/library/third_party/rust/std/src/sync/arc.rt", "change": "edited", "why": "as_ref of an Arc says that it gives the value"}
