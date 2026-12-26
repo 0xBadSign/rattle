@@ -1869,3 +1869,10 @@ files:
   - {"path": "rattle/compiler/typeck/proofs/Answers/Checker/Methods/Probing.antt", "change": "edited", "why": "The goal of the new test whether a library's method is passed over"}
   - {"path": "rattle/compiler/typeck/src/checker/methods/missing.rt", "change": "edited", "why": "A call that passes over a library's extra method says to write Type::name(..)"}
   - {"path": "rattle/compiler/typeck/src/message/details.rt", "change": "edited", "why": "The new error of a passed-over library method shows its receiver's type"}
+  - {"path": "rattle/compiler/driver/src/modules/paths.rt", "change": "edited", "why": "An included file has to stay below the crate's root also where `\\` separates its path, as Windows reads it"}
+  - {"path": "rattle/compiler/driver/src/modules/included.rt", "change": "edited", "why": "`include_str!` and `include_bytes!` read a path with `\\` only below the crate's root"}
+  - {"path": "rattle/compiler/driver/proofs/Invariants/Modules/Paths.antt", "change": "edited", "why": "The loop of the check of an included path"}
+  - {"path": "rattle/compiler/driver/proofs/Invariants.antt", "change": "edited", "why": "The loop of the check of an included path"}
+  - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "Run the tests of included paths"}
+  - {"path": "rattle/compiler/cli/src/render.rt", "change": "edited", "why": "An error shows the file's name with no control character, and neither it nor the source line turns the direction"}
+  - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "Run the tests of what an error shows"}
