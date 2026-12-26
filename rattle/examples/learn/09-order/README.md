@@ -13,7 +13,7 @@
 $ cargo rattle prove
 error: `order` has goals that its tactic doesn't prove
     goal returns-clause-ordered, line 14 : ⟦(a b : ℕ) → get_elem? readings.new low…
-error: the theorem of `order` failed, so nothing is proved
+error: the proof of `order` failed, so nothing is proved
 ```
 
 `same` still proves. A swap, right or wrong, only moves elements.

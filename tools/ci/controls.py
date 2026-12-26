@@ -806,6 +806,13 @@ CONTROLS = [
      "test_bootstrap_crates", "test_a_small_graph_with_a_cycle_a_named_target_and_shared_crates"),
     ("rattle/bootstrap/steps.sh", "count = split(line, words)", "count = 1; words[1] = line",
      "test_bootstrap_crates", "test_a_small_graph_with_a_cycle_a_named_target_and_shared_crates"),
+    # --- `prove --fill` that is stopped: proofs/ back, no trial left running, and what a killed run left is named
+    ("stack/cargo-rattle/cargo-rattle", "    with _stop_unwinds():", "    with contextlib.nullcontext():",
+     "test_fill", "test_a_signal_in_the_proof_after_the_search_puts_every_byte_back"),
+    ("stack/cargo-rattle/cargo-rattle", "preexec=_die_with_parent())  # no trial", "preexec=None)  # no trial",
+     "test_fill", "test_a_stopped_search_leaves_no_trial_running"),
+    ("stack/cargo-rattle/cargo-rattle", "        _fill_leftovers(job.project.folder)\n", "",
+     "test_fill", "test_the_next_run_names_what_a_killed_one_left"),
     # --- a proof file whose name the compiler can't take, and a word for it with a second equals sign
     ("stack/cargo-rattle/cargo-rattle", '    if any("=" in part for part in below):', "    if False:",
      "test_proof_file_names", ("test_the_rule", "test_prove_refuses_it_in_a_library_below_the_program_before_any_step", "test_check_and_watch_refuse_it_and_build_does_not_read_it",
@@ -857,6 +864,13 @@ CONTROLS = [
                                 "test_a_project_cannot_name_an_index_on_another_computer")),
     ("stack/cargo-rattle/cargo-rattle", "                if is_other_computer(index):", "                if False:",
      "test_network_addresses", "test_a_project_cannot_name_an_index_on_another_computer"),
+    # --- two default indexes that differ, and a link in the index folder that a project chose
+    ('stack/cargo-rattle/cargo-rattle', '    if by_default and config["conflict"] is not None and _takes_from_an_index(args):', '    if False:',
+     'test_config', ('test_nothing_is_asked_of_either_index_and_both_are_named', 'test_a_known_index_and_a_project_that_only_names_another_are_two')),
+    ('stack/cargo-rattle/cargo-rattle', '            if not _same_index(here, there) and not (name == other and here is None):', '            if name != other:',
+     'test_config', ('test_nothing_is_asked_of_either_index_and_both_are_named', 'test_one_index_under_two_names_or_under_one_is_no_conflict')),
+    ('stack/cargo-rattle/cargo-rattle', '        if is_other_computer(target) or links > 40:', '        if links > 40:',
+     'test_config', 'test_an_index_of_a_project_reads_nothing_through_a_link_to_another_computer'),
     # --- stack/cargo-rattle: `cargo rattle doctor` (the pull request 282, and what was mended on top of it)
     ("stack/cargo-rattle/cargo-rattle", '    if _platform.machine().lower() not in ("x86_64", "amd64"):\n        return "skip", "AVX2", "not an x86 processor", None\n', '',
      'test_doctor_real', 'test_an_arm_processor_is_not_asked'),
@@ -870,7 +884,7 @@ CONTROLS = [
      'test_doctor_real', 'test_no_home_folder'),
     ("stack/cargo-rattle/cargo-rattle", '    except (OSError, RuntimeError) as e:\n        return "error", "Toolchain"', '    except RuntimeError as e:\n        return "error", "Toolchain"',
      'test_doctor_real', 'test_the_toolchain_line_when_the_folder_is_gone'),
-    ("stack/cargo-rattle/cargo-rattle", '        return ("error", "Proof kit", str(e).replace(', '        return ("warning", "Proof kit", str(e).replace(',
+    ("stack/cargo-rattle/cargo-rattle", '        return ("error", "Proof kit", unprefixed(str(e)),', '        return ("warning", "Proof kit", unprefixed(str(e)),',
      'test_doctor test_doctor_real', ('test_kit_missing', 'test_a_kit_made_for_another_compiler_is_an_error', 'test_a_kit_with_garbage_in_it')),
     ("stack/cargo-rattle/cargo-rattle", '    if not (done.stdout + done.stderr).strip():\n        return "error", "Compiler runs", "exit 0, but it printed nothing", again\n', '',
      'test_doctor_real', 'test_a_compiler_that_prints_nothing'),
@@ -949,7 +963,9 @@ CONTROLS = [
      'test_known_indexes', 'test_a_project_may_name_a_new_index_but_not_point_a_known_name_elsewhere'),
     ("stack/cargo-rattle/cargo-rattle", 'if source is not None and not _is_on_release_page(source):', 'if False:',
      'test_toolchain', ('test_a_pin_with_a_url_that_is_not_our_release_page_downloads_nothing_and_says_the_command',
-                        'test_a_pin_that_leaves_our_release_page_by_dots_downloads_nothing')),
+                        'test_a_pin_that_leaves_our_release_page_by_dots_downloads_nothing',
+                        'test_the_command_that_is_shown_does_not_make_the_toolchain_the_default',
+                        'test_a_url_with_a_query_is_quoted_so_that_every_shell_takes_it')),
     ("stack/cargo-rattle/cargo-rattle", 'return url.startswith(RELEASES + "/") and "%" not in path and not {".", ".."} & set(re.split(r"[/?#;]", path))', 'return url.startswith(RELEASES + "/")',
      'test_toolchain', 'test_a_pin_that_leaves_our_release_page_by_dots_downloads_nothing'),
     ("stack/cargo-rattle/cargo-rattle", '            if not self.unchecked and self.has_checks:\n                feats += ["--checks", name]\n', '            if False:\n                feats += ["--checks", name]\n',
@@ -1429,7 +1445,7 @@ CONTROLS = [
     ("stack/cargo-rattle/cargo-rattle", "os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)", "os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644)",
      "test_prove_lock_pipe", "test_prove_does_not_wait_for_a_pipe_in_the_place_of_its_lock"),
     # --- the toolchain that a project names becomes the default of every other
-    ("stack/cargo-rattle/cargo-rattle", "args.force, may_be_default=args.name is not None)", "args.force)",
+    ("stack/cargo-rattle/cargo-rattle", "may_be_default=args.name is not None and not args.no_default)", "may_be_default=not args.no_default)",
      "test_toolchain", "test_it_is_used_in_the_project_and_is_no_default"),
     # --- a server that sends a byte now and then holds the command for ever
     ("stack/cargo-rattle/cargo-rattle", "    asking.join(_ANSWER_SECONDS)", "    asking.join()",

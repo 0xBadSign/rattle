@@ -447,8 +447,10 @@ class OutOfTime(Exception):
 
 
 class Prover:
-    def __init__(self, package, cargo_rattle, work, threads, compiler=None, options=(), seconds=SECONDS):
+    def __init__(self, package, cargo_rattle, work, threads, compiler=None, options=(), seconds=SECONDS,
+                 preexec=None):
         self.package, self.cargo_rattle, self.work, self.threads = package, cargo_rattle, work, threads
+        self.preexec = preexec  # run in each trial before `prove` starts
         # A trial's folder is new each time, so antt's cache of it would never be read again, only fill the disk.
         self.env = dict(os.environ, CARGO_RATTLE_PROVE_CACHE="0")
         if compiler:
@@ -479,7 +481,7 @@ class Prover:
             ran = subprocess.run([sys.executable, "-B", str(self.cargo_rattle), "prove", "--message-format", "json",
                                   "--no-values", "--no-unfold", "--jobs", str(self.threads)] + self.options,
                                  cwd=folder / "p", env=self.env, capture_output=True, text=True, encoding="utf-8",
-                                 errors="replace", timeout=self.left())  # a killed `prove` takes its compiler with it
+                                 errors="replace", preexec_fn=self.preexec, timeout=self.left())  # a killed `prove` takes its compiler with it
         except subprocess.TimeoutExpired:
             raise OutOfTime from None
         proved, goals, broken = False, set(), False
@@ -516,7 +518,7 @@ def first_link(package):
 
 
 def fill(package, cargo_rattle, parallel=4, threads=2, log=lambda line: None, compiler=None, options=(),
-         seconds=SECONDS):
+         seconds=SECONDS, preexec=None):
     """(files to write into proofs/ so that PACKAGE is proved, number of runs), or (None, the reason). Each trial
     runs on a copy, with OPTIONS added to `prove`; the whole search ends after SECONDS."""
     package = Path(package)
@@ -531,7 +533,7 @@ def fill(package, cargo_rattle, parallel=4, threads=2, log=lambda line: None, co
     link = first_link(package)
     if link:
         return None, "%s is a link, and --fill does not copy a package with one" % link
-    prover = Prover(package, cargo_rattle, None, threads, compiler, options, seconds)
+    prover = Prover(package, cargo_rattle, None, threads, compiler, options, seconds, preexec)
     try:
         files, why = search(package, prover, parallel, log)
     except OutOfTime:

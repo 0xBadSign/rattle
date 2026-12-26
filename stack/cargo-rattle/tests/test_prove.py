@@ -209,8 +209,8 @@ class TwoAtOnce(ProveBase):
     def test_a_refusal_of_either_step_stops_the_proof_and_the_tests_are_told_first(self):
         self.beside(True)
         pkg = self.program()
-        for bad, told in (((True,), "theorem of the tests of `app`"), ((False,), "theorem of `app`"),
-                          ((True, False), "theorem of the tests of `app`")):
+        for bad, told in (((True,), "proof of `app` with its tests"), ((False,), "proof of `app`"),
+                          ((True, False), "proof of `app` with its tests")):
             with self.subTest(bad=bad):
                 def run(command, cwd, env, what, bad=bad):
                     made = self.exec(command, cwd, env, what)
@@ -263,7 +263,7 @@ class TwoAtOnce(ProveBase):
         with mock.patch.object(cargo_rattle, "_prove_exec", run):
             status, _, err = self.prove(self.program())
         self.assertNotEqual(status, 0)
-        self.assertIn("theorem of the tests of `app` took too long", err)
+        self.assertIn("proof of `app` with its tests took too long", err)
         self.assertNotIn("Proved", err)
 
 
@@ -589,7 +589,7 @@ class Refusals(ProveBase):
 
     def test_the_theorem_of_the_tests_counts(self):
         self.exec.fail_at = 2
-        self.prove_refused(self.lib(), "theorem of the tests of `sift` failed", status=101)
+        self.prove_refused(self.lib(), "proof of `sift` with its tests failed", status=101)
 
     def test_a_step_with_status_0_and_no_output_is_not_a_yes(self):
         self.exec.silent_on = "typing"

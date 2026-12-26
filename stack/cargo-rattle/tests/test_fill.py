@@ -2,10 +2,17 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 """What fill.py reads and writes, with no prover. That a guess is right or wrong is the prover's to say."""
+import contextlib
 import importlib.util
+import io
 import os
+import shutil
+import signal
+import subprocess
+import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 
@@ -231,7 +238,8 @@ class Writing(unittest.TestCase):
         self.cr = load_cargo_rattle()
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.proofs = Path(folder.name)
+        self.proofs = Path(folder.name) / "proofs"
+        self.proofs.mkdir()
         (self.proofs / "Lib.antt").write_bytes(b"old\r\n")
 
     def write(self, prove):
@@ -261,6 +269,145 @@ class Writing(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.write(prove)
         self.assertEqual(self.now(), {"Lib.antt": b"mine\n"})
+
+
+# A `prove --fill` of its own process, to be stopped: in the search, or in the proof that follows it.
+HELPER = """import importlib.util, os, sys, time, types
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+original, where, stage, folder = sys.argv[1], Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4])
+loader = SourceFileLoader("cargo_rattle", original)
+cr = importlib.util.module_from_spec(importlib.util.spec_from_loader("cargo_rattle", loader))
+loader.exec_module(cr)
+if stage == "search":
+    cr.__file__ = str(where / "cargo-rattle")
+    job = types.SimpleNamespace(project=types.SimpleNamespace(folder=folder), threads=2,
+                                compiler=types.SimpleNamespace(exe=folder / "rattle"))
+    cr._prove_fill(types.SimpleNamespace(), job)
+else:
+    def prove(args):
+        (where / "ready").write_text("", encoding="utf-8")
+        time.sleep(60)
+    cr.cmd_prove = prove
+    cr._prove_filled(None, folder / "proofs", {"Invariants.antt": "i\\n", "Lib.antt": "new\\n"},
+                     {"Invariants.antt": None, "Lib.antt": b"old\\r\\n"})
+"""
+
+# The `prove` of a trial that does not end: it says who it is.
+SLOW = """import os, time
+with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as log:
+    log.write("%d\\n" % os.getpid())
+time.sleep(60)
+"""
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "`prove` is for Linux only")
+class Stopped(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.where = Path(folder.name)
+        self.p = self.where / "p"
+        for part in ("src", "proofs"):
+            (self.p / part).mkdir(parents=True)
+        self.lib = self.p / "proofs/Lib.antt"
+        self.cr_path = HERE / "cargo-rattle" if (HERE / "cargo-rattle").is_file() else HERE.parent / "cargo-rattle"
+        (self.where / "helper.py").write_text(HELPER, encoding="utf-8")
+
+    def start(self, stage):
+        env = dict(os.environ, FAKE_LOG=str(self.where / "log"), TMPDIR=str(self.where))
+        run = subprocess.Popen([sys.executable, "-B", str(self.where / "helper.py"), str(self.cr_path), str(self.where),
+                                stage, str(self.p)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(run.wait)
+        self.addCleanup(run.kill)
+        return run
+
+    def wait_for(self, is_so):
+        end = time.monotonic() + 30
+        while not is_so():
+            self.assertLess(time.monotonic(), end, "it did not come to pass")
+            time.sleep(0.05)
+
+    def proofs(self):
+        return {p.name: p.read_bytes() for p in (self.p / "proofs").iterdir()}
+
+    def stop_the_final_run(self, how):
+        self.lib.write_bytes(b"old\r\n")
+        run = self.start("final")
+        self.wait_for((self.where / "ready").is_file)
+        run.send_signal(how)
+        run.wait(30)
+        return run
+
+    def test_a_signal_in_the_proof_after_the_search_puts_every_byte_back(self):
+        for how in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            with self.subTest(how.name):
+                (self.where / "ready").unlink(missing_ok=True)
+                self.stop_the_final_run(how)
+                self.assertEqual(self.proofs(), {"Lib.antt": b"old\r\n"})
+                self.assertFalse((self.p / "target/fill-pending").exists())
+
+    def test_a_stopped_search_leaves_no_trial_running(self):
+        (self.p / "src/lib.rt").write_text(LOOPING, encoding="utf-8")
+        (self.p / "Rattle.json").write_text('{"name": "f"}', encoding="utf-8")
+        self.lib.write_text(fill.DEFAULT + "\n", encoding="utf-8")
+        shutil.copy(HERE / "fill.py" if (HERE / "fill.py").is_file() else HERE.parent / "fill.py", self.where)
+        (self.where / "cargo-rattle").write_text(SLOW, encoding="utf-8")
+        log = self.where / "log"
+
+        def running(pid):
+            try:
+                return "State:\tZ" not in Path("/proc/%d/status" % pid).read_text()
+            except OSError:
+                return False
+
+        for how in (signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(how.name):
+                log.unlink(missing_ok=True)
+                run = self.start("search")
+                self.wait_for(lambda: log.is_file() and log.read_text().endswith("\n"))
+                trials = [int(line) for line in log.read_text().split()]
+                run.send_signal(how)
+                run.wait(30)
+                try:
+                    self.wait_for(lambda: not any(map(running, trials)))
+                finally:
+                    for pid in filter(running, trials):
+                        os.kill(pid, signal.SIGKILL)
+
+    def note(self):
+        """What the next `prove` says, up to where it would start to prove."""
+        cr = load_cargo_rattle()
+
+        class Job:
+            project = types.SimpleNamespace(folder=self.p)
+            lock = outer_lock = None
+
+            def __init__(self, args):
+                pass
+
+            def run(self):
+                raise KeyboardInterrupt
+
+        cr.Prove = Job
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said), self.assertRaises(SystemExit):
+            cr.cmd_prove(types.SimpleNamespace())
+        return said.getvalue()
+
+    def test_the_next_run_names_what_a_killed_one_left(self):
+        self.stop_the_final_run(signal.SIGKILL)
+        self.assertEqual(sorted(self.proofs()), ["Invariants.antt", "Lib.antt"])
+        said = self.note()
+        self.assertIn("proofs/Invariants.antt and proofs/Lib.antt: unproved guesses", said)
+        self.assertEqual(sorted(self.proofs()), ["Invariants.antt", "Lib.antt"], "it is only told of")
+        self.assertNotIn("unproved guesses", self.note(), "once is enough")
+
+    def test_what_the_user_has_changed_is_not_called_a_guess(self):
+        self.stop_the_final_run(signal.SIGKILL)
+        self.lib.write_bytes(b"mine\n")
+        (self.p / "proofs/Invariants.antt").write_bytes(b"mine too\n")
+        self.assertNotIn("unproved guesses", self.note())
 
 
 if __name__ == "__main__":

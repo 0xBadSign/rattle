@@ -108,7 +108,7 @@ $ cargo rattle prove
      Proving the program `hello` as a whole
       Proved `hello` (5 steps, 4.0s)
         Made the proved program target/prove/bin/hello
-note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (specs/), and nothing about whether they say enough: read them.
+note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (`requires`, `ensures`, and specs/ if there is one), and nothing about whether they say enough: read them.
 $ target/prove/bin/hello
 Hello, Rattle! Twice 21 is 42.
 ```
@@ -157,7 +157,7 @@ error: the function around this uses `std::fmt::printing::output::impl-Arguments
 found 2 errors
 help: make proofs/Lib.antt with the line `pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic`
 help: put `#[unconfined]` above the function that the error names (a package from `cargo rattle new` marks `main` so): it may then print, and no contract speaks for it
-error: the theorem of `hello` failed, so nothing is proved
+error: the proof of `hello` with its tests failed, so nothing is proved
 ```
 
 That is a refusal, and the normal answer to a package that lacks something. Read the first error. The lines of symbols in it (`ThisCall`, `⟦ ⟧`, `κ` and so on) are the checker's notes of what it knows. You can skip them for now.
@@ -256,7 +256,7 @@ error: `midpoint` has goals that its tactic doesn't prove
       midpoint-overflow_add-result known = grind_qf
 
 found 1 error
-error: the theorem of `mid` failed, so nothing is proved
+error: the proof of `mid` failed, so nothing is proved
 ```
 
 Line by line:
@@ -283,7 +283,7 @@ $ cargo rattle prove
      Proving the program `mid` as a whole
       Proved `mid` (5 steps, 4.4s)
         Made the proved program target/prove/bin/mid
-note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (specs/), and nothing about whether they say enough: read them.
+note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (`requires`, `ensures`, and specs/ if there is one), and nothing about whether they say enough: read them.
 $ target/prove/bin/mid
 15
 50
@@ -292,6 +292,26 @@ $ target/prove/bin/mid
 ```
 
 The four answers are right now. The proof covers all the inputs that `requires` allows, not only these four.
+
+A proof says that the code keeps its contract. It does not say whether the contract says enough. `cargo rattle strength` (preview 4 or later, Linux only) asks that of each `pub fn`: does the contract allow only one result for each input? It asks no function without `pub`, so write `pub fn midpoint` in place of `fn midpoint`, and ask:
+
+```console
+$ cargo rattle strength
+    Checking the proof kit of /home/you/rattle-x86_64-linux
+      Asking 1 public function of mid
+loose  midpoint  mid:src/main.rt:3
+       a = 0, b = 1
+       keeps the contract: result = 1
+       keeps it too:       result = 0
+
+0 fixed, 1 loose (0 on purpose), 0 open, in 7.0s.
+fixed: the contract allows one outcome for each input. It doesn't say that it is the right one.
+       An outcome is the result and what is left in `&mut` arguments, as clauses see them.
+loose: two outcomes keep the contract; the compiler checked both. open: neither was shown.
+Nothing here says that the code keeps its contract: that is `cargo rattle prove`.
+```
+
+`loose` means that two results keep the contract. For `a = 0` and `b = 1`, both 0 and 1 lie from `a` to `b`. Either is a number halfway, so that is fine here. If you want one of the two, say which in one more `ensures`.
 
 ## 5. A loop and its invariant
 
@@ -372,7 +392,7 @@ error: `count_above` has goals that its tactic doesn't prove
       count_above = record { loop-x = ..; }
 ...
 found 1 error
-error: the theorem of `spikes` failed, so nothing is proved
+error: the proof of `spikes` failed, so nothing is proved
 ```
 
 These are open goals:
@@ -422,12 +442,32 @@ $ cargo rattle prove
      Proving the program `spikes` as a whole
       Proved `spikes` (5 steps, 6.2s)
         Made the proved program target/prove/bin/spikes
-note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (specs/), and nothing about whether they say enough: read them.
+note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (`requires`, `ensures`, and specs/ if there is one), and nothing about whether they say enough: read them.
 $ target/prove/bin/spikes
 3 readings are above 5.
 ```
 
 The same tactic proves every goal now, because the invariant gave it the fact that it needed.
+
+You can also let `cargo rattle prove --fill` (preview 4 or later) guess the invariant. Take yours away and ask:
+
+```console
+$ rm proofs/Invariants.antt
+$ cargo rattle prove --fill
+...
+error: `count_above` has goals that its tactic doesn't prove
+...
+note: --fill found a guess after 8 trial runs
+    Checking the proof kit of /home/you/rattle-x86_64-linux
+     Proving spikes v0.1.0 (.)
+     Proving the program `spikes` as a whole
+      Proved `spikes` (5 steps, 7.7s)
+        Made the proved program target/prove/bin/spikes
+...
+note: --fill wrote proofs/Invariants.antt and proofs/Lib.antt; they are yours to read and keep
+```
+
+The first errors are those of the run without an invariant. `--fill` then tries guesses, and the last proof is the ordinary one, so a wrong guess cannot get a yes. It wrote the invariant to `proofs/Invariants.antt` and added what it needs to the `proofs/Lib.antt` that `new` made. It does not find a proof for every loop. Then write the invariant yourself, as above.
 
 ## What a yes says
 
@@ -464,7 +504,7 @@ $ cargo rattle prove
      Proving the program `mid` as a whole
       Proved `mid` (5 steps, 4.4s)
         Made the proved program target/prove/bin/mid
-note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (specs/), and nothing about whether they say enough: read them.
+note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (`requires`, `ensures`, and specs/ if there is one), and nothing about whether they say enough: read them.
 $ target/prove/bin/mid
 10
 0
