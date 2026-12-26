@@ -1984,3 +1984,6 @@ files:
   - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Say when the value of `?` that nothing decides is `!`"}
   - {"path": "rattle/compiler/typeck/proofs/Invariants/Checker/Finish.antt", "change": "edited", "why": "Invariants of the new loops"}
   - {"path": "rattle/compiler/elaborate/proofs/Answers/Closures/Captures.antt", "change": "edited", "why": "A goal about `usage` has another name"}
+  - {"path": "rattle/compiler/types/src/inference/instances.rt", "change": "edited", "why": "`function as fn(_) -> _` is a pointer at one choice of the function's lifetimes, as in rustc"}
+  - {"path": "rattle/compiler/typeck/proofs/Answers/Checker/Calls/FunctionValues.antt", "change": "edited", "why": "Proof of `at_some_lifetimes`, the pointer at one choice of a function's lifetimes"}
+  - {"path": "rattle/compiler/typeck/proofs/Invariants/Checker/Calls/FunctionValues.antt", "change": "edited", "why": "Proof of `at_some_lifetimes`, the pointer at one choice of a function's lifetimes"}
