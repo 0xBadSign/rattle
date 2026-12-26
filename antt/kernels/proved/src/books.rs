@@ -70,26 +70,21 @@ pub fn join(a: &mut Advice, t: &Table) -> Items {
     t.items.share()
 }
 
-/// Of the part and all below it: twice the bits of the widest numeral that is written, if more than 64 (else 0), and 1 more
-/// if texts occur (advice::native::met_numeral). Each item keeps its own, so that it turns on what a part names alone.
+/// Of the part and all below it: the bits of the widest numeral that is written, if more than 64 (else 0;
+/// advice::native::met_numeral). Each item keeps its own, so that it turns on what a part names alone.
 pub fn reach(items: &Items, p: &Part) -> u64 {
-    let (mut bits, mut texts) = (0, false);
-    for n in p.nodes.iter().filter(|n| n.tag == 48) {
-        match n.a {
-            0 if n.xs.len() > 8 => bits = bits.max(n.xs.len() as u64 * 8),
-            2 => texts = true,
-            _ => {}
-        }
-    }
+    let written = p.nodes.iter().filter(|n| n.tag == 48 && n.a == 0);
+    let mut bits = written
+        .filter(|n| n.xs.len() > 8)
+        .map(|n| n.xs.len() as u64 * 8)
+        .max()
+        .unwrap_or(0);
     // (a gift also has what the type of its definition has)
     let own = matches!(p.body, Body::Gift(_)).then_some((0, p.id));
     for (table, id) in named(p).chain(own) {
-        texts |= table == 1 && items.sorts[2] == Some(id);
-        let below = items.reach.get(table as usize, id).map_or(0, |&it| it);
-        bits = bits.max(below >> 1);
-        texts |= below & 1 == 1;
+        bits = bits.max(items.reach.get(table as usize, id).map_or(0, |&it| it));
     }
-    bits << 1 | u64::from(texts)
+    bits
 }
 
 /// The bytes of a definition's rank.
@@ -219,11 +214,7 @@ pub fn begin_task(hand: &mut Hand, p: &Part) {
     a.most = hand.limits[0]
         .saturating_mul(A_STEP)
         .max(if bind { 1 << 30 } else { 0 });
-    let found = reach(&hand.items, p);
-    if found & 1 == 1 {
-        advice::native::meets_texts(a);
-    }
-    advice::native::met_numeral(a, found >> 1, 0);
+    advice::native::met_numeral(a, reach(&hand.items, p), 0);
     a.door.first.clear();
     if let Body::Judge(first, ..) = &p.body {
         a.door.first.extend(first);

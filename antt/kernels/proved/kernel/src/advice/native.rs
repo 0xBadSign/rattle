@@ -3,6 +3,8 @@
 
 //! What an operation may cost, and where the helpers of a bound definition are found.
 use super::*;
+// (no work of this module is a walk: native::walked)
+use super::spend as tick;
 use crate::{globals, laws};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -26,14 +28,14 @@ pub struct State {
     weight: u64,
     /// the task's limit before any weight
     full: u64,
-    /// whether the part, or an item that it names, has to do with texts
-    texts: bool,
+    /// the task's work counted in bulk, which counts more once such a numeral is met
+    bulk: u64,
 }
 
 impl State {
     pub fn begin_task(&mut self) {
         self.noted = [0; 15];
-        (self.ops, self.weight, self.texts) = (0, 0, false);
+        (self.ops, self.weight, self.bulk) = (0, 0, 0);
     }
 
     /// Whether this task has not yet noted the reads of the definition `def` for the operation, which it does now.
@@ -97,6 +99,10 @@ pub fn answered(a: &mut Advice, c: T, answer: T) {
         door::read(a, APP, aux(c));
         door::read(a, NAT, EXT_NAT);
     }
+    // (a text that was looked up or put together: a short one is walked for no charge of its own)
+    if matches!(tag(answer), CHAR | STR) {
+        walked(a, 4);
+    }
 }
 
 /// A literal of this extension was met.
@@ -139,46 +145,63 @@ fn answer_bits(op: u8, x: T, y: T) -> u64 {
     }
 }
 
-/// The task has to do with texts.
-pub fn meets_texts(a: &mut Advice) {
-    a.native.texts = true;
-}
+/// How many more times a unit of bulk work counts, in a task with a wide numeral.
+const WALK: u64 = 128;
 
 /// The task has met a numeral of this many bits, at an operation that is charged `work` (or at a literal, at no charge).
 ///
-/// The kernel reads a wide numeral again, without a tick, where it compares the tubes of a composite and where it walks
-/// a text to a place: at each character, which is charged a sixteenth of a unit of work, it converts the place. So from
-/// the first numeral of two words on, each unit of work but an operation's own counts for more: where texts occur, for
-/// sixteen times as many as the numeral has digits, and otherwise for one more in 256 digits, since a comparison reads a
-/// digit in a small part of a unit. It only lowers the task's limit of work, which nothing but `tick` reads, so that a
-/// task runs as before until it stops.
+/// The kernel reads a wide numeral again, without a tick, in two places. So from the first numeral of two words on, the
+/// task's limit of work is lower. It only lowers that limit, which nothing but `tick` reads, so that a task runs as
+/// before until it stops. At the default limit of 50 million steps, a task that is made against either walk then ends
+/// within about half a minute (35 s at the most on a busy machine, at 65 bits to 8 million).
+///
+/// Where the tubes of a composite are compared, about two numerals are read for each step, some 27 ns a digit. So
+/// each unit of work but an operation's own counts for an eighth as many as the numeral has digits, and for one below 16
+/// digits: the arithmetic of `u64`, `u128` and of 512 bits counts as it did.
+///
+/// Where a text is walked to a place, each character converts the place, up to 0.6 µs for two words and 63 ns a digit
+/// beyond. The walk is charged a sixteenth of a unit a character, in one tick before it. So a tick of 4 units or more,
+/// which the other steps do not make, counts 128 times more (`walked`). A shorter text has a charge of 3 units or less,
+/// which other steps have too, so each character or text that an operation answers counts as 4 units of such work
+/// (`answered`). What charges an operation does not come this way. Those from before the numeral count as well: a text
+/// is charged before the place in it is computed, and the charge of that computation then meets the limit.
 pub fn met_numeral(a: &mut Advice, bits: u64, work: u64) {
     a.native.ops = a.native.ops.saturating_add(work);
     if bits > 64 {
-        let digits = bits.div_ceil(48);
-        let weight = if a.native.texts {
-            digits.saturating_mul(16)
-        } else {
-            1 + digits / 256
-        };
-        if weight > a.native.weight.max(1) {
-            if a.native.weight == 0 {
-                a.native.full = a.most;
-            }
-            a.native.weight = weight;
+        let weight = (bits.div_ceil(48) / 8).max(1);
+        if a.native.weight == 0 {
+            a.native.full = a.most;
         }
+        a.native.weight = a.native.weight.max(weight);
     }
+    lower(a);
+}
+
+/// A tick of this much work.
+pub fn walked(a: &mut Advice, work: u64) {
+    if work >= 4 {
+        a.native.bulk = a.native.bulk.saturating_add(work);
+        lower(a);
+    }
+}
+
+fn lower(a: &mut Advice) {
     let s = &a.native;
-    if s.weight > 1 {
+    if s.weight > 0 {
         let ops = s.ops.min(s.full);
-        a.most = ops + (s.full - ops) / s.weight;
+        let left = ops + (s.full - ops) / s.weight;
+        a.most = left.saturating_sub(s.bulk.saturating_mul(WALK));
     }
 }
 
 /// The work of the task as its limit counts it, which a yes and a limit report.
 pub fn charged(a: &Advice) -> u64 {
+    if a.native.weight == 0 {
+        return a.spent;
+    }
     let ops = a.native.ops.min(a.spent);
     (a.spent - ops)
+        .saturating_add(a.native.bulk.saturating_mul(WALK))
         .saturating_mul(a.native.weight.max(1))
         .saturating_add(ops)
 }
@@ -389,28 +412,30 @@ mod tests {
         assert_eq!(power(1 << 20, 1 << 20, 2), None);
     }
 
-    /// The limit falls, the more so where texts are, and leaves to each operation its own charge.
     #[test]
     fn a_wide_numeral_lowers_the_limit_of_the_other_work() {
         let mut a = Advice {
-            most: 1_000_000,
+            most: 10_000_000,
             ..Advice::default()
         };
         met_numeral(&mut a, 64, 5);
-        assert_eq!(a.most, 1_000_000);
+        walked(&mut a, 100);
+        assert_eq!(a.most, 10_000_000);
+        // (without texts, a few words are not weighted, but the walk from before counts)
+        met_numeral(&mut a, 512, 0);
+        assert_eq!(a.most, 10_000_000 - 12800);
+        walked(&mut a, 3);
+        assert_eq!(a.most, 10_000_000 - 12800);
+        walked(&mut a, 100);
+        assert_eq!(a.most, 10_000_000 - 25600);
         met_numeral(&mut a, 48 * 512, 995);
-        assert_eq!(a.most, 1000 + 999_000 / 3);
-        // (500 of other work count three times, beside the 1000 of the operations)
+        assert_eq!(a.most, 1000 + 9_999_000 / 64 - 25600);
+        // (the walks count 128 times more, and they and the 500 of other work 64 times, beside the 1000 of the operations)
         a.spent = 1500;
-        assert_eq!(charged(&a), 2500);
+        assert_eq!(charged(&a), 1000 + (500 + 200 * 128) * 64);
         // (a narrower one later takes nothing back)
         met_numeral(&mut a, 128, 0);
-        assert_eq!(a.most, 1000 + 999_000 / 3);
-        a.native.begin_task();
-        (a.most, a.spent) = (1_000_000, 0);
-        meets_texts(&mut a);
-        met_numeral(&mut a, 48 * 100, 0);
-        assert_eq!(a.most, 1_000_000 / 1600);
+        assert_eq!(a.most, 1000 + 9_999_000 / 64 - 25600);
     }
 
     #[test]
