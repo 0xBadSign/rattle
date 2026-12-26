@@ -4362,7 +4362,7 @@ CONTROLS = [
      "self.options.timeout = saved.min(RESET_TIMEOUT);", "self.options.timeout = saved.min(RESET_TIMEOUT.max(saved));",
      "a_server_that_stopped_answering_does_not_hold_the_dropper_for_the_statement_time"),
     ("json", "json/src/schema.rs",
-     "                let mut seen: Vec<&str> = Vec::new();\n                for name in names {", "                if names.is_empty() { return Err(refused(&at, \"required must not be an empty array\")); }\n                let mut seen: Vec<&str> = Vec::new();\n                for name in names {",
+     "                let mut seen: BTreeSet<&str> = BTreeSet::new();", "                if names.is_empty() { return Err(refused_at(&at, \"required must not be an empty array\")); }\n                let mut seen: BTreeSet<&str> = BTreeSet::new();",
      "an_empty_required_is_read_and_requires_nothing"),
     ("postgres", "postgres/src/message.rs",
      "        } else if len < 0 {\n            return Err(Error::Protocol(\"a negative value length\"));\n        } else {\n            // `take` checks", "        } else if len < -2 {\n            return Err(Error::Protocol(\"a negative value length\"));\n        } else {\n            // `take` checks",
@@ -9216,7 +9216,7 @@ CONTROLS = [
     # ws permessage-deflate: browsers' offers are accepted, several offers are alternatives, a window may be added by the server
     ("json", "json/src/schema.rs",
      "checked_sub(1 + bytes / BYTES_PER_WORK);", "checked_sub(1 + bytes / BYTES_PER_WORK / BYTES_PER_WORK);",
-     "the_length_of_keys_paths_and_strings_counts_as_work"),
+     ("the_length_of_keys_paths_and_strings_counts_as_work", "a_long_ref_spends_work_at_every_hop")),
     ("ws", "ws/src/deflate.rs",
      '("client_max_window_bits", None) => true,', '("client_max_window_bits", None) => false,',
      ("deflate::the_server_accepts_the_offers_of_chrome_and_firefox", "deflate::accept_deflate_negotiates_what_a_browser_offers",
