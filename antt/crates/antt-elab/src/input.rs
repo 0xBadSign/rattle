@@ -11,14 +11,13 @@ pub const MOST_BYTES: u64 = 1 << 30;
 
 /// The text of the file at `path`, as [`std::fs::read_to_string`] gives it, if it has at most `most` bytes.
 pub fn text_of_at_most(path: impl AsRef<Path>, most: u64) -> std::io::Result<String> {
-    let mut text = String::new();
-    let read = std::fs::File::open(path)?
-        .take(most + 1)
-        .read_to_string(&mut text);
-    // (a text that was cut off within a character is too long, and not ill-formed)
-    held(text.len() as u64, most)?;
-    read?;
-    Ok(text)
+    // (held to the bound before it is taken as text: one that was cut off within a character is too long, and not ill-formed)
+    String::from_utf8(bytes_of_at_most(path.as_ref(), most)?).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "stream did not contain valid UTF-8",
+        )
+    })
 }
 
 /// [`text_of_at_most`] of [`MOST_BYTES`].
@@ -28,11 +27,17 @@ pub fn text(path: impl AsRef<Path>) -> std::io::Result<String> {
 
 /// The bytes of the file at `path`, as [`std::fs::read`] gives them, if there are at most [`MOST_BYTES`].
 pub fn bytes(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
+    bytes_of_at_most(path.as_ref(), MOST_BYTES)
+}
+
+fn bytes_of_at_most(path: &Path, most: u64) -> std::io::Result<Vec<u8>> {
+    let mut file = std::fs::File::open(path)?;
+    // (room for what the file says it has, so that the text is not moved as it grows)
+    let said = file.metadata().map_or(0, |it| it.len().min(most));
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
-        .take(MOST_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    held(bytes.len() as u64, MOST_BYTES)?;
+    bytes.try_reserve_exact(said as usize)?;
+    (&mut file).take(most + 1).read_to_end(&mut bytes)?;
+    held(bytes.len() as u64, most)?;
     Ok(bytes)
 }
 
@@ -54,7 +59,8 @@ mod tests {
         let at = std::env::temp_dir().join(format!("antt-input-{}", std::process::id()));
         std::fs::write(&at, "abcdé").expect("written");
         assert_eq!(text_of_at_most(&at, 6).expect("read"), "abcdé");
-        for most in [5, 0] {
+        // (5 and 4 cut the last character)
+        for most in [5, 4, 0] {
             let refused = text_of_at_most(&at, most)
                 .expect_err("too long")
                 .to_string();

@@ -1446,6 +1446,18 @@ fn info_writes_no_control_character_to_a_terminal() {
     assert!(r.starts_with("/a\\u{a}b\\u{7}.antt:1:1: "), "{r:?}");
 }
 
+/// The same of what comes out of the file: what was said of its text.
+#[test]
+fn info_writes_no_control_character_of_the_file_to_a_terminal() {
+    fn lc(text: &str) -> Box<dyn Fn(usize) -> crate::info::Pos + '_> {
+        Box::new(move |off| (1, text[..off].chars().count() + 1))
+    }
+    let mut i = crate::info::info(&[&Stub], "a.antt", "bad", 0, &lc).expect("handled");
+    i.diagnostics[0].2.message = "x\u{1b}[2J\u{202e}".into();
+    let r = i.render();
+    assert!(r.contains("x\\u{1b}[2J\\u{202e}"), "{r:?}");
+}
+
 #[test]
 fn a_message_stays_one_line_of_the_log() {
     let path = "/a\nantt lsp: forged\r\u{1b}.antt";

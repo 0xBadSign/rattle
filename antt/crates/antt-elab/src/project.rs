@@ -1378,9 +1378,6 @@ mod tests {
         }
     }
 
-    /// [`Indexed`] answers each question as [`Project`] does. The projects: a library that declares more than a short list
-    /// holds, a chain, a library that nothing declares, a module named as a library; and the same with two libraries of
-    /// one name, which only a host's value can have.
     #[test]
     fn a_project_file_beyond_the_bound_is_not_read() {
         let at = std::env::temp_dir().join(format!("antt-long-project-{}", std::process::id()));
@@ -1392,6 +1389,9 @@ mod tests {
         assert!(refused.contains("more than"), "{refused}");
     }
 
+    /// [`Indexed`] answers each question as [`Project`] does. The projects: a library that declares more than a short list
+    /// holds, a chain, a library that nothing declares, a module named as a library; and the same with two libraries of
+    /// one name, which only a host's value can have.
     #[test]
     fn the_index_answers_as_the_project_does() {
         let library = |name: &str, deps: Vec<usize>| {

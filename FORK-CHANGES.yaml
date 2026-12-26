@@ -1863,3 +1863,4 @@ files:
   - {"path": "antt/crates/antt-elab/src/session/options.rs", "change": "edited", "why": "A module name that is no single file name lies under the cache folder by its hash"}
   - {"path": "antt/crates/antt-elab/src/lib.rs", "change": "edited", "why": "The module that reads a named file up to a bound"}
   - {"path": "antt/crates/antt-export/src/main.rs", "change": "edited", "why": "A core file is read up to a bound"}
+  - {"path": "antt/crates/antt-bytes/src/items.rs", "change": "edited", "why": "The names that the references of a body stand for are bounded by the size of the body"}

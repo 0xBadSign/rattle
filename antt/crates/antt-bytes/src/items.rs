@@ -354,9 +354,23 @@ pub fn read_tables<'a, L>(
     if nr > r.left() {
         return Err(r.err("more references than bytes"));
     }
+    // (a reference states a name by its number and is decoded as a copy of it, so the copies can be the square of the body)
+    let most = r.bytes.len().saturating_mul(64).saturating_add(1 << 26);
+    let mut copied = 0usize;
     let mut refs = Vec::with_capacity(nr);
     for _ in 0..nr {
-        refs.push(read_ref(r, ns, &strings)?);
+        let it = read_ref(r, ns, &strings)?;
+        copied = copied.saturating_add(match &it {
+            Ref::Def(a) | Ref::Sort(a) | Ref::Record(a) => a.len(),
+            Ref::Con(a, b) => a.len() + b.len(),
+            _ => 0,
+        });
+        if copied > most {
+            return Err(r.err(format!(
+                "the names that its references stand for have more than {most} bytes, the most for a body of this size"
+            )));
+        }
+        refs.push(it);
     }
     Ok(Tables {
         strings,
@@ -443,4 +457,36 @@ pub fn read_pnode(r: &mut Reader<'_>, i: usize) -> Result<PNode, DecodeError> {
         other => return Err(r.err(format!("node {i}: unknown term tag {other}"))),
     };
     Ok(PNode { tag: t, ops })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A name is stated once and referred to by number, so the references of a small body can stand for far more than it holds.
+    #[test]
+    fn references_that_stand_for_far_more_than_the_body_are_refused() {
+        let body = |times: u64| {
+            let mut out = MAGIC.to_vec();
+            put_uint(&mut out, 1);
+            put_uint(&mut out, 1 << 20);
+            out.resize(out.len() + (1 << 20), b'n');
+            put_uint(&mut out, 0);
+            put_uint(&mut out, times);
+            for _ in 0..times {
+                out.push(rtag::EXT_DEF);
+                put_uint(&mut out, 0);
+            }
+            out
+        };
+        let read = |bytes: &[u8]| {
+            read_tables::<()>(&mut Reader { bytes, pos: 0 }, &|_, _| None).map(|it| it.refs.len())
+        };
+        assert_eq!(read(&body(2)), Ok(2));
+        let refused = read(&body(200)).expect_err("far more than the body");
+        assert!(
+            refused.message.starts_with("the names that its references"),
+            "{refused}"
+        );
+    }
 }
