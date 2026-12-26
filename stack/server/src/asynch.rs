@@ -488,13 +488,16 @@ async fn loop_main(ctx: &Arc<Ctx>, listener: std::net::TcpListener, gate: Arc<Ga
     drained(&live).await;
 }
 
-/// The failure of an accept that the test seam asks for (`Shared::fail_accepts`), or none.
+/// The failure of an accept that the test seam asks for (`Shared::fail_accepts`, `fail_code`), or none.
 fn injected(shared: &Shared) -> Option<io::Error> {
     #[cfg(test)]
     {
         let left = shared.fail_accepts.load(Ordering::SeqCst);
         if left > 0 && shared.fail_accepts.compare_exchange(left, left - 1, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
-            return Some(io::Error::other("no file descriptors left"));
+            return Some(match shared.fail_code.load(Ordering::SeqCst) {
+                0 => io::Error::other("no file descriptors left"),
+                code => io::Error::from_raw_os_error(code),
+            });
         }
     }
     let _ = shared;
@@ -538,7 +541,8 @@ pub(crate) async fn drain(stream: &TcpStream, gate: &Gate, stopping: &AtomicBool
 }
 
 /// Takes connections until the server stops, as `accept_connections` of `lib.rs` does: a failed accept is tried
-/// again after `patience.wait`, and only `patience.failures` of them in a row end the loop, with the last error.
+/// again after `patience.wait`, and only `patience.failures` of them in a row, not counting those for lack of room
+/// (`out_of_room`), end the loop, with the last error.
 async fn accept_connections(ctx: &Arc<Ctx>, listener: &runtime::net::TcpListener, gate: &Gate, live: &Rc<Live>) -> io::Result<()> {
     let shared = &ctx.shared;
     let mut failed = 0;
@@ -558,7 +562,9 @@ async fn accept_connections(ctx: &Arc<Ctx>, listener: &runtime::net::TcpListener
                 if shared.stopping() {
                     return Ok(());
                 }
-                failed += 1;
+                if !crate::out_of_room(&e) {
+                    failed += 1;
+                }
                 if failed > ctx.patience.failures {
                     return Err(e);
                 }
