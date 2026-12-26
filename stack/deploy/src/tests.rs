@@ -705,6 +705,8 @@ fn a_workflow_builds_before_it_logs_in_and_deploys_one_branch() {
         // What the build copies or runs has nothing to steal: no token of the checkout, no login yet.
         assert!(at("          persist-credentials: false\n") < at("docker build "), "{yaml}");
         assert!(at("docker build ") < at(login) && at(login) < at("docker push "), "{yaml}");
+        // The `if` below takes no notice of the case, so the first step compares again, before the checkout.
+        assert!(at("    steps:\n      - name: \"Check the branch\"\n        env:\n          DEPLOY_REF: \"refs/heads/release/v1\"\n        run: |\n          test \"$GITHUB_REF\" = \"$DEPLOY_REF\"\n") < at("actions/checkout@"), "{yaml}");
         // A run by hand can be started from any branch; the job then does nothing unless it is this one.
         assert!(at("workflow_dispatch:") < at("  deploy:\n    if: \"github.ref == 'refs/heads/release/v1'\"\n"), "{yaml}");
     }

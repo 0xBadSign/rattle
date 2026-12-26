@@ -659,7 +659,7 @@ fn int_expr(text: &str, negative: bool) -> Result<Expr, String> {
 /// adds one. Iterative, so a deep tree cannot overflow the call stack; the
 /// parser's `MAX_DEPTH` bounds the result, so evaluation and dropping of an
 /// accepted expression never recurse deeper than that bound.
-fn expr_depth(expr: &Expr) -> usize {
+pub(crate) fn expr_depth(expr: &Expr) -> usize {
     let mut max_depth = 0;
     let mut stack = vec![(expr, 1)];
     while let Some((e, d)) = stack.pop() {
