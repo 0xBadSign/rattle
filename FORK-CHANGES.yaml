@@ -1864,3 +1864,5 @@ files:
   - {"path": "rattle/compiler/driver/proofs/Invariants/Modules/Paths.antt", "change": "edited", "why": "The loop of the check of an included path"}
   - {"path": "rattle/compiler/driver/proofs/Invariants.antt", "change": "edited", "why": "The loop of the check of an included path"}
   - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "Run the tests of included paths"}
+  - {"path": "rattle/compiler/cli/src/render.rt", "change": "edited", "why": "An error shows the file's name with no control character, and neither it nor the source line turns the direction"}
+  - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "Run the tests of what an error shows"}
