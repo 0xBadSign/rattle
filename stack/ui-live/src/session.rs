@@ -69,6 +69,8 @@ enum Opened {
     /// Another connection took the session over while this one waited for it.
     Moved,
     Full,
+    /// The system gave no random bytes to make an id from.
+    NoId,
 }
 
 /// What one message from the browser comes to.
@@ -140,6 +142,10 @@ where
                 let _ = socket.close(CloseCode::new(1013).unwrap_or(CloseCode::INTERNAL_ERROR), "too many sessions");
                 return;
             }
+            Opened::NoId => {
+                let _ = socket.close(CloseCode::INTERNAL_ERROR, "no session can be made");
+                return;
+            }
         };
         if socket.send_text(&first).is_ok() {
             loop {
@@ -184,23 +190,32 @@ where
         if !self.with_sessions(|sessions| self.has_room(sessions)) {
             return Opened::Full;
         }
-        let id = id::new();
+        let Ok(id) = id::new() else { return Opened::NoId };
         let session = Session { runtime: Runtime::new((self.start)()), seq: 0 };
         let frame = tree_frame(Some(&id), &session);
         let mut new = Some(Kept { session: Arc::new(Mutex::new(session)), owner, left: None });
         // Others may have come while this one started.
-        let has_room = self.with_sessions(|sessions| {
+        let (has_room, gone) = self.with_sessions(|sessions| {
             let has_room = self.has_room(sessions);
+            let mut gone = None;
             if has_room && let Some(new) = new.take() {
+                // Full, so the one that has waited longest for its connection makes way.
+                if sessions.len() >= self.max {
+                    let longest = sessions.iter().filter_map(|(id, s)| Some((s.left?, id))).min().map(|(_, id)| id.clone());
+                    gone = longest.and_then(|id| sessions.remove(&id));
+                }
                 sessions.insert(id.clone(), new);
             }
-            has_room
+            (has_room, gone)
         });
+        discard(gone);
         if has_room { Opened::Session(id, frame) } else { Opened::Full }
     }
 
+    /// Whether one more fits. A session that nobody is connected to is no reason to turn a
+    /// visitor away: else whoever connects and drops `max` times would hold every place.
     fn has_room(&self, sessions: &HashMap<String, Kept<A>>) -> bool {
-        sessions.len() < self.max
+        sessions.len() < self.max || sessions.values().any(|s| s.left.is_some())
     }
 
     /// Runs `with` on the sessions, once those kept too long are out of the map.
@@ -211,10 +226,8 @@ where
         let old: Vec<Kept<A>> = sessions.extract_if(|_, s| is_old(s)).map(|(_, s)| s).collect();
         let result = with(&mut sessions);
         drop(sessions);
-        // Dropping a state runs the app's code, so the map is not locked here, and a panic there is no reason
-        // to end the connection that came by, which may hold a session by now.
         for kept in old {
-            let _ = catch_unwind(AssertUnwindSafe(|| drop(kept)));
+            discard(Some(kept));
         }
         result
     }
@@ -281,6 +294,12 @@ where
             session.left = Some(Instant::now());
         }
     }
+}
+
+/// Drops a session that is out of the map. That runs the app's code, so call this with the map not
+/// locked; a panic there is no reason to end the connection that came by, which may hold a session by now.
+fn discard<A: App>(kept: Option<Kept<A>>) {
+    let _ = catch_unwind(AssertUnwindSafe(|| drop(kept)));
 }
 
 fn tree_frame<A: App>(id: Option<&str>, session: &Session<A>) -> String {

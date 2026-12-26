@@ -124,3 +124,16 @@ fn the_nearest_zone_that_takes_the_drag_and_allows_its_effect_wins() {
     assert_eq!(target(&files_only, &[], &text), None, "a files zone takes no text");
     assert_eq!(target(&files_only, &[], &pdf), Some((vec![], Effect::Copy)));
 }
+
+#[test]
+fn many_pairs_at_once_give_what_one_after_another_gives_and_in_time() {
+    let pairs = [("A", "1"), ("b", "2"), (" a ", "3"), ("c", "4"), ("B", "5")];
+    let one_by_one = pairs.iter().fold(Transfer::new().with("c", "0"), |all, &(k, d)| all.with(k, d));
+    assert_eq!(Transfer::new().with("c", "0").with_all(pairs), one_by_one);
+    assert_eq!(one_by_one.types(), ["a", "c", "b"]);
+    let many: Vec<String> = (0..200_000).map(|i| format!("kind/{i}")).collect();
+    let started = std::time::Instant::now();
+    let all = Transfer::new().with_all(many.iter().map(|kind| (kind.as_str(), "")));
+    assert_eq!(all.types().len(), many.len());
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+}
