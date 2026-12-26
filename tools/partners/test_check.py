@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check  # noqa: E402
@@ -219,6 +220,8 @@ if args[:1] == ["run"] and "tar" in args and "x" in args:
 script = next((a for a in args if "\n" in a or a.startswith(("sha256sum", "cat "))), "")
 if script.startswith("sha256sum"):
     print("k" * 64 + "  file")
+elif script.startswith("cat /w"):
+    print(os.environ.get("FAKE_VERSION", "7.4.1"))
 elif script.startswith("cat /p"):
     print("commit `" + "b" * 40 + "`")
 elif "@@RUN@@" in script:
@@ -266,6 +269,29 @@ class TwoBuilds(unittest.TestCase):
         for call in builds:
             self.assertIn("LABELS=//:a //:b", call)
             self.assertIn("OUTPUTS=//:a + //:b", call)
+
+    def test_only_a_release_number_names_bazel(self):
+        for said in ("/w/bob/x", "../x", "latest", "fork/7.0.0", "7.x", "7.4.1 /x", "\n7.4.1", "cat: .bazelversion: No such file"):
+            with self.subTest(said=said):
+                os.environ["FAKE_VERSION"] = said
+                try:
+                    status, calls, err = self.run_main()
+                finally:
+                    del os.environ["FAKE_VERSION"]
+                self.assertEqual(status, 1)
+                self.assertIn("not built", err)
+                self.assertFalse([c for c in calls if check.BUILD in c or any("/b/bazel" in a for a in c)])
+
+    def test_every_call_of_bazel_gets_the_release_that_was_read(self):
+        _, calls, _ = self.run_main()
+        bazels = [c for c in calls if check.BUILD in c or any("/b/bazel --version" in a or " fetch //" in a for a in c)]
+        self.assertGreaterEqual(len(bazels), 5)
+        for call in bazels:
+            self.assertIn("USE_BAZEL_VERSION=7.4.1", call)
+        checkouts = [a for c in calls for a in c if "git -c core.hooksPath" in a and "/w/" in a]
+        self.assertTrue(checkouts)
+        for script in checkouts:
+            self.assertIn(".bazeliskrc", script)
 
     def test_a_renamed_output_file_fails_the_run(self):
         os.environ["FAKE_RENAME"] = "1"
@@ -366,7 +392,27 @@ class Scripts(unittest.TestCase):
     def build(self, to):
         script = check.BUILD.replace("/w/", f"{self.t}/w/").replace("/o/", f"{self.t}/o/").replace("/p/", f"{self.t}/{to}/")
         self.assertIn("@@RUN@@ rc=0", self.bash(script))
-        return check.hashes(self.bash("mkdir -p $EX/../" + to + "\n" + check.HASH.replace("cd /p ", f"cd {self.t}/{to} ")))[0]
+        return check.hashes(self.hashed(to))[0]
+
+    def hashed(self, to, most=check.MAX_PRODUCT, many=check.MAX_PRODUCT_FILES):
+        script = "mkdir -p $EX/../" + to + "\n" + check.HASH.replace("cd /p ", f"cd {self.t}/{to} ")
+        return self.bash(script, str(most), str(many))
+
+    def test_a_product_that_is_too_large_is_not_read(self):
+        self.build("p1")
+        with open(self.t / "p1/files/out/a", "r+b") as f:
+            f.truncate(1 << 40)  # sparse: a terabyte that takes no disk
+        said = self.hashed("p1", most=1 << 20)
+        self.assertIn("@@REFUSED@@ the product is larger", said)
+        self.assertEqual(check.hashes(said)[0], {})
+
+    def test_a_link_in_the_product_is_not_followed(self):
+        self.build("p1")
+        os.remove(self.t / "p1/files/out/a")
+        os.symlink("/dev/zero", self.t / "p1/files/out/a")
+        said = self.hashed("p1")
+        self.assertIn("@@REFUSED@@", said)
+        self.assertEqual(check.hashes(said)[0], {})
 
     def test_every_output_of_every_label_is_the_product(self):
         files = self.build("p1")
@@ -437,6 +483,56 @@ def repacked(mode, members):
         out = io.BytesIO()
         check.repack(str(path), out)
     return tarfile.open(fileobj=io.BytesIO(out.getvalue()))
+
+
+class Limits(unittest.TestCase):
+    def pack(self, members, form=tarfile.PAX_FORMAT, pax=None):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        path = Path(d.name) / "p"
+        with tarfile.open(path, "w:gz", format=form) as t:
+            for name, data in members:
+                m = tarfile.TarInfo(name)
+                m.size = len(data)
+                m.pax_headers = pax or {}
+                t.addfile(m, io.BytesIO(data))
+        return str(path)
+
+    def test_a_package_that_unpacks_to_too_much_is_refused(self):
+        path = self.pack([("rattle-x86_64-linux/a", bytes(1 << 20))])
+        with mock.patch.object(check, "MAX_PACKAGE", 1 << 19), self.assertRaisesRegex(ValueError, "too large"):
+            check.repack(path, io.BytesIO())
+
+    def test_too_many_members_are_refused(self):
+        path = self.pack([("rattle-x86_64-linux/%d" % i, b"") for i in range(4)])
+        with mock.patch.object(check, "MAX_MEMBERS", 3), self.assertRaisesRegex(ValueError, "too many"):
+            check.repack(path, io.BytesIO())
+
+    def test_a_large_extended_header_is_refused_before_it_is_read(self):
+        path = self.pack([("rattle-x86_64-linux/a", b"x")], pax={"comment": "c" * (check.MAX_HEADER + 1)})
+        with self.assertRaisesRegex(ValueError, "extended header"):
+            check.repack(path, io.BytesIO())
+
+    def test_of_a_long_output_only_the_end_is_kept(self):
+        code = "import sys; sys.stdout.write('x' * 3000000 + 'END'); sys.stderr.write('y' * 3000000)"
+        with mock.patch.object(check, "MAX_OUTPUT", 1000):
+            status, out, err = check.capture([sys.executable, "-c", code])
+        self.assertEqual((status, len(out), out[-3:], len(err)), (0, 1000, "END", 1000))
+
+    def test_hashing_and_comparing_have_a_deadline_and_limits(self):
+        os.environ["FAKE_DIFFER"] = "1"
+        try:
+            _, calls, _ = TwoBuilds("test_the_outputs_of_every_label_are_asked_for").run_main()
+        finally:
+            del os.environ["FAKE_DIFFER"]
+        for script in (check.HASH, check.CMP):
+            mine = [c for c in calls if script in c]
+            self.assertTrue(mine)
+            for call in mine:
+                self.assertIn("timeout", call)
+                at = call.index("timeout")
+                self.assertEqual(call[at:at + 5], ["timeout", "-s", "KILL", str(check.READ_SECONDS), "bash"])
+                self.assertIn("--memory", call)
 
 
 class Packages(unittest.TestCase):
