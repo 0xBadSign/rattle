@@ -1852,3 +1852,7 @@ files:
   - {"path": "rattle/library/core/tests/sequences/disjoint/src/lib.rt", "change": "edited", "why": "Caller ends_unchecked exercising get_disjoint_unchecked_mut beside ends"}
   - {"path": "rattle/library/third_party/rust/core/src/slice/disjoint.rt", "change": "edited", "why": "Adds slice get_disjoint_unchecked_mut with a contract; it still checks indices and its abort is proved out of reach"}
   - {"path": "rattle/library/core/tests/sequences/disjoint/proofs/Lib.antt", "change": "edited", "why": "Prove the lent clause of `ends_unchecked`"}
+  - {"path": "antt/crates/antt-matches/src/sem.rs", "change": "edited", "why": "A constructor search counts its steps"}
+  - {"path": "antt/crates/antt-matches/src/elim.rs", "change": "edited", "why": "A constructor search of a case counts its steps"}
+  - {"path": "antt/crates/antt-matches/src/tree/cases.rs", "change": "edited", "why": "A constructor search of a split counts its steps"}
+  - {"path": "antt/crates/antt-matches/src/tree/grammar.rs", "change": "edited", "why": "The second use of a name is found without comparing every pair of names"}
