@@ -76,6 +76,7 @@ if sys.version_info < (3, 11):
 
 import argparse
 import base64
+import builtins
 import copy as copy_module
 import contextlib
 import errno
@@ -349,8 +350,29 @@ def visible(text):
     return _TERMINAL_CONTROL.sub("\ufffd", str(text))
 
 
+def calls(text):
+    """TEXT, with the commands that it names as this user can type them. The installer brings no Cargo, so in a
+    package (`cargo_rattle.py` lies beside this file) on a system whose PATH has no `cargo`, `cargo rattle` is
+    written `cargo-rattle`. The two are of one length, so no layout changes."""
+    here = Path(__file__).resolve()
+    if (sys.argv[1:2] == ["rattle"] or not here.with_name("cargo_rattle.py").is_file()
+            or which_on_path("cargo.exe" if IS_WINDOWS else "cargo") is not None):
+        return text
+    return text.replace("cargo rattle", "cargo-rattle")
+
+
+def print(*words, **how):
+    """`print`, with `calls` for every text but a line of JSON."""
+    builtins.print(*[calls(w) if type(w) is str and not w.startswith("{") else w for w in words], **how)
+
+
+def unprefixed(text):
+    """TEXT of a `die`, without the name in front of it, in either spelling of `calls`."""
+    return re.sub(r"^cargo[ -]rattle: ", "", text)
+
+
 def die(msg):
-    sys.exit("cargo rattle: %s" % _TERMINAL_CONTROL_IN_LINES.sub("\ufffd", str(msg)))
+    sys.exit(calls("cargo rattle: %s" % _TERMINAL_CONTROL_IN_LINES.sub("\ufffd", str(msg))))
 
 
 def sha256_file(path):
@@ -965,7 +987,8 @@ def cmd_proof_status(args):
     root = Path.cwd()
     rt = root / "rattle.toml"
     if not rt.exists():
-        die("no rattle.toml in %s" % root)
+        die("no rattle.toml in %s%s" % (root, ": `proof-status` reads the receipts that such a file records. What "
+            "`prove` proved of this package: `cargo rattle status`" if (root / MANIFEST).is_file() else ""))
     t, pkg = _package_table(rt)
     proved = pkg.get("proved", False)
     if not isinstance(proved, bool):
@@ -9229,14 +9252,14 @@ def _tools_problem(record, option):
     try:
         compiler = locate_compiler(option)
     except SystemExit as e:
-        return "the compiler that proved it cannot be found (%s)" % str(e.code).replace("cargo rattle: ", "", 1)
+        return "the compiler that proved it cannot be found (%s)" % unprefixed(str(e.code))
     if compiler is None:
         return "no compiler was found to check the one that proved it (name it with --compiler)"
     try:
         kit = Kit.load(compiler)
     except SystemExit as e:
         return "the proof kit beside %s cannot be used: %s" % (
-            compiler.exe, str(e.code).replace("cargo rattle: ", "", 1))
+            compiler.exe, unprefixed(str(e.code)))
     if kit.data["compiler_sha256"] != record["compiler_sha256"]:
         return "the compiler %s is not the one that proved it" % compiler.exe
     if kit.json_sha != record["kit_sha256"]:
@@ -9459,7 +9482,7 @@ def status_text(report):
     if s["not-compiled"]:
         out.append("%d not compiled: the proof does not name them, and they are under a `cfg`" % s["not-compiled"])
     if s["tests"]:
-        out.append("%d #[test] functions are not counted" % s["tests"])
+        out.append("%d #[test] function%s not counted" % (s["tests"], " is" if s["tests"] == 1 else "s are"))
     if report["assumptions"]:
         out.append("assumed, not proved:")
         out += ["  %s (%s:%d, extern \"%s\")" % (a["name"], a["file"], a["line"], a["abi"])
@@ -9727,8 +9750,8 @@ def contracts_text(lines):
     for line in lines:
         if line["reason"] == "crate":
             out += ["", "%s (%s)" % (line["crate"], "program" if line["kind"] == "bin" else "library")]
-        if line["reason"] != "function":
-            continue
+        if line["reason"] != "function" or line["from_macro"] and "::__default_allocator::" in line["path"]:
+            continue  # the allocator of `std`: nobody wrote it, and it is in every program
         at = line["at"] or {}
         notes = [note for note, holds in (
             ("from a macro", line["from_macro"]), ("only in tests", line["test_only"]),
@@ -10963,8 +10986,10 @@ class Prove:
         if _NEEDS_BOUND.search(joined) and source_dialect(self.project.folder) == "plain":
             print("help: a goal that starts `overflow_` or `in_bounds-` asks you to show that this sum, product "
                   "or index stays in range: bound the arguments in a `requires`, or put `#![dialect(Rust)]` "
-                  "at the top of src/main.rt, where no proof of them is asked (they panic at run time, as they do in "
-                  "every build that is not `--unchecked`)", file=sys.stderr)
+                  "at the top of %s, where no proof of them is asked (they panic at run time, as they do in "
+                  "every build that is not `--unchecked`)"
+                  % ("src/main.rt" if (self.project.folder / "src" / "main.rt").is_file() else "src/lib.rt"),
+                  file=sys.stderr)
         if _NEEDS_UNCONFINED.search(joined):
             print("help: put `#[unconfined]` above the function that the error names (a package from "
                   "`cargo rattle new` marks `main` so): it may then print, and no contract speaks for it",
@@ -11424,11 +11449,11 @@ class Prove:
         alone = proof_words + self.antt_words(crate, "--spec", "specs", spec_option)
         tests = (["theorem", "--crate-name", name, "--tests", "--output", pc.tests]
                  + feats + self.common(item) + iface + contract_words + alone + ["--untracked", root],
-                 self.project.folder, "theorem of the tests of `%s`" % name, [pc.tests])
+                 self.project.folder, "proof of `%s` with its tests" % name, [pc.tests])
         if crate.kind == "bin":
             self.run_two(tests, (["theorem", "--crate-name", name, "--output", pc.theorem]
                                  + feats + self.common(item) + iface + contract_words + alone + ["--untracked", root],
-                                 self.project.folder, "theorem of `%s`" % name, [pc.theorem]))
+                                 self.project.folder, "proof of `%s`" % name, [pc.theorem]))
             return
         lib_words = (["--library-crates", ",".join(library)] if library else [])
         self.run_two(tests, (["contracts", "--crate-name", name] + feats + lib_words + ["--output", pc.contracts]
@@ -11440,7 +11465,7 @@ class Prove:
         own = contract_words + ["--contracts", pc.contracts]
         self.run_step(["theorem", "--crate-name", name, "--then-typing", "--output", pc.theorem]
                       + feats + self.common(item) + iface + own + proof_words + ["--untracked", root],
-                      self.project.folder, "theorem of `%s`" % name, [pc.theorem])
+                      self.project.folder, "proof of `%s`" % name, [pc.theorem])
         below = []
         for d in item["deps"]:
             for c in self.postorder_contracts(d):
@@ -11754,7 +11779,7 @@ class Prove:
                   file=sys.stderr)
         print("note: this rests on this compiler's own checker, which is not itself verified, and on the "
               "logic and the standard library's proofs, which are %s. It says that the code meets its "
-              "contracts (specs/), and nothing about whether they say enough: read them." % what,
+              "contracts (`requires`, `ensures`, and specs/ if there is one), and nothing about whether they say enough: read them." % what,
               file=sys.stderr)
         if source_dialect(self.project.folder) == "rust":
             print(RUST_DIALECT_NOTE, file=sys.stderr)
@@ -14705,6 +14730,9 @@ def _st_report(args, job, verdicts, passed_over, seconds):
     print("fixed: the contract allows one outcome for each input. It doesn't say that it is the right one.")
     print("       An outcome is the result and what is left in `&mut` arguments, as clauses see them.")
     print("loose: two outcomes keep the contract; the compiler checked both. open: neither was shown.")
+    if not verdicts and args.message_format != "json":
+        print("No function was asked about: `strength` asks each `pub fn` of the package%s. Put `pub` on a "
+              "function whose contract you want checked." % (", of the names given," if args.function else ""))
     if passed_over:
         print("Not looked at: %d method%s of traits and trait impls." % (passed_over, "s" * (passed_over != 1)))
     print("Nothing here says that the code keeps its contract: that is `cargo rattle prove`.")
@@ -14781,7 +14809,7 @@ class CheckResult:
 
 def _problem_text(code):
     text = code if isinstance(code, str) else "stopped with status %s" % (code,)
-    return text[len("cargo rattle: "):] if text.startswith("cargo rattle: ") else text
+    return unprefixed(text)
 
 
 def watch_roots(project):
@@ -15408,13 +15436,15 @@ class Watch:
         if state == "proving":
             return "proof  proving...  (a new save stops it)"
         if state == "proved":
-            count = "%d functions" % s["functions"] if s.get("functions") else "the package"
+            count = "the package"
+            if s.get("functions"):
+                count = "%d function%s" % (s["functions"], "" if s["functions"] == 1 else "s")
             if s.get("up_to"):  # the words of `status`
                 count += ", %d of them proved up to assumptions (foreign functions: `cargo rattle status`)" % s["up_to"]
             return p("good", "proof  PROVED") + "  %s%s" % (count, "  %.1f s" % s["seconds"] if s.get("seconds") else "")
         if state == "refused":
-            return p("bad", "proof  NOT PROVED") + "  `cargo rattle prove` said %s (%d goals, %d errors); run it to read them" % (
-                s["verdict"], s["goals"], s["errors"])
+            return p("bad", "proof  NOT PROVED") + "  `cargo rattle prove` said %s (%d goal%s, %d error%s); run it to read them" % (
+                s["verdict"], s["goals"], "" if s["goals"] == 1 else "s", s["errors"], "" if s["errors"] == 1 else "s")
         if state in ("stale", "never"):
             text = p("warn", "proof  NOT PROVED")
             if state == "stale":
@@ -15424,8 +15454,10 @@ class Watch:
                 else:
                     text += "  %s" % (_plain(s.get("why") or "") or "the files changed since the proof")
             else:
-                text += "  %d functions state a contract that no proof covers; `cargo rattle prove` proves them%s" % (
-                    s["unproved"], " (Linux only)" if IS_WINDOWS else "")
+                one = s["unproved"] == 1
+                text += "  %d function%s a contract that no proof covers; `cargo rattle prove` proves %s%s" % (
+                    s["unproved"], " states" if one else "s state", "it" if one else "them",
+                    " (Linux only)" if IS_WINDOWS else "")
             return text
         return "proof  state unknown: " + (_plain(s.get("why") or "") or "not looked at yet")
 
@@ -15450,7 +15482,7 @@ class Watch:
                 self.report.error_line(block)
             self.report.check_finished(res, 0 if res.ok else FAILED)
             return
-        lines = self.screen()
+        lines = [calls(line) for line in self.screen()]
         if self.clear:  # home, each line to its end, then everything below: the old screen is never blank in between
             self.out.write("\x1b[H" + "".join(l + "\x1b[K\n" for l in lines) + "\x1b[J")
         else:
@@ -15467,7 +15499,7 @@ class Watch:
         try:
             self.cycle()
             if self.result.problem and self.result.project is None:
-                sys.exit("cargo rattle: " + self.result.problem)
+                sys.exit(calls("cargo rattle: " + self.result.problem))
             while max_cycles is None or self.cycles < max_cycles:
                 self.sleep(self.poll)
                 if self.changed():
@@ -16079,7 +16111,7 @@ def _doctor_check_prove_kit(compiler, quick=False):
     try:
         kit = Kit.load(compiler, sealed=quick)
     except SystemExit as e:  # die() has the reason: a file missing, another compiler, a changed file
-        return ("error", "Proof kit", str(e).replace("cargo rattle: ", "", 1),
+        return ("error", "Proof kit", unprefixed(str(e)),
                 "use the cargo-rattle and the rattle of one Linux package from %s" % _INSTALL_URL)
     except OSError as e:
         return "error", "Proof kit", str(e), "unpack the package again from %s" % _INSTALL_URL
@@ -16272,7 +16304,7 @@ def _doctor_step(args, cwd, compiler):
             return None, "it took more than %d seconds" % _DOCTOR_SECONDS, "", time.time() - start
     out, err = out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
     said = [l.strip() for l in (err + "\n" + out).splitlines() if l.strip()]
-    errors = [l for l in said if l.startswith(("error", "cargo rattle:"))]
+    errors = [l for l in said if l.startswith(("error", "cargo rattle:", "cargo-rattle:"))]
     return proc.returncode, (errors or said or ["it said nothing"])[-1], out, time.time() - start
 
 
@@ -19755,6 +19787,9 @@ def cmd_toolchain_which(_args):
 class _Parser(argparse.ArgumentParser):
     """argparse with one more line for a command that does not exist: the nearest one, before the usage
     and the list of all of them."""
+
+    def _print_message(self, message, file=None):
+        super()._print_message(calls(message) if message else message, file)
 
     def error(self, message):
         found = re.match(r"argument cmd: invalid choice: '([^']*)'", message)

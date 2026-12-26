@@ -13,7 +13,7 @@
 $ cargo rattle prove
 error: `record` has goals that its tactic doesn't prove
     goal returns, line 16 : ⟦specs.Sorted log.new⟧ where log = args.log
-error: the theorem of `log` failed, so nothing is proved
+error: the proof of `log` failed, so nothing is proved
 ```
 
 **Exercise.** Promise that a log never gets shorter.
