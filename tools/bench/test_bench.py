@@ -3,6 +3,7 @@
 """Tests of the scripts and the suite of tools/bench (no perf required):
     python3 -m unittest discover -s tools/bench -p 'test_*.py'
 """
+import argparse
 import contextlib
 import io
 import json
@@ -84,6 +85,29 @@ class ParseFallbacks(unittest.TestCase):
             "flags: --fallback --no-fallback=1 --fallback=2 no-fallback fallback-mode",
         ]) + "\n"
         self.assertEqual(M.count_fallbacks(out), 0)
+
+    def test_whole_build_retry_fallback_notes_from_notes_rt_are_counted(self):
+        self.assertEqual(
+            M.count_fallbacks("note: the first try failed, so the library isn't optimized: budget\n"),
+            1,
+        )
+        self.assertEqual(
+            M.count_fallbacks("note: the specialized program failed a check, so nothing is optimized: check\n"),
+            1,
+        )
+        self.assertEqual(
+            M.count_fallbacks("note: the optimized MIR failed a check, so nothing is specialized or inlined: check\n"),
+            1,
+        )
+        combined = (
+            "note: the first try failed, so the library isn't optimized: budget\n"
+            "note: O3 declined 2 of 10 functions, which aren't optimized\n"
+        )
+        self.assertEqual(M.count_fallbacks(combined), 3)
+        self.assertEqual(
+            M.count_fallbacks("note: the first try failed, so the library isn't optimized: fallback budget\n"),
+            1,
+        )
 
     def test_custom_pattern(self):
         self.assertEqual(M.count_fallbacks("SLOW_GEN a\nOK b\nSLOW_GEN c\n", pattern=r"^SLOW_GEN\b"), 2)
@@ -440,32 +464,79 @@ class Compare(unittest.TestCase):
     def test_invalid_input_returns_exit_2(self):
         self.assertEqual(C.main(["/no/such/base.json", "/no/such/head.json"], out=io.StringIO()), 2)
 
-    def test_wall_event_compares_seconds_for_builds_and_programs(self):
+    def test_wall_event_defaults_to_advisory_timing_and_still_supports_explicit_limit(self):
         base = {
             "schema": 1,
             "commit": "aaa",
             "event": "seconds",
-            "builds": {"b": {"status": "ok", "seconds": 10.0}},
-            "programs": {"p": {"status": "ok", "seconds": 2.0}},
-            "proofs": {},
+            "builds": {"b": {"status": "ok", "seconds": 10.0, "fallbacks": 0}},
+            "programs": {"p": {"status": "ok", "seconds": 0.002}},
+            "proofs": {"core": {"status": "ok", "seconds": 20.0, "fallbacks": 0}},
         }
         head = {
             "schema": 1,
             "commit": "bbb",
             "event": "seconds",
-            "builds": {"b": {"status": "ok", "seconds": 12.0}},
-            "programs": {"p": {"status": "ok", "seconds": 2.1}},
-            "proofs": {},
+            "builds": {"b": {"status": "ok", "seconds": 12.0, "fallbacks": 0}},
+            "programs": {"p": {"status": "ok", "seconds": 0.003}},
+            "proofs": {"core": {"status": "ok", "seconds": 25.0, "fallbacks": 0}},
         }
-        rep = C.compare(base, head, limit=15.0)
-        self.assertEqual(rep["event"], "seconds")
-        self.assertEqual(rep["metric"], "seconds")
-        self.assertEqual(len(rep["regressions"]), 1)
-        self.assertEqual(rep["regressions"][0]["section"], "builds")
-        self.assertEqual(rep["regressions"][0]["metric"], "seconds")
+        # Default under event == "seconds": timings are shown only, not regressions.
+        rep_adv = C.compare(base, head)
+        self.assertEqual(rep_adv["event"], "seconds")
+        self.assertEqual(rep_adv["metric"], "seconds")
+        self.assertIsNone(rep_adv["limits"]["seconds_pct"])
+        self.assertIsNone(rep_adv["limits"]["proof_seconds_pct"])
+        self.assertEqual(rep_adv["moved"], [])
+        self.assertEqual(rep_adv["regressions"], [])
+        self.assertEqual(len(rep_adv["advisory"]), 3)
+        text_adv = C.render_text(rep_adv)
+        self.assertIn("seconds shown only, proofs shown only", text_adv)
+        self.assertIn("0.002s -> 0.003s  +50.00% (slower)", text_adv)
+        self.assertIn("20.000s -> 25.000s  +25.00% (slower)", text_adv)
+        md_adv = C.render_markdown(rep_adv)
+        self.assertIn("Timings (shown only, not gated)", md_adv)
+        self.assertIn("0.002s | 0.003s | +50.00% (slower)", md_adv)
+
+        # Explicit numeric limits still enforce thresholds when requested.
+        rep = C.compare(base, head, limit=15.0, proof_limit=10.0)
+        self.assertEqual(len(rep["regressions"]), 3)
+        self.assertEqual(rep["advisory"], [])
         text = C.render_text(rep)
         self.assertIn("seconds >15.0%", text)
         self.assertIn("10.000s -> 12.000s", text)
+
+    def test_perf_mode_keeps_two_percent_limit_while_proof_limit_none_is_display_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            b = Path(tmp) / "b.json"
+            h_ok = Path(tmp) / "h_ok.json"
+            h_slow = Path(tmp) / "h_slow.json"
+            b.write_text(json.dumps({
+                "schema": 1, "commit": "aaa", "event": "instructions:u",
+                "builds": {"b": {"status": "ok", "instructions": 1000, "fallbacks": 0}},
+                "programs": {"p": {"status": "ok", "instructions": 1000}},
+                "proofs": {"core": {"status": "ok", "seconds": 20.0, "fallbacks": 0}},
+            }), encoding="utf-8")
+            # Program within 2% (+1%), proof slower by +25% -> PASS with --proof-limit none.
+            h_ok.write_text(json.dumps({
+                "schema": 1, "commit": "bbb", "event": "instructions:u",
+                "builds": {"b": {"status": "ok", "instructions": 1010, "fallbacks": 0}},
+                "programs": {"p": {"status": "ok", "instructions": 1010}},
+                "proofs": {"core": {"status": "ok", "seconds": 25.0, "fallbacks": 0}},
+            }), encoding="utf-8")
+            # Program slower by +5% -> FAIL even with --proof-limit none.
+            h_slow.write_text(json.dumps({
+                "schema": 1, "commit": "ccc", "event": "instructions:u",
+                "builds": {"b": {"status": "ok", "instructions": 1010, "fallbacks": 0}},
+                "programs": {"p": {"status": "ok", "instructions": 1050}},
+                "proofs": {"core": {"status": "ok", "seconds": 20.0, "fallbacks": 0}},
+            }), encoding="utf-8")
+            out_ok = io.StringIO()
+            self.assertEqual(C.main([str(b), str(h_ok), "--limit", "2.0", "--proof-limit", "none", "--regressions-only"], out=out_ok), 0)
+            self.assertIn("20.000s -> 25.000s  +25.00% (slower)", out_ok.getvalue())
+            out_slow = io.StringIO()
+            self.assertEqual(C.main([str(b), str(h_slow), "--limit", "2.0", "--proof-limit", "none", "--regressions-only"], out=out_slow), 1)
+            self.assertIn("programs/p (instructions)", out_slow.getvalue())
 
     def test_mismatched_events_return_exit_2(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -575,64 +646,135 @@ class Nightly(unittest.TestCase):
             self.assertEqual(rc, 2)
             self.assertEqual((Path(folder) / "baseline.json").read_text(encoding="utf-8"), "cut off {")
 
-    def test_wall_counter_limits_fallbacks_and_markdown_report(self):
+    def test_wall_counter_timing_jitter_passes_and_shows_deltas(self):
         with tempfile.TemporaryDirectory() as folder:
             suite = Path(folder) / "suite.json"
             suite.write_text(json.dumps({
-                "builds": {"b": ["build"]},
-                "programs": {"p": ["run"]},
+                "builds": {"bank": ["build", "bank"]},
+                "programs": {"bank": ["run", "bank"]},
                 "proofs": {"core": ["prove", "core"]},
             }), encoding="utf-8")
             report = Path(folder) / "report.md"
 
-            def run_night(commit, build_s, prog_s, proof_s, proof_err="", extra=()):
+            def run_night(commit, build_s, prog_s, proof_s):
                 def fake_runner(cmd, cwd, env):
-                    if cmd == ["build"]:
+                    if cmd == ["build", "bank"]:
                         return 0, "", "", build_s
-                    if cmd == ["run"]:
+                    if cmd == ["run", "bank"]:
                         return 0, "", "", prog_s
                     if cmd == ["prove", "core"]:
-                        return 0, "", proof_err, proof_s
+                        return 0, "", "", proof_s
                     raise AssertionError(f"unexpected cmd: {cmd}")
 
                 out = io.StringIO()
                 with contextlib.redirect_stdout(io.StringIO()):
                     rc = N.main(
                         ["--results", folder, "--suite", str(suite), "--commit", commit,
-                         "--counter", "wall", "--limit", "15.0", "--proof-limit", "10.0",
-                         "--fallbacks-limit", "0", "--report", str(report), *extra],
+                         "--counter", "wall", "--report", str(report)],
                         out=out, runner=fake_runner, which=lambda _: None,
                     )
                 return rc, out.getvalue(), report.read_text(encoding="utf-8")
 
-            # First night: no baseline yet, passes and writes initial report and baseline.
-            rc1, _, md1 = run_night("aaaa1111", 10.0, 2.0, 20.0, "")
+            rc1, _, md1 = run_night("aaaa1111", 0.500, 0.002, 20.0)
             self.assertEqual(rc1, 0)
-            self.assertIn("No baseline yet", md1)
             self.assertIn("Verdict: **PASS**", md1)
             self.assertEqual(self.baseline(folder), "aaaa1111")
 
-            # Second night: build +10% (within 15% limit), proof +5% (within 10% limit) -> PASS.
-            rc2, _, md2 = run_night("bbbb2222", 11.0, 2.1, 21.0, "")
+            # Program goes from 0.002s to 0.003s (+50%) and proof goes from 20.0s to 25.0s (+25%):
+            # under --counter wall, timing deltas are shown and the night still passes.
+            rc2, text2, md2 = run_night("bbbb2222", 0.650, 0.003, 25.0)
             self.assertEqual(rc2, 0)
+            self.assertIn("0.002s -> 0.003s  +50.00% (slower)", text2)
+            self.assertIn("20.000s -> 25.000s  +25.00% (slower)", text2)
+            self.assertIn("PASS", text2.splitlines()[-1])
+            self.assertIn("0.002s | 0.003s | +50.00% (slower)", md2)
+            self.assertIn("20.000s | 25.000s | +25.00% (slower)", md2)
             self.assertIn("Verdict: **PASS**", md2)
             self.assertEqual(self.baseline(folder), "bbbb2222")
 
-            # Third night: O3 fallback regression -> FAIL, baseline stays at bbbb2222.
-            rc3, _, md3 = run_night("cccc3333", 11.0, 2.1, 21.0,
-                                    "note: O3 declined 1 of 5 functions, which aren't optimized\n")
-            self.assertEqual(rc3, 1)
-            self.assertIn("fallbacks", md3)
-            self.assertIn("Verdict: **FAIL**", md3)
-            self.assertEqual(self.baseline(folder), "bbbb2222")
+    def test_wall_counter_fails_on_new_fallback_failed_entry_or_missing_entry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            suite = Path(folder) / "suite.json"
+            full_suite = {
+                "builds": {"bank": ["build", "bank"]},
+                "programs": {"bank": ["run", "bank"]},
+                "proofs": {"core": ["prove", "core"]},
+            }
+            suite.write_text(json.dumps(full_suite), encoding="utf-8")
+            report = Path(folder) / "report.md"
 
-            # Fourth night: custom --fallbacks-limit 1 allows +1 fallback -> PASS.
-            rc4, _, md4 = run_night("dddd4444", 11.0, 2.1, 21.0,
-                                    "note: O3 declined 1 of 5 functions, which aren't optimized\n",
-                                    extra=("--fallbacks-limit", "1"))
-            self.assertEqual(rc4, 0)
-            self.assertIn("Verdict: **PASS**", md4)
-            self.assertEqual(self.baseline(folder), "dddd4444")
+            def run_night(commit, build_err="", proof_err="", prog_rc=0, extra=()):
+                def fake_runner(cmd, cwd, env):
+                    if cmd == ["build", "bank"]:
+                        return 0, "", build_err, 0.500
+                    if cmd == ["run", "bank"]:
+                        return prog_rc, "", "crash\n" if prog_rc else "", 0.002
+                    if cmd == ["prove", "core"]:
+                        return 0, "", proof_err, 20.0
+                    raise AssertionError(f"unexpected cmd: {cmd}")
+
+                out = io.StringIO()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc = N.main(
+                        ["--results", folder, "--suite", str(suite), "--commit", commit,
+                         "--counter", "wall", "--report", str(report), *extra],
+                        out=out, runner=fake_runner, which=lambda _: None,
+                    )
+                return rc, out.getvalue(), report.read_text(encoding="utf-8")
+
+            # Establish green baseline.
+            self.assertEqual(run_night("aaaa1111")[0], 0)
+            self.assertEqual(self.baseline(folder), "aaaa1111")
+
+            # New O3 fallback on build -> FAIL, baseline stays at aaaa1111.
+            rc_fb_build, _, md_fb_build = run_night(
+                "bbbb2222",
+                build_err="note: O3 declined 1 of 5 functions, which aren't optimized\n",
+            )
+            self.assertEqual(rc_fb_build, 1)
+            self.assertIn("fallbacks", md_fb_build)
+            self.assertIn("Verdict: **FAIL**", md_fb_build)
+            self.assertEqual(self.baseline(folder), "aaaa1111")
+
+            # New whole-build retry fallback (notes.rt:59) on proof -> FAIL, baseline stays at aaaa1111.
+            rc_fb_proof, _, md_fb_proof = run_night(
+                "cccc3333",
+                proof_err="note: the first try failed, so the library isn't optimized: budget\n",
+            )
+            self.assertEqual(rc_fb_proof, 1)
+            self.assertIn("fallbacks", md_fb_proof)
+            self.assertIn("Verdict: **FAIL**", md_fb_proof)
+            self.assertEqual(self.baseline(folder), "aaaa1111")
+
+            # Failed entry -> FAIL, baseline stays at aaaa1111.
+            rc_fail, _, md_fail = run_night("dddd4444", prog_rc=1)
+            self.assertEqual(rc_fail, 1)
+            self.assertIn("Failed:", md_fail)
+            self.assertIn("Verdict: **FAIL**", md_fail)
+            self.assertEqual(self.baseline(folder), "aaaa1111")
+
+            # Missing entry (removed from suite) -> FAIL, baseline stays at aaaa1111.
+            suite.write_text(json.dumps({
+                "builds": {"bank": ["build", "bank"]},
+                "programs": {},
+                "proofs": {"core": ["prove", "core"]},
+            }), encoding="utf-8")
+            rc_gone, _, md_gone = run_night("eeee5555")
+            self.assertEqual(rc_gone, 1)
+            self.assertIn("Removed:", md_gone)
+            self.assertIn("Verdict: **FAIL**", md_gone)
+            self.assertEqual(self.baseline(folder), "aaaa1111")
+
+            # Restore suite and confirm custom --fallbacks-limit 1 allows +1 fallback -> PASS.
+            suite.write_text(json.dumps(full_suite), encoding="utf-8")
+            rc_allow, _, md_allow = run_night(
+                "ffff6666",
+                proof_err="note: O3 declined 1 of 5 functions, which aren't optimized\n",
+                extra=("--fallbacks-limit", "1"),
+            )
+            self.assertEqual(rc_allow, 0)
+            self.assertIn("Verdict: **PASS**", md_allow)
+            self.assertEqual(self.baseline(folder), "ffff6666")
 
     def test_counter_mismatch_with_baseline_gives_exit_2_and_keeps_baseline(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -653,6 +795,20 @@ class Nightly(unittest.TestCase):
             self.assertEqual(rc, 2)
             self.assertEqual(self.baseline(folder), "base1")
             self.assertIn("no verdict", report.read_text(encoding="utf-8"))
+
+    def test_non_finite_or_invalid_limits_are_rejected(self):
+        base = {"commit": "a", "event": "instructions:u", "builds": {"b": {"status": "ok", "instructions": 1000}}, "programs": {}, "proofs": {}}
+        head = {"commit": "b", "event": "instructions:u", "builds": {"b": {"status": "ok", "instructions": 2000}}, "programs": {}, "proofs": {}}
+        for bad in ("NaN", "nan", "inf", "-inf", "1e999", "-1", True):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                C.parse_pct_limit(bad)
+        for bad_val in (float("nan"), float("inf"), float("-inf"), -1.0, True):
+            with self.assertRaises(ValueError):
+                C.compare(base, head, limit=bad_val)
+            with self.assertRaises(ValueError):
+                C.compare(base, head, proof_limit=bad_val)
+        with self.assertRaises(ValueError):
+            C.compare(base, head, fallback_limit=True)
 
 
 class Suite(unittest.TestCase):

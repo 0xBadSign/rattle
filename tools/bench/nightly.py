@@ -76,10 +76,10 @@ def main(argv=None, out=None, runner=M.run_process, which=shutil.which):
     ap.add_argument("--commit", help="commit SHA to record (default: git rev-parse HEAD)")
     ap.add_argument("--counter", choices=M.COUNTERS, default="perf",
                     help="counter for builds and programs: 'perf' (instructions:u, default) or 'wall' (seconds)")
-    ap.add_argument("--limit", type=float, default=C.DEFAULT_LIMIT,
-                    help=f"build/program percent threshold (default: {C.DEFAULT_LIMIT})")
-    ap.add_argument("--proof-limit", type=float, default=C.DEFAULT_PROOF_LIMIT,
-                    help=f"proof seconds percent threshold (default: {C.DEFAULT_PROOF_LIMIT})")
+    ap.add_argument("--limit", type=C.parse_pct_limit, default=C.UNSET,
+                    help=f"build/program percent threshold or 'none' (default: {C.DEFAULT_LIMIT} for perf, none for wall)")
+    ap.add_argument("--proof-limit", type=C.parse_pct_limit, default=C.UNSET,
+                    help=f"proof seconds percent threshold or 'none' (default: {C.DEFAULT_PROOF_LIMIT} for perf, none for wall)")
     ap.add_argument("--fallbacks-limit", type=int, default=C.DEFAULT_FALLBACK_LIMIT,
                     help=f"build and proof fallback count threshold (default: {C.DEFAULT_FALLBACK_LIMIT})")
     ap.add_argument("--report", help="write a Markdown comparison report to this file")
@@ -97,10 +97,12 @@ def main(argv=None, out=None, runner=M.run_process, which=shutil.which):
     passed = measured == 0
     compare_flags = [
         "--regressions-only",
-        "--limit", str(args.limit),
-        "--proof-limit", str(args.proof_limit),
         "--fallbacks-limit", str(args.fallbacks_limit),
     ]
+    if args.limit is not C.UNSET:
+        compare_flags += ["--limit", "none" if args.limit is None else str(args.limit)]
+    if args.proof_limit is not C.UNSET:
+        compare_flags += ["--proof-limit", "none" if args.proof_limit is None else str(args.proof_limit)]
     report_md = None
     if baseline.exists():
         compared = C.main([str(baseline), str(night), *compare_flags], out=out)

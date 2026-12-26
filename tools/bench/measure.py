@@ -33,10 +33,16 @@ COUNTERS = ("perf", "wall")
 SCHEMA = 1
 
 # Matches a summary count (e.g. "3 functions fell back", "fallbacks: 3", or
-# "O3 declined 3 of 10 functions") or individual fallback lines (including
-# "`fn` is left to the baseline generator (...)"), never CLI options like "--no-fallback".
+# "O3 declined 3 of 10 functions"), whole-build optimization retry notes
+# (notes.rt: "so the library isn't optimized", "so nothing is optimized",
+# "so nothing is specialized or inlined"), or individual fallback lines
+# ("`fn` is left to the baseline generator (...)"), never CLI options like "--no-fallback".
 FALLBACK_COUNT_RE = re.compile(
     r"(?:(\d+)\s+functions?\s+fell\s+back|(?<![-\w])fallbacks?\s*[:=]\s*(\d+)|O3\s+declined\s+(\d+)\s+of\s+\d+\s+functions?)",
+    re.I,
+)
+FALLBACK_RETRY_RE = re.compile(
+    r"so\s+(?:the\s+library\s+isn't\s+optimized|nothing\s+is\s+optimized|nothing\s+is\s+specialized\s+or\s+inlined)",
     re.I,
 )
 FALLBACK_LINE_RE = re.compile(
@@ -63,13 +69,19 @@ def parse_instructions(report):
 
 
 def count_fallbacks(output, pattern=None):
-    """Count functions that fell back to the slower generator in proof command output."""
+    """Count functions or whole-build optimization retries that fell back in compiler output."""
     if pattern:
         return len(re.findall(pattern, output, re.M))
+    lines = output.splitlines()
+    retry_lines = [bool(FALLBACK_RETRY_RE.search(line)) for line in lines]
+    retries = sum(retry_lines)
     summary = FALLBACK_COUNT_RE.findall(output)
     if summary:
-        return sum(int(next(g for g in groups if g)) for groups in summary)
-    return sum(1 for line in output.splitlines() if FALLBACK_LINE_RE.search(line))
+        return retries + sum(int(next(g for g in groups if g)) for groups in summary)
+    return retries + sum(
+        1 for line, is_retry in zip(lines, retry_lines)
+        if not is_retry and FALLBACK_LINE_RE.search(line)
+    )
 
 
 def normalize_entry(entry):

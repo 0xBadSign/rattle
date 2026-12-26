@@ -123,14 +123,18 @@ class NightlyBench(unittest.TestCase):
     def test_bench_prebuilds_prerequisites_restores_baseline_and_probes_pmu(self):
         bench = self.jobs["bench"]
         self.assertIn("runs-on: ubuntu-24.04", bench)
+        self.assertIn("compiler-key: ${{ needs.compiler.outputs.built != 'true' && needs.compiler.outputs.key || '' }}", bench)
         self.assertIn("--jobs=4 --local_resources=cpu=4 --local_resources=memory=14000", bench)
         self.assertIn("--output_groups=code //library/{core,os,access,heap,global,alloc,std}", bench)
         self.assertIn("//bazel:checked_linux_logic", bench)
         self.assertIn("actions/artifacts?name=bench-baseline&per_page=100&page=$page", bench)
         self.assertIn('if [ "$id" = "$RUN_ID" ]; then', bench)
-        self.assertIn("perf stat -e instructions:u -- true", bench)
+        self.assertIn("perf stat -x , -e instructions:u -- true", bench)
+        self.assertIn("COUNTER=perf", bench)
+        self.assertIn("LIMIT=2.0", bench)
         self.assertIn("COUNTER=wall", bench)
-        self.assertIn("LIMIT=15.0", bench)
+        self.assertIn("LIMIT=none", bench)
+        self.assertIn("--proof-limit none", bench)
         self.assertIn("tools/bench/nightly.py", bench)
         self.assertIn("name: bench-results", bench)
         self.assertIn('exit "${STATUS:-1}"', bench)
@@ -373,6 +377,64 @@ exit 1
         done_ok_err, out_ok_err, _ = self.run_pin_step(0, stdout="pinned\n", stderr="\n")
         self.assertEqual(done_ok_err.returncode, 1)
         self.assertNotIn("pinned=true", out_ok_err)
+
+    def run_measure_step(self, perf_body=None):
+        script = step_script(self.jobs["bench"], "name: Measure and compare benchmarks")
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            log = tmp / "nightly.log"
+            py = tmp / "python3"
+            py.write_text(f'#!/bin/bash\necho "$@" >> "{log.as_posix()}"\n', encoding="utf-8", newline="\n")
+            os.chmod(py, 0o755)
+            if perf_body is not None:
+                perf = tmp / "perf"
+                perf.write_text("#!/bin/bash\n" + perf_body + "\n", encoding="utf-8", newline="\n")
+                os.chmod(perf, 0o755)
+            out = tmp / "output"
+            out.write_text("", encoding="utf-8")
+            summary = tmp / "summary"
+            summary.write_text("", encoding="utf-8")
+            runner_temp = tmp / "runner"
+            (runner_temp / "results").mkdir(parents=True)
+            env = dict(
+                os.environ,
+                FAKE_DIR=str(tmp),
+                SHA="a" * 40,
+                RUNNER_TEMP=str(runner_temp),
+                GITHUB_OUTPUT=str(out),
+                GITHUB_STEP_SUMMARY=str(summary),
+            )
+            done = run_bash(script, ROOT, env)
+            calls = log.read_text(encoding="utf-8").splitlines() if log.is_file() else []
+            return done, calls, out.read_text(encoding="utf-8"), summary.read_text(encoding="utf-8")
+
+    def test_perf_probe_rejects_not_supported_exit_zero_and_selects_wall(self):
+        done, calls, out, summary = self.run_measure_step(
+            'printf "<not supported>,,instructions:u,0,100.00,,\\n" >&2\nexit 0'
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("--counter wall --limit none --proof-limit none", calls[0])
+        self.assertIn("status=0", out)
+        self.assertIn("hardware PMU instructions:u is unavailable", summary)
+
+    def test_perf_probe_selects_perf_when_numeric_instructions_counted(self):
+        done, calls, out, summary = self.run_measure_step(
+            'printf "12345,,instructions:u,500,100.00,,\\n" >&2\nexit 0'
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("--counter perf --limit 2.0 --proof-limit none", calls[0])
+        self.assertIn("status=0", out)
+        self.assertNotIn("hardware PMU instructions:u is unavailable", summary)
+
+    def test_perf_probe_selects_wall_when_perf_fails(self):
+        done, calls, out, summary = self.run_measure_step('echo "permission denied" >&2\nexit 1')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("--counter wall --limit none --proof-limit none", calls[0])
+        self.assertIn("status=0", out)
+        self.assertIn("hardware PMU instructions:u is unavailable", summary)
 
     def run_report_step(self, results, pinned, event="schedule"):
         script = step_script(self.jobs["report"], "lanes.py report")

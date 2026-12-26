@@ -1,9 +1,11 @@
 # Nightly benchmarks on main: builds at -O3 and runs the six programs in tools/bench/suite.json and
 # measures the eight Bazel proof targets (core, std, and the six programs) in dependency order.
-# Records build/run instructions (or wall-clock seconds when hardware PMU instructions:u is unavailable
-# on hosted runners), proof wall-clock seconds, and O3 baseline-generator fallback counts (on all six
-# -O3 builds and on the proved O3 target matmul; the five first_programs proof targets compile in dev
-# mode with --no-fallback).
+# Records build/run instructions (2% limit when hardware PMU instructions:u is available) or
+# wall-clock seconds (shown without failing the run on hosted runners without PMU), proof wall-clock
+# seconds (shown without failing on hosted runners), and O3 baseline-generator fallback counts (on
+# all six -O3 builds and on the proved O3 target matmul; the five first_programs proof targets
+# compile in dev mode with --no-fallback). Under wall-clock mode, only a failed entry, a missing
+# entry, or a new fallback turns the night red.
 #
 # Runs once a night only when main changed since the last green run (or by hand). The passing run on main
 # uploads bench-baseline (baseline.json) for 90 days; the next run restores it from paginated main
@@ -133,7 +135,7 @@ jobs:
       - uses: ./.github/actions/bazel
         with:
           compiler: ${{ needs.compiler.outputs.built == 'true' && 'artifact' || 'cache' }}
-          compiler-key: ${{ needs.compiler.outputs.built == 'true' && '' || needs.compiler.outputs.key }}
+          compiler-key: ${{ needs.compiler.outputs.built != 'true' && needs.compiler.outputs.key || '' }}
           tools: .
           root: .
       - name: Configure Bazel limits and pre-build prerequisites
@@ -200,13 +202,16 @@ jobs:
         env:
           SHA: ${{ github.sha }}
         run: |
-          if command -v perf >/dev/null 2>&1 && perf stat -e instructions:u -- true >/dev/null 2>&1; then
+          perf_out=""
+          if command -v perf >/dev/null 2>&1 \
+             && perf_out=$(perf stat -x , -e instructions:u -- true 2>&1) \
+             && grep -qE '^[[:space:]]*[0-9]+[[:space:]]*,[[:space:]]*,[^,]*instructions' <<< "$perf_out"; then
             COUNTER=perf
             LIMIT=2.0
           else
             COUNTER=wall
-            LIMIT=15.0
-            echo '**Note:** hardware PMU `instructions:u` is unavailable on this runner; measuring builds and programs in wall-clock seconds (`--counter wall --limit 15.0`).' >> "$GITHUB_STEP_SUMMARY"
+            LIMIT=none
+            echo '**Note:** hardware PMU instructions:u is unavailable on this runner; measuring builds and programs in wall-clock seconds (--counter wall; timing deltas are shown without failing the run).' >> "$GITHUB_STEP_SUMMARY"
           fi
           status=0
           python3 -B tools/bench/nightly.py \
@@ -214,6 +219,7 @@ jobs:
             --commit "$SHA" \
             --counter "$COUNTER" \
             --limit "$LIMIT" \
+            --proof-limit none \
             --report "$RUNNER_TEMP/results/report.md" || status=$?
           if [ -f "$RUNNER_TEMP/results/report.md" ]; then
             cat "$RUNNER_TEMP/results/report.md" >> "$GITHUB_STEP_SUMMARY"
