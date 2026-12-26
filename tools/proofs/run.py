@@ -249,7 +249,7 @@ PRIME = r"""set -u
 mkdir -p /cache/locks /work/home /work/tmp; export HOME=/work/home
 Q=(--repository_cache=/cache/repo --repo_contents_cache=/work/rcc --define checked=off --noshow_progress --keep_going)
 cp /cache/compilers/%s /work/tree/rattle/build/rattle 2>/dev/null || { mkdir -p /work/tree/rattle/build; cp /cache/compilers/%s /work/tree/rattle/build/rattle; }
-for ws in %s; do
+for ws in "$@"; do
   id=$(echo "$ws" | tr / _)
   cd /work/tree/$ws
   [ "$ws" = rattle ] || bazel --output_user_root=/work/bz mod deps --repository_cache=/cache/repo --repo_contents_cache=/work/rcc --lockfile_mode=update 2>&1 | tail -3
@@ -272,10 +272,11 @@ def prime(a):
     dk("volume", "rm", "-f", vol, check=False)
     comp, _ = pinned()
     stage(vol, head, plan, pj)
-    script = PRIME % (comp, comp, " ".join(plan.workspaces))
+    script = PRIME % (comp, comp)
     print(dk("run", "--rm", "--cpus", "4", "--memory", "12g", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
              "--mount", f"type=volume,src={vol},dst=/work", "--mount", f"type=volume,src={VOL_CACHE},dst=/cache",
-             "--entrypoint", "bash", IMAGE, "-c", script, timeout=3000))
+             "--entrypoint", "bash", IMAGE, "-c", script,
+             "prime", *plan.workspaces, timeout=3000))  # arguments, never part of the script
     dk("volume", "rm", "-f", vol, check=False)
     return 0
 

@@ -121,6 +121,26 @@ class Staging(unittest.TestCase):
         self.assertEqual(rest, ("stage", "abc123", "rattle", "antt", "x86-model", name))
         self.assertIn('git archive --format=tar "$@"', script)
 
+    def test_priming_takes_a_workspace_name_as_an_argument(self):
+        from unittest import mock
+
+        name = "stack/$(echo${IFS}x)"
+        calls = []
+        plan = types.SimpleNamespace(workspaces=[name])
+        with mock.patch.object(run, "dk", lambda *a, **kw: calls.append(a) or ""), \
+                mock.patch.object(run, "git", lambda *a: "abc123\n"), \
+                mock.patch.object(run, "make_plan", lambda *a: (plan, [], [])), \
+                mock.patch.object(run, "plan_json", lambda *a: {}), \
+                mock.patch.object(run, "pinned", lambda: ("c0", None)), \
+                mock.patch.object(run, "stage", lambda *a: 0), \
+                mock.patch("builtins.print"):
+            run.prime(types.SimpleNamespace(commits=["x"]))
+        args = next(a for a in calls if "-c" in a)
+        at = len(args) - 1 - args[::-1].index("-c")
+        script, rest = args[at + 1], args[at + 2:]
+        self.assertNotIn(name, script)
+        self.assertEqual(rest, ("prime", name))
+
 
 if __name__ == "__main__":
     unittest.main()
