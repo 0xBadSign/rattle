@@ -378,6 +378,7 @@ pub struct CopyDirectory(PathBuf);
 
 impl CopyDirectory {
     fn new(work: &Path) -> R<Self> {
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut dir = fs::DirBuilder::new();
         #[cfg(unix)]
         {

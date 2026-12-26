@@ -8,7 +8,7 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn refused(what: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, what)
@@ -116,7 +116,8 @@ pub fn private_dir(dir: &Path) -> io::Result<()> {
 /// A new empty folder under the temporary one, for a test: it did not exist before, so nothing
 /// in it was put there by someone else.
 #[cfg(test)]
-pub fn fresh_dir(name: &str) -> PathBuf {
+pub fn fresh_dir(name: &str) -> std::path::PathBuf {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -153,7 +154,10 @@ mod tests {
         assert!(write(&dir.join("linked"), &dir.join("linked/D.antt"), "").is_err());
         assert!(refuse_tree(&tree).is_err());
         write(&tree, &tree.join("E/F.antt"), "here\n").unwrap();
-        assert_eq!(fs::read_to_string(outside.join("A.antt")).unwrap(), "mine\n");
+        assert_eq!(
+            fs::read_to_string(outside.join("A.antt")).unwrap(),
+            "mine\n"
+        );
         assert!(!outside.join("missing").exists() && !outside.join("new").exists());
         let _ = fs::remove_dir_all(&dir);
     }

@@ -837,11 +837,7 @@ f1 = T⋅D.far
     #[cfg(unix)]
     #[test]
     fn a_tree_with_a_link_is_refused_before_anything_is_pruned() {
-        let old = format!(
-            "{}{}g\ng : ?\n",
-            header("T.Gone"),
-            crate::emit::MARKER
-        );
+        let old = format!("{}{}g\ng : ?\n", header("T.Gone"), crate::emit::MARKER);
         let root = tree("linked", &[("T/Gone.antt", &old)]);
         let outside = root.join("outside.antt");
         std::fs::write(&outside, &old).unwrap();

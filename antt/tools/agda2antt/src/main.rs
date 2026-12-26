@@ -2110,7 +2110,8 @@ mod fixture_tests {
                 .starts_with("--agda-flags has --erased-cubical: nothing is dumped."),
             "{said}"
         );
-        assert!(!scratch.exists());
+        // nothing was made in the folder that the run was to work and write in
+        assert!(std::fs::read_dir(&scratch).unwrap().next().is_none());
     }
 
     /// fixtures/with-named-type: a plain 'with' is matched in the clause, however Agda has written

@@ -138,7 +138,10 @@ pub fn lay(src: &Path) -> Result<(), Box<dyn std::error::Error>> {
             .collect();
         // the parts are joined by dots and taken apart again: one that is empty or holds a dot
         // ('.x.antt', 'A.B.antt') would be read back as another file's place
-        if parts.iter().any(|part| part.is_empty() || part.contains('.')) {
+        if parts
+            .iter()
+            .any(|part| part.is_empty() || part.contains('.'))
+        {
             return Err(format!("{}: not the file of a module", p.display()).into());
         }
         modules.insert(parts.join("."), (p, text));
