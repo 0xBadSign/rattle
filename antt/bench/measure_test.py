@@ -2,7 +2,8 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 """python3 bench/measure_test.py: bench/measure.sh hands every file name to the checker as it
-stands, whatever characters are in it. Runs a copy of the script over a stand-in checker in a
+stands, whatever characters are in it, and a checker that fails only under --timings ends the run
+with a message. Runs a copy of the script over a stand-in checker in a
 scratch folder. Linux only: the script needs GNU realpath and stat, and /usr/bin/time."""
 import os
 import shutil
@@ -43,6 +44,15 @@ def main():
             read = f.read()
         for name in names:
             assert os.path.basename(name) in read, f"the checker did not get {name}"
+        # the pass that reads the admission times throws the checker's own words away
+        with open(stand_in, "w") as f:
+            f.write('#!/bin/sh\nfor a; do [ "$a" = --timings ] && exit 3; done\nexit 0\n')
+        run = subprocess.run(
+            ["bash", os.path.join(top, "bench", "measure.sh"), stand_in, "1"],
+            env=env, cwd=os.path.join(top, "out"), capture_output=True, text=True,
+        )
+        assert run.returncode != 0, run.stdout
+        assert "measure.sh: failed at line" in run.stderr, f"ended without a word: {run.stderr!r}"
     print("measure.sh: ok")
 
 

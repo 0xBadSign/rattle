@@ -21,7 +21,7 @@
 # sources before building into a target directory that
 # has built anything before: archive stamps every file with the commit time, and cargo then takes
 # an older build for fresh — the "base" binary silently stays whatever was built there last.
-set -euo pipefail
+set -Eeuo pipefail # -E: the trap below holds inside measure() too
 shopt -s inherit_errexit # the $(…) re-runs below fail the script too, not just the timed runs
 BIN=$(realpath -e "${1:?usage: bench/measure.sh BIN [RUNS]}")
 RUNS=${2:-5}
