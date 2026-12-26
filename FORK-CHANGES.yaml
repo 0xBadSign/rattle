@@ -1823,3 +1823,8 @@ files:
   - {"path": "antt/docs/native-extensions.md", "change": "edited", "why": "Record row N3 is shut"}
   - {"path": "antt/docs/soundness-record.md", "change": "edited", "why": "Row N3 is shut"}
   - {"path": "antt/crates/antt-elab/src/tests/mod.rs", "change": "edited", "why": "The test of record row N3"}
+  - {"path": "rattle/compiler/typeck/src/checker/methods/probing.rt", "change": "edited", "why": "A library's extra method, such as Vec::try_push, gives way to the same name of a trait of the program's, as in Rust"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "The gotcha about extra library methods says which now give way to a trait's"}
+  - {"path": "rattle/compiler/typeck/proofs/Answers/Checker/Methods/Probing.antt", "change": "edited", "why": "The goal of the new test whether a library's method is passed over"}
+  - {"path": "rattle/compiler/typeck/src/checker/methods/missing.rt", "change": "edited", "why": "A call that passes over a library's extra method says to write Type::name(..)"}
+  - {"path": "rattle/compiler/typeck/src/message/details.rt", "change": "edited", "why": "The new error of a passed-over library method shows its receiver's type"}
