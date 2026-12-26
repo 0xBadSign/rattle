@@ -8846,6 +8846,8 @@ _MARKS = ("total", "never_panics")
 # Attributes that look like a way to claim a proof. Rattle has none of them: they prove nothing.
 _LOOKS_TRUSTED = re.compile(r"^(trusted|verified|proved|proven|assume\w*|axiom\w*|external_body|"
                             r"unchecked|skip_proof|verifier\b.*)$")
+_STATUS_SCANS = "foreign functions are found here by reading the source, which can miss some"
+_PROVE_ASKS = "; `cargo rattle prove` asks the compiler"  # said where `prove` runs
 _NOT_FOREIGN = ("Rattle",)  # `extern "Rattle"` is defined in Rattle, by another crate
 _RESTS_ON = ("the compiler, the proof checker and the standard library's contracts "
                  "(rattle/docs/THREAT_MODEL.md)")
@@ -8881,7 +8883,7 @@ def _blank(text):
                     j += 1
             out.append(gap(i, j))
             i = j
-        elif c in "rbc" and (i == 0 or not text[i - 1].isalnum() and text[i - 1] != "_") \
+        elif c in "rbc" and (i == 0 or not text[i - 1].isalnum() and text[i - 1] not in "_'") \
                 and (raw := _RAW_OPEN.match(text, i)):
             hashes = len(raw.group(1))
             end = text.find('"' + "#" * hashes, raw.end())
@@ -8974,6 +8976,9 @@ def _module_file(folder, name):
             continue
         if place.name in names and not place.is_symlink() and place.is_file():
             found.append(place)
+    twin = folder / (name + ".windows.rt")  # for Windows the compiler takes it in place of NAME.rt
+    if IS_WINDOWS and twin.is_file() and not twin.is_symlink() and all(f == folder / (name + ".rt") for f in found):
+        found = [twin]
     if len(found) > 1:
         return None, "has two files, which the compiler refuses, so none is read: %s" % (" and ".join(
             "`%s`" % p.relative_to(folder.parent).as_posix() if _under(p, folder.parent) else str(p)
@@ -9041,23 +9046,51 @@ _MAY_DECLARE = re.compile(
     r'(?P<extern>extern)(?!\w)(?=\s*(?:(?:r#*)?"(?:[^"\\\n]|\\[\s\S])*"#*\s*)?(?:\{|/[/*]|\$))'
     r'|(?P<mod>mod)(?=\s*/[/*]|\s+(?:r#)?\w+\s*(?:;|/[/*]))'
     r'|(?P<macro>mod)(?=\s+\$\w+(?!\w)(?!\s*[{:]))'
-    r'|(?P<include>include)(?=\s*!))')
+    r'|(?P<include>include)(?=\s*!)'
+    # a keyword that is passed to a macro, which puts the rest of the item around it
+    r'|(?P<passed>extern)(?!\w)(?=\s*(?:"[^"\\\n]*"\s*)?[)\]},;])'
+    r'|(?P<named>mod)(?=\s+(?:r#)?\w+\s*[)\]},]))')
 
 
-def _not_followed(text, followed, is_rs):
+def _in_macro_calls(lexemes):
+    """Where an `extern` or a `mod` starts inside the delimiters of a macro call, by any path. A macro may put the
+    block, the ABI or the `;` around it, so its shape says nothing. LEXEMES is [(word, start)]."""
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    open_groups, inside, found = [], 0, []
+    for k, (word, at) in enumerate(lexemes):
+        if word in pairs:
+            call = (k >= 2 and lexemes[k - 1][0] == "!" and lexemes[k - 2][0] != "macro_rules"
+                    and re.fullmatch(r"(?:r#)?[A-Za-z_]\w*", lexemes[k - 2][0]) is not None)
+            open_groups.append((pairs[word], call))
+            inside += call
+        elif open_groups and word == open_groups[-1][0]:
+            inside -= open_groups.pop()[1]
+        elif inside and word in ("extern", "mod") and [w for w, _ in lexemes[k + 1:k + 2]] != ["crate"]:
+            found.append((at, word))
+    return found
+
+
+def _not_followed(text, followed, is_rs, lexemes):
     """(line, what) for each place of TEXT, as it is written, that may declare a foreign function or name a file, and
     that the scan did not look into (FOLLOWED has where those start). This does not take `_blank`'s word for what is a
     comment or a string, so that a difference between it and the compiler's lexer is said and not silent. Only a line
-    that starts with `//` is left alone, if no `*/` and no odd number of quotes comes before the word."""
-    found = []
+    that starts with `//` is left alone, and only if nothing before the word could end what the line may have started
+    in: a string (`"`), a block comment (`*/`) or antt's text (`}`)."""
+    places = {}
     for match in _MAY_DECLARE.finditer(text):
-        at = match.start()
-        if at in followed or match.lastgroup == "macro" and not is_rs:
+        if match.lastgroup != "macro" or is_rs:
+            places[match.start()] = match.group(match.lastgroup)
+    places.update(_in_macro_calls(lexemes))
+    places.update(_in_macro_calls([(m.group(), m.start()) for m in _LEXEME.finditer(text)]))
+    found = []
+    for at, word in sorted(places.items()):
+        if at in followed:
             continue
         before = text[text.rfind("\n", 0, at) + 1:at]
-        if before.lstrip().startswith("//") and not before.count('"') % 2 and "*/" not in before:
+        # what a comment quotes as code, with its braces in pairs, ends nothing
+        before = re.sub(r"`[^`;]*`", lambda m: "" if m[0].count("{") == m[0].count("}") else m[0], before)
+        if before.lstrip().startswith("//") and '"' not in before and "*/" not in before and "}" not in before:
             continue
-        word = match.group(match.lastgroup)
         found.append((text.count("\n", 0, at) + 1, "%s `%s` that this scan did not follow"
                       % ("an" if word[0] in "ei" else "a", word)))
     return found
@@ -9065,12 +9098,14 @@ def _not_followed(text, followed, is_rs):
 
 def _scan_crate(crate, root_folder):
     scan = _Scan(crate)
-    seen = set()
+    seen, files = set(), set()
 
     def read(file, folder, path, defaults, in_test=False, trail=(), doubt=()):
-        if file in seen:
+        # A file may be two modules, whose children are elsewhere: `mod lib;` in lib.rt reads lib.rt again, and
+        # the `mod x;` of that one is lib/x.rt.
+        if (file, folder) in seen:
             return
-        seen.add(file)
+        seen.add((file, folder))
         try:
             # the bytes as they are: a lone carriage return ends no line, and so no comment
             text = file.read_bytes().decode("utf-8", errors="replace")
@@ -9082,7 +9117,8 @@ def _scan_crate(crate, root_folder):
             end = text.find("\n")  # a `#!` line, which the compiler skips; `#![..]` is an attribute
             end = len(text) if end < 0 else end
             text = " " * end + text[end:]
-        scan.files += 1
+        files.add(file)
+        scan.files = len(files)
         _scan_text(scan, file, folder, text, path, defaults, root_folder, read, in_test, trail, doubt)
 
     read(crate.root, crate.root.parent, [crate.name], set())
@@ -9332,7 +9368,8 @@ def _scan_text(scan, file, folder, text, path, defaults, root_folder, read, in_t
         return end
 
     items(0, folder, path, defaults, in_test_file, False, tuple(trail), tuple(doubt))
-    scan.problems += ["%s:%d: %s" % (rel, at, what) for at, what in _not_followed(text, followed, is_rs)]
+    scan.problems += ["%s:%d: %s" % (rel, at, what) for at, what in _not_followed(
+        text, followed, is_rs, [(word, at) for (word, _), at in zip(lexemes, starts)])]
 
 
 def _shown(path, folder):
@@ -9784,6 +9821,7 @@ def status_report(project, target, everything=False, compiler=None):
     report = {"format": STATUS_FORMAT, "package": {"name": own.name, "version": own.version},
               "summary": counts, "assumptions": assumptions, "rests_on": _RESTS_ON,
               "assumptions_may_lack": may_lack,
+              "assumptions_found_by": "source scan",
               "crates": report_crates}
     kept = (shared["record"][0] or {}).get("reused", 0) if "record" in shared else 0
     if kept:
@@ -9805,7 +9843,7 @@ def status_lines(report):
               % ("%d foreign function%s (%s)" % (len(foreign), "" if len(foreign) == 1 else "s",
                                                  ", ".join(a["name"] for a in foreign[:3])
                                                  + (", ..." if len(foreign) > 3 else ""))
-                 if foreign else "no foreign function", report["rests_on"]))
+                 if foreign else "no foreign function found in the source", report["rests_on"]))
     if report["assumptions_may_lack"]:
         second += "; the source may declare more, which `cargo rattle status` says"
     third = "note: `cargo rattle status` lists every function; `--json` gives the same for tools"
@@ -9853,6 +9891,7 @@ def status_text(report):
         out.append("this list of what is assumed may be too short: %d place%s in the source (a macro that holds `extern`, "
                    "or code that was not read; `--all` shows those of dependencies)"
                    % (report["assumptions_may_lack"], "" if report["assumptions_may_lack"] == 1 else "s"))
+    out.append(_STATUS_SCANS + ("" if IS_WINDOWS else _PROVE_ASKS))
     if report.get("reused_steps"):
         out.append("the last proof took the results of %d step%s from an earlier run: for a verdict that others "
                    "rely on, run `cargo rattle prove --no-cache`"
@@ -11160,6 +11199,8 @@ class Prove:
         self.assumed = []  # the foreign functions that a `Proved` takes on trust
         self.alone = []  # the libraries that no program with a verdict uses: they were proved, and in no program
         self.assumed_may_lack = 0  # places that may have more of them, which the scan of the source does not see
+        self.compiler_foreign = []  # those that the compiler names, in the sources that this run proves
+        self.foreign_unlisted = []  # the crates that it could not list them for
         self.tests_not_run = None  # `#[test]` functions of the package, none of which a proof runs
         self.tests_may_be_more = False  # a macro call, or a file that was not read, may hold more of them
         self.tests_left = []  # [{"package": .., "tests": ..}]: other packages whose `#[test]` functions are not proved
@@ -11812,6 +11853,7 @@ class Prove:
         self.run_step(["interface", "--crate-name", name, "--threads", 1, "--output", pc.rti]
                       + feats + compile_ifaces + ["--codegen-output", pc.rtc, root],
                       self.project.folder, "interface of `%s`" % name, [pc.rti, pc.rtc])
+        self.list_foreign(item, feats + compile_ifaces, root)
         if crate.kind == "bin":
             self.run_step(["bodies", "--crate-name", name, "--threads", 1, "--output", pc.rtb]
                           + feats + compile_ifaces + ["--export-output", pc.rtg, root],
@@ -11850,6 +11892,34 @@ class Prove:
                       + self.common(item) + [w for c in below for w in ("--contracts", self.contracts_of(c))]
                       + [pc.theorem],
                       self.project.folder, "typing of `%s`" % name, [pc.typing])
+
+    def list_foreign(self, item, words, root):
+        """The foreign functions that the compiler finds in the crate of ITEM, by its step `contract-list`. A scan of
+        the source can read it otherwise than the compiler does, so the compiler is asked. No theorem reads the list:
+        where there is none, the proof stands and says that its list may be too short."""
+        crate = item["crate"]
+        name, library = crate.name, item["library"]
+        # without the tests and, where they are proved, with them: a `cfg` can leave a function out of either
+        for tests in [[]] if self.leaves_tests(crate) else [[], ["--tests"]]:
+            out = item["pc"].folder / (name + ".foreign.jsonl")
+            argv = (["contract-list", "--crate-name", name] + tests
+                    + (["--library-crates", ",".join(library)] if library else []) + words + ["--output", out, root])
+            try:
+                if out.is_symlink() or out.exists():
+                    out.unlink()
+                status = _prove_exec([str(self.compiler.exe)] + [str(a) for a in argv], self.project.folder,
+                                     self.env(), "list of the foreign functions of `%s`" % name)[0]
+                lines = _contract_lines(out.read_text(encoding="utf-8")) if status == 0 else []
+                if not lines or lines[-1]["reason"] != "contracts-finished":
+                    raise ValueError("no whole list")
+                self.compiler_foreign += [line["path"] for line in lines if line["reason"] == "function"
+                                          and line["implementation"] == "foreign"]
+            except (OSError, ValueError, KeyError, StepTimedOut, SystemExit):
+                self.foreign_unlisted.append(name)
+                return
+            finally:  # read, and no part of the proof
+                with contextlib.suppress(OSError):
+                    out.unlink()
 
     def leaves_tests(self, crate):
         """Whether the `#[test]` functions of CRATE are not proved: it is of another package than yours, and
@@ -12200,19 +12270,30 @@ class Prove:
             print("note: the tests of the package `%s` were not proved (%s), so nothing is said of them; "
                   "`cargo rattle prove -p %s` proves them too" % (left["package"], what, left["package"]),
                   file=sys.stderr)
-        self.assumed, self.assumed_may_lack = _foreign_assumed(self.project, self.args)
+        scanned, doubts = _foreign_assumed(self.project, self.args)
+        listed = list(dict.fromkeys(self.compiler_foreign))
+        bare = {name.replace("r#", "") for name in listed}
+        self.assumed = listed + [name for name in scanned if name.replace("r#", "") not in bare]
+        # also with the compiler's list of every crate: `status` has only the scan
+        self.assumed_may_lack = max(doubts, 1) if self.foreign_unlisted else doubts
+        unscanned = len(bare - {name.replace("r#", "") for name in scanned})
         if self.assumed:
             many = len(self.assumed) != 1
             print("note: proved up to assumptions: %d foreign function%s (%s) %s taken on trust, as the contract that "
-                  "is stated for %s says; `cargo rattle status` lists them"
+                  "is stated for %s says; %s"
                   % (len(self.assumed), "s" if many else "", ", ".join(self.assumed[:3])
-                     + (", ..." if len(self.assumed) > 3 else ""), "are" if many else "is", "them" if many else "it"),
+                     + (", ..." if len(self.assumed) > 3 else ""), "are" if many else "is", "them" if many else "it",
+                     "`cargo rattle status` does not find all of them in the source" if unscanned
+                     else "`cargo rattle status` lists them"),
                   file=sys.stderr)
-        if self.assumed_may_lack:
-            print("note: this list of what is taken on trust may be too short: %d place%s in the source (a macro that holds "
-                  "`extern`, or code that could not be read) may declare foreign functions that are not named here, and a "
-                  "proof takes their contracts on trust too" % (self.assumed_may_lack, "" if self.assumed_may_lack == 1 else "s"),
-                  file=sys.stderr)
+        if self.foreign_unlisted:
+            print("note: this list of what is taken on trust may be too short: the compiler could not list the foreign "
+                  "functions of %s, and a scan of the source may miss some, whose contracts a proof takes on trust too"
+                  % ", ".join("`%s`" % name for name in self.foreign_unlisted), file=sys.stderr)
+        elif doubts:
+            print("note: %d place%s in the source (a macro that holds `extern`, or code that was not read) hide%s what is "
+                  "there from a scan, so the list of `cargo rattle status` may be too short; the one above has what the "
+                  "compiler found" % (doubts, "" if doubts == 1 else "s", "s" if doubts == 1 else ""), file=sys.stderr)
         if self.alone:
             print("note: %s. Some checks run only on a whole program, so rely on a library's contracts through a "
                   "program that is proved." % (

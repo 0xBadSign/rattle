@@ -97,8 +97,25 @@ class Exec:
         self.say_on = None  # (step, text): a step that says this on stderr and succeeds
         self.envs = []  # the environment of each step
         self.after = None  # called with the number of the call, once the call has been recorded
+        # `contract-list` proves nothing and is not a step, so it is kept apart from `calls`
+        self.lists = []  # each such command
+        self.foreign = {}  # {crate: the foreign functions that the compiler names}
+        self.list_ends = None  # None: a whole list; "refused", "nothing" or "cut": no list that counts
 
     def __call__(self, command, cwd, env, what):
+        if command[1] == "contract-list":
+            self.lists.append(list(command))
+            if self.list_ends == "refused":
+                return 1, "", "error: no list\n"
+            if self.list_ends != "nothing":
+                crate = command[command.index("--crate-name") + 1]
+                lines = [{"reason": "function", "version": 1, "path": name, "implementation": "foreign"}
+                         for name in self.foreign.get(crate, [])]
+                if self.list_ends != "cut":
+                    lines.append({"reason": "contracts-finished", "version": 1})
+                path = Path(command[command.index("--output") + 1])
+                path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+            return 0, "", ""
         self.calls.append((list(command), Path(cwd)))
         self.envs.append(dict(env))
         if self.after:
@@ -175,7 +192,7 @@ class TwoAtOnce(ProveBase):
 
         def run(command, cwd, env, what):
             made = self.exec(command, cwd, env, what)
-            if "--tests" in command:
+            if command[1] == "theorem" and "--tests" in command:
                 met.append(theorem.wait(30))
             elif command[1] == "theorem":
                 theorem.set()
