@@ -1,10 +1,13 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
+#[cfg(unix)]
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, Instant};
+#[cfg(unix)]
+use std::time::Duration;
+use std::time::Instant;
 use std::{env, fs, io, process};
 
 use json::Value;
@@ -16,6 +19,7 @@ use crate::lexer::{lex, Kind};
 use crate::lookup::{completions, definitions, Found};
 use crate::place::{path_of, uri_of, Lines};
 use crate::report::{problems, Place};
+#[cfg(unix)]
 use crate::shadow::Shadow;
 use crate::source::Source;
 use crate::symbols::{symbols, Symbol};
@@ -585,11 +589,13 @@ impl Editor {
         self.tell("textDocument/didOpen", path, &format!(r#","text":{text}}}"#));
     }
 
+    #[cfg(unix)]
     fn change(&mut self, path: &str, text: &str) {
         let text = json::encode(&Value::String(text.to_owned()));
         self.tell("textDocument/didChange", path, &format!(r#"}},"contentChanges":[{{"text":"no"}},{{"text":{text}}}]"#));
     }
 
+    #[cfg(unix)]
     /// Starts the check that is due.
     fn start(&mut self) {
         assert_eq!(self.server.tick(self.now), [], "nothing starts before the pause");
@@ -597,6 +603,7 @@ impl Editor {
         self.server.tick(self.now);
     }
 
+    #[cfg(unix)]
     /// What the check that is due led to, as text.
     fn check(&mut self) -> Vec<String> {
         self.now += PAUSE + Duration::from_secs(1);
@@ -1019,10 +1026,12 @@ fn goal_line(file: &str, line: usize, column: usize, status: &str, name: &str, a
     )
 }
 
+#[cfg(unix)]
 fn finished(verdict: &str) -> String {
     format!(r#"{{"reason":"prove-finished","version":1,"verdict":"{verdict}","exit_status":0,"goals":0,"errors":0,"message":null}}"#)
 }
 
+#[cfg(unix)]
 const LIB: &str = "fn f(a: u8) -> u8 {\n    a + 1\n}\n";
 
 #[cfg(unix)]

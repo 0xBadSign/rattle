@@ -39,6 +39,7 @@ impl Folder {
 
     /// `path` as a new folder, for this user alone; an error if anything has the name.
     fn create(path: PathBuf) -> std::io::Result<Folder> {
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
