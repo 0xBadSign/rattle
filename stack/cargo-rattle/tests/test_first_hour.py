@@ -181,6 +181,7 @@ class OverflowGoal(ProveBase):
         self.assertEqual(code, 101, err)
         self.assertIn("help: a goal that starts `overflow_` or `in_bounds-`", err)
         self.assertIn("#![dialect(Rust)]", err)
+        self.assertIn("at the top of src/lib.rt", err)  # a library has no src/main.rt
 
     def test_the_rust_dialect_gets_no_such_line(self):
         code, _, err = self.refused("#![dialect(Rust)]\nfn double(x: u32) -> u32 { x * 2 }\n")

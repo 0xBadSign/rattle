@@ -76,7 +76,9 @@ if sys.version_info < (3, 11):
 
 import argparse
 import base64
+import builtins
 import copy as copy_module
+import contextlib
 import errno
 import hashlib
 import io
@@ -86,6 +88,7 @@ import os
 import posixpath
 import re
 import shutil
+import signal
 import stat
 import struct
 import subprocess
@@ -341,14 +344,66 @@ _TERMINAL_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u20
 _TERMINAL_CONTROL_IN_LINES = re.compile("(?!\n )" + _TERMINAL_CONTROL.pattern)  # each but the line end before an indented line
 
 
-def visible(text):
-    """Text of a manifest, an index or a file name, for the terminal: each control character is U+FFFD, so
-    that it can neither move the cursor nor start a line of its own."""
-    return _TERMINAL_CONTROL.sub("\ufffd", str(text))
+def visible(text, keep=""):
+    """Text that somebody else wrote (a manifest, an index, a source file, a file name, the compiler's words),
+    for the terminal: each control character is U+FFFD, the controls of direction too, so that it can neither
+    move the cursor nor change how a line reads. KEEP names those that the place means to have: with no "\\n"
+    the text cannot start a line of its own, and with it a CR before a line end goes away."""
+    text = str(text)
+    if "\n" in keep:
+        text = text.replace("\r\n", "\n")
+    return _TERMINAL_CONTROL.sub(lambda found: found[0] if found[0] in keep else "\ufffd", text)
+
+
+class _Screen:
+    """sys.stdout or sys.stderr while a command runs: whatever is written as text passes `visible`, so that no
+    message has to remember it. Bytes (`.buffer`) and what a program writes by itself go past it, and so do the
+    colors of `watch`, which writes to `.stream` and cleans what it shows with `_plain`."""
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def write(self, text):
+        self.stream.write(visible(text, "\t\n"))
+        return len(text)
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
+def _unfiltered(stream):
+    """The stream below a `_Screen`: for the output of a program that the command built and ran, and for text
+    with escape sequences of this command's own."""
+    return stream.stream if isinstance(stream, _Screen) else stream
+
+
+def calls(text):
+    """TEXT, with the commands that it names as this user can type them. The installer brings no Cargo, so in a
+    package (`cargo_rattle.py` lies beside this file) on a system whose PATH has no `cargo`, `cargo rattle` is
+    written `cargo-rattle`. The two are of one length, so no layout changes."""
+    here = Path(__file__).resolve()
+    if (sys.argv[1:2] == ["rattle"] or not here.with_name("cargo_rattle.py").is_file()
+            or which_on_path("cargo.exe" if IS_WINDOWS else "cargo") is not None):
+        return text
+    return text.replace("cargo rattle", "cargo-rattle")
+
+
+def print(*words, **how):
+    """`print`, with `calls` for every text but a line of JSON."""
+    builtins.print(*[calls(w) if type(w) is str and not w.startswith("{") else w for w in words], **how)
+
+
+def unprefixed(text):
+    """TEXT of a `die`, without the name in front of it, in either spelling of `calls`."""
+    return re.sub(r"^cargo[ -]rattle: ", "", text)
 
 
 def die(msg):
-    sys.exit("cargo rattle: %s" % _TERMINAL_CONTROL_IN_LINES.sub("\ufffd", str(msg)))
+    sys.exit(calls("cargo rattle: %s" % _TERMINAL_CONTROL_IN_LINES.sub("\ufffd", str(msg))))
 
 
 def sha256_file(path):
@@ -963,7 +1018,8 @@ def cmd_proof_status(args):
     root = Path.cwd()
     rt = root / "rattle.toml"
     if not rt.exists():
-        die("no rattle.toml in %s" % root)
+        die("no rattle.toml in %s%s" % (root, ": `proof-status` reads the receipts that such a file records. What "
+            "`prove` proved of this package: `cargo rattle status`" if (root / MANIFEST).is_file() else ""))
     t, pkg = _package_table(rt)
     proved = pkg.get("proved", False)
     if not isinstance(proved, bool):
@@ -2914,6 +2970,7 @@ class IndexSource:
     https:// address that serves its files."""
 
     def __init__(self, where):
+        self.theirs = _index_theirs  # a project's settings gave the address
         if where is None:  # no index was chosen: the first thing that reads it says so
             self.where, self.local, self.known = None, False, False
             return
@@ -2924,21 +2981,39 @@ class IndexSource:
         if not self.local and not where.endswith("/"):
             self.where += "/"
         self.known = self.local
+        if self.local:
+            self._stay_here(where)
         if self.local and not Path(where).is_dir():
             raise Refusal("index-missing", "%s is not a folder: the index is a checkout of "
                           "rattle-foundation/crates-index, or the https:// address that serves "
                           "its files" % q(where, 100))
 
+    def _stay_here(self, path):
+        """Ends the command if a folder that a project chose has a link on the way to PATH that leads to
+        another computer: Windows follows it, and sends your credentials there."""
+        link = _link_to_another_computer(path) if self.theirs else None
+        if link is not None:
+            raise Refusal("index-link", "%s is a link to another computer, in the index that a project's "
+                          "settings give: nothing is read through it" % q(str(link), 200))
+
     def _chosen(self):
+        global _index_note
         if self.where is None:
             raise Refusal("index-none", _no_index_words or "no package index is chosen")
+        if _index_note is not None:
+            print("cargo rattle: %s" % visible(_index_note), file=sys.stderr)
+            _index_note = None
 
     def read(self, rel):
         """The bytes of a file of the index, or None if there is none."""
         self._chosen()
         if self.local:
             path = Path(self.where) / rel
-            return path.read_bytes() if path.is_file() else None
+            self._stay_here(path)
+            if not path.is_file():
+                return None
+            with open(path, "rb") as f:  # a project's settings can name the folder
+                return f.read(MOST_FILE + 1)
         data = fetch(self.where + rel, MOST_FILE + 1, missing_ok=True)
         if data is None:
             self.require()
@@ -2963,8 +3038,34 @@ class IndexSource:
         self._chosen()
         if not self.local:
             return None
+        if self.theirs:  # before the search below, which follows links
+            packages = Path(self.where) / "packages"
+            self._stay_here(packages)
+            for folder, folders, files in os.walk(packages):
+                for name in folders + files:
+                    self._stay_here(Path(folder) / name)
         return [p.stem for p in sorted((Path(self.where) / "packages").glob("*/*.json"))
                 if _INDEX_NAME.fullmatch(p.stem)]
+
+
+def _link_to_another_computer(path):
+    """The first link on the way to PATH that leads to another computer, or None. Only the links themselves
+    are read, so nothing is opened where they lead."""
+    parts = Path(os.path.abspath(path)).parts
+    at, rest, links = Path(parts[0]), list(parts[1:]), 0
+    while rest:
+        step = at / rest.pop(0)
+        try:
+            target = os.readlink(step)
+        except (OSError, ValueError):  # not a link
+            at = step
+            continue
+        target, links = _plain_path(target), links + 1
+        if is_other_computer(target) or links > 40:
+            return step
+        there = Path(os.path.normpath(os.path.join(step.parent, target))).parts
+        at, rest = Path(there[0]), list(there[1:]) + rest
+    return None
 
 
 def package_path(name):
@@ -3060,7 +3161,9 @@ def read_reserved(index):
 
 # --- Settings: `.rattle/config.toml`, as Cargo has `.cargo/config.toml`. Read from the
 # folder you are in and every folder above it, then from your home folder; the nearest
-# file wins, key by key. It names other indexes and gives commands short names. A build
+# file wins, key by key, except that a project replaces neither your own alias nor your own
+# `registry.default`, and that two defaults which name different indexes stop what would read the
+# index through one. It names other indexes and gives commands short names. A build
 # never reads it: what it chooses ends up in Rattle.json, as a url and a sha256.
 
 CONFIG_FILE = (".rattle", "config.toml")
@@ -3087,8 +3190,19 @@ def _home():
 def read_config(folder, home):
     """{"alias": {NAME: [ARG...]}, "registries": {NAME: INDEX}, "default": NAME or None}
     from the settings files of FOLDER, or die with the file and the key that is wrong. An
-    unknown key gets a warning, as in Cargo."""
-    config = {"alias": {}, "registries": {}, "default": None}
+    unknown key gets a warning, as in Cargo.
+
+    The file in your home folder is your own; every other one is a project's. Your own alias
+    and your own `registry.default` (with the index that your file gives that name) win over a
+    project's. "from" says which file each entry is from, "theirs" which aliases are a
+    project's, "replaced" what to say of an alias, "moved" of a registry. "conflict" is None, or
+    ((NAME, INDEX, file) of your own default, the same of the project's) when the two defaults
+    name different indexes."""
+    config = {"alias": {}, "registries": {}, "default": None, "theirs": {}, "replaced": {},
+              "moved": {}, "conflict": None, "from": {"alias": {}, "registries": {}, "default": None}}
+    says = config["from"]
+    mine = {"alias": {}, "registries": {}, "default": None}  # what your own file says
+    theirs = {"registries": {}, "default": None}  # what the projects' files say, the nearest first
     own = None if home is None else Path(home).resolve().joinpath(*CONFIG_FILE)
     for path in config_files(folder, home):
         try:
@@ -3109,7 +3223,10 @@ def read_config(folder, home):
             if type(words) is not list or not words or any(type(w) is not str for w in words):
                 die("`alias.%s` of %s has to be a text or a list of texts, and not empty"
                     % (name, path))
-            config["alias"].setdefault(name, words)
+            if name not in config["alias"]:
+                config["alias"][name], says["alias"][name] = words, path
+            if path == own:
+                mine["alias"][name] = words
         for name, value in data["registries"].items():
             index = value.get("index") if type(value) is dict else None
             if type(index) is not str or not index:
@@ -3132,13 +3249,140 @@ def read_config(folder, home):
             if "://" not in index:
                 # From the folder that holds `.rattle`, as Cargo reads a path in its file.
                 index = str(path.parent.parent / index)
-            config["registries"].setdefault(name, index)
+            if name not in config["registries"]:
+                config["registries"][name], says["registries"][name] = index, path
+            if path == own:
+                mine["registries"][name] = index
+            else:
+                theirs["registries"].setdefault(name, index)
         default = data["registry"].get("default")
         if default is not None and type(default) is not str:
             die("`registry.default` of %s has to be a text" % path)
-        if config["default"] is None:
-            config["default"] = default
+        if config["default"] is None and default is not None:
+            config["default"], says["default"] = default, path
+        if path == own:
+            mine["default"] = default
+        elif theirs["default"] is None and default is not None:
+            theirs["default"] = (default, path)
+    for name, words in mine["alias"].items():
+        if config["alias"][name] != words:
+            config["replaced"][name] = ("`alias.%s` of %s is not used: a project may not replace your own "
+                                        "alias, the one in %s" % (name, says["alias"][name], own))
+        config["alias"][name], says["alias"][name] = words, own
+    config["theirs"] = {name: path for name, path in says["alias"].items() if path != own}
+    name = mine["default"]
+    if name is not None:
+        if theirs["default"] is not None:
+            other, file = theirs["default"]
+            here = mine["registries"].get(name) or known_index(name) or theirs["registries"].get(name)
+            there = theirs["registries"].get(other) or mine["registries"].get(other) or known_index(other)
+            if not _same_index(here, there) and not (name == other and here is None):
+                config["conflict"] = ((name, here, own), (other, there, file))
+        config["default"], says["default"] = name, own
+        if name in mine["registries"]:
+            if config["registries"][name] != mine["registries"][name]:
+                config["moved"][name] = ("`registries.%s` of %s is not used: a project may not move your "
+                                         "`registry.default`, which %s gives" % (name, says["registries"][name], own))
+            config["registries"][name], says["registries"][name] = mine["registries"][name], own
     return config
+
+
+def _same_index(one, other):
+    """Whether two addresses or folders of an index are one. None, a name that no file gives, is none."""
+    if one is None or other is None:
+        return False
+    if "://" in one or "://" in other:
+        return one.rstrip("/") == other.rstrip("/")
+    return os.path.normcase(os.path.abspath(one)) == os.path.normcase(os.path.abspath(other))
+
+
+def _takes_from_an_index(args):
+    """Whether the command reads an index or sends to one: all that have --registry, but `add`
+    of a URL or of a folder."""
+    if args.cmd != "add":
+        return True
+    return args.path is None and args.url is not None and not re.match(r"^(https://|file:///)", args.url)
+
+
+def _refuse_two_defaults(conflict):
+    """Ends the command: your `registry.default` and the project's name different indexes, and
+    which one was meant is not ours to guess. A private package's name must not reach the other."""
+    (name, here, own), (other, there, file) = conflict
+
+    def plain(text):  # a word that may be printed inside a command to copy
+        return text is not None and re.fullmatch(r"[A-Za-z0-9._~:/\\+=,@-]+", text) is not None
+
+    ways = []
+    for key, address, shadowed in ((name, here, False), (other, there, other == name)):
+        if not shadowed and plain(key):
+            ways.append("--registry %s" % key)
+        elif plain(address):
+            ways.append("--index %s" % address)
+    die("`registry.default` of yours and of this project name different indexes, so nothing was fetched or sent\n"
+        "  yours:          %s (%s), as %s says\n"
+        "  the project's:  %s (%s), as %s says\n"
+        "  for this command, add %s\n"
+        "  for good, change `registry.default` in %s, or take it out there: then the project's counts, and is named"
+        % (visible(name), visible(here or "no index given"), visible(own), visible(other),
+           visible(there or "no index given"), visible(file), " or ".join(ways) or "--index INDEX", visible(own)))
+
+
+# What an alias of a project may not run: these change your tools or what you installed. With
+# `--submit`, the commands of _SENDS send something with your own GitHub login.
+_NOT_FOR_A_PROJECT = ("toolchain", "install", "uninstall")
+_SENDS = ("publish", "yank", "unyank")
+
+
+def _flag_among(words, flags):
+    """The one of FLAGS that WORDS pass, also cut short, as argparse takes it; else None.
+    What follows `--` is not for cargo-rattle."""
+    for word in words:
+        if word == "--":
+            break
+        flag = word.partition("=")[0]
+        for full in flags:
+            if len(flag) > 2 and full.startswith(flag):
+                return full
+    return None
+
+
+def _network_path_among(words):
+    """The first path on another computer that the command line WORDS pass, or None. A label of Bazel starts
+    with `//` too: it may follow `--target` or `--bin`, or filter the tests."""
+    before = ""
+    for word in words:
+        flag, _, given = word.partition("=") if word.startswith("-") else (before, "", word)
+        label = flag in ("--target", "--bin") or (words[0] == "test" and not flag.startswith("-"))
+        if is_other_computer(given) and not label:
+            return given
+        before = word if word.startswith("-") and "=" not in word else ""
+    return None
+
+
+def _check_project_alias(name, path, argv, words):
+    """Ends the command if ARGV, what the alias NAME of the project's file PATH came to, holds
+    something that a project may not choose for you. WORDS is how many of ARGV are from aliases:
+    what you typed after them is your own."""
+    command, ours = argv[0], argv[:words]
+    flag = _flag_among(ours, ("--compiler", "--index"))
+    far = _network_path_among(ours)
+    if far is not None:
+        why = "has %s, a path on another computer" % far
+    elif flag is not None:
+        why = "has `%s`: an alias of a project may not choose the compiler or the index" % flag
+    elif command.startswith("-"):
+        why = "starts with `%s`: an alias of a project has to start with a command" % command
+    elif command in _NOT_FOR_A_PROJECT:
+        why = "runs `%s`: an alias of a project may not change your tools or settings" % command
+    elif command in _SENDS and _flag_among(ours, ("--submit",)):
+        why = "runs `%s --submit`: an alias of a project may not send anything with your GitHub login" % command
+    else:
+        return
+    # A command to copy: only words that no shell acts on are printed.
+    plain = far is None and all(re.fullmatch(r"[A-Za-z0-9._:/+=,@-]+", word) for word in argv)
+    shown = " ".join(argv) if plain else "%s ..." % (command if command.isalpha() else "COMMAND")
+    die("`alias.%s` of %s %s. To run it, type the command yourself, if you trust it: cargo rattle %s"
+        % (name, path, why, shown))
 
 
 def _config_warning(path, key):
@@ -3151,6 +3395,8 @@ def known_index(name):
 
 
 _no_index_words = None  # what is said when a command reads an index and none was chosen
+_index_note = None  # which index a project's settings chose, said when the index is first read
+_index_theirs = False  # whether a project's settings gave the address of the chosen index
 
 
 def no_index_words(args):
@@ -3185,15 +3431,19 @@ def choose_index(args, config):
     (a known name stands for its address), else the index of --registry, else that of
     `registry.default`, else the public one of the command. A command that has none
     (`add`, `search`, `update`) gets `args.index = None`, and says what to do when it reads."""
-    global _no_index_words
-    _no_index_words = None
+    global _no_index_words, _index_note, _index_theirs
+    _no_index_words = _index_note = None
+    _index_theirs = False
     if args.index is not None:
         if args.registry is not None:
             die("--index and --registry cannot be used together")
         if known_index(args.index):  # a folder of that name here (a clone may bring one) is not it: ./NAME is
             args.registry, args.index = args.index, known_index(args.index)
         return
-    name = args.registry if args.registry is not None else config["default"]
+    by_default = args.registry is None
+    name = config["default"] if by_default else args.registry
+    if by_default and config["conflict"] is not None and _takes_from_an_index(args):
+        _refuse_two_defaults(config["conflict"])
     if name is None:
         args.index = args.public_index
         if args.index is None:
@@ -3207,18 +3457,35 @@ def choose_index(args, config):
         known = sorted(set(config["registries"]) | {n for n, _a, _w in KNOWN_INDEXES})
         die("no registry %s: a .rattle/config.toml has to give its index, as [registries.%s] "
             "index = \"...\"; known here: %s" % (q(name), name, ", ".join(known)))
+    if name in config["moved"]:
+        print("cargo rattle: warning: %s" % visible(config["moved"][name]), file=sys.stderr)
+    # An index that a project chose, by its name or by its address, is named to whoever reads from it.
+    own = None if _home() is None else Path(_home()).resolve().joinpath(*CONFIG_FILE)
+    chose = [config["from"]["registries"].get(name), config["from"]["default"] if by_default else None]
+    _index_theirs = chose[0] is not None and chose[0] != own
+    for path in chose:
+        if path is not None and path != own:
+            _index_note = "the index is %s (%s), as %s says" % (name, args.index, path)
+            break
 
 
-def expand_alias(argv, commands, aliases):
+def expand_alias(argv, commands, aliases, theirs={}, replaced={}):
     """ARGV with an alias in the place of the command replaced by what it stands for. A
-    command that exists is never replaced, so an alias cannot change what one does."""
-    seen = []
+    command that exists is never replaced, so an alias cannot change what one does. An alias
+    of THEIRS (a project's, by name, with its file) may not do all that yours may."""
+    seen, typed = [], len(argv) - 1
     while argv and argv[0] not in commands and argv[0] in aliases:
         if argv[0] in seen:
             die("the alias `%s` never ends in a command: %s"
                 % (seen[0], " -> ".join(seen + [argv[0]])))
         seen.append(argv[0])
+        if argv[0] in replaced:
+            print("cargo rattle: warning: %s" % visible(replaced[argv[0]]), file=sys.stderr)
         argv = aliases[argv[0]] + argv[1:]
+    for name in seen:  # also when it goes on through an alias of yours
+        if name in theirs:
+            _check_project_alias(name, theirs[name], argv, len(argv) - typed)
+            break
     return argv
 
 
@@ -4312,7 +4579,7 @@ class _TestRun:
                         out.write(chunk)
                         out.flush()
                     else:
-                        sys.stdout.write(chunk.decode("utf-8", "replace"))
+                        _unfiltered(sys.stdout).write(chunk.decode("utf-8", "replace"))
                 except OSError:
                     pass  # nobody reads any more: go on reading, so that the test can end
         pipe.close()
@@ -4383,7 +4650,7 @@ class _TestRun:
                 print(mark, end="", flush=True)
                 return
             note = " - should panic" if test[2] == "panics" else ""
-            print("test %s%s ... %s" % (test[1], note, word), flush=True)
+            print("test %s%s ... %s" % (test[1], note, visible(word)), flush=True)
 
 
 def report_tests(results, filtered_out, seconds, opts):
@@ -4395,14 +4662,14 @@ def report_tests(results, filtered_out, seconds, opts):
     if shown:
         print("\nsuccesses:\n")
         for test, _, output, _ in shown:
-            print("---- %s stdout ----\n%s" % (test[1], output))
+            print("---- %s stdout ----\n%s" % (test[1], output), file=_unfiltered(sys.stdout))
         print("\nsuccesses:\n" + "".join("    %s\n" % r[0][1] for r in shown).rstrip("\n"))
     if failed:
         print("\nfailures:\n")
         for test, _, output, note in failed:
             text = output + (note + "\n" if note else "")
             if text:
-                print("---- %s stdout ----\n%s" % (test[1], text))
+                print("---- %s stdout ----\n%s" % (test[1], text), file=_unfiltered(sys.stdout))
         print("\nfailures:\n" + "".join("    %s\n" % r[0][1] for r in failed).rstrip("\n"))
     print("\ntest result: %s. %d passed; %d failed; %d ignored; 0 measured; %d filtered out; finished in %.2fs\n"
           % ("FAILED" if failed else "ok", sum(r[1] is True for r in results), len(failed),
@@ -4428,8 +4695,9 @@ def run_package_tests(args):
     if args.doc:
         if args.lib or args.bin or args.bins or args.test or args.tests:
             die("--doc runs only the doc tests, so it takes no --lib, --bin, --test or --tests")
+        list_only = _doc_list_only(args)
         args.filter = opts.filters[0] if opts.filters else None
-        return run_doc_command(args)
+        return run_doc_command(args, list_only=list_only)
     job = Build(args, "test")
     job.extra_sums = {}
     targets = test_targets(job.project, args)
@@ -4526,7 +4794,10 @@ def cmd_test(args):
                     and "crates" in _json_object(package / MANIFEST)):
         return run_package_tests(args)
     if args.doc:
-        return run_doc_command(args)
+        list_only = _doc_list_only(args)
+        if args.filter and args.filter.startswith("-"):
+            args.filter = None
+        return run_doc_command(args, list_only=list_only)
     for name in ("lib", "bin", "bins", "test", "tests", "json", "release", "unchecked", "no_fail_fast",
                  "target_dir", "example", "examples", "bench", "benches", "all_targets"):
         if getattr(args, name, None):
@@ -5010,7 +5281,19 @@ def run_doc_test(test, compiler, crates, folder, index, features=None):
     return "ok", ""
 
 
-def run_doc_command(args, only_if_package=False):
+def _doc_list_only(args):
+    """For `test --doc`: True for `-- --list`, which names the examples and runs none. Ends the command for a
+    wish to run none, or not all, that the doc tests cannot grant: they would run code that was not asked for."""
+    if getattr(args, "no_run", False):
+        die("--doc takes no --no-run: a doc example is built and run in one step (`-- --list` names them)")
+    words = [w for w in [getattr(args, "filter", None), *getattr(args, "rest", [])] if w]
+    for word in words:
+        if word.partition("=")[0] in ("--ignored", "--exact", "--skip"):
+            die("the doc tests take no %s: a name filters them" % word.partition("=")[0])
+    return "--list" in words
+
+
+def run_doc_command(args, only_if_package=False, list_only=False):
     """The doc tests of the package that you are in; exit 101 if one fails."""
     package = package_root(Path.cwd().resolve())
     if package is None:
@@ -5019,6 +5302,13 @@ def run_doc_command(args, only_if_package=False):
         die("no %s in %s or above it: doc tests belong to a package" % (MANIFEST, Path.cwd()))
     if getattr(args, "locked", False) and not only_if_package:
         check_locked(package, None)
+    if list_only:
+        tests = [t for found in collect_doc_tests(package).values() for t in found
+                 if not args.filter or args.filter in t.name]
+        for test in tests:
+            print("%s: test" % visible(test.name))
+        print("\n%d test%s, 0 benchmarks" % (len(tests), "" if len(tests) == 1 else "s"))
+        return
     passed, failed, ignored = run_doc_tests(package, args)
     if not (passed or failed or ignored) and not only_if_package:
         print("cargo rattle: no doc tests in %s" % package)
@@ -5091,7 +5381,9 @@ def run_doc_tests(package, args):
         if failures:
             print("\nfailures:")
             for test, text in failures:
-                print("\n---- %s stdout ----\n%s" % (visible(test.name), text.rstrip()))
+                print("\n---- %s stdout ----" % visible(test.name))
+                built = text.startswith("the example did not compile")  # the compiler's words, else the example's
+                print(text.rstrip(), file=sys.stdout if built else _unfiltered(sys.stdout))
             print("\nfailures:")
             for test, _ in failures:
                 print("    %s" % visible(test.name))
@@ -5328,6 +5620,7 @@ def _run_failure(shown, status, text):
 
 def run_bench(name, program, package, seconds_warming, size, micro):
     """Warm `program` up, time `size` runs and print the report. Returns an error text, or None."""
+    name = visible(name)  # of a file in benches/
     print("Benchmarking %s: Warming up for %s" % (name, format_time(seconds_warming * 1e9)
                                                   if seconds_warming else "0 s (one run)"))
     try:
@@ -9227,14 +9520,14 @@ def _tools_problem(record, option):
     try:
         compiler = locate_compiler(option)
     except SystemExit as e:
-        return "the compiler that proved it cannot be found (%s)" % str(e.code).replace("cargo rattle: ", "", 1)
+        return "the compiler that proved it cannot be found (%s)" % unprefixed(str(e.code))
     if compiler is None:
         return "no compiler was found to check the one that proved it (name it with --compiler)"
     try:
         kit = Kit.load(compiler)
     except SystemExit as e:
         return "the proof kit beside %s cannot be used: %s" % (
-            compiler.exe, str(e.code).replace("cargo rattle: ", "", 1))
+            compiler.exe, unprefixed(str(e.code)))
     if kit.data["compiler_sha256"] != record["compiler_sha256"]:
         return "the compiler %s is not the one that proved it" % compiler.exe
     if kit.json_sha != record["kit_sha256"]:
@@ -9457,7 +9750,7 @@ def status_text(report):
     if s["not-compiled"]:
         out.append("%d not compiled: the proof does not name them, and they are under a `cfg`" % s["not-compiled"])
     if s["tests"]:
-        out.append("%d #[test] functions are not counted" % s["tests"])
+        out.append("%d #[test] function%s not counted" % (s["tests"], " is" if s["tests"] == 1 else "s are"))
     if report["assumptions"]:
         out.append("assumed, not proved:")
         out += ["  %s (%s:%d, extern \"%s\")" % (a["name"], a["file"], a["line"], a["abi"])
@@ -9476,7 +9769,9 @@ def cmd_status(args):
     report = status_report(project, target_dir(project, args), getattr(args, "all", False),
                            getattr(args, "compiler", None))
     if getattr(args, "json", False):
-        print(json.dumps(report, indent=2, ensure_ascii=False))
+        # JSON has escapes for what is in its strings: the data is the same, and no control character is raw.
+        print(_TERMINAL_CONTROL.sub(lambda found: "\n" if found[0] == "\n" else "\\u%04x" % ord(found[0]),
+                                    json.dumps(report, indent=2, ensure_ascii=False)))
     else:
         print(status_text(report))
 
@@ -9725,8 +10020,8 @@ def contracts_text(lines):
     for line in lines:
         if line["reason"] == "crate":
             out += ["", "%s (%s)" % (line["crate"], "program" if line["kind"] == "bin" else "library")]
-        if line["reason"] != "function":
-            continue
+        if line["reason"] != "function" or line["from_macro"] and "::__default_allocator::" in line["path"]:
+            continue  # the allocator of `std`: nobody wrote it, and it is in every program
         at = line["at"] or {}
         notes = [note for note, holds in (
             ("from a macro", line["from_macro"]), ("only in tests", line["test_only"]),
@@ -9736,7 +10031,8 @@ def contracts_text(lines):
             ("the clauses of `%s` are not known here" % line["contract_from"], not line["clauses_complete"])) if holds]
         out += ["", "  %s  %s:%s%s" % (line["path"], at.get("file"), at.get("line"),
                                          "  (%s)" % "; ".join(notes) if notes else "")]
-        out += ["      " + text for text in ["#[%s]" % mark for mark in line["marks"]] + line["header"].split("\n")]
+        header = line["header"].replace("\r\n", "\n").split("\n")
+        out += ["      " + text for text in ["#[%s]" % mark for mark in line["marks"]] + header]
         for clause in line["clauses"]:
             head = clause["kind"] + ("*" if clause["starred"] else "") + (" " + clause["name"] if clause["name"] else "")
             values = ", ".join("%s = %s" % pair for pair in clause["values"].items())
@@ -9747,7 +10043,7 @@ def contracts_text(lines):
                 out += ["          %s {" % head]
                 out += ["              " + line.strip() for line in clause["text"].split("\n")]
                 out.append("          }" + values)
-    return "\n".join(out[1:])
+    return "\n".join(visible(text, "\t") for text in out[1:])  # each entry is one line
 
 
 def cmd_contracts(args):
@@ -10961,8 +11257,10 @@ class Prove:
         if _NEEDS_BOUND.search(joined) and source_dialect(self.project.folder) == "plain":
             print("help: a goal that starts `overflow_` or `in_bounds-` asks you to show that this sum, product "
                   "or index stays in range: bound the arguments in a `requires`, or put `#![dialect(Rust)]` "
-                  "at the top of src/main.rt, where no proof of them is asked (they panic at run time, as they do in "
-                  "every build that is not `--unchecked`)", file=sys.stderr)
+                  "at the top of %s, where no proof of them is asked (they panic at run time, as they do in "
+                  "every build that is not `--unchecked`)"
+                  % ("src/main.rt" if (self.project.folder / "src" / "main.rt").is_file() else "src/lib.rt"),
+                  file=sys.stderr)
         if _NEEDS_UNCONFINED.search(joined):
             print("help: put `#[unconfined]` above the function that the error names (a package from "
                   "`cargo rattle new` marks `main` so): it may then print, and no contract speaks for it",
@@ -11422,11 +11720,11 @@ class Prove:
         alone = proof_words + self.antt_words(crate, "--spec", "specs", spec_option)
         tests = (["theorem", "--crate-name", name, "--tests", "--output", pc.tests]
                  + feats + self.common(item) + iface + contract_words + alone + ["--untracked", root],
-                 self.project.folder, "theorem of the tests of `%s`" % name, [pc.tests])
+                 self.project.folder, "proof of `%s` with its tests" % name, [pc.tests])
         if crate.kind == "bin":
             self.run_two(tests, (["theorem", "--crate-name", name, "--output", pc.theorem]
                                  + feats + self.common(item) + iface + contract_words + alone + ["--untracked", root],
-                                 self.project.folder, "theorem of `%s`" % name, [pc.theorem]))
+                                 self.project.folder, "proof of `%s`" % name, [pc.theorem]))
             return
         lib_words = (["--library-crates", ",".join(library)] if library else [])
         self.run_two(tests, (["contracts", "--crate-name", name] + feats + lib_words + ["--output", pc.contracts]
@@ -11438,7 +11736,7 @@ class Prove:
         own = contract_words + ["--contracts", pc.contracts]
         self.run_step(["theorem", "--crate-name", name, "--then-typing", "--output", pc.theorem]
                       + feats + self.common(item) + iface + own + proof_words + ["--untracked", root],
-                      self.project.folder, "theorem of `%s`" % name, [pc.theorem])
+                      self.project.folder, "proof of `%s`" % name, [pc.theorem])
         below = []
         for d in item["deps"]:
             for c in self.postorder_contracts(d):
@@ -11752,7 +12050,7 @@ class Prove:
                   file=sys.stderr)
         print("note: this rests on this compiler's own checker, which is not itself verified, and on the "
               "logic and the standard library's proofs, which are %s. It says that the code meets its "
-              "contracts (specs/), and nothing about whether they say enough: read them." % what,
+              "contracts (`requires`, `ensures`, and specs/ if there is one), and nothing about whether they say enough: read them." % what,
               file=sys.stderr)
         if source_dialect(self.project.folder) == "rust":
             print(RUST_DIALECT_NOTE, file=sys.stderr)
@@ -13027,7 +13325,8 @@ def _prove_fill(args, job):
         files, why = module.fill(folder, os.path.abspath(__file__), compiler=str(job.compiler.exe.parent),
                                  options=options, threads=min(2, job.threads),
                                  parallel=max(1, min(4, job.threads // 2)),
-                                 seconds=getattr(args, "fill_seconds", None) or module.SECONDS)
+                                 seconds=getattr(args, "fill_seconds", None) or module.SECONDS,
+                                 preexec=_die_with_parent())  # no trial outlives this process, however it ends
         if files is None:
             print("note: --fill wrote nothing: %s" % why, file=sys.stderr)
             return None
@@ -13039,24 +13338,122 @@ def _prove_fill(args, job):
     return files, old
 
 
+# The record of the guesses that lie unproved in proofs/, in the project. It is there for a `prove` that was killed
+# too hard to put proofs/ back. A cloned project can bring one, so it only ever leads to a note.
+_FILL_PENDING = "target/fill-pending"  # a line with the process id, then a line `SHA-256 NAME` for each file
+
+
+@contextlib.contextmanager
+def _stop_unwinds():
+    """SIGTERM and SIGHUP stop as Ctrl+C does, so the `finally` that puts proofs/ back runs. A signal that
+    somebody has set to be ignored (`nohup`) stays so."""
+    def stop(*_):
+        raise KeyboardInterrupt
+
+    was = {}
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        if number is not None and signal.getsignal(number) == signal.SIG_DFL:
+            try:
+                was[number] = signal.signal(number, stop)
+            except ValueError:  # not the main thread
+                pass
+    try:
+        yield
+    finally:
+        for number, handler in was.items():
+            signal.signal(number, handler)
+
+
+@contextlib.contextmanager
+def _not_to_be_stopped():
+    """While proofs/ is put back, a second Ctrl+C or SIGTERM does not leave it half done."""
+    was = {}
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        if number is not None:
+            try:
+                was[number] = signal.signal(number, signal.SIG_IGN)
+            except ValueError:
+                pass
+    try:
+        yield
+    finally:
+        for number, handler in was.items():
+            if handler is not None:
+                signal.signal(number, handler)
+
+
+def _fill_record(folder, new):
+    """Note which bytes `--fill` is about to write into proofs/, or with NEW None, that none are pending."""
+    record = Path(folder) / _FILL_PENDING
+    try:
+        if is_link(record.parent) or is_link(record):
+            return
+        if new is None:
+            record.unlink(missing_ok=True)
+            return
+        record.parent.mkdir(exist_ok=True)
+        sums = ["%s %s\n" % (hashlib.sha256(data).hexdigest(), name) for name, data in new.items()]
+        record.write_bytes(("%d\n%s" % (os.getpid(), "".join(sums))).encode("ascii"))
+    except OSError:
+        pass  # without the record the proof is the same, only a killed run is not told of
+
+
+def _fill_leftovers(folder):
+    """Say which files of proofs/ are guesses that a killed `prove --fill` left there and nobody has changed."""
+    record = Path(folder) / _FILL_PENDING
+    if not sys.platform.startswith("linux"):  # `prove` is for Linux, and elsewhere `os.kill` can't ask for a process
+        return
+    try:
+        if is_link(record.parent) or is_link(record) or not record.is_file():
+            return
+        with open(record, "rb") as f:
+            first, *rest = f.read(4096).decode("ascii").splitlines()
+        pid, sums = int(first), {name: digest for digest, _, name in (line.partition(" ") for line in rest)}
+        if pid > 0:
+            try:
+                os.kill(pid, 0)
+                return  # that run is still going
+            except ProcessLookupError:
+                pass
+        left = []
+        for name in ("Invariants.antt", "Lib.antt"):
+            path = Path(folder) / "proofs" / name
+            if (not is_link(path.parent) and not is_link(path) and path.is_file()
+                    and hashlib.sha256(path.read_bytes()).hexdigest() == sums.get(name)):
+                left.append("proofs/" + name)
+        record.unlink()
+    except (OSError, ValueError, OverflowError):
+        return
+    if left:
+        print("note: %s: unproved guesses that a stopped `prove --fill` left there, not changed since. To have the "
+              "proofs/ of before, delete proofs/Invariants.antt and make proofs/Lib.antt the one line `%s`"
+              % (" and ".join(left), DEFAULT_TACTIC), file=sys.stderr)
+
+
 def _prove_filled(args, proofs, files, old):
     """Write FILES into PROOFS and prove as usual. That run alone says whether the package is proved; if it does
     not end so, each file is again as OLD has it."""
     new = {name: text.encode("utf-8") for name, text in files.items()}
     proved = False
-    try:
-        for name in sorted(new):
-            try:
-                write_plain(proofs / name, new[name])
-            except OSError as e:
-                die("--fill could not write %s: %s" % (proofs / name, e.strerror or e))
-        cmd_prove(args)
-        proved = True
-        print("note: --fill wrote proofs/%s; they are yours to read and keep" % " and proofs/".join(sorted(new)),
-              file=sys.stderr)
-    finally:
-        if not proved:
-            _prove_unfill(proofs, new, old)
+    with _stop_unwinds():
+        try:
+            _fill_record(proofs.parent, new)
+            for name in sorted(new):
+                try:
+                    write_plain(proofs / name, new[name])
+                except OSError as e:
+                    die("--fill could not write %s: %s" % (proofs / name, e.strerror or e))
+            cmd_prove(args)
+            proved = True
+            print("note: --fill wrote proofs/%s; they are yours to read and keep" % " and proofs/".join(sorted(new)),
+                  file=sys.stderr)
+        finally:
+            with _not_to_be_stopped():
+                if not proved:
+                    _prove_unfill(proofs, new, old)
+                _fill_record(proofs.parent, None)
 
 
 def _prove_unfill(proofs, new, old):
@@ -13100,6 +13497,7 @@ def cmd_prove(args):
         die("--fill-seconds must be a positive number")
     try:
         job = Prove(args)
+        _fill_leftovers(job.project.folder)
         order, results = job.run()
     except KeyboardInterrupt:
         print("\ninterrupted", file=sys.stderr)
@@ -13644,14 +14042,19 @@ def _st_constructors(functions):
     return found
 
 
+_ST_MOST_FIELDS = 32  # of a struct that `strength` makes values of
+
+
 class _StTypes:
     def __init__(self, structs, numbers, consts=None, closed=(), defs=None, models=(), enums=None, ctors=None):
         self.structs, self.numbers, self.consts = structs, numbers, consts or {}
         self.closed = set(closed)  # structs with a field that is not `pub`
         self.defs, self.models = defs or {}, set(models)
         self.enums, self.ctors = enums or {}, ctors or {}
+        self.made = {}  # (type, depth): what `values` found, or why it found nothing
 
-    def carries(self, kind, seen=()):
+    def carries(self, kind, seen=None):
+        seen = set() if seen is None else seen  # each type once: what it holds is the same on every way
         """What in a value of this type can be changed without the value being compared, or None."""
         found = _ST_BORROWS.search(kind) or next(
             (m for m in _ST_SHARED.finditer(kind) if m.group(0) not in self.defs), None)
@@ -13660,22 +14063,25 @@ class _StTypes:
         for name, borrowed in re.findall(r"\b([A-Za-z_]\w*)\b(\s*<\s*')?", kind):
             if name in self.defs:
                 if name not in seen:
+                    seen.add(name)
                     for inner in self.defs[name]:
-                        found = self.carries(inner, seen + (name,))
+                        found = self.carries(inner, seen)
                         if found:
                             return found
             elif borrowed:
                 return name  # a type of another package that borrows: what it may change isn't known
         return None
 
-    def modeled(self, kind, seen=()):
+    def modeled(self, kind, seen=None):
+        seen = set() if seen is None else seen  # each type once: what it holds is the same on every way
         """A type with a model that a value of this type is made of, or None."""
         for name in re.findall(r"\w+", kind):
             if name in self.models:
                 return name
             if name in self.defs and name not in seen:
+                seen.add(name)
                 for inner in self.defs[name]:
-                    found = self.modeled(inner, seen + (name,))
+                    found = self.modeled(inner, seen)
                     if found:
                         return found
         return None
@@ -13704,14 +14110,16 @@ class _StTypes:
                         "model apart" % found)
         return None
 
-    def hidden(self, kind, seen=()):
+    def hidden(self, kind, seen=None):
+        seen = set() if seen is None else seen  # each type once: what it holds is the same on every way
         """A struct with a private field that a value of this type is made of, or None."""
         for name in re.findall(r"\w+", kind):
             if name in self.closed:
                 return name
             if name in self.structs and name not in seen:
+                seen.add(name)
                 for _, inner in self.structs[name]:
-                    found = self.hidden(inner, seen + (name,))
+                    found = self.hidden(inner, seen)
                     if found:
                         return found
         return None
@@ -13723,6 +14131,17 @@ class _StTypes:
 
     def values(self, kind, depth=0):
         """A few values of a type, the plainest first."""
+        if (kind, depth) not in self.made:
+            try:
+                self.made[kind, depth] = self._values(kind, depth)
+            except _StNoValues as why:
+                self.made[kind, depth] = why
+        found = self.made[kind, depth]
+        if isinstance(found, _StNoValues):
+            raise _StNoValues(*found.args)
+        return found
+
+    def _values(self, kind, depth):
         if depth > 3:
             raise _StNoValues(kind)
         if kind in _ST_UINTS or kind in _ST_SINTS:
@@ -13781,6 +14200,8 @@ class _StTypes:
                 return made
         if kind in self.structs:
             fields = self.structs[kind]
+            if len(fields) > _ST_MOST_FIELDS:  # a value holds all of them, at each depth
+                raise _StNoValues(kind)
             return [{"struct": kind, "fields": list(zip([n for n, _ in fields], values))}
                     for values in self.product([self.values(t, depth + 1) for _, t in fields])]
         raise _StNoValues(kind)
@@ -14594,7 +15015,7 @@ def _st_report(args, job, verdicts, passed_over, seconds):
         if v.why:
             print("       " + v.why.replace("\n", "\n       "))
         if f.reason:
-            print("       marked loose on purpose: %s%s" % (f.reason, "" if v.verdict != "fixed" else
+            print("       marked loose on purpose: %s%s" % (visible(f.reason), "" if v.verdict != "fixed" else
                                                            "  (but it is fixed: the mark can go)"))
     if args.message_format == "json":
         return
@@ -14603,6 +15024,9 @@ def _st_report(args, job, verdicts, passed_over, seconds):
     print("fixed: the contract allows one outcome for each input. It doesn't say that it is the right one.")
     print("       An outcome is the result and what is left in `&mut` arguments, as clauses see them.")
     print("loose: two outcomes keep the contract; the compiler checked both. open: neither was shown.")
+    if not verdicts and args.message_format != "json":
+        print("No function was asked about: `strength` asks each `pub fn` of the package%s. Put `pub` on a "
+              "function whose contract you want checked." % (", of the names given," if args.function else ""))
     if passed_over:
         print("Not looked at: %d method%s of traits and trait impls." % (passed_over, "s" * (passed_over != 1)))
     print("Nothing here says that the code keeps its contract: that is `cargo rattle prove`.")
@@ -14679,7 +15103,7 @@ class CheckResult:
 
 def _problem_text(code):
     text = code if isinstance(code, str) else "stopped with status %s" % (code,)
-    return text[len("cargo rattle: "):] if text.startswith("cargo rattle: ") else text
+    return unprefixed(text)
 
 
 def watch_roots(project):
@@ -14931,7 +15355,6 @@ def _function_hashes(project, report):
     return out
 
 
-_CONTROL = re.compile("[\x00-\x08\x0a-\x1f\x7f-\x9f]")
 _OUR_SGR = re.compile("\x1b\\[[0-9;]*m")
 
 
@@ -14939,7 +15362,7 @@ def _plain(text):
     """Text that somebody else wrote (a program's output, a compiler message, a file name), for the terminal:
     every control character but the tab is dropped, so that it cannot move the cursor, clear the screen, set a
     title, or start a sequence that a cut then leaves open."""
-    return _CONTROL.sub("", str(text))
+    return _TERMINAL_CONTROL.sub(lambda found: "\t" if found[0] == "\t" else "", str(text))
 
 
 def _cut_visible(text, width, color):
@@ -15031,7 +15454,7 @@ class Watch:
     """`cargo rattle watch`: see the comment at the head of this section."""
 
     def __init__(self, args, out=None, sleep=time.sleep, clock=time.monotonic):
-        self.args, self.out, self.sleep, self.clock = args, out or sys.stdout, sleep, clock
+        self.args, self.out, self.sleep, self.clock = args, out or _unfiltered(sys.stdout), sleep, clock
         self.json = getattr(args, "message_format", "human") == "json"
         self.most_errors = max(1, getattr(args, "errors", None) or _WATCH_ERRORS)
         self.poll = (getattr(args, "poll", None) or _WATCH_POLL * 1000) / 1000.0
@@ -15306,13 +15729,15 @@ class Watch:
         if state == "proving":
             return "proof  proving...  (a new save stops it)"
         if state == "proved":
-            count = "%d functions" % s["functions"] if s.get("functions") else "the package"
+            count = "the package"
+            if s.get("functions"):
+                count = "%d function%s" % (s["functions"], "" if s["functions"] == 1 else "s")
             if s.get("up_to"):  # the words of `status`
                 count += ", %d of them proved up to assumptions (foreign functions: `cargo rattle status`)" % s["up_to"]
             return p("good", "proof  PROVED") + "  %s%s" % (count, "  %.1f s" % s["seconds"] if s.get("seconds") else "")
         if state == "refused":
-            return p("bad", "proof  NOT PROVED") + "  `cargo rattle prove` said %s (%d goals, %d errors); run it to read them" % (
-                s["verdict"], s["goals"], s["errors"])
+            return p("bad", "proof  NOT PROVED") + "  `cargo rattle prove` said %s (%d goal%s, %d error%s); run it to read them" % (
+                s["verdict"], s["goals"], "" if s["goals"] == 1 else "s", s["errors"], "" if s["errors"] == 1 else "s")
         if state in ("stale", "never"):
             text = p("warn", "proof  NOT PROVED")
             if state == "stale":
@@ -15322,8 +15747,10 @@ class Watch:
                 else:
                     text += "  %s" % (_plain(s.get("why") or "") or "the files changed since the proof")
             else:
-                text += "  %d functions state a contract that no proof covers; `cargo rattle prove` proves them%s" % (
-                    s["unproved"], " (Linux only)" if IS_WINDOWS else "")
+                one = s["unproved"] == 1
+                text += "  %d function%s a contract that no proof covers; `cargo rattle prove` proves %s%s" % (
+                    s["unproved"], " states" if one else "s state", "it" if one else "them",
+                    " (Linux only)" if IS_WINDOWS else "")
             return text
         return "proof  state unknown: " + (_plain(s.get("why") or "") or "not looked at yet")
 
@@ -15348,7 +15775,7 @@ class Watch:
                 self.report.error_line(block)
             self.report.check_finished(res, 0 if res.ok else FAILED)
             return
-        lines = self.screen()
+        lines = [calls(line) for line in self.screen()]
         if self.clear:  # home, each line to its end, then everything below: the old screen is never blank in between
             self.out.write("\x1b[H" + "".join(l + "\x1b[K\n" for l in lines) + "\x1b[J")
         else:
@@ -15365,7 +15792,7 @@ class Watch:
         try:
             self.cycle()
             if self.result.problem and self.result.project is None:
-                sys.exit("cargo rattle: " + self.result.problem)
+                sys.exit(calls("cargo rattle: " + self.result.problem))
             while max_cycles is None or self.cycles < max_cycles:
                 self.sleep(self.poll)
                 if self.changed():
@@ -15565,13 +15992,22 @@ def _fmt_walk(folder, boundary, found, skipped, seen):
             found.append((path, target))
 
 
+def _leads_out_by_a_link(path):
+    """Whether PATH is named below the folder you are in and a link on its way leads out of that folder: a
+    cloned project can have `src -> ../../other`."""
+    here, named = Path.cwd(), Path(os.path.abspath(path))
+    return here in named.parents and not _resolved(named).is_relative_to(_resolved(here))
+
+
 def fmt_files(args):
     """([(shown name, real path)], [(path, why)]): the files of the package, or those that were named."""
     found, skipped, seen, wrong = [], [], set(), []
     if args.paths:
         for text in args.paths:
             path = Path(text)
-            if path.is_dir():
+            if _leads_out_by_a_link(path):
+                wrong.append((path, "a link on the way leads out of this folder: name the place where it leads"))
+            elif path.is_dir():
                 _fmt_walk(path, _resolved(path), found, skipped, seen)
             elif path.is_file():
                 found.append((path, _resolved(path)))
@@ -15714,7 +16150,7 @@ def cmd_fmt(args):
             sys.stdout.buffer.write(got)
             sys.stdout.buffer.flush()
         else:
-            sys.stdout.write(got.decode("utf-8", "replace"))
+            _unfiltered(sys.stdout).write(got.decode("utf-8", "replace"))  # the file as it is
         return
     files, skipped, wrong = fmt_files(args)
     failed = bool(wrong)
@@ -15977,7 +16413,7 @@ def _doctor_check_prove_kit(compiler, quick=False):
     try:
         kit = Kit.load(compiler, sealed=quick)
     except SystemExit as e:  # die() has the reason: a file missing, another compiler, a changed file
-        return ("error", "Proof kit", str(e).replace("cargo rattle: ", "", 1),
+        return ("error", "Proof kit", unprefixed(str(e)),
                 "use the cargo-rattle and the rattle of one Linux package from %s" % _INSTALL_URL)
     except OSError as e:
         return "error", "Proof kit", str(e), "unpack the package again from %s" % _INSTALL_URL
@@ -16170,7 +16606,7 @@ def _doctor_step(args, cwd, compiler):
             return None, "it took more than %d seconds" % _DOCTOR_SECONDS, "", time.time() - start
     out, err = out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
     said = [l.strip() for l in (err + "\n" + out).splitlines() if l.strip()]
-    errors = [l for l in said if l.startswith(("error", "cargo rattle:"))]
+    errors = [l for l in said if l.startswith(("error", "cargo rattle:", "cargo-rattle:"))]
     return proc.returncode, (errors or said or ["it said nothing"])[-1], out, time.time() - start
 
 
@@ -16931,9 +17367,11 @@ def _try_read_manifest(path):
     if data is None:
         return None
     try:
-        return tomllib.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        table = tomllib.loads(data.decode("utf-8"))
+        refuse_network_paths(table)  # before anything opens one: `try` reads projects that are not yet trusted
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
         return None
+    return table
 
 
 def _try_workspace_root(folder):
@@ -18232,7 +18670,17 @@ def _try_wrap(text, indent, width=98):
     return textwrap.fill(text, width=width, initial_indent=indent, subsequent_indent=indent)
 
 
+def _try_shown(data):
+    """DATA with each text in it as `visible` gives it, one line each."""
+    if isinstance(data, str):
+        return visible(data, "\t")
+    if isinstance(data, dict):
+        return {_try_shown(key): _try_shown(value) for key, value in data.items()}
+    return [_try_shown(value) for value in data] if isinstance(data, (list, tuple)) else data
+
+
 def _try_text(result):
+    result = _try_shown(result)  # names, paths and source lines of a project that is not Rattle's
     out = []
     p = out.append
     packages = result["packages"]
@@ -18772,6 +19220,11 @@ def _read_toml(path):
         return _toml(path)
     except (OSError, ValueError) as e:
         die("%s cannot be read: %s" % (path, e))
+
+
+# What the url of a pin may hold. It is printed, also inside a command to copy, so nothing that
+# cmd, PowerShell or sh would act on inside double quotes, no space and no control character.
+_PIN_URL = re.compile(r"https://(?:[A-Za-z0-9._~:/?=+,@-]|%[0-9A-Fa-f]{2})+")
 
 
 def read_toolchain_file(start):
@@ -19501,12 +19954,25 @@ def cmd_toolchain_install(args):
         if args.sha256:
             die("--sha256 belongs to an ARCHIVE; %s has its own" % pin[0])
         path, name, source, sha256 = pin
+        # Here and not in read_toolchain_file: the url is used and printed only here, and a build with an
+        # installed toolchain goes on.
+        if source is not None and not _PIN_URL.fullmatch(source):
+            die("%s: url may hold only letters, digits, the signs . _ ~ : / ? = + , @ - and %%XX (not a space, "
+                "and not what a shell would act on). To use such an address, check it and give it to "
+                "`cargo rattle toolchain install NAME URL --sha256 HEX` yourself" % path)
+        version = name.removeprefix("v")
+        if source is not None and _PUBLISHED_VERSION.fullmatch(version) and not (
+                _is_on_release_page(source) and source.startswith("%s/v%s/" % (RELEASES_DOWNLOAD, version))):
+            die("%s names the toolchain %s, the number of a published version, with a url that is not a file of "
+                "that release (%s/v%s/...): %s. Every project that pins this version would get those files, so "
+                "nothing is installed. Leave url and sha256 out, or give the toolchain a name of its own"
+                % (path, name, RELEASES_DOWNLOAD, version, source))
         if source is not None and not _is_on_release_page(source):
-            import shlex
             die("%s asks to download the toolchain %s from %s, which is not this project's release page "
                 "(%s), with the sha256 %s. Nothing is downloaded from a folder's say-so. If you trust that "
                 "address and that hash, install exactly that with:\n    cargo rattle toolchain install %s %s "
-                "--sha256 %s%s" % (path, name, source, RELEASES, sha256, shlex.quote(name), shlex.quote(source),
+                "--sha256 %s --no-default%s" % (path, name, source, RELEASES, sha256, name,
+                                   source if re.fullmatch(r"[A-Za-z0-9._:/+-]+", source) else '"%s"' % source,
                                    sha256, " --force" if args.force else ""))
         folder = toolchain_folder(name)
         if folder.is_dir() and not args.force \
@@ -19531,13 +19997,14 @@ def cmd_toolchain_install(args):
         if args.archive is None:
             if args.sha256:
                 die("--sha256 belongs to an ARCHIVE; a published version has its own")
-            install_published(args.name, args.force)
+            install_published(args.name, args.force, may_be_default=not args.no_default)
             return
         if args.sha256 is None:
             die("--sha256 is required: the hash that whoever made the archive gives you")
         name, source = args.name, args.archive
         sha256 = _sha256_flag(args.sha256, "--sha256")
-    install_toolchain(name, source, sha256, args.force, may_be_default=args.name is not None)
+    install_toolchain(name, source, sha256, args.force,
+                      may_be_default=args.name is not None and not args.no_default)
 
 
 def _check_pinned_release(path, name, sha256):
@@ -19654,7 +20121,11 @@ class _Parser(argparse.ArgumentParser):
     """argparse with one more line for a command that does not exist: the nearest one, before the usage
     and the list of all of them."""
 
+    def _print_message(self, message, file=None):
+        super()._print_message(calls(message) if message else message, file)
+
     def error(self, message):
+        message = visible(message)  # it repeats words of the command line, which a project's alias can give
         found = re.match(r"argument cmd: invalid choice: '([^']*)'", message)
         if found and self._subparsers is not None and "maybe you meant" not in message:
             names = [n for a in self._subparsers._group_actions for n in a.choices]
@@ -19669,6 +20140,8 @@ class _Parser(argparse.ArgumentParser):
 
 def main():
     ap = _Parser(prog="cargo rattle", description=__doc__.split("\n")[0])
+    # Python 3.15 suggests commands after the usage by default. _Parser gives the hint first.
+    ap.suggest_on_error = False
     ap.add_argument("--version", action="version", version="cargo rattle " + VERSION)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -20268,6 +20741,8 @@ def main():
                    "or .zip with `rattle` and `std/`: a file or an https:// URL")
     q.add_argument("--sha256", metavar="HEX", help="the sha256 of ARCHIVE (required with it)")
     q.add_argument("--force", action="store_true", help="replace a toolchain of that name")
+    q.add_argument("--no-default", action="store_true", help="do not make it the default, also "
+                   "when there is none yet")
     q.add_argument("--offline", action="store_true", help="never open a network connection")
     q.set_defaults(fn=lambda a: run_refusals(cmd_toolchain_install, a))
     q = tc.add_parser("update", help="install the newest published version and make it the default")
@@ -20304,13 +20779,17 @@ def main():
     if argv and argv[0].startswith("+"):  # `cargo rattle +NAME ...`, as rustup's cargo has
         _plus_toolchain, argv = _toolchain_name(argv[0][1:]), argv[1:]
     if argv and not argv[0].startswith("-") and argv[0] not in sub.choices:
-        argv = expand_alias(argv, sub.choices, read_config(Path.cwd(), _home())["alias"])
+        config = read_config(Path.cwd(), _home())
+        argv = expand_alias(argv, sub.choices, config["alias"], config["theirs"], config["replaced"])
     rest = []
     if argv[:1] in (["test"], ["install"], ["run"]) and "--" in argv:  # what follows `--` is for the tests, Bazel or the program
         cut = argv.index("--")
         argv, rest = argv[:cut], argv[cut + 1:]
     args = ap.parse_args(argv)
     args.rest = rest
+    # After the parser, whose help has colors of its own on a new Python.
+    if not isinstance(sys.stdout, _Screen):
+        sys.stdout, sys.stderr = _Screen(sys.stdout), _Screen(sys.stderr)
     if "public_index" in args:
         choose_index(args, read_config(Path.cwd(), _home()) if args.index is None else None)
     if _plus_toolchain is not None and getattr(args, "compiler", None):

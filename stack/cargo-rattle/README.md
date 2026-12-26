@@ -442,7 +442,7 @@ $ cargo rattle prove
       Proving sift v0.1.0 (.)
 error: `small` has goals that its tactic doesn't prove
 ...
-error: the theorem of `sift` failed, so nothing is proved
+error: the proof of `sift` with its tests failed, so nothing is proved
 ```
 
 What `prove` does, in order, for each crate (the crates it needs come first): the interface, the theorem of the
@@ -1103,9 +1103,27 @@ default = "work"                         # used when there is no --index or --re
 ```
 
 As Cargo does with `.cargo/config.toml`, `cargo rattle` reads the file of the folder you are
-in, of every folder above it, and of your home folder. The nearest file wins, key by key. A
-relative `index` starts at the folder that holds `.rattle`. A file that is not TOML, or a value
+in, of every folder above it, and of your home folder. The nearest file wins, key by key, with
+the exceptions below. A relative `index` starts at the folder that holds `.rattle`. A file that is not TOML, or a value
 of the wrong type, ends the command; a key that is not read gets a warning.
+
+The file in your home folder is your own; every other one is a project's, which may have come
+with a clone:
+
+- When your `registry.default` and the project's name different indexes, `add` of a package
+  name, `update`, `search`, `publish`, `yank` and `unyank` stop before they ask either: add
+  `--registry NAME` (or `--index`), or change your own line. Building, testing and proving read
+  no index and go on.
+- A project does not replace your own alias of the same name, nor your own `registry.default`
+  or the index that your file gives that name. The command says what it does not use.
+- An alias of a project may not pass `--compiler` or `--index`, may not run `toolchain`,
+  `install` or `uninstall`, and may not send anything (`publish`, `yank` or `unyank` with
+  `--submit`), also not through an alias of yours. Using one is refused, with its file and the
+  command: type it yourself if you trust it. What you type after an alias is your own.
+- An index that a project chose (its `registry.default`, or the address of a
+  `[registries.NAME]`) is used, and each command that reads it names it and the file:
+  `cargo rattle: the index is work (/src/work-index), as /src/app/.rattle/config.toml says`.
+  A folder that a project chose is not read through a link that leads to another computer.
 
 - **Aliases** stand for a `cargo rattle` command and its arguments, never for a program of the
   system. What follows the alias is kept. An alias may use another alias; one that goes round
@@ -1568,6 +1586,7 @@ sha256 = "988fe8..."                    # optional
 
 - **The default.** The first toolchain that you install by its name or from an archive becomes the default. One that
   `toolchain install` takes from a project's `rattle-toolchain.toml` does not: it is for the projects that name it.
+  Neither does one installed with `--no-default`.
 - **The order.** `--compiler`, then `+NAME`, then `$RATTLE_COMPILER`, then the nearest
   `rattle-toolchain.toml`, then the default. `show` says which one it was, and `which` prints
   the path of its `rattle`. A pinned toolchain that is missing is an error, never the default.
@@ -1576,8 +1595,11 @@ sha256 = "988fe8..."                    # optional
   folders of a downloaded package, as before. A Bazel build does not use it: it uses the
   compiler that its module names.
 - **`install` with no name** installs what the file pins: its `url` and `sha256` if the `url` is on this project's
-  release page (for another address it downloads nothing and prints the command that would), or, for a
-  channel that is a published version such as `0.1.0-preview.2`, that version. `install`,
+  release page (for another address it downloads nothing and prints the command that would, with `--no-default`), or, for a
+  channel that is a published version such as `0.1.0-preview.2`, that version. A `url` with such
+  a channel has to be a file of the release of the same tag (`.../releases/download/v0.1.0-preview.2/...`),
+  so that a version's name never stands for other files. A `url` may hold only letters, digits,
+  `. _ ~ : / ? = + , @ -` and `%XX`, so that a printed command means the same in every shell. `install`,
   `update` and `list --available` are the only commands that download, so entering a folder
   with a pin fetches nothing; a pinned version that is missing says the command to run. With a
   `sha256` in the file, a toolchain of that name from another archive, or a linked one, is
