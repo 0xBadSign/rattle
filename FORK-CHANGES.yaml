@@ -1852,3 +1852,22 @@ files:
   - {"path": "rattle/library/core/tests/sequences/disjoint/src/lib.rt", "change": "edited", "why": "Caller ends_unchecked exercising get_disjoint_unchecked_mut beside ends"}
   - {"path": "rattle/library/third_party/rust/core/src/slice/disjoint.rt", "change": "edited", "why": "Adds slice get_disjoint_unchecked_mut with a contract; it still checks indices and its abort is proved out of reach"}
   - {"path": "rattle/library/core/tests/sequences/disjoint/proofs/Lib.antt", "change": "edited", "why": "Prove the lent clause of `ends_unchecked`"}
+  - {"path": "antt/tools/match-laws/law1/conv.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/gen7.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/mkconv.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/mktwo.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/plantm.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/plantm.sh", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/run.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/score.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/score.sh", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/sorttwo.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law1/verdicts.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law2/gens.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law2/gensw.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law2/plant.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law2/run.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law2/sieve.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law2/sieve_count.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/law2/sort.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
+  - {"path": "antt/tools/match-laws/run.sh", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
