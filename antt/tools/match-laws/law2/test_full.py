@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Run in this folder: python -m unittest test_full"""
+import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -24,6 +26,22 @@ class Full(unittest.TestCase):
             )
             self.assertNotEqual(ran.returncode, 0)
             self.assertEqual(os.listdir(os.path.join(outside, "v")), [])
+
+
+class Plant(unittest.TestCase):
+    def test_a_folder_that_is_a_path_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = os.path.join(d, "src"), os.path.join(d, "a", "b")
+            os.makedirs(src)
+            parts = [{}, {"sub": ["x", 0, 0, "t"]}]
+            meta = [{"fid": n, "folder": "../escaped", "form": "c", "decl": " = zero", "parts": parts} for n in range(3)]
+            with open(os.path.join(src, "meta.json"), "w", encoding="utf8") as f:
+                json.dump(meta, f)
+            with open(os.path.join(src, "fam-run.tsv"), "w", encoding="utf8") as f:
+                f.writelines(f"{n}\t\t\tadmitted\t-\t-\n" for n in range(3))
+            ran = subprocess.run([sys.executable, os.path.join(HERE, "plant.py"), src, "run", dst], capture_output=True, text=True)
+            self.assertIn("is no name of a folder", ran.stderr)
+            self.assertEqual(os.listdir(d), ["src"])
 
 
 if __name__ == "__main__":
