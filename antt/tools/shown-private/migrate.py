@@ -18,7 +18,8 @@ For each refusal it takes one of the ways out that the refusal names:
 Which way is right is the author's to say: read the diff. Run 'antt check' again afterward, and the tool again, until nothing is refused: a refusal lists the
 names of one definition at a time, and what is put on a line is held to the rule in its turn.
 A refusal's file is taken from a line of text, which a file's own name can imitate: a file is edited only if it lies in ROOT, links
-resolved. Where texts of ROOT are links into another folder, name that folder with --also.
+resolved, and nothing is edited while a name under ROOT holds a line end or reads like 'x.antt:1'. Where texts of ROOT are links
+into another folder, name that folder with --also.
 A private definition of ANOTHER file (a module above) is not mended: "the signature of p was not found", and the tool exits 1.
 
 --self-test runs the tool on texts of its own."""
@@ -52,6 +53,10 @@ UNFOLD = re.compile(
     r"an `unfold … in` opens (?P<names>`[^`]+`(?:(?:, | and )`[^`]+`)*) and `(?P<user>[^`]+)` is "
     r"(?:`[a-z ]+ pub`|(?P<block>`pub` in an `[a-z ]+` `mutual` block)), so other modules would meet a stuck constant"
 )
+
+
+# (a file's own name is printed as it is: one like these can stand for a refusal in antt's output)
+FORGING = re.compile(r"[\x00-\x1f]|\.(?:antt|rt):\d")
 
 
 def refusals(text):
@@ -166,7 +171,23 @@ def marked(lines, name, word, at):
     return None
 
 
+def forging(folders):
+    """The first name under 'folders' that could pass for, or break off, a line of antt's: then no line can be trusted."""
+    for top in folders:
+        for at, inner, files in os.walk(top):
+            for name in inner + files:
+                if FORGING.search(name):
+                    return os.path.join(at, name)
+    return None
+
+
 def migrate(root, output, word, dry, also=()):
+    name = forging((root, *also))
+    if name is not None:
+        return [
+            "%s: left: nothing is edited while a name holds a line end or looks like a refusal"
+            % antt_files.one_line(name)
+        ]
     by_file, said = {}, []
     for f, line, names, user, how, offers in refusals(output):
         by_file.setdefault(f, []).append(

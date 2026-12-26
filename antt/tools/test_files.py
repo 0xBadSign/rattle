@@ -207,6 +207,61 @@ class Files(unittest.TestCase):
         self.assertIn(": left: ", said[0])
         self.assertEqual(self.got("outside.antt"), text)
 
+    def test_write_needs_no_right_to_list_the_folders_on_the_way(self):
+        if not hasattr(os, "O_PATH") or os.getuid() == 0:
+            self.skipTest("Linux, and not as root")
+        self.put("closed/in/file")
+        os.chmod(self.at("closed"), 0o100)
+        self.addCleanup(os.chmod, self.at("closed"), 0o700)
+        antt_files.write(self.at("closed/in/file"), "theirs\n")
+        self.assertEqual(antt_files.read_text(self.at("closed/in/file")), "theirs\n")
+
+    def test_no_earlier_verdict_outlives_a_run_that_was_refused(self):
+        for tool_, tag, words in (
+            ("match-faults/run.py", "MATCH-FAULTS ", ()),
+            ("statement-faults/run.py", "STATEMENT-FAULTS ", ()),
+        ):
+            work = "w-" + tool_[:5]
+            self.put(work + "/out/line.txt", tag + "GREEN\n")
+            self.put(work + "/texts/stuck")
+            os.chmod(self.at(work + "/texts"), 0o500)
+            self.addCleanup(os.chmod, self.at(work + "/texts"), 0o700)
+            if os.getuid() == 0:
+                self.skipTest("root removes what nobody else can")
+            self.put("tree/keep")
+            said = self.run_tool(tool_, "--tree", self.at("tree"), "--work", self.at(work), "--antt", "/bin/true", *words)
+            self.assertNotEqual(said.returncode, 0, said.stdout)
+            self.assertTrue(self.got(work + "/out/line.txt").startswith(tag + "COULD NOT RUN"), said.stdout + said.stderr)
+
+    def test_statement_faults_keeps_the_program_it_was_given_by_another_way(self):
+        self.put("tree/keep")
+        self.put("w/antt-with-faults", "#!/bin/sh\nexit 0\n")
+        os.chmod(self.at("w/antt-with-faults"), 0o755)
+        self.link("w", "way")
+        self.run_tool("statement-faults/run.py", "--tree", self.at("tree"), "--work", self.at("way"), "--antt", self.at("way/antt-with-faults"))
+        self.assertTrue(os.path.isfile(self.at("w/antt-with-faults")))
+
+    def test_sketch_sweep_writes_its_line_through_no_link(self):
+        self.put("tree/t.antt", "")
+        self.put("victim")
+        self.link("victim", "w/out/line.txt.part")
+        said = self.run_tool("sketch-sweep/sweep.py", "--tree", self.at("tree"), "--work", self.at("w"), "--base", "/no/such", "--head", "/no/such")
+        self.assertNotEqual(said.returncode, 0, said.stdout)
+        self.assertEqual(self.got("victim"), "mine\n")
+
+    def test_migrate_trusts_no_line_while_a_file_s_name_can_forge_one(self):
+        text = "p : N\np = z\n"
+        self.put("root/A.antt", text)
+        refusal = "A.antt:1:1: `p` is private and `w` is `abbrev pub`, so other modules would meet a name: mark `p` `pub`\n"
+        migrate = tool("shown-private/migrate.py").migrate
+        for name in ("A.antt:1:1: `p` is private.antt", "x\ny.antt"):
+            self.put("root/src/" + name, "")
+            said = migrate(self.at("root"), refusal, "pub", False)
+            self.assertIn(": left: ", said[0])
+            self.assertEqual(self.got("root/A.antt"), text)
+            os.unlink(self.at("root/src/" + name))
+        self.assertIn(": done: ", migrate(self.at("root"), refusal, "pub", False)[0])
+
 
 if __name__ == "__main__":
     unittest.main()

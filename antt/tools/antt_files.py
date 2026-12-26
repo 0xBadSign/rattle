@@ -9,9 +9,12 @@ import contextlib
 import os
 import shutil
 import stat
+import sys
 
 _HELD = os.name == "posix" and os.open in os.supports_dir_fd
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+# (to pass through a folder needs no right to list it: O_PATH, where the system has it, asks for none)
+_PASS = getattr(os, "O_PATH", os.O_RDONLY) | getattr(os, "O_DIRECTORY", 0)
 
 
 def within(path, folder):
@@ -55,10 +58,10 @@ def _folder_of(path):
         yield None, path
         return
     folder, name = os.path.split(os.path.abspath(path))
-    held = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY)
+    held = os.open(os.sep, _PASS)
     try:
         for part in filter(None, folder.split(os.sep)):
-            below = os.open(part, os.O_RDONLY | os.O_DIRECTORY | _NOFOLLOW, dir_fd=held)
+            below = os.open(part, _PASS | _NOFOLLOW, dir_fd=held)
             os.close(held)
             held = below
         yield held, name
@@ -112,6 +115,19 @@ def write(path, data, mode=None, newline=None):
         except BaseException:
             os.unlink(beside, dir_fd=held)
             raise
+
+
+def stale_line(work, tag, line):
+    """For a run that ended before it had made 'work' ready: the line that an earlier run left in work/out/line.txt, which begins
+    with 'tag', is replaced by 'line', so that it is not read as this run's. Anything else there is left alone."""
+    path = os.path.join(os.path.realpath(work), "out", "line.txt")
+    try:
+        if read_text(path, errors="replace").startswith(tag):
+            write(path, line + "\n")
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        print(f"{one_line(path)} is left as it was: {one_line(str(e))}", file=sys.stderr)
 
 
 def private_dir(path):

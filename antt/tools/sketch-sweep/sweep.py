@@ -1446,10 +1446,7 @@ def main(argv):
     try:  # written last and whole: whoever reads the file never sees half a line
         out = os.path.join(a.work, "out")
         os.makedirs(out, exist_ok=True)
-        open(os.path.join(out, "line.txt.part"), "w", encoding="utf-8").write(
-            line + "\n"
-        )
-        os.replace(os.path.join(out, "line.txt.part"), os.path.join(out, "line.txt"))
+        antt_files.write(os.path.join(out, "line.txt"), line + "\n")
     except OSError:
         traceback.print_exc(file=sys.stdout)
         score.why = (

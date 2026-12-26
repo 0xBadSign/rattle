@@ -454,6 +454,8 @@ def main():
     line = "MATCH-FAULTS " + line
     if args.prepared:
         antt_files.write(os.path.join(args.prepared, "out", "line.txt"), line + "\n")
+    elif args.work:
+        antt_files.stale_line(args.work, "MATCH-FAULTS ", line)
     print(line)
     sys.exit(status)
 

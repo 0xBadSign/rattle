@@ -690,7 +690,8 @@ def score_a_tree(a, score):
     work = os.path.realpath(a.work)  # as 'main' looked at it
     for made in ("tree", "texts", "out", "target", "antt-with-faults"):
         path = os.path.join(work, made)
-        if os.path.islink(path) or os.path.abspath(a.antt or "") != path:
+        # (--antt may name the program that a run kept, by any way that leads there)
+        if os.path.islink(path) or not a.antt or os.path.realpath(a.antt) != path:
             antt_files.clear(path)
     os.makedirs(os.path.join(work, "out"))
     a.prepared = os.path.join(work, "out")  # from here on the last line is filed too
@@ -801,6 +802,8 @@ def main():
         except OSError:
             traceback.print_exc(file=sys.stderr)
             return max(score.word()[1], 3) if score.word()[1] != 2 else 2
+    else:
+        antt_files.stale_line(a.work, "STATEMENT-FAULTS ", line)
     return score.word()[1]
 
 
