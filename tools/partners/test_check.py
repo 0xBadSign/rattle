@@ -513,6 +513,38 @@ class Limits(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "extended header"):
             check.repack(path, io.BytesIO())
 
+    def test_headers_that_add_up_are_refused(self):
+        path = self.pack([("rattle-x86_64-linux/%d" % i, b"x") for i in range(4)], pax={"comment": "c" * 1000})
+        with mock.patch.object(check, "MAX_HEADERS", 3000), self.assertRaisesRegex(ValueError, "too many bytes"):
+            check.repack(path, io.BytesIO())
+
+    def test_a_large_global_header_is_refused(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        path = str(Path(d.name) / "p")
+        with tarfile.open(path, "w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": "c" * check.MAX_GLOBAL}) as t:
+            t.addfile(tarfile.TarInfo("rattle-x86_64-linux/a"))
+        with self.assertRaisesRegex(ValueError, "too many bytes"):
+            check.repack(path, io.BytesIO())
+
+    def test_a_sparse_member_is_refused(self):
+        old = self.pack_one(tarfile.GNU_FORMAT, type=tarfile.GNUTYPE_SPARSE)
+        new = self.pack_one(tarfile.PAX_FORMAT, pax_headers={"GNU.sparse.major": "1", "GNU.sparse.minor": "0"}, data=b"1\n0\n0\n")
+        for path in (old, new):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "sparse member"):
+                check.repack(path, io.BytesIO())
+
+    def pack_one(self, form, type=tarfile.REGTYPE, pax_headers=None, data=b""):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        path = str(Path(d.name) / "p")
+        with tarfile.open(path, "w:gz", format=form) as t:
+            m = tarfile.TarInfo("rattle-x86_64-linux/a")
+            m.type, m.pax_headers = type, pax_headers or {}
+            m.size = len(data.ljust(512, b"\0")) if data else 0
+            t.addfile(m, io.BytesIO(data.ljust(512, b"\0")) if data else None)
+        return path
+
     def test_of_a_long_output_only_the_end_is_kept(self):
         code = "import sys; sys.stdout.write('x' * 3000000 + 'END'); sys.stderr.write('y' * 3000000)"
         with mock.patch.object(check, "MAX_OUTPUT", 1000):

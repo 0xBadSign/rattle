@@ -82,6 +82,8 @@ TOP = "rattle-x86_64-linux"
 MAX_PACKAGE = 8 << 30        # bytes of a package when it is unpacked (preview 4's Linux package: 3.5 GB)
 MAX_MEMBERS = 100_000        # members of a package
 MAX_HEADER = 1 << 20         # bytes of one extended header of a member
+MAX_HEADERS = 64 << 20       # bytes of all extended headers of a package together: tarfile keeps what they say
+MAX_GLOBAL = 4096            # bytes of all global headers: tarfile copies what they say into each member after them
 MAX_PRODUCT = 4 << 30        # bytes of one product, all files together (a sparse file counts with its whole length)
 MAX_PRODUCT_FILES = 10_000
 READ_SECONDS = 1800          # for hashing a product, and again for comparing two
@@ -325,13 +327,25 @@ def table(lines):
 
 
 class Member(tarfile.TarInfo):
-    """A member whose extended header is not larger than a header needs to be: tarfile reads all of it into memory."""
+    """A member whose headers are not larger than headers need to be: tarfile keeps in memory all that they say. A
+    sparse member, whose map of holes has no limit of its own, is refused: no package holds one."""
 
     def _proc_member(self, tar):
         extended = (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK)
-        if self.type in extended and self.size > MAX_HEADER:
-            raise ValueError(f"the package has an extended header of {self.size} bytes")
+        if self.type == tarfile.GNUTYPE_SPARSE:
+            raise ValueError("the package has a sparse member")
+        if self.type in extended:
+            if self.size > MAX_HEADER:
+                raise ValueError(f"the package has an extended header of {self.size} bytes")
+            tar.header_bytes = getattr(tar, "header_bytes", 0) + self.size
+            if self.type == tarfile.XGLTYPE:
+                tar.global_bytes = getattr(tar, "global_bytes", 0) + self.size
+            if tar.header_bytes > MAX_HEADERS or getattr(tar, "global_bytes", 0) > MAX_GLOBAL:
+                raise ValueError("the package has too many bytes of extended headers")
         return super()._proc_member(tar)
+
+    def _proc_gnusparse_10(self, *args):
+        raise ValueError("the package has a sparse member")
 
 
 class Counted:
