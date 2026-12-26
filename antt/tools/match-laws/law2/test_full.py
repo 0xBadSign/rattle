@@ -8,6 +8,8 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(os.path.dirname(HERE))
+from no_links import refuse_links  # noqa: E402
 
 
 @unittest.skipIf(os.name == "nt", "full.sh and its links need a Unix system")
@@ -26,6 +28,20 @@ class Full(unittest.TestCase):
             )
             self.assertNotEqual(ran.returncode, 0)
             self.assertEqual(os.listdir(os.path.join(outside, "v")), [])
+
+
+@unittest.skipIf(os.name == "nt", "links need a Unix system")
+class NoLinks(unittest.TestCase):
+    def test_a_workspace_with_a_link_stops_the_program(self):
+        with tempfile.TemporaryDirectory() as d:
+            work = os.path.join(d, "work")
+            os.makedirs(os.path.join(work, "set"))
+            refuse_links(work)
+            for name, target in (("set/way-run.json", "file"), ("out", "folder")):
+                os.symlink(os.path.join(d, target), os.path.join(work, name))
+                with self.assertRaises(SystemExit):
+                    refuse_links(work)
+                os.remove(os.path.join(work, name))
 
 
 class Plant(unittest.TestCase):
