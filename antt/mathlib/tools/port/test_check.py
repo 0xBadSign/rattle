@@ -7,8 +7,6 @@ import unittest
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-# (check.py asks for the processors that it may use, which only Linux tells)
-@unittest.skipUnless(hasattr(os, "sched_getaffinity"), "check.py needs Linux")
 class Statements(unittest.TestCase):
     def test_a_label_names_one_file_in_the_folder(self):
         from check import file_name

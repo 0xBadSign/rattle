@@ -1890,10 +1890,11 @@ files:
   - {"path": "antt/tools/match-laws/law2/sort.py", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
   - {"path": "antt/tools/match-laws/run.sh", "change": "edited", "why": "A workspace with a symbolic link is refused, and hostile labels, folder names and mutual blocks are bounded"}
   - {"path": "antt/tools/match-laws/law2/full.sh", "change": "edited", "why": "Refuses a set folder that holds a symbolic link before it writes into it."}
-  - {"path": "antt/mathlib/tools/check.py", "change": "edited", "why": "A theorem's label is one file name; Tell the workers the library names (#616)"}
+  - {"path": "antt/mathlib/tools/check.py", "change": "edited", "why": "A theorem's label is one file name; Tell the workers the library names (#616); Run on macOS without `JOBS` (#616)"}
   - {"path": "antt/mathlib/tools/reach.py", "change": "edited", "why": "Stop if the old tree cannot be removed"}
   - {"path": "antt/mathlib/tools/port/over.sh", "change": "edited", "why": "Each name is one argument"}
   - {"path": "antt/mathlib/tools/port/src/env.rs", "change": "edited", "why": "Refuse a dump whose terms name a part that is not an earlier node"}
   - {"path": "antt/mathlib/tools/port/src/names.rs", "change": "edited", "why": "Refuse a module name that is no file name"}
   - {"path": "antt/mathlib/tools/translate/src/env.rs", "change": "edited", "why": "Refuse a dump whose terms name a part that is not an earlier node"}
   - {"path": "antt/mathlib/tools/translate/src/names.rs", "change": "edited", "why": "Refuse a module name that is no file name"}
+  - {"path": "antt/mathlib/tools/find.py", "change": "edited", "why": "Run on macOS, which has no `sched_getaffinity` (#616)"}
