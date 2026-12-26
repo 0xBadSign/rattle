@@ -15797,8 +15797,9 @@ class Watch:
         after = getattr(self.args, "prove_after", None)  # None too when the command line does not give it
         self.prove_at = self.clock() + (_PROVE_AFTER if after is None else after) if self.run_prove else None
 
-    def _scan(self, scan_id, project):
-        """The state of the proofs, read from the files (what `cargo rattle status` reads): in a thread, after the check was shown."""
+    def _scan(self, scan_id, project, passed=None):
+        """The state of the proofs, read from the files (what `cargo rattle status` reads): in a thread, after the check
+        was shown, and after a proof of this watch that found nothing open and took PASSED seconds."""
         try:
             report = status_report(project, target_dir(project, self.args), compiler=getattr(self.args, "compiler", None))
             now = _function_hashes(project, report)
@@ -15806,12 +15807,23 @@ class Watch:
             held = summary["proved"] + summary["proved-up-to"]
             # each crate, and not only each function with a contract: a program that states none and changed
             # since the proof has nothing that vouches for it
-            rest = [c["why"] for c in report["crates"] if c["state"] != "proved"]
+            rest = [c for c in report["crates"] if c["state"] != "proved"]
             if not rest and not summary["unproved"]:
                 proof = {"state": "proved", "functions": held, "up_to": summary["proved-up-to"]}
+                if passed is not None:
+                    proof["seconds"] = passed
                 kept = now
             else:
-                why = next(iter(rest), "")
+                why = rest[0]["why"] if rest else ""
+                if why and len(report["crates"]) > 1 and "`" not in why:  # "this program", of several: which one
+                    why = "`%s`: %s" % (rest[0]["name"], why)
+                if not rest and report["crates"]:  # each program has its verdict, and a macro or a `cfg` hides a function
+                    many = summary["unproved"] != 1
+                    why = "%d function%s with a contract %s not in it: `cargo rattle status` says which" % (
+                        summary["unproved"], "s" if many else "", "are" if many else "is")
+                    why = why if passed is not None else "the proof is there, and " + why
+                if why and passed is not None:
+                    why = "the proof found nothing open, but " + why
                 changed = []
                 if self.proved_hashes is not None:
                     changed = sorted(n for n, (h, contract) in now.items()
@@ -15861,26 +15873,12 @@ class Watch:
                 errors += entry.get("reason") == "error"
                 if entry.get("reason") == "prove-finished":
                     verdict = entry.get("verdict")
-        if verdict == "proved":
-            self.proof = {"state": "proved", "functions": None, "up_to": 0, "seconds": phase.seconds}
-            self.proved_hashes = getattr(phase, "hashes", None)
-            threading.Thread(target=self._count_proved, args=(self.scan_id, self.result.project), daemon=True).start()
+        if verdict == "proved":  # of what? With `--bin`, or for a library alone, not of the package: the files say it
+            self.proof, self.proved_hashes = {"state": "looking"}, getattr(phase, "hashes", None)
+            threading.Thread(target=self._scan, args=(self.scan_id, self.result.project, phase.seconds),
+                             daemon=True).start()
         else:
             self.proof = {"state": "refused", "goals": goals, "errors": errors, "verdict": verdict or "failed"}
-
-    def _count_proved(self, scan_id, project):
-        """After this watch's own proof: how many functions it covers and how many only up to assumptions, from the
-        files, so that the line says what `status` says."""
-        try:
-            summary = status_report(project, target_dir(project, self.args),
-                                    compiler=getattr(self.args, "compiler", None))["summary"]
-        except (OSError, ValueError, KeyError, IndexError, SystemExit):
-            return
-        held = summary["proved"] + summary["proved-up-to"]
-        with self.lock:
-            if scan_id == self.scan_id and self.proof.get("state") == "proved" and held and not summary["unproved"]:
-                self.proof.update(functions=held, up_to=summary["proved-up-to"])
-                self.dirty = True
 
     def _hashes_for_proof(self, phase, project):
         try:
@@ -19378,7 +19376,7 @@ proofs/Invariants.antt the invariant of each loop
 ## The loop
 
 1. Write the code, the contract and what the contract uses.
-2. `cargo rattle check` reads the Rust half and its types in under a second. It checks no contract, and its last line says so. `cargo rattle watch` does the same at every save and keeps three answers apart: `check` (the code reads), `run` and `test` (with `--run`, `--test`), and `proof`, which says `PROVED` only when `cargo rattle prove` proved these very files, and otherwise `NOT PROVED` and which functions changed.
+2. `cargo rattle check` reads the Rust half and its types in under a second. It checks no contract, and its last line says so. `cargo rattle watch` does the same at every save and keeps three answers apart: `check` (the code reads), `run` and `test` (with `--run`, `--test`), and `proof`, which says `PROVED` only when `cargo rattle prove` proved these very files, and otherwise `NOT PROVED` and why.
 3. `cargo rattle prove` checks everything and takes a few seconds. For long output run `cargo rattle prove 2>&1 | head -80`. It prints `Proved` only if every contract holds, and then exits with status 0.
 4. The output names each open goal, the facts you may use, and the text to paste. Copy names from it and never guess one. When a tactic found values at which a goal fails, `prove` says them in one line, with your own names (`a`, `balance.old`). The values only fit what is known at that point: that is a hint that the code, an invariant or a `requires` is missing something, and not a counterexample, because a weak invariant gives values that the program never reaches. `prove` does not run your code. With `--run-values` it runs the function on the values, where it can, and says what came back: use it on code that you wrote or have read. `--no-values` leaves the line out.
 5. For each open goal ask whether it is true from the facts printed above it. If it is false, the code, the contract or an invariant is wrong. If it is true, give the tactic a lemma, or answer that goal in `proofs/Lib.antt`.

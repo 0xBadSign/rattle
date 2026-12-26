@@ -89,6 +89,13 @@ class Case(Base):
     def edit(self, text, path=None):
         (path or self.main).write_bytes(text.encode("utf-8"))
 
+    def until(self, true):
+        """Wait for a thread of the watch, 20 seconds at most."""
+        end = time.monotonic() + 20
+        while not true():
+            self.assertLess(time.monotonic(), end, "a thread of the watch did not end")
+            time.sleep(0.01)
+
     def watch(self, script, **more):
         """Run a session. `script` is a list of actions, one for each look at the files; the session ends after the
         last. Returns (Watch, text shown, the exit code)."""
@@ -656,10 +663,12 @@ class PhaseTests(Case):
                 self.assertTrue(w.phases["prove"].done.wait(20))
 
         w.sleep = sleep
-        with _cwd(self.folder):
+        asked = []  # no proof kit here, so the files hold no proof: only that the watch asks them is looked at
+        with _cwd(self.folder), mock.patch.object(w, "_scan", lambda scan_id, project, passed=None: asked.append(passed)):
             w.run()
+            self.until(lambda: len(asked) > 1)
         self.assertEqual(started, [False, False, True, True])
-        self.assertIn("proof  PROVED", w._proof_line())
+        self.assertEqual([type(passed) for passed in asked], [type(None), float])  # after the check, and after the proof
 
     def test_nothing_is_left_running_after_ctrl_c(self):
         out = io.StringIO()
@@ -766,13 +775,55 @@ class ProofWordsTests(Case):
         self.assertNotIn("assumptions", line)
 
     def test_after_the_proof_of_the_watch_itself_the_counts_come_from_the_files(self):
+        w = self.after_its_own_proof([{"name": "one", "state": "proved", "why": ""}], self.SUMMARY)
+        self.assertEqual((w.proof["functions"], w.proof["seconds"]), (5, 1.0))
+        self.assertIn("proof  PROVED  5 functions", w._proof_line())
+
+    def test_the_proof_of_one_program_of_two_is_not_called_the_proof_of_the_package(self):
+        """`watch --prove --bin one`: `prove` found nothing open, and nothing vouches for `two`."""
+        why = "the last proof made no verdict of this program"
+        for unproved in (1, 0):  # `two` states a contract, or none
+            w = self.after_its_own_proof([{"name": "one", "state": "proved", "why": ""},
+                                          {"name": "two", "state": "unproved", "why": why}],
+                                         dict(self.SUMMARY, unproved=unproved))
+            self.open_since(w, "the proof found nothing open, but `two`: " + why)
+
+    def test_the_proof_of_a_library_alone_is_no_verdict_and_the_line_says_both(self):
+        why = "no verdict covers this library (a library alone is not enough)"
+        w = self.after_its_own_proof([{"name": "tiny", "state": "unproved", "why": why}],
+                                     dict(self.SUMMARY, proved=0, unproved=1, **{"proved-up-to": 0}))
+        self.open_since(w, "the proof found nothing open, but " + why)
+
+    def test_a_function_that_the_proof_does_not_name_is_no_change_of_the_files(self):
+        """Every program has its verdict, and the proof does not name each function with a contract."""
+        w = self.after_its_own_proof([{"name": "one", "state": "proved", "why": ""}], dict(self.SUMMARY, unproved=1))
+        self.open_since(w, "the proof found nothing open, but 1 function with a contract is not in it: "
+                           "`cargo rattle status` says which")
+
+    def open_since(self, w, why):
+        self.assertIn(w.proof["state"], ("never", "stale"))  # the line says NOT PROVED in both
+        self.assertTrue(w._proof_line().endswith("PROVED  " + why), w._proof_line())
+
+    def after_its_own_proof(self, crates, summary):
+        """A watch whose own `prove` has just found nothing open, where `status` says CRATES and SUMMARY."""
         w = self.scanned(self.SUMMARY)
-        w.proof = {"state": "proved", "functions": None, "up_to": 0, "seconds": 1.0}
-        report = {"summary": self.SUMMARY, "crates": [], "assumptions": []}
-        with mock.patch.object(cargo_rattle, "status_report", lambda *a, **k: report), \
-                mock.patch.object(cargo_rattle, "target_dir", lambda *a: self.folder / "target"):
-            w._count_proved(w.scan_id, None)
-        self.assertEqual((w.proof["functions"], w.proof["up_to"]), (5, 2))
+        report = {"summary": summary, "crates": crates, "assumptions": []}
+        phase = mock.Mock(lines=[json.dumps({"reason": "prove-finished", "verdict": "proved"})], seconds=1.0, hashes={})
+        held = threading.Event()
+
+        def status_report(*_args, **_named):
+            held.wait(20)
+            return report
+
+        with mock.patch.object(cargo_rattle, "status_report", status_report), \
+                mock.patch.object(cargo_rattle, "target_dir", lambda *a: self.folder / "target"), \
+                mock.patch.object(cargo_rattle, "_function_hashes", lambda *a: {}):
+            w._prove_done(phase)
+            before = w._proof_line()  # until the files have been read, nothing is called proved
+            held.set()
+            self.until(lambda: w.proof["state"] != "looking")
+        self.assertEqual(before, "proof  looking at the files...")
+        return w
 
 
 class ClockTests(Case):

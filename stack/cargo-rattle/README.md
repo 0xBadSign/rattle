@@ -397,8 +397,10 @@ proof  NOT PROVED  changed since the proof: hello::double
 - `check` is what the compiler found without making code. `ok` there is not a proof.
 - `proof` says whether the files are still those that `cargo rattle prove` proved (`PROVED`), or
   `NOT PROVED`, with the functions that state a contract and changed since the last proof (found by
-  their lines, so a neighbor's comment may name one too). `--prove` runs `cargo rattle prove` beside the
-  watch after 3 seconds without a save, and a save stops it (Linux only: nothing models Windows).
+  their lines, so a neighbor's comment may name one too), or the reason that `status` gives. `--prove`
+  runs `cargo rattle prove` beside the watch after 3 seconds without a save, and a save stops it (Linux
+  only: nothing models Windows). A library alone gets no verdict: its line stays `NOT PROVED`, and says
+  so when the proof found nothing open.
 - `--run` builds and runs the program after a check without errors (stopped after 10 seconds or by the
   next save); `--test` runs `cargo rattle test`. Each shows its own line (`run`, `test`) and the last
   lines of its output.

@@ -122,7 +122,7 @@ $ cargo rattle watch --run --prove
 
 `check` makes no program and proves nothing; its last line says so. `watch` shows three answers that stay
 apart: `check` (the code reads), `run` and `test` (with `--run`, `--test`) and `proof` (`PROVED` only when
-`cargo rattle prove` proved these very files, otherwise `NOT PROVED` and which functions changed). With
+`cargo rattle prove` proved these very files, otherwise `NOT PROVED` and why). With
 `--prove` the proof runs by itself when you stop typing (Linux). Editors use
 `--message-format json`. The README has the details.
 
