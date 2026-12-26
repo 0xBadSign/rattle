@@ -1390,3 +1390,24 @@ fn requests_reset_in_one_call_do_not_pile_up_their_header_lists() {
     let handed_on: usize = events.iter().map(|e| match e { Event::Data { data, .. } => data.len(), _ => 0 }).sum();
     assert_eq!(returned as usize + handed_on, 200 * 100);
 }
+
+#[test]
+fn trailers_that_cross_a_reset_of_ours_are_ignored() {
+    // RFC 9113 section 5.1: what the client sent before it saw the RST_STREAM is no connection error.
+    let mut client = Client::new();
+    let mut conn = ready(Config::default(), vec![]);
+    let head = client.block(&[(":method", "POST"), (":path", "/")]);
+    conn.recv(&enc(&[Frame::Headers { stream: 1, end_stream: false, end_headers: true, priority: None, block: head }]));
+    conn.reset(1, ErrorCode::NO_ERROR);
+    conn.take_output();
+    let trailers = client.block(&[("x-sum", "kept-in-the-table")]);
+    let late = Frame::Headers { stream: 1, end_stream: true, end_headers: true, priority: None, block: trailers };
+    assert_eq!(conn.recv(&enc(&[late])), vec![]);
+    assert!(!conn.is_closed());
+    assert_eq!(frames_of(&conn.take_output()), vec![]);
+    // Their block was decoded all the same, so the header tables are in step.
+    let next = client.block(&[(":method", "GET"), (":path", "/"), ("x-sum", "kept-in-the-table")]);
+    let next = Frame::Headers { stream: 3, end_stream: true, end_headers: true, priority: None, block: next };
+    let want = heads(&[(":method", "GET"), (":path", "/"), ("x-sum", "kept-in-the-table")]);
+    assert_eq!(conn.recv(&enc(&[next])), vec![Event::Request { stream: 3, headers: want, end_stream: true }]);
+}

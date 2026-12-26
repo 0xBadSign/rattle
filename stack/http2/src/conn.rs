@@ -316,6 +316,10 @@ impl Connection {
         // Decode first, even for a stream about to be refused: the dynamic
         // table must stay in step with the client's.
         let headers = self.decoder.decode(block).map_err(|_| FrameError::Connection(ErrorCode::COMPRESSION_ERROR))?;
+        // Trailers that were on their way when the server reset the stream.
+        if self.streams.was_reset(stream) {
+            return Ok(());
+        }
         let new = self.streams.state(stream) == State::Idle;
         self.streams.recv_headers(stream, end_stream)?;
         self.held += list_size(&headers);
