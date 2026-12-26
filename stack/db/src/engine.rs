@@ -309,7 +309,12 @@ fn check_depth(statement: &Statement) -> Result<(), String> {
         Statement::Delete { filter, .. } => exprs.extend(filter),
         Statement::CreateTable { .. } | Statement::DropTable { .. } | Statement::Begin | Statement::Commit | Statement::Rollback => {}
     }
-    if exprs.into_iter().any(|expr| parse::expr_depth(expr) > MAX_DEPTH) {
+    exprs.into_iter().try_for_each(within_depth)
+}
+
+/// Refuses an expression deeper than the parser would build. For every public function that walks one by recursion.
+pub(crate) fn within_depth(expr: &Expr) -> Result<(), String> {
+    if parse::expr_depth(expr) > MAX_DEPTH {
         return Err(format!("an expression nests deeper than {MAX_DEPTH}"));
     }
     Ok(())

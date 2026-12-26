@@ -101,3 +101,30 @@ fn a_built_statement_deeper_than_the_parser_allows_is_refused() {
     let insert = Statement::Insert { table: "t".into(), columns: None, rows: vec![vec![nots(MAX_DEPTH)]] };
     assert_eq!(engine::run(&mut tables, &insert, &[]).unwrap().changed, 1);
 }
+
+/// The public helpers take a tree that the caller built too.
+#[test]
+fn the_public_helpers_take_a_tree_of_any_depth() {
+    use crate::parse::{Agg, Expr};
+    use crate::value::Value;
+    use crate::{aggregate, join};
+    let deep = (0..1_000_000).fold(Expr::Agg(Agg::Sum, Box::new(Expr::Value(Value::Int(1)))), |e, _| Expr::Not(Box::new(e)));
+    assert!(aggregate::has_agg(&deep));
+    let refused = [
+        aggregate::check_grouped(&deep, &[]),
+        aggregate::check_nested(&deep),
+        aggregate::check_types(&deep, &[]),
+        aggregate::check_columns(&deep, &[]),
+        aggregate::check_grouped(&Expr::Value(Value::Int(1)), std::slice::from_ref(&deep)),
+    ];
+    for result in refused {
+        assert!(result.unwrap_err().contains("nests deeper"));
+    }
+    let table = crate::engine::Table { columns: Vec::new(), rows: Vec::new() };
+    let mut exprs = join::Exprs { picks: Vec::new(), filter: Some(deep), group: Vec::new(), having: None, order: Vec::new() };
+    assert!(join::plain("t", None, &table, &mut exprs).unwrap_err().contains("nests deeper"));
+    let tables = crate::engine::Tables::new();
+    assert!(join::joined(&tables, "t", None, &[], &mut exprs, &[]).err().unwrap().contains("nests deeper"));
+    // (Dropping so deep a tree recurses, and that is the caller's own.)
+    std::mem::forget(exprs);
+}

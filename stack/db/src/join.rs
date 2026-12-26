@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::engine::{self, Table, Tables};
+use crate::engine::{self, within_depth, Table, Tables};
 use crate::parse::{ColumnDef, Expr, Join, Op, Pick};
 use crate::value::Value;
 
@@ -44,7 +44,7 @@ struct Source<'a> {
 
 /// The expressions of a SELECT that name columns.
 #[derive(Clone)]
-pub(crate) struct Exprs {
+pub struct Exprs {
     pub picks: Vec<Pick>,
     pub filter: Option<Expr>,
     pub group: Vec<Expr>,
@@ -133,14 +133,15 @@ fn key(on: &Expr, columns: &[ColumnDef], offset: usize) -> Option<(usize, usize)
 
 /// A SELECT on one table, with or without an alias: the qualified names are
 /// checked and made plain.
-pub(crate) fn plain(name: &str, alias: Option<&str>, table: &Table, exprs: &mut Exprs) -> Result<(), String> {
+pub fn plain(name: &str, alias: Option<&str>, table: &Table, exprs: &mut Exprs) -> Result<(), String> {
+    exprs.each().try_for_each(|expr| within_depth(expr))?;
     let sources = [Source { qualifier: alias.unwrap_or(name), table }];
     exprs.each().try_for_each(|expr| resolve(expr, &sources, false))
 }
 
 /// A SELECT with joins: the rows they build, as one table whose columns are
 /// called `q.col`, and the SELECT's columns rewritten to those names.
-pub(crate) fn joined(
+pub fn joined(
     tables: &Tables,
     name: &str,
     alias: Option<&str>,
@@ -151,6 +152,9 @@ pub(crate) fn joined(
     if joins.len() > MAX_JOINS {
         return Err(format!("a SELECT joins {MAX_JOINS} tables at most"));
     }
+    // A caller may have built these: before anything walks them by recursion.
+    joins.iter().try_for_each(|join| within_depth(&join.on))?;
+    exprs.each().try_for_each(|expr| within_depth(expr))?;
     let find = |name: &str| tables.get(name).ok_or_else(|| format!("no table {name}"));
     let mut sources: Vec<Source> = Vec::new();
     let mut out = Table { columns: Vec::new(), rows: Vec::new() };
