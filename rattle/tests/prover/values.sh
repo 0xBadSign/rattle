@@ -26,6 +26,7 @@ ghost { from native.List use get_elem? };
 
 #[derive(Clone, Copy)] struct Point { x: u8, y: i16 }
 #[derive(Clone, Copy)] enum Shape { Dot, Line(u32), Oblong { width: u32, height: i32 } }
+#[derive(Clone, Copy)] struct Clock { now: u64, end: u64 }
 
 fn number(a: usize) -> usize requires { 2 < a } requires { a < 4 } ensures { result ≡ a } { a + 1 }
 fn option(o: Option<u32>) -> u32 ensures { o ≡ Some result } { match o { Some(x) => x, None => 0 } }
@@ -39,6 +40,8 @@ fn variant(s: Shape) -> u32 ensures { result ≡ 0 } {
 fn field(p: Point) -> i16 ensures { result ≡ pos 3 } { p.y }
 fn changed(x: &mut u8, p: (u8, bool)) ensures { x.new ≡ x.old } { *x = p.0; }
 fn whole(p: Point, q: Point) ensures { p ≡ q } {}
+fn behind(x: &u32) -> u32 { *x + 1 }
+fn clock(c: Clock) ensures { c.now ≡ 0 } {}
 fn unknown() ensures { (i : ℕ) → i * i ≡ 2 → ⊥ } {}
 END
 
@@ -56,7 +59,7 @@ number
 option
   o = None, result = 0
 list
-  v = [2, 0], result = 0, usize::BITS = 32
+  v.now = [2, 0], result = 0, usize::BITS = 32
 array
   a = [2, 0, 0], result = 0, usize::BITS = 32
 larger
@@ -71,5 +74,9 @@ changed
   x.new = 1, x.old = 0, p.0 = 1
 whole
   p.y = 0, q.y = 1, p.x = 0, q.x = 0
+behind
+  x.now = 4294967295
+clock
+  c.now = 1, c.end = 0
 unknown
 END

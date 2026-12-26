@@ -3,6 +3,7 @@
 
 //! Values at which a refused goal fails, in the names and the notation of a host's authors.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use antt_facade::Error;
@@ -71,6 +72,12 @@ pub from std.List use List, [], ◌∷◌
 pub from std.Option use Option, none, some
 pub from std.Path use ◌≡◌
 
+pub data Low : Type 0 where
+  near middle : Low
+
+pub data High : Type 0 where
+  near top : High
+
 unfoldable pub shut : ℕ → ℕ
 shut n = n
 ";
@@ -108,6 +115,10 @@ fn add_logic(project: &mut Project) {
 
 /// Adds the calls that the host's default tactic makes for each claim.
 fn add_calls(project: &mut Project, claims: &[&str], unfolds: bool) {
+    add_calls_at(project, claims, unfolds, |index| index);
+}
+
+fn add_calls_at(project: &mut Project, claims: &[&str], unfolds: bool, location: impl Fn(u32) -> u32) {
     let names = path(&["Host", "names"]);
 
     // The host puts each step's facts in a record that opens the one of the step before.
@@ -141,7 +152,7 @@ fn add_calls(project: &mut Project, claims: &[&str], unfolds: bool) {
         if claim.starts_with("(known") {
             call = Term::lambda("known", call);
         }
-        calls.define(&format!("goal-{at}"), ty, call, true, at);
+        calls.define(&format!("goal-{at}"), ty, call, true, location(at));
     }
 
     project.add_module(&steps, records);
@@ -181,7 +192,7 @@ fn says_values_as_an_author_writes_them() {
         (goal("o : Option ℕ", "; is : args.o ≡ some 2", "known.args.o ≡ none"), "o = Some(2)"),
         (
             goal("v : record {now : List ℕ}", "; is : args.v.now ≡ 7 ∷ 9 ∷ []", "known.args.v.now ≡ []"),
-            "v = [7, 9]",
+            "v.now = [7, 9]",
         ),
         (
             goal("b : Bool; n : ℤ", "; is : args.n ≡ negsuc 1", "(known.args.b ≡ true) × (known.args.n ≡ pos 1)"),
@@ -215,7 +226,7 @@ fn says_the_parts_of_a_list() {
     let facts = "; three : length args.v.now ≡ 3; first : get_elem? args.v.now 0 ≡ some 7; at : ℕ";
     let claims = [goal("v : record {now : List ℕ}", facts, "known.at ≤ 5")];
     let errors = refusals("parts", &claims.each_ref().map(String::as_str), false);
-    assert_eq!(values(&errors), [Some("v.len() = 3, v[0] = 7, at = 6")], "{errors:#?}");
+    assert_eq!(values(&errors), [Some("v.now.len() = 3, v.now[0] = 7, at = 6")], "{errors:#?}");
 }
 
 #[test]
@@ -223,6 +234,40 @@ fn leaves_out_the_records_that_a_goal_opens() {
     let claim = "(known : Second) → known.if-a.value ≤ 5";
     let errors = refusals("opened", &[claim], false);
     assert_eq!(values(&errors), [Some("a = 6, if-a.value = 6")], "{errors:#?}");
+}
+
+/// A struct may have a field of the name that a reference has for its value.
+#[test]
+fn keeps_every_field_of_an_author() {
+    let clock = goal("c : record {now : ℕ; end : ℕ}", "; is : args.c.end ≡ 3", "known.args.c.now ≤ 4");
+    let lone = goal("o : Option (record {now : ℕ})", "; is : args.o ≡ some record {now = 7}", "known.args.o ≡ none");
+    let errors = refusals("fields", &[&clock, &lone], false);
+    let expected = [Some("c.now = 5, c.end = 3"), Some("o = Some({ now: 7 })")];
+    assert_eq!(values(&errors), expected, "{errors:#?}");
+}
+
+/// A constructor is told by its own name, also where another in sight has that name too.
+#[test]
+fn says_the_constructor_and_not_its_type() {
+    let claim = goal("s : Low", "; is : args.s ≡ Low.near", "known.args.s ≡ middle");
+    let errors = refusals("constructors", &[&claim], false);
+    assert_eq!(values(&errors), [Some("s = near")], "{errors:#?}");
+}
+
+/// Two definitions may have one location, and each keeps an error of its own.
+#[test]
+fn keeps_apart_what_shares_a_location() {
+    let fact = "; small : args.a ≤ shut 4";
+    let claims = [
+        goal("a : ℕ", fact, "known.args.a ≤ 3"),
+        goal("a : ℕ", fact, "known.args.a ≤ 4"),
+        goal("b : ℕ", "; small : args.b ≤ shut 9", "known.args.b ≤ 8"),
+    ];
+    let mut project = Project::default();
+    add_logic(&mut project);
+    add_calls_at(&mut project, &claims.each_ref().map(String::as_str), true, |_| 0);
+    let errors = errors_of(project, "shared");
+    assert_eq!(values(&errors), [Some("a = 4"), None, Some("b = 9")], "{errors:#?}");
 }
 
 /// antt computes nothing with `shut` until it unfolds.
@@ -273,16 +318,28 @@ fn leaves_the_cache_alone() {
     let files_after = |unfolds| {
         let test = format!("cache-{unfolds}");
         refusals(&test, &claims, unfolds);
-        let (mut names, mut open) = (Vec::new(), vec![cache(&test)]);
+        let (root, mut files) = (cache(&test), BTreeMap::new());
+        let mut open = vec![root.clone()];
         while let Some(folder) = open.pop() {
             for entry in std::fs::read_dir(folder).unwrap() {
                 let path = entry.unwrap().path();
-                names.push(path.file_name().unwrap().to_owned());
-                open.extend(path.is_dir().then_some(path));
+                if path.is_dir() {
+                    open.push(path);
+                } else {
+                    let name = path.strip_prefix(&root).unwrap().to_owned();
+                    files.insert(name, std::fs::read(&path).unwrap());
+                }
             }
         }
-        names.sort();
-        names
+        files
     };
-    assert_eq!(files_after(true), files_after(false));
+    let (mut looked, mut plain) = (files_after(true), files_after(false));
+    // These name the calls' text, in which the two differ. The run keeps only the refused call, so what it wrote
+    // would be shorter.
+    for file in ["Host-calls.oantt", "judged"].map(std::path::Path::new) {
+        let [after, without] = [&mut looked, &mut plain].map(|it| it.remove(file).unwrap().len());
+        assert_eq!(after, without, "{file:?}");
+    }
+    assert_eq!(looked.keys().collect::<Vec<_>>(), plain.keys().collect::<Vec<_>>());
+    assert!(looked == plain);
 }

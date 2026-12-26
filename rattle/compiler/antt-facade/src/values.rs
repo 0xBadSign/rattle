@@ -147,8 +147,8 @@ fn name_of(term: &Term, mut id: NodeId) -> Option<(Rank, String)> {
         _ => return None,
     };
 
-    // `x.now` is the value of an `x: &T`.
-    let rest = rest.iter().filter(|it| **it != "now").map(|it| format!(".{it}"));
+    // `x.now` is the value of an `x: &T`, as a contract writes it.
+    let rest = rest.iter().map(|it| format!(".{it}"));
     Some((rank, start + &String::from_iter(rest)))
 }
 
@@ -167,11 +167,12 @@ fn applied(term: &Term, mut id: NodeId) -> (&Node, Vec<NodeId>) {
     (term.node(id), args)
 }
 
-/// An item's whole name in antt.
+/// An item's name in antt.
 fn item_name(node: &Node) -> Option<&str> {
     match node {
-        Node::Def(Item::Known(it) | Item::BySort(it, _), _)
-        | Node::Con(Item::Known(it) | Item::BySort(it, _), _) => Some(&it.name),
+        Node::Def(Item::Known(it), _) | Node::Con(Item::Known(it), _) => Some(&it.name),
+        // The first is the type, where its constructor's name alone doesn't tell which is meant.
+        Node::Def(Item::BySort(_, name), _) | Node::Con(Item::BySort(_, name), _) => Some(name),
         _ => None,
     }
 }
@@ -190,10 +191,6 @@ fn say(term: &Term, id: NodeId, depth: usize) -> Option<String> {
             let (names, values): (Vec<_>, Vec<_>) = fields.iter().map(|it| (&*it.0, it.1)).unzip();
             if names.iter().all(|it| it.parse::<usize>().is_ok()) {
                 return Some(format!("({})", all(&values)?));
-            }
-            // A `&T` is a record of the value now.
-            if let ["now"] = names[..] {
-                return say(&values[0]);
             }
             let each = names.iter().zip(&values).map(|(name, it)| Some(format!("{name}: {}", say(it)?)));
             return Some(format!("{{ {} }}", each.collect::<Option<Vec<_>>>()?.join(", ")));
