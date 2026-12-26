@@ -4338,7 +4338,7 @@ CONTROLS = [
      "if config.password.is_some() && config.tls.is_none() && !login.proved {", "if false && config.tls.is_none() && !login.proved {",
      "a_server_that_says_ok_at_once_is_refused_when_a_password_was_given_and_there_is_no_tls"),
     ("postgres", "postgres/src/pool.rs",
-     "if keep && conn.reset().is_err() {", "if keep && false && conn.reset().is_err() {",
+     "if conn.reset().is_err() {", "if false && conn.reset().is_err() {",
      ("a_server_that_stopped_answering_does_not_hold_the_dropper_for_the_statement_time", "a_connection_that_cannot_be_reset_is_closed_not_kept", "a_pool_does_not_reuse_a_connection_that_listens", "a_pooled_connection_does_not_hand_on_notifications", "a_refused_raw_listen_leaves_the_connection_reusable_by_the_pool", "a_session_is_reset_when_its_connection_goes_back_to_the_pool")),
     ("mail", "mail/src/smtp.rs",
      'Ok(_) => Err(Error::Protocol("a reply to AUTH other than 235")),', "Ok(_) => Ok(()),",
