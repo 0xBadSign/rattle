@@ -1859,3 +1859,5 @@ files:
   - {"path": "antt/crates/antt-values/src/write.rs", "change": "edited", "why": "Counts a long dimension list against the memory limit"}
   - {"path": "antt/crates/antt-values/tests/machine.rs", "change": "edited", "why": "Test of the dimension count"}
   - {"path": "antt/crates/antt-text/src/ide.rs", "change": "edited", "why": "The check of a core text takes the step limit"}
+  - {"path": "antt/crates/antt-text/src/scope.rs", "change": "edited", "why": "Counts work of long lists in the scope walk"}
+  - {"path": "antt/crates/antt-text/src/data.rs", "change": "edited", "why": "Bounds the index names that sorts repeat"}
