@@ -162,6 +162,27 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// The names of fresh_dir can be guessed: what already stands at one is passed over.
+    #[test]
+    fn a_test_s_folder_is_a_new_one() {
+        let outside = fresh_dir("agda2antt-fresh-outside");
+        let first = fresh_dir("agda2antt-fresh");
+        let tried = first.clone();
+        let name =
+            |n: usize| tried.with_file_name(format!("agda2antt-fresh-{}-{n}", std::process::id()));
+        assert_eq!(first, name(0));
+        symlink(&outside, name(1)).unwrap();
+        fs::write(name(2), "").unwrap();
+        let next = fresh_dir("agda2antt-fresh");
+        assert_eq!(next, name(3));
+        assert!(fs::read_dir(&next).unwrap().next().is_none());
+        for dir in [outside, first, next] {
+            let _ = fs::remove_dir_all(dir);
+        }
+        let _ = fs::remove_file(name(1));
+        let _ = fs::remove_file(name(2));
+    }
+
     #[test]
     fn a_work_directory_that_others_can_write_is_refused() {
         let dir = fresh_dir("agda2antt-private");
