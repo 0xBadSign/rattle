@@ -59,6 +59,7 @@ fn pki() -> Option<Pki> {
     let count = COUNT.fetch_add(1, Ordering::SeqCst);
     let random = std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), count);
     let dir = std::env::temp_dir().join(format!("https-test-{}-{random:016x}", std::process::id()));
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);

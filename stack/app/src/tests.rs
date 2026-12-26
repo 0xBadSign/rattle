@@ -19,6 +19,7 @@ mod deb;
 /// A new folder that only this user can look into. One that is there already, which may be anyone's, is
 /// never used or emptied: the next name is tried.
 fn folder(name: &str) -> PathBuf {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut new = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);

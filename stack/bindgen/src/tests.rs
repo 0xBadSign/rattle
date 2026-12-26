@@ -6,7 +6,9 @@ use std::path::PathBuf;
 
 use crate::lex;
 use crate::parse;
-use crate::run::{self, Options};
+use crate::run;
+#[cfg(unix)]
+use crate::run::Options;
 use crate::write::{self, Written};
 
 /// The module for `header`, whose text needs no preprocessor.
@@ -33,10 +35,10 @@ fn left_out(header: &str, name: &str, reason: &str) {
     assert!(written.rattle.contains(&format!("//! - `{name}`: ")), "{}", written.rattle);
 }
 
-#[cfg(unix)]
 /// A new folder that only this user can look into. One that is there already, which may be anyone's, is
 /// never used or emptied: the next name is tried.
 fn folder(name: &str) -> PathBuf {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut new = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
