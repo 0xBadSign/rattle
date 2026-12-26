@@ -4,7 +4,9 @@
 //! directory, and `install` copies one into a project's `components` directory
 //! without replacing an existing file.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
+#[cfg(not(windows))]
+use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
@@ -39,8 +41,8 @@ pub fn list(registry: &Path) -> io::Result<Vec<String>> {
 ///
 /// The source is read before anything is written. Canonical paths keep the
 /// source inside the registry and the destination inside the project, even
-/// when a folder is a link, and on Linux and macOS also when one becomes a
-/// link while this runs. An existing destination is refused, so installing
+/// when a folder is a link, also when one becomes a link while this runs (on
+/// Windows see [`pinned`] for what is left). An existing destination is refused, so installing
 /// a component cannot overwrite local work.
 pub fn install(registry: &Path, name: &str, project: &Path) -> io::Result<PathBuf> {
     if !valid_name(name) {
@@ -95,6 +97,7 @@ pub fn install(registry: &Path, name: &str, project: &Path) -> io::Result<PathBu
 /// between the check of the path and the open. Unix sees a link at the end of
 /// the path; macOS opens none at all, and Linux, which can name what a handle
 /// holds, sees one above it too.
+#[cfg(not(windows))]
 pub(crate) fn open_inside(source: &Path, root: &Path) -> io::Result<File> {
     let mut read = OpenOptions::new();
     read.read(true);
@@ -123,8 +126,8 @@ pub(crate) fn open_inside(source: &Path, root: &Path) -> io::Result<File> {
 /// Creates the new file `destination`, whose folder was found to be in `root`.
 /// On Linux the folder is opened first, looked at through that handle, and the
 /// file is made through it too, so a link put in the folder's place afterwards
-/// changes nothing. macOS refuses a link in the path as it opens. Windows has a
-/// moment between the check and this.
+/// changes nothing. macOS refuses a link in the path as it opens.
+#[cfg(not(windows))]
 pub(crate) fn create_inside(destination: &Path, root: &Path) -> io::Result<File> {
     let mut create = OpenOptions::new();
     create.write(true).create_new(true);
@@ -141,6 +144,97 @@ pub(crate) fn create_inside(destination: &Path, root: &Path) -> io::Result<File>
     #[cfg(not(target_os = "linux"))]
     let _ = root;
     create.open(destination).map_err(|error| at(destination, error))
+}
+
+/// [`open_inside`] on Windows: see [`pinned`].
+#[cfg(windows)]
+pub(crate) fn open_inside(source: &Path, root: &Path) -> io::Result<File> {
+    let folder = source.parent().unwrap_or(root);
+    contain(folder, root)?;
+    let _held = pinned::hold(folder).map_err(|error| at(folder, error))?;
+    pinned::open_here(source).map_err(|error| at(source, error))
+}
+
+/// [`create_inside`] on Windows: see [`pinned`].
+#[cfg(windows)]
+pub(crate) fn create_inside(destination: &Path, root: &Path) -> io::Result<File> {
+    let folder = destination.parent().unwrap_or(root);
+    contain(folder, root)?;
+    let _held = pinned::hold(folder).map_err(|error| at(folder, error))?;
+    pinned::create_here(destination).map_err(|error| at(destination, error))
+}
+
+/// Windows has no open that refuses a link anywhere in a path. So the folder is held by a handle that
+/// does not share deletion, which keeps it and each folder above it from being renamed or removed, and
+/// then the path, a canonical one, is looked at again. An empty folder can still be made a junction
+/// while it is held, so a file is looked at once more after it is opened: a folder with a file in it
+/// cannot be made one.
+#[cfg(windows)]
+pub(crate) mod pinned {
+    use std::fs::{self, File, OpenOptions};
+    use std::io;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::path::Path;
+
+    const SHARE_READ: u32 = 1;
+    const SHARE_WRITE: u32 = 2;
+    const OPEN_A_FOLDER: u32 = 0x0200_0000; // FILE_FLAG_BACKUP_SEMANTICS
+    const OPEN_A_LINK_ITSELF: u32 = 0x0020_0000; // FILE_FLAG_OPEN_REPARSE_POINT
+    const IS_A_LINK: u32 = 0x400; // FILE_ATTRIBUTE_REPARSE_POINT
+
+    /// Holds the folder of the canonical path `folder` for as long as the handle lives.
+    pub(crate) fn hold(folder: &Path) -> io::Result<File> {
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_READ | SHARE_WRITE)
+            .custom_flags(OPEN_A_FOLDER)
+            .open(folder)?;
+        there(folder)?;
+        Ok(held)
+    }
+
+    /// Refuses a path that was canonical and no longer is.
+    fn there(path: &Path) -> io::Result<()> {
+        if fs::canonicalize(path)? == path {
+            Ok(())
+        } else {
+            Err(refused())
+        }
+    }
+
+    fn refused() -> io::Error {
+        io::Error::new(io::ErrorKind::PermissionDenied, "a link leads elsewhere, perhaps outside")
+    }
+
+    /// Opens the file `source` for reading, in a held folder. A link there is refused.
+    pub(crate) fn open_here(source: &Path) -> io::Result<File> {
+        let file = OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_READ | SHARE_WRITE)
+            .custom_flags(OPEN_A_LINK_ITSELF)
+            .open(source)?;
+        if file.metadata()?.file_attributes() & IS_A_LINK != 0 {
+            return Err(refused());
+        }
+        there(source)?;
+        Ok(file)
+    }
+
+    /// Makes the new file `destination` in a held folder. What landed elsewhere is taken away, unwritten.
+    pub(crate) fn create_here(destination: &Path) -> io::Result<File> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(SHARE_READ)
+            .custom_flags(OPEN_A_LINK_ITSELF)
+            .open(destination)?;
+        if let Err(error) = there(destination) {
+            drop(file);
+            let _ = fs::remove_file(destination);
+            return Err(error);
+        }
+        Ok(file)
+    }
 }
 
 /// On macOS the open itself refuses a link anywhere in the path, which is a

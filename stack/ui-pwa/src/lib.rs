@@ -272,7 +272,13 @@ fn read_inside(dir: &Path, path: &str) -> Result<Vec<u8>, PwaError> {
     if !real.starts_with(&root) {
         return Err(PwaError::BadPath { path: path.to_owned() });
     }
+    #[cfg(windows)]
+    let _held = pinned::hold(real.parent().unwrap_or(&root)).map_err(error)?;
+    #[cfg(windows)]
+    let mut file = pinned::open_here(&real).map_err(error)?;
+    #[cfg(not(windows))]
     let mut open = fs::OpenOptions::new();
+    #[cfg(not(windows))]
     open.read(true);
     // macOS: no link anywhere in the path, which is canonical and so has none (`O_NOFOLLOW_ANY`).
     #[cfg(unix)]
@@ -282,6 +288,7 @@ fn read_inside(dir: &Path, path: &str) -> Result<Vec<u8>, PwaError> {
             open.custom_flags(0x2000_0000);
         }
     }
+    #[cfg(not(windows))]
     let mut file = open.open(&real).map_err(error)?;
     // Who can write the folder can put a link there between the check and the
     // open: macOS refuses that above, and Linux, which can name what was opened, looks at it.
@@ -296,6 +303,63 @@ fn read_inside(dir: &Path, path: &str) -> Result<Vec<u8>, PwaError> {
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(error)?;
     Ok(bytes)
+}
+
+/// Windows has no open that refuses a link anywhere in a path. So the folder is held by a handle that
+/// does not share deletion, which keeps it and each folder above it from being renamed or removed, and
+/// then the path, a canonical one, is looked at again. An empty folder can still be made a junction
+/// while it is held, so a file is looked at once more after it is opened: a folder with a file in it
+/// cannot be made one.
+#[cfg(windows)]
+pub(crate) mod pinned {
+    use std::fs::{self, File, OpenOptions};
+    use std::io;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::path::Path;
+
+    const SHARE_READ: u32 = 1;
+    const SHARE_WRITE: u32 = 2;
+    const OPEN_A_FOLDER: u32 = 0x0200_0000; // FILE_FLAG_BACKUP_SEMANTICS
+    const OPEN_A_LINK_ITSELF: u32 = 0x0020_0000; // FILE_FLAG_OPEN_REPARSE_POINT
+    const IS_A_LINK: u32 = 0x400; // FILE_ATTRIBUTE_REPARSE_POINT
+
+    /// Holds the folder of the canonical path `folder` for as long as the handle lives.
+    pub(crate) fn hold(folder: &Path) -> io::Result<File> {
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_READ | SHARE_WRITE)
+            .custom_flags(OPEN_A_FOLDER)
+            .open(folder)?;
+        there(folder)?;
+        Ok(held)
+    }
+
+    /// Refuses a path that was canonical and no longer is.
+    fn there(path: &Path) -> io::Result<()> {
+        if fs::canonicalize(path)? == path {
+            Ok(())
+        } else {
+            Err(refused())
+        }
+    }
+
+    fn refused() -> io::Error {
+        io::Error::new(io::ErrorKind::PermissionDenied, "a link leads elsewhere, perhaps outside")
+    }
+
+    /// Opens the file `source` for reading, in a held folder. A link there is refused.
+    pub(crate) fn open_here(source: &Path) -> io::Result<File> {
+        let file = OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_READ | SHARE_WRITE)
+            .custom_flags(OPEN_A_LINK_ITSELF)
+            .open(source)?;
+        if file.metadata()?.file_attributes() & IS_A_LINK != 0 {
+            return Err(refused());
+        }
+        there(source)?;
+        Ok(file)
+    }
 }
 
 /// Write `bytes` to a new file at `path`. What an earlier run left there goes first. A link there goes

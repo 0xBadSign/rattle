@@ -250,3 +250,58 @@ fn the_program_keeps_each_name_on_its_line() {
     }
     fs::remove_dir_all(&work).unwrap();
 }
+
+// Windows: a folder that is held stays, and so does each above it.
+#[test]
+#[cfg(all(windows, panic = "unwind"))]
+fn a_held_folder_and_those_above_it_stay_where_they_are() {
+    use crate::registry::pinned::hold;
+    let work = folder("held");
+    fs::create_dir_all(work.join("a/b/c")).unwrap();
+    let root = fs::canonicalize(&work).unwrap();
+    let inner = root.join("a").join("b").join("c");
+    let held = hold(&inner).unwrap();
+    for at in inner.ancestors().take(3) {
+        assert!(fs::rename(at, at.with_extension("moved")).is_err(), "renamed {}", at.display());
+    }
+    assert!(fs::remove_dir(&inner).is_err(), "removed");
+    drop(held);
+    fs::rename(&inner, inner.with_extension("moved")).unwrap();
+    fs::remove_dir_all(&work).unwrap();
+}
+
+// Windows: a junction put where a checked folder or file was, as another writer can.
+#[test]
+#[cfg(all(windows, panic = "unwind"))]
+fn a_junction_put_in_place_after_the_check_is_seen_at_the_open() {
+    use crate::registry::{create_inside, open_inside, pinned::create_here};
+    let work = folder("junctions");
+    let registry = work.join("registry");
+    let project = work.join("project");
+    let outside = work.join("outside");
+    fixture(&registry);
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("card.rs"), "secret").unwrap();
+    let root = fs::canonicalize(&registry).unwrap();
+    assert!(open_inside(&root.join("card.rs"), &root).is_ok());
+
+    make_folder_link(&outside, &registry.join("sub"));
+    make_folder_link(&outside, &registry.join("linked.rs"));
+    for path in [root.join("sub").join("card.rs"), root.join("linked.rs")] {
+        let error = open_inside(&path, &root).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+    }
+
+    let root = fs::canonicalize(&project).unwrap();
+    make_folder_link(&outside, &project.join("components"));
+    let new = root.join("components").join("new.rs");
+    let error = create_inside(&new, &root).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+    assert!(!outside.join("new.rs").exists());
+    // The look after the file is made, for a folder that became a junction while it was held.
+    let error = create_here(&new).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+    assert!(!outside.join("new.rs").exists(), "left behind");
+    let _ = fs::remove_dir_all(&work);
+}
