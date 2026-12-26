@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+"""python3 tools/files_test.py: the tools stay inside the folders they were given (antt_files.py and its users).
+Linux and macOS: the cases make symbolic links."""
+
+import importlib.util
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.dont_write_bytecode = True
+import antt_files  # noqa: E402
+
+
+def tool(path):
+    """The script at 'path' below tools/, as a module."""
+    at = os.path.join(HERE, path)
+    sys.path.insert(1, os.path.dirname(at))
+    name = "under_test_" + os.path.basename(path)[:-3]
+    spec = importlib.util.spec_from_file_location(name, at)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@unittest.skipIf(os.name != "posix", "the cases make symbolic links")
+class Files(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.d = os.path.realpath(folder.name)
+
+    def at(self, name):
+        return os.path.join(self.d, name)
+
+    def put(self, name, text="mine\n"):
+        os.makedirs(os.path.dirname(self.at(name)), exist_ok=True)
+        with open(self.at(name), "w", encoding="utf-8") as f:
+            f.write(text)
+        return self.at(name)
+
+    def got(self, name):
+        with open(self.at(name), encoding="utf-8") as f:
+            return f.read()
+
+    def link(self, to, name):
+        os.makedirs(os.path.dirname(self.at(name)), exist_ok=True)
+        os.symlink(self.at(to), self.at(name))
+
+    def test_write_replaces_a_link_and_leaves_what_it_leads_to(self):
+        self.put("outside")
+        self.link("outside", "in/file")
+        antt_files.write(self.at("in/file"), "theirs\n")
+        self.assertEqual(self.got("outside"), "mine\n")
+        self.assertEqual(self.got("in/file"), "theirs\n")
+        self.assertFalse(os.path.islink(self.at("in/file")))
+
+    def test_a_folder_that_became_a_link_is_refused(self):
+        self.put("outside/file")
+        self.link("outside", "in")
+        with self.assertRaises(OSError):
+            antt_files.write(self.at("in/file"), "theirs\n")
+        with self.assertRaises(OSError):
+            antt_files.read_text(self.at("in/file"))
+        self.assertEqual(self.got("outside/file"), "mine\n")
+        self.assertEqual(os.listdir(self.at("outside")), ["file"])
+
+    def test_read_text_takes_regular_files_only(self):
+        os.mkfifo(self.at("pipe"))
+        with self.assertRaises(OSError):
+            antt_files.read_text(self.at("pipe"))
+
+    def test_private_dir(self):
+        antt_files.private_dir(self.at("p"))
+        antt_files.private_dir(self.at("p"))
+        os.chmod(self.at("p"), 0o777)
+        self.assertRaises(OSError, antt_files.private_dir, self.at("p"))
+
+    def test_clear_takes_a_link_and_not_what_is_behind_it(self):
+        self.put("outside/file")
+        self.link("outside", "in")
+        antt_files.clear(self.at("in"))
+        self.assertFalse(os.path.lexists(self.at("in")))
+        self.assertEqual(self.got("outside/file"), "mine\n")
+
+    def library_paths(self, *dirs):
+        said = []
+        tool_ = tool("own-library-paths/own_library_paths.py")
+        status = tool_.run(list(dirs), [], [], [], False, False, say=said.append)
+        return tool_, status, said
+
+    def project(self, text="use B.{b}\n"):
+        self.put("p/antt-project.json", '{"name": "l", "src": "src"}')
+        self.put("p/src/Lib.antt", "mod A\nmod B\n")
+        self.put("p/src/A.antt", text)
+
+    def test_own_library_paths_reads_no_header_outside_the_folders(self):
+        self.project()
+        self.put("outside.antt", "mod B\n")
+        os.unlink(self.at("p/src/Lib.antt"))
+        self.link("outside.antt", "p/src/Lib.antt")
+        with self.assertRaises(SystemExit):
+            self.library_paths(self.at("p"))
+        self.assertEqual(self.got("p/src/A.antt"), "use B.{b}\n")
+
+    def test_own_library_paths_writes_through_no_folder_that_became_a_link(self):
+        tool_ = tool("own-library-paths/own_library_paths.py")
+        self.put("outside/A.antt")
+        self.link("outside", "src")
+        self.assertRaises(OSError, tool_.replace, self.at("src/A.antt"), "theirs\n")
+        self.assertEqual(self.got("outside/A.antt"), "mine\n")
+
+    def test_own_library_paths_is_not_quadratic_in_the_header(self):
+        self.project("".join(f"use B.{{b{i}}}\n" for i in range(30000)))
+        began = time.process_time()
+        _, status, _ = self.library_paths(self.at("p"))
+        self.assertEqual(status, 0)
+        self.assertLess(time.process_time() - began, 8)
+        self.assertTrue(self.got("p/src/A.antt").startswith("use l.B.{b0}\n"))
+
+    def test_own_library_paths_keeps_a_file_name_on_one_line(self):
+        self.project()
+        self.put("p/src/x\nforged: 1 line.antt", "use B.{b}\n")
+        _, _, said = self.library_paths(self.at("p"))
+        self.assertFalse([line for line in said if "\n" in line], said)
+
+    def run_tool(self, path, *words):
+        run = [sys.executable, os.path.join(HERE, path), *words]
+        return subprocess.run(run, capture_output=True, text=True, cwd=self.d)
+
+    def test_match_faults_removes_no_tree_under_the_work_folder(self):
+        self.put("w/texts/tree/keep")
+        said = self.run_tool("match-faults/run.py", "--tree", self.at("w/texts/tree"), "--work", self.at("w"), "--antt", "/bin/true")
+        self.assertIn("--tree lies inside", said.stdout)
+        self.assertEqual(self.got("w/texts/tree/keep"), "mine\n")
+
+    def test_match_faults_writes_no_line_after_it_refused(self):
+        self.put("t/w/out/line.txt")
+        said = self.run_tool("match-faults/run.py", "--tree", self.at("t"), "--work", self.at("t/w"))
+        self.assertIn("--work lies inside", said.stdout)
+        self.assertEqual(self.got("t/w/out/line.txt"), "mine\n")
+
+    def test_match_faults_copy_leaves_a_link_s_target_alone(self):
+        self.put("outside")
+        self.put("built", "program")
+        self.link("outside", "antt-with-faults")
+        antt_files.copy(self.at("built"), self.at("antt-with-faults"))
+        self.assertEqual(self.got("outside"), "mine\n")
+        self.assertEqual(self.got("antt-with-faults"), "program")
+
+    def test_statement_faults_reports_nowhere_after_a_failed_cleanup(self):
+        self.put("tree/keep")
+        self.put("victim")
+        self.link("victim", "w/out/line.txt.part")
+        self.put("w/texts/stuck")
+        os.chmod(self.at("w/texts"), 0o500)
+        self.addCleanup(os.chmod, self.at("w/texts"), 0o700)
+        if os.getuid() == 0:
+            self.skipTest("root removes what nobody else can")
+        said = self.run_tool("statement-faults/run.py", "--tree", self.at("tree"), "--work", self.at("w"), "--antt", "/bin/true")
+        self.assertNotEqual(said.returncode, 0, said.stdout)
+        self.assertEqual(self.got("victim"), "mine\n")
+
+    def test_sketch_sweep_empties_the_folder_that_it_looked_at(self):
+        self.put("tree/sketches/keep")
+        os.makedirs(self.at("other/sub"))
+        self.link("other/sub", "tree/link")
+        # the system reads this as 'other'; dropping 'link/..' from the text would give 'tree'
+        work = self.at("tree/link") + "/.."
+        self.run_tool("sketch-sweep/sweep.py", "--tree", self.at("tree"), "--work", work, "--base", "/bin/true", "--head", "/bin/true")
+        self.assertEqual(self.got("tree/sketches/keep"), "mine\n")
+
+    def test_second_reading_writes_its_control_project_through_no_link(self):
+        self.put("victim/Lib.antt")
+        self.link("victim", "out/empty")
+        tool("second-reading/run.py").controls(pathlib.Path("/bin/true"), pathlib.Path(self.at("out")))
+        self.assertEqual(self.got("victim/Lib.antt"), "mine\n")
+        self.assertEqual(os.listdir(self.at("victim")), ["Lib.antt"])
+
+    def test_migrate_edits_nothing_that_a_link_leads_to(self):
+        text = "p : N\np = z\n"
+        self.put("outside.antt", text)
+        self.link("outside.antt", "root/A.antt")
+        refusal = "A.antt:1:1: `p` is private and `w` is `abbrev pub`, so other modules would meet a name: mark `p` `pub`\n"
+        said = tool("shown-private/migrate.py").migrate(self.at("root"), refusal, "pub", False)
+        self.assertIn(": left: ", said[0])
+        self.assertEqual(self.got("outside.antt"), text)
+
+
+if __name__ == "__main__":
+    unittest.main()
