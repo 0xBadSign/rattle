@@ -1855,3 +1855,6 @@ files:
   - {"path": "antt/crates/antt-terms/src/level.rs", "change": "edited", "why": "Normalizes many summands in one pass"}
   - {"path": "antt/crates/antt-terms/src/scope.rs", "change": "edited", "why": "Counts work of long lists in the scope walk"}
   - {"path": "antt/crates/antt-terms/tests/cofibration_readers_hand_over.rs", "change": "edited", "why": "Tests that shared nodes are read once"}
+  - {"path": "antt/crates/antt-values/src/globals/need.rs", "change": "edited", "why": "Roots that are to be built are counted as the other parts are"}
+  - {"path": "antt/crates/antt-values/src/write.rs", "change": "edited", "why": "Counts a long dimension list against the memory limit"}
+  - {"path": "antt/crates/antt-values/tests/machine.rs", "change": "edited", "why": "Test of the dimension count"}
