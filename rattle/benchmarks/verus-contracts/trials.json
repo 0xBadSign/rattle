@@ -163,7 +163,7 @@
     "id": "t17_option_as_mut_slice",
     "module": "Option",
     "item": "Option::<T>::as_mut_slice (explicit None result.new \u2261 [])",
-    "origin": "Verus option.rs #23 (verus_stronger)",
+    "origin": "Audit option.rs (explicit-restatement / regression trial)",
     "rattle_location": "rattle/library/core/src/option/slices.rt:18-30",
     "fidelity": "standalone_wrapper",
     "fidelity_note": "Copies the library body (`match opt { Some(it) => slice::from_mut(it), None => slice::empty_mut() }`) directly into a standalone free-function wrapper.",

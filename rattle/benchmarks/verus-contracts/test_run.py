@@ -6,6 +6,7 @@
 import contextlib
 import io
 import json
+import os
 import pathlib
 import re
 import sys
@@ -18,8 +19,8 @@ import run as runner  # noqa: E402
 
 EXPECTED_TABLES = {
     "option.md": {"total": 25, "already_covered": 24, "missing": 0, "verus_stronger": 1, "not_in_rattle": 0},
-    "result.md": {"total": 30, "already_covered": 30, "missing": 0, "verus_stronger": 0, "not_in_rattle": 0},
-    "slice.md": {"total": 68, "already_covered": 63, "missing": 2, "verus_stronger": 3, "not_in_rattle": 0},
+    "result.md": {"total": 30, "already_covered": 28, "missing": 0, "verus_stronger": 2, "not_in_rattle": 0},
+    "slice.md": {"total": 68, "already_covered": 65, "missing": 2, "verus_stronger": 1, "not_in_rattle": 0},
     "vec.md": {"total": 33, "already_covered": 25, "missing": 0, "verus_stronger": 8, "not_in_rattle": 0},
 }
 
@@ -108,15 +109,23 @@ class VerusContractsSuiteTest(unittest.TestCase):
             {"total": 4, "proved": 2, "refused": 1, "errors": 1, "bugs_caught": 1, "wrong_proved": 1},
         )
 
-    def test_bin_false_compiler_fails_and_catches_no_mutation(self):
+    def test_failing_compiler_fails_and_catches_no_mutation(self):
         with tempfile.TemporaryDirectory(prefix="rattle-verus-test-") as tmp:
-            out_path = pathlib.Path(tmp) / "out.json"
+            tmp_path = pathlib.Path(tmp)
+            compiler_dir = tmp_path / "compiler"
+            compiler_dir.mkdir()
+            (compiler_dir / "cargo-rattle").write_text(
+                "#!/usr/bin/env python3\nimport sys\nsys.exit(1)\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            out_path = tmp_path / "out.json"
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = runner.main(
                     [
                         "--compiler",
-                        "/bin/false",
+                        str(compiler_dir),
                         "--only",
                         "t01_array_index",
                         "--workers",
@@ -127,7 +136,7 @@ class VerusContractsSuiteTest(unittest.TestCase):
                         str(out_path),
                     ]
                 )
-            self.assertNotEqual(rc, 0, "/bin/false must fail, never return 0")
+            self.assertNotEqual(rc, 0, "failing stand-in compiler must fail, never return 0")
             data = json.loads(out_path.read_text(encoding="utf-8"))
             self.assertEqual(
                 data["summary"],
@@ -135,17 +144,22 @@ class VerusContractsSuiteTest(unittest.TestCase):
             )
             row = data["trials"][0]
             self.assertEqual(row["right"]["status"], "error")
+            self.assertEqual(row["right"]["returncode"], 1)
             self.assertEqual(row["wrong"]["status"], "error")
+            self.assertEqual(row["wrong"]["returncode"], 1)
 
-    def test_bin_true_compiler_cannot_fake_proof(self):
+    def test_silent_zero_exit_compiler_cannot_fake_proof(self):
         with tempfile.TemporaryDirectory(prefix="rattle-verus-test-") as tmp:
-            out_path = pathlib.Path(tmp) / "out.json"
+            tmp_path = pathlib.Path(tmp)
+            stub = tmp_path / "silent_compiler.py"
+            stub.write_text("import sys\nsys.exit(0)\n", encoding="utf-8", newline="\n")
+            out_path = tmp_path / "out.json"
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = runner.main(
                     [
                         "--compiler",
-                        "/bin/true",
+                        str(stub),
                         "--only",
                         "t01_array_index",
                         "--workers",
@@ -156,10 +170,15 @@ class VerusContractsSuiteTest(unittest.TestCase):
                         str(out_path),
                     ]
                 )
-            self.assertNotEqual(rc, 0, "/bin/true must fail, never count as proved")
+            self.assertNotEqual(rc, 0, "silent zero-exit compiler must fail, never count as proved")
             data = json.loads(out_path.read_text(encoding="utf-8"))
             self.assertEqual(data["summary"]["proved"], 0)
             self.assertEqual(data["summary"]["errors"], 1)
+            row = data["trials"][0]
+            self.assertEqual(row["right"]["status"], "error")
+            self.assertEqual(row["right"]["returncode"], 0)
+            self.assertEqual(row["wrong"]["status"], "error")
+            self.assertEqual(row["wrong"]["returncode"], 0)
 
     def test_classify_prove_result_accepts_valid_proved_and_refused(self):
         status, goals, errors = runner.classify_prove_result(
@@ -344,6 +363,162 @@ class VerusContractsSuiteTest(unittest.TestCase):
             status, _, errors = runner.classify_prove_result(rc, events)
             self.assertEqual(status, "error", f"expected error for {events}")
             self.assertTrue(errors)
+
+    def test_classify_prove_result_rejects_whitespace_goal_name(self):
+        for bad_name in ("   ", "\t\n"):
+            events = [
+                {"reason": "goal", "version": 1, "name": bad_name, "status": "refused"},
+                {"reason": "prove-finished", "version": 1, "verdict": "refused", "exit_status": 101, "goals": 1, "errors": 0},
+            ]
+            status, _, errors = runner.classify_prove_result(101, events)
+            self.assertEqual(status, "error", f"expected error for whitespace goal name {bad_name!r}")
+            self.assertTrue(errors)
+
+    def test_classify_prove_result_rejects_assumed_proofs(self):
+        cases = [
+            [
+                {
+                    "reason": "prove-finished",
+                    "version": 1,
+                    "verdict": "proved",
+                    "exit_status": 0,
+                    "goals": 0,
+                    "errors": 0,
+                    "assumed": ["foo"],
+                }
+            ],
+            [
+                {
+                    "reason": "prove-finished",
+                    "version": 1,
+                    "verdict": "proved",
+                    "exit_status": 0,
+                    "goals": 0,
+                    "errors": 0,
+                    "assumed_may_lack": True,
+                }
+            ],
+        ]
+        for events in cases:
+            status, _, errors = runner.classify_prove_result(0, events)
+            self.assertEqual(status, "error", f"expected error for assumed proof {events}")
+            self.assertTrue(errors)
+
+    def test_summarize_requires_contract_clause_goal(self):
+        rows = [
+            {
+                "right": {"status": "proved", "goals": [], "errors": []},
+                "wrong": {"status": "refused", "goals": ["unrelated-ends"], "errors": []},
+            },
+            {
+                "right": {"status": "proved", "goals": [], "errors": []},
+                "wrong": {"status": "refused", "goals": ["returns"], "errors": []},
+            },
+            {
+                "right": {"status": "proved", "goals": [], "errors": []},
+                "wrong": {"status": "refused", "goals": ["returns-then-is_in_order"], "errors": []},
+            },
+            {
+                "right": {"status": "proved", "goals": [], "errors": []},
+                "wrong": {"status": "refused", "goals": ["returns-   "], "errors": []},
+            },
+        ]
+        s = runner.summarize(rows)
+        self.assertEqual(
+            s,
+            {"total": 4, "proved": 4, "refused": 0, "errors": 0, "bugs_caught": 2, "wrong_proved": 0},
+        )
+
+    def test_relative_compiler_paths_resolve_before_cwd(self):
+        with tempfile.TemporaryDirectory(prefix="rattle-verus-rel-") as tmp:
+            tmp_path = pathlib.Path(tmp)
+            stub_dir = tmp_path / "stub_dir"
+            stub_dir.mkdir()
+            (stub_dir / "cargo-rattle").write_text(
+                "#!/usr/bin/env python3\nimport sys\nsys.exit(1)\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            stub_py = tmp_path / "stub.py"
+            stub_py.write_text("import sys\nsys.exit(0)\n", encoding="utf-8", newline="\n")
+
+            orig_cwd = pathlib.Path.cwd()
+            try:
+                os.chdir(tmp_path)
+                for rel, expected_rc in (("./stub_dir", 1), ("./stub.py", 0)):
+                    out_path = tmp_path / f"out_{expected_rc}.json"
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        rc = runner.main(
+                            [
+                                "--compiler",
+                                rel,
+                                "--only",
+                                "t01_array_index",
+                                "--workers",
+                                "1",
+                                "--jobs",
+                                "1",
+                                "--out",
+                                str(out_path),
+                            ]
+                        )
+                    self.assertNotEqual(rc, 0)
+                    data = json.loads(out_path.read_text(encoding="utf-8"))
+                    row = data["trials"][0]
+                    self.assertEqual(row["right"]["status"], "error")
+                    self.assertEqual(row["right"]["returncode"], expected_rc)
+                    self.assertEqual(row["wrong"]["status"], "error")
+                    self.assertEqual(row["wrong"]["returncode"], expected_rc)
+            finally:
+                os.chdir(orig_cwd)
+
+    def test_missing_explicit_relative_compiler_never_falls_back_to_path(self):
+        with tempfile.TemporaryDirectory(prefix="rattle-verus-path-") as tmp:
+            tmp_path = pathlib.Path(tmp)
+            bin_dir = tmp_path / "path_bin"
+            bin_dir.mkdir()
+            fake = bin_dir / "cargo-rattle"
+            fake.write_text("#!/usr/bin/env python3\nimport sys\nsys.exit(7)\n", encoding="utf-8", newline="\n")
+            fake.chmod(0o755)
+
+            empty_cwd = tmp_path / "empty_cwd"
+            empty_cwd.mkdir()
+            out_path = tmp_path / "out.json"
+
+            orig_cwd = pathlib.Path.cwd()
+            orig_path = os.environ.get("PATH", "")
+            try:
+                os.chdir(empty_cwd)
+                os.environ["PATH"] = f"{bin_dir}{os.pathsep}{orig_path}"
+                self.assertEqual(runner._compiler_command("cargo-rattle"), ["cargo-rattle"])
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = runner.main(
+                        [
+                            "--compiler",
+                            "./cargo-rattle",
+                            "--only",
+                            "t01_array_index",
+                            "--workers",
+                            "1",
+                            "--jobs",
+                            "1",
+                            "--out",
+                            str(out_path),
+                        ]
+                    )
+            finally:
+                os.chdir(orig_cwd)
+                os.environ["PATH"] = orig_path
+
+            self.assertNotEqual(rc, 0)
+            data = json.loads(out_path.read_text(encoding="utf-8"))
+            row = data["trials"][0]
+            self.assertEqual(row["right"]["status"], "error")
+            self.assertEqual(row["right"]["returncode"], -1)
+            self.assertEqual(row["wrong"]["status"], "error")
+            self.assertEqual(row["wrong"]["returncode"], -1)
 
 
 if __name__ == "__main__":

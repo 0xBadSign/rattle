@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -22,6 +23,12 @@ def _is_nonneg_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def _is_contract_clause_goal(name: object) -> bool:
+    return isinstance(name, str) and (
+        name == "returns" or (name.startswith("returns-") and bool(name[len("returns-") :].strip()))
+    )
+
+
 def classify_prove_result(returncode: int, events: list[dict]) -> tuple[str, list[str], list[str]]:
     """Classify a `cargo-rattle prove --message-format json` invocation.
 
@@ -29,14 +36,15 @@ def classify_prove_result(returncode: int, events: list[dict]) -> tuple[str, lis
     - Exactly one `prove-finished` event must appear, and it must be the last
       event in the stream.
     - Every `goal` event is an unproved goal (`open`, `refused`, or `timed_out`
-      in `PROVE-JSON.md`); only `status == "refused"` with a non-empty string
+      in `PROVE-JSON.md`); only `status == "refused"` with a non-blank string
       `name` counts as a refused goal. Any `timed_out`, `open`, unknown, or
       malformed `goal` event is classified as `error`.
     - Every `error` event is counted (including malformed ones missing a valid
       `message`) and forces `error`.
     - `prove-finished` must carry non-negative integer `exit_status`, `goals`,
       and `errors` matching `returncode`, the number of `goal` events, and the
-      number of `error` events respectively, with zero `timed_out`.
+      number of `error` events respectively, with zero `timed_out` and no
+      truthy `assumed` or `assumed_may_lack` fields.
     """
     goal_events: list[dict] = []
     finished_events: list[dict] = []
@@ -61,7 +69,7 @@ def classify_prove_result(returncode: int, events: list[dict]) -> tuple[str, lis
             goal_events.append(ev)
             name = ev.get("name")
             status = ev.get("status")
-            if not isinstance(name, str) or not name:
+            if not isinstance(name, str) or not name.strip():
                 malformed.append("goal event missing valid name")
                 continue
             if status == "refused":
@@ -119,6 +127,17 @@ def classify_prove_result(returncode: int, events: list[dict]) -> tuple[str, lis
     if not _is_nonneg_int(reported_timed_out) or reported_timed_out != 0:
         return "error", refused_goals, errors or [f"timed_out goals reported ({reported_timed_out!r})"]
 
+    if finished.get("assumed") or finished.get("assumed_may_lack"):
+        return (
+            "error",
+            refused_goals,
+            errors
+            + [
+                f"untrusted proof assumptions reported (assumed={finished.get('assumed')!r}, "
+                f"assumed_may_lack={finished.get('assumed_may_lack')!r})"
+            ],
+        )
+
     if reported_exit != returncode:
         return (
             "error",
@@ -172,13 +191,49 @@ def classify_prove_result(returncode: int, events: list[dict]) -> tuple[str, lis
     return "error", refused_goals, errors or [detail]
 
 
-def prove_package(compiler: pathlib.Path, pkg_dir: pathlib.Path, target_dir: pathlib.Path, jobs: int) -> dict:
-    cargo_rattle = compiler / "cargo-rattle" if compiler.is_dir() else compiler
+def _compiler_command(compiler: str | pathlib.Path) -> list[str]:
+    """Build the command prefix to invoke `cargo-rattle` portably across POSIX and Windows."""
+    raw = os.fspath(compiler)
+    is_explicit_path = (
+        raw.startswith("~")
+        or "/" in raw
+        or "\\" in raw
+        or (len(raw) >= 2 and raw[1] == ":")
+        or raw in (".", "..")
+    )
+    expanded = pathlib.Path(raw).expanduser()
+    if is_explicit_path or expanded.exists():
+        expanded = expanded.resolve()
+
+    if expanded.is_dir():
+        if (expanded / "cargo-rattle").is_file():
+            cargo_rattle = expanded / "cargo-rattle"
+        elif (expanded / "cargo-rattle.exe").is_file():
+            cargo_rattle = expanded / "cargo-rattle.exe"
+        else:
+            cargo_rattle = expanded / "cargo-rattle"
+        cargo_rattle = cargo_rattle.resolve()
+    else:
+        cargo_rattle = expanded
+
+    if cargo_rattle.suffix.lower() == ".py":
+        return [sys.executable, "-B", str(cargo_rattle)]
+    try:
+        with cargo_rattle.open("rb") as f:
+            head = f.read(128)
+    except OSError:
+        return [str(cargo_rattle)]
+    if head.startswith(b"#!") and b"python" in head.splitlines()[0].lower():
+        return [sys.executable, "-B", str(cargo_rattle)]
+    return [str(cargo_rattle)]
+
+
+def prove_package(compiler: str | pathlib.Path, pkg_dir: pathlib.Path, target_dir: pathlib.Path, jobs: int) -> dict:
     t0 = time.monotonic()
     try:
         proc = subprocess.run(
             [
-                str(cargo_rattle),
+                *_compiler_command(compiler),
                 "prove",
                 "--message-format",
                 "json",
@@ -191,6 +246,8 @@ def prove_package(compiler: pathlib.Path, pkg_dir: pathlib.Path, target_dir: pat
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
     except OSError as exc:
         elapsed = round(time.monotonic() - t0, 2)
@@ -236,7 +293,7 @@ def summarize(rows: list[dict]) -> dict:
         for r in rows
         if r["right"]["status"] == "proved"
         and r["wrong"]["status"] == "refused"
-        and bool(r["wrong"].get("goals"))
+        and any(_is_contract_clause_goal(g) for g in (r["wrong"].get("goals") or ()))
         and not r["wrong"].get("errors")
     )
     return {
@@ -251,7 +308,7 @@ def summarize(rows: list[dict]) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--compiler", required=True, type=pathlib.Path, help="Path to unpacked rattle release folder or cargo-rattle")
+    ap.add_argument("--compiler", required=True, type=str, help="Path to unpacked rattle release folder or cargo-rattle")
     ap.add_argument("--only", nargs="*", help="Run only these trial IDs")
     ap.add_argument("--jobs", type=int, default=2, help="Compiler threads per prove call (default: 2)")
     ap.add_argument("--workers", type=int, default=2, help="Parallel packages to prove (default: 2)")
@@ -294,8 +351,8 @@ def main(argv: list[str] | None = None) -> int:
         f"| wrong proved: {stats['wrong_proved']}"
     )
     if args.out:
-        args.out.write_text(json.dumps({"summary": stats, "trials": rows}, indent=2) + "\n", encoding="utf-8")
-    return 1 if (stats["wrong_proved"] > 0 or stats["errors"] > 0) else 0
+        args.out.write_text(json.dumps({"summary": stats, "trials": rows}, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return 1 if (stats["wrong_proved"] > 0 or stats["errors"] > 0 or stats["bugs_caught"] < stats["proved"]) else 0
 
 
 if __name__ == "__main__":
