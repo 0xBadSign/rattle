@@ -1526,7 +1526,7 @@ CONTROLS = [
     ('.github/scripts/contracts.py', '                self.links.append(path)  #', '                pass  #', 'test_contracts', 'test_a_symbolic_link_is_not_read'),
     ('.github/scripts/contracts.py', '    sigs_old = Counter(moved_signature(v[0]) for v in gone.values())', '    sigs_old = Counter(moved_signature(v[0]) for v in old.fns.values())', 'test_contracts', ('test_each_new_function_is_a_row_though_an_old_one_that_stays_looks_the_same',)),
     ('.github/scripts/contracts.py', '            sigs_old[moved_signature(fn)] -= 1  # each function', '            pass  # each function', 'test_contracts', ('test_one_function_that_left_explains_only_one_that_turned_up',)),
-    ('.github/scripts/contracts.py', '                if hits or row.path.endswith(READ_SPECS):', '                if hits:', 'test_contracts', 'test_what_the_compiler_itself_reads_needs_no_citation'),
+    ('.github/scripts/contracts.py', '                if hits or (crate, row.subject) in missed or row.path.endswith(READ_SPECS):', '                if hits or (crate, row.subject) in missed:', 'test_contracts', 'test_what_the_compiler_itself_reads_needs_no_citation'),
     ('.github/scripts/contracts.py', '        if any(sum(1 for a, c in group if c is it) >= MAX_ATOMS', '        if False and any(sum(1 for a, c in group if c is it) >= MAX_ATOMS', 'test_contracts', 'test_a_weakening_in_each_form_is_risky'),
     ('.github/scripts/contracts.py', '        if kind.rstrip("*") not in ORDERED and len(rows) == first and len(olds)', '        if False and kind.rstrip("*") not in ORDERED and len(rows) == first and len(olds)', 'test_contracts', 'test_a_clause_under_another_name_is_a_row'),
     ('.github/scripts/contracts.py', 'elif key[1].startswith("scope ") and set(fn.marks) & STRONG_MARKS:', 'elif False:', 'test_contracts', 'test_a_mark_or_a_ghost_does_not_leave_with_its_file'),
@@ -1625,7 +1625,7 @@ CONTROLS = [
     (".github/scripts/contracts.py", 'return words[-1] == "mutual" and all(w in MODIFIERS or w == "pattern" for w in words[:-1])', 'return words == ["mutual"]',
      "test_contracts", ("test_a_marked_mutual_block_is_a_block_too", "test_no_line_of_a_block_without_a_known_definition_is_lost")),
     (".github/scripts/contracts.py", '            block["lines"].extend(words)  # the block\'s own `unfolding` line\n', '            current and items[current][1].extend(words)\n',
-     "test_contracts", ("test_the_lines_of_a_mutual_block_are_its_definitions_not_the_one_before", "test_no_line_of_a_block_without_a_known_definition_is_lost")),
+     "test_contracts", ("test_the_lines_of_a_mutual_block_are_its_definitions_not_the_one_before", "test_a_long_mutual_header_is_not_copied_without_end", "test_no_line_of_a_block_without_a_known_definition_is_lost")),
     (".github/scripts/contracts.py", "            if depth <= 0:\n", "            if True:\n",
      "test_contracts", "test_level_names_written_in_several_words"),
     (".github/scripts/contracts.py", '        if block and not block["members"]:  #', '        if block and not block["members"] and current is not None:  #',
@@ -1640,7 +1640,7 @@ CONTROLS = [
      "test_contracts", "test_a_definition_named_like_a_mark"),
     (".github/scripts/contracts.py", " or starts_signature(words)\n", "\n",
      "test_contracts", ("test_a_definition_with_no_keyword_is_an_item", "test_a_marked_mutual_block_is_a_block_too", "test_level_names_written_in_several_words",
-                        "test_the_definitions_under_a_mod_header_of_several_lines", "test_the_lines_of_a_mutual_block_are_its_definitions_not_the_one_before",
+                        "test_the_definitions_under_a_mod_header_of_several_lines", "test_the_lines_of_a_mutual_block_are_its_definitions_not_the_one_before", "test_a_long_mutual_header_is_not_copied_without_end",
                         "test_no_line_of_a_block_without_a_known_definition_is_lost")),
     # --- contracts.py: the clauses after `ghost NAME: {..}` and `for ".." {..}` are read
     (".github/scripts/contracts.py", "while j < n and (starts_clause(toks, j) or other_clause(toks, j)):", "while j < n and starts_clause(toks, j):",
@@ -1665,9 +1665,45 @@ CONTROLS = [
      "test_serial_lane", ("test_a_step_that_fails_in_the_middle_of_a_lane_fails_the_lane", "test_the_status_of_the_failing_step_is_kept")),
     ("antt/devloop.sh", '    LANE_PID[$1]=$!\n    wait "${LANE_PID[$1]}" || status=$?\n    unset "LANE_PID[$1]"\n', '    wait "$!" || status=$?\n',
      "test_serial_lane", "test_a_run_that_is_ended_early_ends_the_lane_with_it"),
+    # --- contracts
+    ('.github/scripts/contracts.py', 'missed = {(crate, name) for crate, name, _ in changed[MAX_NAMES:]}', 'missed = set()', 'test_contracts.SearchLimits', 'test_a_definition_after_the_first_150_is_not_taken_for_uncited'),
+    ('.github/scripts/contracts.py', 'for name in names:  # reached at the last step', 'for name in []:  # reached at the last step', 'test_contracts.SearchLimits', 'test_a_chain_past_the_last_step_is_not_taken_for_uncited'),
+    ('.github/scripts/contracts.py', 'if len(files) > MAX_CITING_FILES or None in texts.values():', 'if False:', 'test_contracts.SearchLimits', 'test_too_many_citing_files_are_not_taken_for_none'),
+    ('.github/scripts/contracts.py', 'if room[0] < 0:', 'if False:', 'test_contracts.SearchLimits', 'test_names_that_write_out_to_too_much_are_refused_before_they_are_written'),
+    ('.github/scripts/contracts.py', 'if scanned[0] < 0:', 'if False:', 'test_contracts.SearchLimits', 'test_calls_inside_calls_are_refused'),
+    ('.github/scripts/contracts.py', 'if macros > MAX_MACRO_DEPTH:', 'if False:', 'test_contracts.SearchLimits', 'test_macros_inside_macros_are_refused'),
+    ('.github/scripts/contracts.py', 'if shared > MAX_SHARED:', 'if False:', 'test_contracts.SearchLimits', 'test_a_long_mutual_header_is_not_copied_without_end'),
+    ('.github/scripts/contracts.py', '    timer.start()\n', '', 'test_contracts.SearchLimits', 'test_a_run_that_takes_too_long_says_that_it_could_not_compare'),
+    ('.github/scripts/contracts.py', 'if len(bases) == 1:', 'if bases:', 'test_contracts.SeveralMergeBases', 'test_a_removal_that_one_merge_base_does_not_know_is_seen'),
+    # --- what a tool reads or is sent
+    ('.github/scripts/crate_index.py', 'rb"):([\\x20-\\x7e\\t]*)")', 'rb"):[ \\t]*([\\x20-\\x7e\\t]*?)[ \\t]*")', 'test_crate_index.HeaderLines', 'test_a_long_run_of_spaces_costs_one_pass'),
+    ('docs/templates/project-yaml/check_project_yaml.py', 'return [shown(message) for message in _problems(templates, root)]', 'return _problems(templates, root)', 'test_project_yaml.OneLineEach', 'test_a_file_name_cannot_make_a_line_of_its_own'),
+    ('.github/scripts/prove_package.py', 'if stray is not None:', 'if False:', 'test_prove_package.Outside', 'test_a_member_or_a_link_that_leaves_the_folder_is_refused'),
+    ('tools/packages/crater.py', 'if downgrade or (self.allowed and not self.allowed(newurl)):', 'if downgrade:', 'test_crater.Redirects', 'test_a_redirect_to_another_host_is_not_followed'),
+    ('tools/sync/sync.py', '        write(shown(line))\n', '        write(line)\n', 'test_sync.Shown', 'test_a_name_of_theirs_cannot_change_what_the_terminal_shows'),
+    ('tools/sync/sync.py', 'tree_of_head, tree, "--"', 'tree_of_head, tree_of_head, "--"', 'test_sync.Shown', 'test_their_change_that_follows_our_move_into_tools_is_listed'),
+    ('tools/contracts/library.py', 'len(self.modules) > MOST_MODULES or ', '', 'test_library.Expansion', 'test_modules_that_double_on_each_level_are_refused'),
+    ('tools/contracts/library.py', 'if self.chars > MOST_CHARS:', 'if False:', 'test_library.Expansion', 'test_modules_that_double_on_each_level_are_refused'),
+    # --- the plan and what a run selects
+    ('tools/ci/plan.py', '    if graph is None:\n        # Without', '    if False:\n        # Without', 'test_plan.NoGraph', 'test_a_graph_that_cannot_be_read_makes_no_plan'),
+    ('tools/ci/stack_scope.py', 'len(node.targets) == 1 and getattr(node.targets[0], "id", None) == "CONTROLS"', 'any(getattr(t, "id", None) == "CONTROLS" for t in node.targets)', 'test_stack_scope.ChainedTargets', 'test_a_second_target_runs_everything'),
+    ('tools/ci/stack_scope.py', 'if old.body.index(lists_old[0]) != new.body.index(lists_new[0]):', 'if False:', 'test_stack_scope.ChainedTargets', 'test_a_list_that_moved_past_code_runs_everything'),
+    ('tools/proofs/reach.py', 'elif not PLAIN_PACKAGE.fullmatch(pkg):', 'elif False:', 'test_reach.NamesInQueries', 'test_a_package_whose_name_cannot_be_written_in_a_query_selects_everything'),
+    ('tools/proofs/run.py', '\'rm -f /work/pack; git archive --format=tar "$@" | tar -C /work/tree -xf -; \' % len(pack)', '"rm -f /work/pack; git archive --format=tar %s %s | tar -C /work/tree -xf -; " % (len(pack), head, " ".join(paths))', 'test_run.Staging', 'test_a_workspace_name_is_an_argument'),
+    # --- comparing a release, hooks, checking a partner's package
+    ('tools/release/compare_compiler.py', 'key = "/".join(parts).casefold()', 'key = "/".join(parts)', 'test_compare_compiler', 'test_a_second_member_that_unpacks_over_the_compiler_is_refused'),
+    ('tools/release/compare_compiler.py', 'if compressed.last > tar.offset:', 'if False:', 'test_compare_compiler', 'test_data_after_the_end_of_the_archive_is_refused'),
+    ('tools/release/compare_compiler.py', 'raise ValueError(f"archive has a link that does not stay beside', 'print(f"archive has a link that does not stay beside', 'test_compare_compiler', 'test_links_stay_beside_their_file'),
+    ('tools/hooks/pre-push', 'if [ "${RATTLE_HOOKS_TRUST:-}" != 1 ]; then\n    echo "pre-push: planted', 'if false; then\n    echo "pre-push: planted', 'test_hooks.ControlsAtPush', 'test_a_change_to_a_workflow_runs_nothing_until_you_trust_it'),
+    ('tools/partners/check.py', 'if size > MAX_PACKAGE or count >= MAX_MEMBERS:', 'if size > MAX_PACKAGE:', 'test_check.Limits', 'test_too_many_members_are_refused'),
+    ('tools/partners/check.py', 'if self.type in extended and self.size > MAX_HEADER:', 'if False:', 'test_check.Limits', 'test_a_large_extended_header_is_refused_before_it_is_read'),
+    ('tools/partners/check.py', 'deadline = ["timeout", "-s", "KILL", str(seconds)] if seconds else []', 'deadline = []', 'test_check.Limits', 'test_hashing_and_comparing_have_a_deadline_and_limits'),
+    ('tools/partners/check.py', 'if not VERSION.fullmatch(version):', 'if False:', 'test_check.TwoBuilds', 'test_only_a_release_number_names_bazel'),
+    ('stack/deploy/live/gcp-iac.sh', '--entrypoint sh "$tofu_image" -c', '--entrypoint sh ghcr.io/opentofu/opentofu:1.10 -c', 'test_live_scripts', 'test_an_image_that_gets_a_token_is_named_by_its_digest'),
+    ('stack/deploy/live/gcp-iac.sh', 'tf init -lockfile=readonly -input=false', 'tf init -input=false', 'test_live_scripts', 'test_the_provider_is_the_one_of_the_lock_file'),
 ]
 
-COPY = [CI.rstrip("/"), "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", ".github/rulesets", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/bazel/step_cache.sh", "rattle/bazel/step_cache_test.sh", "rattle/bazel/test_step_cache.py", "rattle/tests/windows/build"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]
+COPY = [CI.rstrip("/"), "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", ".github/rulesets", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/bazel/step_cache.sh", "rattle/bazel/step_cache_test.sh", "rattle/bazel/test_step_cache.py", "rattle/tests/windows/build", "stack/deploy/live", "tools/release", "tools/partners", "tools/contracts", "tools/sync", "tools/hooks", "docs/templates"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]
 
 
 
@@ -1700,7 +1736,9 @@ def run(control):
                 shutil.copy2(src, dst)
         (base / "docs" / "project").mkdir(parents=True, exist_ok=True)
         apply(base, rel, old, new)
-        where = next((base / d for d in (".github/scripts", "tools/packages", "rattle/bazel") if (base / d / f"{module}.py").is_file()), base / "tools" / "ci")
+        named = module.split()[0].split(".")[0]  # `test_x.Class` runs that class of test_x.py alone
+        dirs = (".github/scripts", "tools/packages", "rattle/bazel", "tools/proofs", "stack/deploy/live", "tools/release", "tools/partners", "tools/contracts")
+        where = next((base / d for d in dirs if (base / d / f"{named}.py").is_file()), base / "tools" / "ci")
         if rel.startswith("stack/cargo-rattle/"):
             where = base / "stack" / "cargo-rattle" / "tests"
         out = subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", *module.split()], cwd=where,
