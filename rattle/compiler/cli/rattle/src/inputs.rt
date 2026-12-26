@@ -317,6 +317,13 @@ impl Inputs {
         Some(self.options.as_slice().first()?.0.as_str())
     }
 
+    /// The path of the crate's root file, unless the step was `--untracked`.
+    #[never_panics]
+    pub fn root(&self) -> Option<&str> {
+        // `new` adds the crate's modules first, and their root before the others.
+        Some(self.files.as_slice().first()?.0.as_str())
+    }
+
     /// Where the files of the crate's submodules are, each with no extension. A crate's root file and a file
     /// that a `#[path]` names have no other names, so they aren't here.
     #[never_panics]

@@ -3,80 +3,190 @@
 
 //! Says which files a verdict for an ARM64 target passed over. Every theorem is about `x86_64-linux`, whose module
 //! `NAME` is in `NAME.rt`, and the program is made from the same MIR. If there is a `NAME.arm64-macos.rt` or
-//! `NAME.aarch64-linux.rt`, a `build` for that target reads it instead, so its program can do something else, or it
-//! stops at it, as at a second file beside `NAME.rs`.
+//! `NAME.aarch64-linux.rt`, a `build` for that target reads it instead, and what that one declares, so its program can
+//! do something else, or it stops at it, as at a second file beside `NAME.rs`.
 //!
-//! The files are looked for now, since a theorem records only the names that its modules' files could have had.
+//! The files are looked for now, in two ways, since a theorem doesn't say which: by the names that its modules' files
+//! could have had, and by loading each crate twice, for the target and for `x86_64-linux`. A file of a module that only
+//! the first of these has was passed over, and so was what only such files include. An `include_str!` or
+//! `include_bytes!` in a file that both have counts for both, so one that a condition picks there isn't named.
+//!
+//! A theorem's own list of files won't do instead, since it has some that are no part of the crate, such as that of a
+//! `mod name;` in a macro's text. No interface is there for these loads, so a macro of another crate doesn't expand,
+//! and the file of a module that it declares or is given isn't found. If a crate calls one in the place of an item of a
+//! `.rs` file, where it could declare such a module, the note says so.
 
 use crate::inputs::Inputs;
-use cli::arguments::{Arguments, has_name};
-use cli::{disk, paths};
+use cli::arguments::{Arguments, Target};
+use cli::{disk, messages, paths, steps};
+use files::Disk;
+use pool::Pool;
+use std::collections::HashSet;
 
 #[never_panics]
 #[unconfined]
-pub fn note(arguments: &Arguments<'_>, made_from: &[Inputs]) -> Result<(), String> {
+pub fn note(arguments: &Arguments<'_>, made_from: &[Inputs], pool: &Pool) -> Result<(), String> {
     let target = arguments.target.name();
-    let (mut files, mut of_library, mut untracked) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut files, mut stops, mut untracked) = (Vec::new(), Vec::new(), Vec::new());
+    let mut unexpanded = Vec::new();
     for (theorem, inputs) in arguments.inputs.iter().zip(made_from) {
-        let Some(krate) = inputs.krate() else {
-            untracked.push(theorem);
+        let (Some(krate), Some(root)) = (inputs.krate(), inputs.root()) else {
+            untracked.push(String::from(*theorem));
             continue;
         };
-        let mut found = files_of(arguments, theorem, inputs)?;
-        if has_name(&arguments.library_crates, krate) {
-            of_library.append(&mut found);
-        } else {
+        let mut trees = vec![Tree { root: String::from(root), moved: None }];
+        // If the theorem was copied along with its sources, those beside the copy count too.
+        let now_at = disk::absolute(theorem)?;
+        if let Some((old, new)) = inputs.copied_roots(&now_at)
+            && let Some(copy) = paths::moved(&disk::absolute(root)?, old, new)
+        {
+            trees.push(Tree { root: copy, moved: Some((old, new)) });
+        }
+        for tree in &trees {
+            let mut found = tree.files_by_name(arguments, inputs)?;
+            if disk::is_file(&tree.root) {
+                match unread(arguments, krate, &tree.root, pool) {
+                    Ok((mut all, is_unexpanded)) => {
+                        found.append(&mut all);
+                        if is_unexpanded && !unexpanded.contains(&krate) {
+                            unexpanded.push(krate);
+                        }
+                    }
+                    Err((built_for, message)) => stops.push((krate, built_for, message)),
+                }
+            }
+            found.sort();
+            found.dedup();
             files.append(&mut found);
         }
     }
 
-    if !files.is_empty() || !of_library.is_empty() {
-        let mut text = format!(
-            "the theorems are about x86_64-linux, and so is this program's MIR; these files for {target} were not read:"
-        );
-        for file in &files {
-            text.push_str(&format!("\n    {file}"));
-        }
-        if !of_library.is_empty() {
-            text.push_str(&format!("\n    of the standard library: {}", of_library.len()));
-        }
-        disk::note(&text)?;
+    if !files.is_empty() {
+        disk::note(&listing(
+            &format!(
+                "the theorems are about x86_64-linux, and so is this program's MIR; these files for {target} were not read:"
+            ),
+            &files,
+        ))?;
+    }
+    for (krate, built_for, message) in &stops {
+        disk::note(&format!(
+            "a build of `{krate}` for {built_for} would stop, so there may be more files for {target} than are named here: {message}"
+        ))?;
+    }
+    for krate in &unexpanded {
+        disk::note(&format!(
+            "`{krate}` has a macro call that a verdict can't expand, such as one of another crate's macro, so nothing here can tell whether it declares modules with files of their own"
+        ))?;
     }
     if !untracked.is_empty() {
-        disk::note(&format!(
-            "files for {target} are not looked for beside the sources of `--untracked` theorems, which don't record them: {} of {}",
-            untracked.len(),
-            arguments.inputs.len()
+        disk::note(&listing(
+            &format!(
+                "these theorems are `--untracked`, which records no sources, so nothing can tell which files for {target} they passed over:"
+            ),
+            &untracked,
         ))?;
     }
     Ok(())
 }
 
-/// Those of one crate, by the names that the target's files have ([`Target::file_word`](driver::Target)).
 #[never_panics]
-#[unconfined]
-fn files_of(
-    arguments: &Arguments<'_>,
-    theorem: &str,
-    inputs: &Inputs,
-) -> Result<Vec<String>, String> {
-    let word = arguments.target.file_word();
-    let now_at = disk::absolute(theorem)?;
-    let mut files = Vec::new();
-    for place in &inputs.places() {
-        let file = format!("{place}.{word}.rt");
-        // If the theorem was copied along with its sources, those beside the copy count too.
-        if let Some((old, new)) = inputs.copied_roots(&now_at) {
-            let whole = disk::absolute(&file)?;
-            if let Some(copy) = paths::moved(&whole, old, new)
-                && disk::is_file(&copy)
-            {
-                files.push(copy);
-            }
-        }
-        if disk::is_file(&file) {
-            files.push(file);
+fn listing(what: &str, paths: &[String]) -> String {
+    let mut text = String::from(what);
+    for path in paths {
+        text.push_str(&format!("\n    {path}"));
+    }
+    text
+}
+
+/// A crate's sources: those that its theorem was made from, or those beside a copy of it.
+#[derive(Drop)]
+struct Tree<'a> {
+    root: String,
+    /// Of a copy: the original's folder, and its own.
+    moved: Option<(&'a str, &'a str)>,
+}
+
+impl Tree<'_> {
+    /// Where a recorded path is in this tree, if it is there at all.
+    #[never_panics]
+    #[unconfined]
+    fn path_of(&self, recorded: &str) -> Result<Option<String>, String> {
+        match self.moved {
+            None => Ok(Some(String::from(recorded))),
+            Some((old, new)) => Ok(paths::moved(&disk::absolute(recorded)?, old, new)),
         }
     }
-    Ok(files)
+
+    /// Those that have the names of the target's files ([`Target::file_word`](driver::Target)).
+    #[never_panics]
+    #[unconfined]
+    fn files_by_name(
+        &self,
+        arguments: &Arguments<'_>,
+        inputs: &Inputs,
+    ) -> Result<Vec<String>, String> {
+        let mut files = Vec::new();
+        for place in &inputs.places() {
+            let file = format!("{place}.{}.rt", arguments.target.file_word());
+            if let Some(file) = self.path_of(&file)?
+                && disk::is_file(&file)
+            {
+                files.push(file);
+            }
+        }
+        Ok(files)
+    }
+}
+
+/// The files that a crate has for the target and not for `x86_64-linux`, and whether a macro call in either could declare
+/// more ([`Session::declared_modules`](driver::Session)). An error is that of the load that fails, with the name of its
+/// target.
+#[never_panics]
+#[unconfined]
+fn unread(
+    arguments: &Arguments<'_>,
+    krate: &str,
+    root: &str,
+    pool: &Pool,
+) -> Result<(Vec<String>, bool), (&'static str, String)> {
+    let (mut files, is_unexpanded) = declared(arguments, arguments.target, krate, root, pool)?;
+    let (all, is_other_unexpanded) = declared(arguments, Target::X86_64Linux, krate, root, pool)?;
+    let mut proved = HashSet::new();
+    for path in all {
+        proved.insert(path);
+    }
+    files.retain(|it| !proved.contains(it));
+    Ok((files, is_unexpanded || is_other_unexpanded))
+}
+
+/// The files of the crate's modules for a target, those that they include, and whether there may be more.
+#[never_panics]
+#[unconfined]
+fn declared(
+    arguments: &Arguments<'_>,
+    target: Target,
+    krate: &str,
+    root: &str,
+    pool: &Pool,
+) -> Result<(Vec<String>, bool), (&'static str, String)> {
+    let mut session = match steps::open_source(arguments, target, krate, root, pool) {
+        Ok(session) => session,
+        Err(message) => {
+            let message = message.strip_prefix("error: ").unwrap_or(&message);
+            return Err((target.name(), String::from(message)));
+        }
+    };
+    if let Err((path, error)) = session.load_asked(&Disk, root, pool) {
+        return Err((target.name(), messages::load_error(&path, &error)));
+    }
+    let mut files = Vec::new();
+    let (modules, is_unexpanded) = session.declared_modules(pool);
+    for module in modules {
+        files.push(String::from(module.path()));
+        for (path, _) in module.included_files() {
+            files.push(String::from(path));
+        }
+    }
+    Ok((files, is_unexpanded))
 }

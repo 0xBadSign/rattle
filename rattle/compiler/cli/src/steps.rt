@@ -458,10 +458,11 @@ pub fn open_lazily(
     Ok(session)
 }
 
-/// The source of a crate that the step's crate uses, for a step that only reads it.
+/// The source of a crate that the step's crate uses, as `target` has it, for a step that only reads it.
 #[unconfined]
 pub fn open_source(
     arguments: &Arguments<'_>,
+    target: Target,
     name: &str,
     root: &str,
     pool: &Pool,
@@ -472,7 +473,7 @@ pub fn open_source(
     session.set_debug_assertions(arguments.has_debug_assertions(name));
     session.set_edition(arguments.edition_of(name));
     session.set_variables(arguments.variables_of(name));
-    session.set_target(arguments.target);
+    session.set_target(target);
     session.set_may_be_library(has_name(&arguments.library_crates, name));
     match session.load(&Disk, root, pool) {
         Ok(()) => Ok(session),

@@ -57,7 +57,7 @@ pub fn write_executable(
             runtime: config,
         };
         let image = arm64_image(os, arguments, program, None, pool)?;
-        note_unproved_code(arguments, made_from)?;
+        note_unproved_code(arguments, made_from, pool)?;
         return disk::write_executable_bytes(arguments.output, &image);
     }
     let bytes = executable(arguments, verdict, config, pool)?;
@@ -88,12 +88,16 @@ pub fn write_executable(
 /// `x86_64-linux` too, so it also names the target's own files, which no theorem read.
 #[never_panics]
 #[unconfined]
-pub fn note_unproved_code(arguments: &Arguments<'_>, made_from: &[Inputs]) -> Result<(), String> {
+pub fn note_unproved_code(
+    arguments: &Arguments<'_>,
+    made_from: &[Inputs],
+    pool: &Pool,
+) -> Result<(), String> {
     disk::note(&format!(
         "the verdict covers this program's MIR, but no theorem covers the {} code made from it",
         arguments.target.name()
     ))?;
-    passed_over::note(arguments, made_from)
+    passed_over::note(arguments, made_from, pool)
 }
 
 /// Both builds and verdicts lower the same MIR for ARM64, on macOS and Linux. The verdict
