@@ -6,6 +6,7 @@
 It reads the BUILD.bazel files, so a new test is run here with no other change. Each program_test is built for
 arm64-macos at the levels that Bazel builds it at, run, and compared with its expected status and output. Its MIR is
 also interpreted, each errors_test is compiled, and each rattle_test runs every #[test] function in a process of its own.
+A printing_test checks its exit status and exact stdout unless it also needs to run the executables it writes.
 
 What a program's verdict checks is not run here: every program is built with --unproved. A test that can't run on macOS
 is in exceptions.json with the reason. One that is there and passes is an error, so the list can't go stale.
@@ -37,6 +38,8 @@ REPO = RATTLE.parent
 DEFAULT_PACKAGES = ["compiler/...", "examples/...", "library/...", "tests/...", "tools/..."]
 SECONDS = 60
 BUILD_SECONDS = 600
+# printing_test has size large. The repository sets its timeout in rattle/.bazelrc.
+PRINTING_SECONDS = 10800
 # One step may not take more than this, since macOS enforces no such limit for us.
 MEGABYTES = 12000
 
@@ -142,6 +145,7 @@ class _Scope(dict):
         self["glob"] = self.glob
         self["package"] = self["exports_files"] = lambda *_, **__: None
         self["package_name"] = lambda: package
+        self["printing_test"] = self.printing_test
         self["select"] = _usual
         for name in ("genrule", "rattle_library", "rattle_binary", "printed_crate", "program_test", "errors_test", "rattle_test"):
             self[name] = getattr(self, name)
@@ -200,6 +204,10 @@ class _Scope(dict):
     def program_test(self, **attributes):
         self.crate("src/main", attributes)
         self.test("program_test", attributes)
+
+    def printing_test(self, **attributes):
+        self.crate("src/main", attributes)
+        self.test("printing_test", attributes)
 
     def errors_test(self, **attributes):
         self.test("errors_test", attributes)
@@ -470,6 +478,47 @@ wait $!"""
         raise Failure(f"{first_difference(output, expected)}; wrote {shown(output, 600)!r}, not {shown(expected, 600)!r}")
 
 
+def run_in_sandbox(program, arguments, folder, sources, scratch):
+    """Printing tests may read their sources and write only to their temporary directory."""
+    words = ["/usr/bin/sandbox-exec", "-D", f"PROGRAM={program}", "-D", f"SOURCES={sources}",
+             "-D", f"SCRATCH={scratch}", "-f", str(MACOS / "printing.sb"), str(program), *arguments]
+    environment = {"PATH": "/usr/bin:/bin", "TEST_TMPDIR": str(scratch), "HOME": str(scratch), "LC_ALL": "C"}
+    try:
+        run = run_limited(words, PRINTING_SECONDS, cwd=folder, env=environment)
+    except OSError as error:
+        raise Failure(f"could not run {program.name} in the sandbox: {error}") from error
+    if run.returncode:
+        raise Failure(f"exited with {run.returncode}: {shown(run.stderr, 600)}")
+    return run.stdout
+
+
+def check_printing(builder, test, scratch):
+    """The stdout check in compiler/test-harness/compare.sh. Some programs also make Linux executables."""
+    given = test.attributes
+    package = path_of(test.label).parent
+    in_source = given.get("in_source", False)
+    if in_source and any(package.glob("runs/*.stdout")):
+        raise Unsupported("runs/ needs the x86-64 Linux executables that the test generates")
+    try:
+        expected = (package / "stdout").read_bytes()
+    except OSError as error:
+        raise Failure(f"cannot read the expected stdout: {error}") from error
+    built = builder.crate(test.label)
+    program = builder.program(built, level_words(given))
+    arguments = given.get("arguments", [])
+    if in_source:
+        output = run_in_sandbox(program, [str(scratch), *arguments], package, RATTLE, scratch)
+    else:
+        here = scratch / "runfiles"
+        place = here / package.relative_to(RATTLE)
+        place.mkdir(parents=True)
+        shutil.copy(program, place / given["name"])
+        (place / "stdout").write_bytes(expected)
+        output = run_in_sandbox(place / given["name"], arguments, here, here, scratch)
+    if output != expected:
+        raise Failure(first_difference(output, expected))
+
+
 def check_interpreter(builder, built, test, scratch):
     given = test.attributes
     files = [builder.source_step(it, "mir", ".rtm") for it in built.all]
@@ -570,6 +619,8 @@ def check_unit_tests(builder, test, scratch):
 def checks_of(builder, test):
     """The names of what a test checks, each with a function that takes a scratch folder."""
     given, label = test.attributes, test.label
+    if test.kind == "printing_test":
+        return {label: lambda scratch: check_printing(builder, test, scratch)}
     if test.kind == "errors_test":
         return {label: lambda scratch: check_errors(builder, test)}
     if test.kind == "rattle_test":
