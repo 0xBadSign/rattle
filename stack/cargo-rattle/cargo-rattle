@@ -15803,11 +15803,14 @@ class Watch:
             now = _function_hashes(project, report)
             summary = report["summary"]
             held = summary["proved"] + summary["proved-up-to"]
-            if held and not summary["unproved"]:
+            # each crate, and not only each function with a contract: a program that states none and changed
+            # since the proof has nothing that vouches for it
+            rest = [c["why"] for c in report["crates"] if c["state"] != "proved"]
+            if not rest and not summary["unproved"]:
                 proof = {"state": "proved", "functions": held, "up_to": summary["proved-up-to"]}
                 kept = now
             else:
-                why = next((c["why"] for c in report["crates"] if c["state"] not in ("proved", "proved-up-to")), "")
+                why = next(iter(rest), "")
                 changed = []
                 if self.proved_hashes is not None:
                     changed = sorted(n for n, (h, contract) in now.items()
@@ -15991,11 +15994,13 @@ class Watch:
                     text += "  changed since the proof: %s%s" % (", ".join(names[:5]), " and %d more" % (len(names) - 5) if len(names) > 5 else "")
                 else:
                     text += "  %s" % (_plain(s.get("why") or "") or "the files changed since the proof")
-            else:
+            elif s["unproved"] and (IS_WINDOWS or not s.get("why") or s["why"].startswith(NOT_PROVED_HERE)):
                 one = s["unproved"] == 1
                 text += "  %d function%s a contract that no proof covers; `cargo rattle prove` proves %s%s" % (
                     s["unproved"], " states" if one else "s state", "it" if one else "them",
                     " (Linux only)" if IS_WINDOWS else "")
+            else:  # `prove` may have said yes and still not cover this, a library alone for one: what `status` says
+                text += "  " + (_plain(s.get("why") or "") or "`cargo rattle status` says what is open")
             return text
         return "proof  state unknown: " + (_plain(s.get("why") or "") or "not looked at yet")
 

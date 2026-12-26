@@ -8,7 +8,9 @@ that `prove` refuses, an attribute that only looks like a claim). No compiler is
 Run: python3 -m unittest discover -s tests -v
 """
 
+import argparse
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -182,6 +184,44 @@ class StatusTests(ProveBase):
                                              "tests": 1})
         self.assertEqual([a["name"] for a in report["assumptions"]], ["app::getpid"])
         self.assertEqual(report["assumptions"][0]["abi"], "C")
+
+    def watch_line(self):
+        """What `watch` says of the proof, for the files as they are now."""
+        args = argparse.Namespace(manifest_path=str(self.dir / "Rattle.json"), compiler=str(self.compiler),
+                                  color="never")
+        w = cargo_rattle.Watch(args, io.StringIO())
+        w.result = cargo_rattle.CheckResult()
+        w.result.ok = True
+        w._scan(w.scan_id, cargo_rattle.load_project(args))
+        return w._proof_line()
+
+    def test_watch_says_proved_only_while_each_crate_is(self):
+        """A program that states no contract is proved too (it has no undefined behavior): one that changed since
+        takes the word away, although no function with a contract changed."""
+        write_package(self.dir, {"one": {"path": "one", "deps": ["std"]}, "two": {"path": "two", "deps": ["std"]}},
+                      {"one/src/main.rt": "#[total]\nfn main() {}\n", "two/src/main.rt": "fn main() {}\n"})
+        self.assertIn("NOT PROVED", self.watch_line())
+        self.verdict()
+        self.assertIn("proof  PROVED", self.watch_line())
+        self.edit("two/src/main.rt", "fn main() { let a = 1; }\n")
+        self.assertEqual({c["name"]: c["state"] for c in self.report()["crates"]}, {"one": "proved", "two": "unproved"})
+        line = self.watch_line()
+        self.assertIn("NOT PROVED", line)
+        self.assertIn("src/main.rt", line)  # the reason that `status` gives
+
+    def test_watch_says_proved_of_a_program_that_states_no_contract(self):
+        write_package(self.dir, {"app": {"path": ".", "deps": ["std"]}}, {"src/main.rt": "fn main() {}\n"})
+        self.assertIn("run `cargo rattle prove`", self.watch_line())
+        self.verdict()
+        self.assertIn("proof  PROVED", self.watch_line())
+
+    def test_watch_sends_nobody_to_prove_for_a_library_that_is_proved_alone(self):
+        write_package(self.dir, {"app": {"path": ".", "deps": ["std"]}}, {"src/lib.rt": "#[total]\npub fn f() {}\n"})
+        self.verdict()
+        line = self.watch_line()
+        self.assertIn("NOT PROVED", line)
+        self.assertIn("a library alone is not enough", line)
+        self.assertNotIn("proves it", line)
 
     def test_text_in_comments_strings_and_tests_is_not_a_function(self):
         self.program()
