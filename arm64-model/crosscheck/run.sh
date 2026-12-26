@@ -13,7 +13,7 @@ OW="$(cygpath -m "$OUT" 2>/dev/null || echo "$OUT")"
 mkdir -p "$OUT"
 python "$HW/diff.py" gen --out "$OW/cases.tsv" "$@"
 cut -f3 "$OUT/cases.tsv" > "$OUT/in.txt"
-dk() { bash "$ROOT/.dev/vm/docker.sh" run --rm -i --network none --cpus 2 --cpu-shares 128 -m 4g -v w25-arm64cmp:/v:ro fp-ubuntu24:py3 "$@"; }
+dk() { ${DOCKER:-docker} run --rm -i --network none --cpus 2 --cpu-shares 128 -m 4g -v w25-arm64cmp:/v:ro fp-ubuntu24:py3 "$@"; }
 OURS_BIN="${OURS_BIN:-/v/ours/arm64-model/crosscheck/ours/.lake/build/bin/a64-diff}"
 # In pieces of 5,000 lines, each tried up to three times: a connection to the build machine that stays
 # open for about three minutes is dropped (exit status 255), which cut a run of 207,000 lines short.

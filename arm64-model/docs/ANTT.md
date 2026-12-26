@@ -80,4 +80,4 @@ The same statement, `Convention`, is proved for the mended bytes (`SumFixedTheor
 changes is a multiple of 16. `SpAlign.antt` has the cases, `tools/sp_tie.py` compares the list of forms with `baseOf` in `A64/Exec.lean`, and
 `tools/planted.py` takes the check out in three ways and expects each to be refused.
 
-`tools/scale.py` measures how the tool and `antt check` grow with the length of a function; the numbers are in `.dev/or-harvest/ARM64-COST.md`.
+`tools/scale.py` measures how the tool and `antt check` grow with the length of a function.
