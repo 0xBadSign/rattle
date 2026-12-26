@@ -252,8 +252,8 @@ fn a_zone_file_has_no_more_types_and_no_longer_names_than_one_can_use() {
     assert!(Zone::tzif(&tzif(&[(0, 255)], &types(256), b"UTC\0", 0, "")).is_ok());
     assert_eq!(Zone::tzif(&tzif(&[], &types(257), b"UTC\0", 0, "")), Err(ZoneError::Malformed));
     let name = |n: usize| [vec![b'A'; n], vec![0]].concat();
-    assert!(Zone::tzif(&tzif(&[], &types(1), &name(64), 0, "")).is_ok());
-    assert_eq!(Zone::tzif(&tzif(&[], &types(1), &name(65), 0, "")), Err(ZoneError::Malformed));
+    assert!(Zone::tzif(&tzif(&[], &types(1), &name(255), 0, "")).is_ok());
+    assert_eq!(Zone::tzif(&tzif(&[], &types(1), &name(256), 0, "")), Err(ZoneError::Malformed));
     // Counts that a 32-bit `usize` cannot hold as bytes are an error, not an overflow.
     let mut huge = tzif(&[], &types(1), b"UTC\0", 0, "");
     huge[32..36].copy_from_slice(&u32::MAX.to_be_bytes());

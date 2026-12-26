@@ -314,12 +314,6 @@ impl<'a> Input<'a> {
     }
 }
 
-/// A change names its local time type in one byte, so a file has no use for more types than this.
-const MAX_TYPES: usize = 256;
-/// The longest abbreviation read. RFC 8536 asks for at most six characters; each type keeps its own copy,
-/// so without a limit a small file of many types and one long name takes memory without end.
-const MAX_ABBREVIATION: usize = 64;
-
 /// isutcnt, isstdcnt, leapcnt, timecnt, typecnt, charcnt.
 type Counts = [usize; 6];
 
@@ -352,7 +346,9 @@ fn block(input: &mut Input, counts: Counts, width: usize) -> Result<Zone, ZoneEr
     if leap > 0 {
         return Err(ZoneError::LeapSeconds);
     }
-    let fits = (1..=MAX_TYPES).contains(&types) && chars >= 1 && (isstd == 0 || isstd == types) && (isutc == 0 || isutc == types);
+    // A change names its type in one byte, so more than 256 could not be used. With an abbreviation of 255 bytes
+    // at most, the copies made of them stay small, however many types point at the same bytes.
+    let fits = (1..=256).contains(&types) && chars >= 1 && (isstd == 0 || isstd == types) && (isutc == 0 || isutc == types);
     if !fits {
         return Err(ZoneError::Malformed);
     }
@@ -375,7 +371,7 @@ fn block(input: &mut Input, counts: Counts, width: usize) -> Result<Zone, ZoneEr
     let mut locals = Vec::new();
     for (offset, dst, at) in raw {
         let name = names.get(at..).ok_or(ZoneError::Malformed)?;
-        let end = name.iter().take(MAX_ABBREVIATION + 1).position(|&b| b == 0).ok_or(ZoneError::Malformed)?;
+        let end = name.iter().take(256).position(|&b| b == 0).ok_or(ZoneError::Malformed)?;
         let abbreviation = String::from_utf8(name[..end].to_vec()).map_err(|_| ZoneError::Malformed)?;
         let offset = Offset::east(offset).ok_or(ZoneError::Malformed)?;
         if dst > 1 {

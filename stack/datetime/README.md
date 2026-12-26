@@ -99,7 +99,7 @@ in an `i64`.
 ## What it does not do
 
 - **Leap seconds.** A zone file that lists them is refused, as with Unix time.
-- **Zone file limits.** More than 256 local time types, or an abbreviation over 64 bytes, is refused.
+- **Zone file limits.** More than 256 local time types, or an abbreviation over 255 bytes, is refused.
 - **Years before 0000 or after 9999** in `DateTime`: RFC 3339 has four digits for the year. `Date` itself has no limit.
 - **Month and weekday names in other languages** (only English names are known).
 
