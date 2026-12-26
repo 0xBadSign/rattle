@@ -1419,9 +1419,9 @@ def main(argv):
                 "DIR/%s is a symbolic link: a run empties it and writes there, so it must be a folder"
                 % made
             )
-    a.tree, a.work, a.base, a.head = (
-        os.path.abspath(x) for x in (a.tree, a.work, a.base, a.head)
-    )
+    # (the folders that were just looked at are the ones used: abspath reads 'link/..' another way than the system does)
+    a.tree, a.work = os.path.realpath(a.tree), real
+    a.base, a.head = (os.path.abspath(x) for x in (a.base, a.head))
     score = Score()
     try:
         sweep(a, score)
