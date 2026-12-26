@@ -1038,6 +1038,7 @@ fn a_broken_header_block_ends_the_connection_with_compression_error() {
     assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::PROTOCOL_ERROR, 0)]);
     // Other stream errors cost only their stream.
     let mut conn = ready(Config::default(), vec![]);
+    conn.recv(&enc(&[get(3)]));
     let events = conn.recv(&[raw(4, 0x2, 0, 3, &[0; 4]), enc(&[get(5)])].concat());
     assert_eq!(events[0], Event::Reset { stream: 3, code: ErrorCode::FRAME_SIZE_ERROR });
     assert!(matches!(events[1], Event::Request { stream: 5, .. }));
@@ -1314,4 +1315,26 @@ fn every_padding_that_rfc_7541_forbids_is_refused_and_each_that_it_allows_is_not
         inside.extend(&whole);
         assert_eq!(huffman::decode(&inside), Err(Error::HuffmanEos));
     }
+}
+
+#[test]
+fn a_stream_error_on_an_idle_stream_ends_the_connection_without_a_reset() {
+    // RFC 9113 section 6.4: RST_STREAM is never sent for an idle stream.
+    // A PRIORITY of four bytes, one that depends on itself, and a WINDOW_UPDATE of zero.
+    for (bad, code) in [
+        (raw(4, 0x2, 0, 3, &[0; 4]), ErrorCode::FRAME_SIZE_ERROR),
+        (raw(5, 0x2, 0, 3, &[0, 0, 0, 3, 0]), ErrorCode::PROTOCOL_ERROR),
+        (raw(4, 0x8, 0, 3, &[0; 4]), ErrorCode::PROTOCOL_ERROR),
+    ] {
+        let mut conn = ready(Config::default(), vec![]);
+        assert_eq!(conn.recv(&bad), vec![]);
+        assert_eq!(frames_of(&conn.take_output()), vec![goaway(code, 0)]);
+    }
+    // On a stream that was opened, the same frame still ends only that stream.
+    let mut conn = ready(Config::default(), vec![]);
+    conn.recv(&enc(&[get(3)]));
+    let code = ErrorCode::FRAME_SIZE_ERROR;
+    assert_eq!(conn.recv(&raw(4, 0x2, 0, 3, &[0; 4])), vec![Event::Reset { stream: 3, code }]);
+    assert_eq!(frames_of(&conn.take_output()), vec![Frame::RstStream { stream: 3, code }]);
+    assert!(!conn.is_closed());
 }
