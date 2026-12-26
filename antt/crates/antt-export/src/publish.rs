@@ -1,4 +1,4 @@
-// Copyright 2026 Anthropic PBC
+// Copyright 2026 Rattle Foundation contributors
 // SPDX-License-Identifier: Apache-2.0
 
 //! Putting the export at OUT, in the folder that OUT named when the command began. Between that and the
