@@ -431,10 +431,21 @@ fn the_command_line_names_one_crate() {
     }
 }
 
+/// A new folder that only this user can look into. One that is there already, which may be anyone's, is
+/// never used or emptied: the next name is tried.
 fn folder(name: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("cbindgen-test-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&folder);
-    fs::create_dir_all(folder.join("src")).unwrap();
+    let mut new = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
+    let folder = (0..)
+        .map(|number| std::env::temp_dir().join(format!("cbindgen-test-{}-{name}-{number}", std::process::id())))
+        .find(|folder| match new.create(folder) {
+            Ok(()) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
+            Err(error) => panic!("{}: {error}", folder.display()),
+        })
+        .unwrap();
+    fs::create_dir(folder.join("src")).unwrap();
     folder
 }
 
@@ -584,4 +595,15 @@ fn text_from_the_crate_cannot_leave_its_comment() {
         let start = text[..at].rfind("/*").unwrap();
         assert!(!text[start..at].contains("*/"), "{word}:\n{text}");
     }
+}
+
+#[test]
+fn a_folder_that_is_there_is_left_alone() {
+    let first = folder("taken");
+    std::fs::write(first.join("theirs"), "x").unwrap();
+    let second = folder("taken");
+    assert_ne!(first, second);
+    assert!(first.join("theirs").is_file() && !second.join("theirs").exists());
+    std::fs::remove_dir_all(&first).unwrap();
+    std::fs::remove_dir_all(&second).unwrap();
 }

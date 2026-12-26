@@ -10,10 +10,20 @@ use crate::run;
 use crate::search;
 use crate::source::{self, Item, Module};
 
+/// A new folder that only this user can look into. One that is there already, which may be anyone's, is
+/// never used or emptied: the next name is tried.
 fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("docs-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let mut new = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
+    let dir = (0..)
+        .map(|number| std::env::temp_dir().join(format!("docs-{}-{name}-{number}", std::process::id())))
+        .find(|dir| match new.create(dir) {
+            Ok(()) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
+            Err(error) => panic!("{}: {error}", dir.display()),
+        })
+        .unwrap();
     dir
 }
 
@@ -420,4 +430,15 @@ fn a_module_that_is_declared_twice_is_read_once() {
     fs::write(dir.join("src/lib.rs"), "pub mod a;\n".repeat(500)).unwrap();
     fs::write(dir.join("src/a.rs"), "//! A.\n").unwrap();
     assert_eq!(run::read_crate(&dir).unwrap().len(), 2);
+}
+
+#[test]
+fn a_folder_that_is_there_is_left_alone() {
+    let first = folder("taken");
+    std::fs::write(first.join("theirs"), "x").unwrap();
+    let second = folder("taken");
+    assert_ne!(first, second);
+    assert!(first.join("theirs").is_file() && !second.join("theirs").exists());
+    std::fs::remove_dir_all(&first).unwrap();
+    std::fs::remove_dir_all(&second).unwrap();
 }
