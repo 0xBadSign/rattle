@@ -553,6 +553,19 @@ fn a_long_binder_of_a_type_that_many_sorts_share_is_refused() {
     assert_eq!(e.kind, FrontErrorKind::ResourceLimit, "{e}");
 }
 
+/// The places count too: a short name takes few bytes, and each sort keeps a place for each binder of the type.
+#[test]
+fn many_short_binders_of_a_type_that_many_sorts_share_are_refused() {
+    let binders = Vec::from_iter((0..1000).map(|k| format!("i{k}"))).join(" ");
+    let sorts = Vec::from_iter((0..2000).map(|k| format!("S{k}"))).join(" | ");
+    let e = load(&format!(
+        "data {sorts} : ({binders} : Type 0) → Type 1 where\n  c : (A : Type 0) → S0 A\n"
+    ))
+    .err()
+    .expect("refused");
+    assert_eq!(e.kind, FrontErrorKind::ResourceLimit, "{e}");
+}
+
 /// Block comments nest, and the lexer and the cut into declarations agree on where one ends.
 #[test]
 fn block_comments_nest() {
@@ -6944,4 +6957,45 @@ fn a_body_whose_names_are_used_at_too_many_places_is_refused() {
         .err()
         .expect("refused");
     assert!(e.at_a_limit && e.message.contains("names"), "{e}");
+}
+
+/// What a listing writes is counted wherever it is written: in the terms, and in the line of a definition whose body was
+/// left out, which names what it rests on.
+#[test]
+fn every_name_that_a_listing_writes_is_counted() {
+    use antt_bytes::items::{itag, tag};
+    let name = "n".repeat(1 << 12);
+    // two strings, `f` and the long name; two levels; one reference, to a definition of the long name; one item
+    let listed = |item: &[u8]| {
+        let mut b: Vec<u8> = crate::binary::MAGIC.to_vec();
+        b.extend_from_slice(&[2, 1, b'f', 0x80, 0x20]);
+        b.extend_from_slice(name.as_bytes());
+        b.extend_from_slice(&[2, 1, 0, 0, 0, 1, 0, 1, 1]);
+        b.extend_from_slice(item);
+        let stack = antt_terms::StackBudget::UNLIMITED;
+        crate::binary::print_within(&b, stack, 1 << 16).map(|(it, _)| it.len())
+    };
+    // `f : Type 1`, its body left out, resting on the long name so many times
+    let rests = |times: u8| {
+        let mut item = vec![itag::STATED, 0, 0, 1, 1, tag::TYPE, 0, 0, times];
+        item.extend(std::iter::repeat_n(0, times.into()));
+        listed(&item)
+    };
+    // a definition whose body applies a variable of the long name's type to itself, doubling at each rung
+    let ladder = |rungs: u8| {
+        let mut item = vec![itag::DEF, 0, 0, 1, rungs + 3, tag::TYPE, 0, tag::DEF, 0, 0];
+        for _ in 0..rungs {
+            item.extend_from_slice(&[tag::APP, 1, 1]);
+        }
+        item.extend_from_slice(&[tag::LAM, 0, 1, 0, rungs + 2]);
+        listed(&item)
+    };
+    for few in [rests(2), ladder(1)] {
+        few.expect("a name written a few times");
+    }
+    for many in [rests(100), ladder(10)] {
+        let e = many.expect_err("written far more often than the listing has room for");
+        assert!(e.at_a_limit, "{}", e.message);
+        assert!(e.message.contains("would be longer than"), "{}", e.message);
+    }
 }
