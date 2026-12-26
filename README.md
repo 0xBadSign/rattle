@@ -240,7 +240,7 @@ The core comes first: language, library, compiler and proofs, then the tools. Fr
 
 <p>
 <a href="antt/mathlib/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-mathlib-dark.svg"><img src="docs/images/readme/card-mathlib-light.svg" width="416" alt="Mathlib: more than 230,000 theorems from Lean, checked by AnTT."></picture></a>
-<a href="stack/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-stack-dark.svg"><img src="docs/images/readme/card-stack-light.svg" width="416" alt="The web stack: interfaces, servers, TLS and a database. Tested; only parts of crypto and the HTTP head reader are proved."></picture></a>
+<a href="stack/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-stack-dark.svg"><img src="docs/images/readme/card-stack-light.svg" width="416" alt="The web stack: interfaces, servers, TLS and a database. Tested; proved only in parts of crypto, tls and http."></picture></a>
 </p>
 
 ## Working with
