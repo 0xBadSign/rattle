@@ -767,6 +767,34 @@ fn a_server_error_is_returned_with_its_code() {
 }
 
 #[test]
+fn a_quote_in_a_domain_literal_cannot_hide_a_second_address() {
+    for value in [
+        "jane@[1\"], eve@example.org, x@[\"2]",
+        "Jane <jane@[1\"]>, eve@example.org, x <x@[\"2]>",
+        "jane@[(], eve@example.org, x@[)]",
+        "jane@[[], eve@example.org]",
+        "jane@[\\], eve@example.org",
+        "J\u{fc}rgen <jane@[1\"], eve@example.org, x@[\"2]>",
+        "jane\\\"@example.com, eve@example.org, \\\"x@example.com",
+    ] {
+        for part in ["From", "To", "Cc"] {
+            let mut msg = basic_message();
+            match part {
+                "From" => msg.from = value.to_string(),
+                "To" => msg.to = vec![value.to_string()],
+                _ => msg.cc = vec![value.to_string()],
+            }
+            assert_eq!(msg.build(), Err(MessageError::NotOneAddress(part)), "{value}");
+        }
+    }
+    for value in ["jane@[192.0.2.1]", "Jane <jane@[IPv6:2001:db8::1]>", "[list] <jane@example.com>", "\"[\\\"]\" <jane@example.com>"] {
+        let mut msg = basic_message();
+        msg.to = vec![value.to_string()];
+        assert!(msg.build().is_ok(), "{value}");
+    }
+}
+
+#[test]
 fn addresses_with_injection_characters_are_refused() {
     let (addr, _handle) = fake_server("220 ready", vec!["250 hello"]);
     let port = addr.port();

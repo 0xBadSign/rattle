@@ -364,7 +364,7 @@ fn fold(text: &str) -> String {
 /// kept as-is.
 fn encode_address(header: &'static str, value: &str) -> Result<String, Error> {
     let written = if value.is_ascii() { value.to_string() } else { encode_phrase(header, value)? };
-    if is_one_address(&written) { Ok(written) } else { Err(Error::NotOneAddress(header)) }
+    if is_one_address(&written) && plain_literals(&written) { Ok(written) } else { Err(Error::NotOneAddress(header)) }
 }
 
 fn encode_phrase(header: &'static str, value: &str) -> Result<String, Error> {
@@ -446,6 +446,36 @@ fn is_one_address(value: &str) -> bool {
         }
     }
     !quoted && !literal && !angle && comments == 0
+}
+
+/// Whether no domain literal `[...]` of `value` holds a quote, a parenthesis, an angle or square bracket
+/// or a backslash, and no backslash stands outside quotes and comments. RFC 5322 section 3.4.1 allows
+/// no square bracket there and a backslash only in the obsolete syntax. It does allow the others, but a
+/// quote there opens nothing: taken for the start of a quoted string it would hide the commas behind it
+/// from `is_one_address`, and another reader may take it so. No address literal in use holds one
+/// (RFC 5321 section 4.1.3).
+fn plain_literals(value: &str) -> bool {
+    let (mut quoted, mut literal, mut comments) = (false, false, 0usize);
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ']' if literal => literal = false,
+            '"' | '(' | ')' | '<' | '>' | '[' | '\\' if literal => return false,
+            _ if literal => {}
+            '\\' if quoted || comments > 0 => {
+                chars.next();
+            }
+            '\\' => return false,
+            '"' if comments == 0 => quoted = !quoted,
+            _ if quoted => {}
+            '(' => comments += 1,
+            ')' => comments = comments.saturating_sub(1),
+            _ if comments > 0 => {}
+            '[' => literal = true,
+            _ => {}
+        }
+    }
+    true
 }
 
 /// The index of the `<` that starts the angle address of `value`: the

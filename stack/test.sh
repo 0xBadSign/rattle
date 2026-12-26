@@ -132,6 +132,10 @@ done
 if [ -f http/specs.py ] && [ -d ../rattle/examples/http ] && command -v python3 > /dev/null; then
   python3 -B http/specs.py
 fi
+# What tls/capture.py asks of the other end of its sockets, when tls is among the crates to test.
+if [ -f tls/test_capture.py ] && { [ $# -eq 0 ] || [[ " $* " == *" tls "* ]]; } && command -v python3 > /dev/null; then
+  python3 -B tls/test_capture.py
+fi
 
 jobs_limit=${STACK_JOBS:-$(getconf _NPROCESSORS_ONLN 2> /dev/null || echo 4)}
 if ! [[ $jobs_limit =~ ^[1-9][0-9]*$ ]]; then

@@ -336,8 +336,9 @@ fn header(input: &mut Input) -> Result<(u8, Counts), ZoneError> {
 
 fn block_len(counts: Counts, width: usize) -> Result<usize, ZoneError> {
     let [isutc, isstd, leap, time, types, chars] = counts;
-    let parts = [time * width, time, types * 6, chars, leap * (width + 4), isstd, isutc];
-    parts.iter().try_fold(0usize, |sum, part| sum.checked_add(*part)).ok_or(ZoneError::Truncated)
+    // Checked: the counts are the file's, and `usize` may have 32 bits.
+    let parts = [time.checked_mul(width), Some(time), types.checked_mul(6), Some(chars), leap.checked_mul(width + 4), Some(isstd), Some(isutc)];
+    parts.iter().try_fold(0usize, |sum, part| sum.checked_add((*part)?)).ok_or(ZoneError::Truncated)
 }
 
 fn block(input: &mut Input, counts: Counts, width: usize) -> Result<Zone, ZoneError> {

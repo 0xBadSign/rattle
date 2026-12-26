@@ -143,6 +143,8 @@ def script_steps():
         PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_image_sh.py"], skip=linux)
     add("tests-check-image", "scripts", "unit tests of the independent reader of PE images",
         PY + ["-m", "unittest", "discover", "-s", "rattle/compiler/backend/pe/check", "-p", "test_*.py"])
+    add("tests-tls-capture", "scripts", "unit tests of the script that records TLS handshakes",
+        PY + ["-m", "unittest", "discover", "-s", "stack/tls", "-p", "test_*.py"])
     add("tests-build-name", "scripts", "which crate name the release's build.sh gives a program",
         ["bash", "rattle/bootstrap/release/test-build-name.sh"], need="bash", hint="bash is not installed")
     add("tests-antt-measure", "scripts", "unit tests of AnTT's timing script",

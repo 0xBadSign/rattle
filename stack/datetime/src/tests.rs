@@ -247,6 +247,45 @@ fn a_rule_reads_julian_and_counted_days() {
 }
 
 #[test]
+fn a_zone_file_has_no_more_types_and_no_longer_names_than_one_can_use() {
+    let types = |n: usize| vec![(0, 0, 0); n];
+    assert!(Zone::tzif(&tzif(&[(0, 255)], &types(256), b"UTC\0", 0, "")).is_ok());
+    assert_eq!(Zone::tzif(&tzif(&[], &types(257), b"UTC\0", 0, "")), Err(ZoneError::Malformed));
+    let name = |n: usize| [vec![b'A'; n], vec![0]].concat();
+    assert!(Zone::tzif(&tzif(&[], &types(1), &name(255), 0, "")).is_ok());
+    assert_eq!(Zone::tzif(&tzif(&[], &types(1), &name(256), 0, "")), Err(ZoneError::Malformed));
+    // Counts that a 32-bit `usize` cannot hold as bytes are an error, not an overflow.
+    let mut huge = tzif(&[], &types(1), b"UTC\0", 0, "");
+    huge[32..36].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert_eq!(Zone::tzif(&huge), Err(ZoneError::Truncated));
+}
+
+/// Every zone file that the system has is read; `right/` counts leap seconds and is refused for that.
+#[test]
+fn every_zone_file_of_the_system_is_still_read() {
+    let mut folders = vec![std::path::PathBuf::from("/usr/share/zoneinfo")];
+    let mut read = 0;
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(folder) else { continue };
+        for path in entries.flatten().map(|entry| entry.path()) {
+            if path.is_dir() {
+                if !path.is_symlink() {
+                    folders.push(path);
+                }
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            if bytes.starts_with(b"TZif") {
+                let zone = Zone::tzif(&bytes);
+                assert!(matches!(zone, Ok(_) | Err(ZoneError::LeapSeconds)), "{}: {zone:?}", path.display());
+                read += 1;
+            }
+        }
+    }
+    println!("{read} zone files of the system");
+}
+
+#[test]
 fn a_zone_file_that_is_wrong_anywhere_is_refused() {
     let good = york();
     for cut in [0, 3, 20, 44, 60, good.len() - 30, good.len() - 1] {
