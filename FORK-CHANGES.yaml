@@ -126,7 +126,7 @@ files:
   - {"path": "antt/tools/long-mismatches/long_mismatches.py", "change": "edited", "why": "Self-test stand-ins signalled by a marker file, not an environment variable"}
   - {"path": "antt/tools/nesting-floor/floor.py", "change": "edited", "why": "Self-test signal stand-ins disable core dumps (`RLIMIT_CORE` and Linux `PR_SET_DUMPABLE`) so piped crash handlers such as Apport do not delay `SIGABRT`/`SIGSEGV` past the 1-second timeout; the case of a signal without a name is left out, saying so, where there is no signal 40 (macOS)"}
   - {"path": "antt/tools/paste-back/paste_back.py", "change": "edited", "why": "Same as above"}
-  - {"path": "antt/tools/sketch-sweep/sweep.py", "change": "edited", "why": "Its self-test passes on macOS; Scratch folders are emptied and written only where they were checked; no write goes through a link"}
+  - {"path": "antt/tools/sketch-sweep/sweep.py", "change": "edited", "why": "Its self-test passes on macOS; Scratch folders are emptied and written only where they were checked; no write goes through a link; Texts are read from regular files only, up to a limit"}
   - {"path": "antt/tools/par-tests/par_tests.py", "change": "edited", "why": "Reject empty paths for `--ignored` and `--without` before running tests (#146)"}
   - {"path": "x86-model/x86-examples/nginx/run.sh", "change": "edited", "why": "Stop the server only if the pid that the guest wrote is a process of this run (#97)"}
   - {"path": "x86-model/x86-examples/doom/run.sh", "change": "edited", "why": "Keep the guest's frame names whole and out of `mv`'s options, and replace its links rather than follow them (#97)"}

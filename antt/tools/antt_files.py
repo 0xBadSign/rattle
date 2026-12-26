@@ -77,6 +77,21 @@ def read_text(path, encoding="utf-8", newline=None, errors=None):
         return f.read()
 
 
+MOST_SOURCE = 64 << 20  # characters: many times the longest text of the tree
+
+
+def read_source(path, most=MOST_SOURCE):
+    """The text of a source file, which may be a link: what it leads to has to be a regular file (no pipe, no device that never
+    ends) of at most 'most' characters; else OSError."""
+    with open(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)), encoding="utf-8") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise OSError(f"{one_line(path)} is no regular file")
+        text = f.read(most + 1)
+    if len(text) > most:
+        raise OSError(f"{one_line(path)} is longer than {most} characters")
+    return text
+
+
 def write(path, data, mode=None, newline=None):
     """Gives 'path' the contents 'data' (text or bytes): written beside it under a new name and moved into its place. 'path' is
     a resolved path, or one in a folder that the tool made. 'mode' is the new file's permissions (else those of a new file)."""

@@ -44,6 +44,8 @@ sys.dont_write_bytecode = True  # nothing is written into the tree that holds th
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "paste-back"))
 # how an antt text is read without antt: tokens, brackets, definitions and their clauses (no import statement can name a folder with a dash)
 paste_back = importlib.import_module("paste_back")
+sys.path.insert(1, os.path.dirname(HERE))
+antt_files = importlib.import_module("antt_files")
 
 FIXTURES = "fixtures/surface/accept"
 # A whole sweep that makes fewer sketches than this did not see the fixtures: COULD NOT RUN.
@@ -153,7 +155,10 @@ def sketches_of(tree, paths):
     """Every sketch of the texts, and the texts that could not be read."""
     made, unread = [], []
     for path in paths:
-        source = open(os.path.join(tree, path), encoding="utf-8").read()
+        try:
+            source = antt_files.read_source(os.path.join(tree, path))
+        except OSError as e:
+            raise CouldNotRun("a text cannot be read: %s" % e) from None
         holes = holes_of(source)
         if holes is None:
             unread.append(path)
