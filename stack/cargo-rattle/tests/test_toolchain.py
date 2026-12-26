@@ -361,7 +361,7 @@ class Pin(Case):
 
     def test_the_command_that_is_shown_does_not_make_the_toolchain_the_default(self):
         elsewhere = "https://example.org/c.tar.gz"
-        self.served[elsewhere] = tar(FILES)
+        self.served[elsewhere] = self.served[self.URL]  # the same bytes: a new archive holds the time
         self.pin(self.text.replace(self.URL, elsewhere))
         shown = self.tc("install", code=1).split("cargo rattle toolchain install ")[1].split()
         self.assertIn("--no-default", shown)
@@ -383,7 +383,9 @@ class Pin(Case):
 
     def test_a_url_that_is_not_printed_stops_no_other_command(self):
         """With the toolchain installed, the url of the pin is not used."""
-        self.install("one")
+        path = self.base / "pinned.tar.gz"
+        path.write_bytes(self.served[self.URL])  # the pinned bytes: a new archive holds the time
+        self.tc("install", "one", str(path), "--sha256", self.sha)
         self.pin(self.text.replace(self.URL, "https://x.invalid/c.tar.gz?a=1&b=2"))
         self.assertIn("one", self.tc("show"))
         self.assertIn("url may hold only", self.tc("install", code=1))
@@ -423,7 +425,7 @@ class Pin(Case):
                 self.assertNotIn("toolchain install %s" % channel, err)  # no command to do it by hand
                 self.assertEqual(self.left_over(), [])
         url = download + "v0.1.0-preview.3/c.tar.gz"
-        self.served[url] = tar(FILES)
+        self.served[url] = self.served[self.URL]  # the same bytes: a new archive holds the time
         self.pin(self.text.replace(self.URL, url).replace('"one"', '"0.1.0-preview.3"'))
         self.tc("install")
         self.assertEqual(self.left_over(), ["0.1.0-preview.3"])
