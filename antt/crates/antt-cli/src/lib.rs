@@ -680,8 +680,9 @@ fn fmt(
     }
 }
 
-/// Puts `text` in the place of the file at `path`. When the file has a single link, neither it nor
-/// a new file beside it has an access list, and its owner and group can be preserved on such a
+/// Puts `text` in the place of the file at `path`. When the file has a single link, a new file
+/// beside it would have the same access (on Linux and macOS neither has an access list, on Windows
+/// both have the same one), and its owner and group can be preserved on such a
 /// temporary file, the replacement happens in one step,
 /// since another run may be reading that file for its fixities. Otherwise (a hard-linked file, an
 /// access list, or when changing owner/group on the temporary file is not permitted), the file is
@@ -708,7 +709,7 @@ fn replace(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     }
     let (beside, new) = create_temp_beside(&path)?;
     // (a folder can give each new file a list, which the old one need not have)
-    if has_access_list(&new) {
+    if has_access_list(&new) || !same_access_list(&old, &new) {
         let _ = std::fs::remove_file(&beside);
         return write_in_place(&path, &mut old, text);
     }
@@ -725,12 +726,23 @@ fn replace(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     }
 }
 
-/// [`antt_process_sys::has_access_list`], on Linux. (Elsewhere a list is not looked for.)
+/// [`antt_process_sys::has_access_list`], on Linux and macOS. (Elsewhere none is looked for here:
+/// see [`same_access_list`].)
 fn has_access_list(_file: &std::fs::File) -> bool {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     return antt_process_sys::has_access_list(_file);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     false
+}
+
+/// On Windows, where every file has an access list: whether both lists could be read and are the
+/// same. Elsewhere `true`.
+fn same_access_list(_old: &std::fs::File, _new: &std::fs::File) -> bool {
+    #[cfg(windows)]
+    return antt_process_sys::access_list(_old)
+        .is_some_and(|old| antt_process_sys::access_list(_new) == Some(old));
+    #[cfg(not(windows))]
+    true
 }
 
 /// Creates a uniquely named temporary file in the same directory as `path` using a short fixed
@@ -8031,6 +8043,65 @@ mod replace_tests {
         replace(&plain, "after\n").expect("replace");
         assert_eq!(fs::read_to_string(&plain).expect("read"), "after\n");
         assert!(!of(&plain));
+    }
+
+    /// A right that the folder does not give stays with the file; a file that has what the folder gives is still replaced.
+    #[cfg(windows)]
+    #[test]
+    fn keeps_the_access_list_of_the_file_on_windows() {
+        let dir = TempDir::new("acl");
+        let listed = dir.0.join("T.antt");
+        fs::write(&listed, "before\n").expect("write");
+        // (the group Guests may read it)
+        let ran = std::process::Command::new("icacls")
+            .arg(&listed)
+            .args(["/grant", "*S-1-5-32-546:R"])
+            .output()
+            .expect("icacls");
+        assert!(ran.status.success(), "{ran:?}");
+        let open = |at: &std::path::Path| fs::File::open(at).expect("open");
+        let list = |at: &std::path::Path| antt_process_sys::access_list(&open(at)).expect("list");
+        let id = |at: &std::path::Path| antt_process_sys::file_id(&open(at)).expect("id");
+        let before = (list(&listed), id(&listed));
+        replace(&listed, "after\n").expect("replace");
+        assert_eq!(fs::read_to_string(&listed).expect("read"), "after\n");
+        assert_eq!((list(&listed), id(&listed)), before);
+        let plain = dir.0.join("P.antt");
+        fs::write(&plain, "before\n").expect("write");
+        let before = id(&plain);
+        replace(&plain, "after\n").expect("replace");
+        assert_eq!(fs::read_to_string(&plain).expect("read"), "after\n");
+        assert_ne!(id(&plain), before);
+    }
+
+    /// As `keeps_the_access_list_of_the_file` on Linux.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn keeps_the_access_list_of_the_file_on_macos() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = TempDir::new("acl");
+        let listed = dir.0.join("T.antt");
+        fs::write(&listed, "before\n").expect("write");
+        let ran = std::process::Command::new("chmod")
+            .args(["+a", "everyone allow read"])
+            .arg(&listed)
+            .output()
+            .expect("chmod");
+        assert!(ran.status.success(), "{ran:?}");
+        let of = |at: &std::path::Path| {
+            antt_process_sys::has_access_list(&fs::File::open(at).expect("open"))
+        };
+        let ino = |at: &std::path::Path| fs::metadata(at).expect("stat").ino();
+        let before = ino(&listed);
+        replace(&listed, "after\n").expect("replace");
+        assert_eq!(fs::read_to_string(&listed).expect("read"), "after\n");
+        assert_eq!((of(&listed), ino(&listed)), (true, before));
+        let plain = dir.0.join("P.antt");
+        fs::write(&plain, "before\n").expect("write");
+        let before = ino(&plain);
+        replace(&plain, "after\n").expect("replace");
+        assert!(!of(&plain));
+        assert_ne!(ino(&plain), before);
     }
 
     /// The second name of a hard-linked file reads what the first was given, and the link is still there (as on Unix: `preserves_hard_links`).
