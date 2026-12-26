@@ -67,6 +67,8 @@ files:
   - {"path": "rattle/tests/prover/BUILD.bazel", "change": "edited", "why": "The test `values` (#106)"}
   - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "Say where the values of a refused goal come from and how they read (#106)"}
   - {"path": "antt/crates/antt-text/src/show.rs", "change": "edited", "why": "Tell which projection's label a display leaves out (#106)"}
+  - {"path": "antt/crates/antt-elab/src/session/standing.rs", "change": "edited", "why": "A run that keeps no file leaves the record of what was judged as it is, so that a look for values changes nothing in the cache (#106)"}
+  - {"path": "antt/crates/antt-elab/src/session/options.rs", "change": "edited", "why": "Say what a run that keeps no file does to the record of what was judged (#106)"}
   - {"path": "antt/crates/antt-tactics/src/grind/check.rs", "change": "edited", "why": "A trial list also takes the elements that `some` of one tells, as for a goal about `get_elem?` (#106)"}
   - {"path": "antt/crates/antt/tests/grind.rs", "change": "edited", "why": "Test values for lists of which only optional elements are told (#106)"}
   - {"path": "antt/crates/antt/tests/cli_no_module.rs", "change": "edited", "why": "Test `lay_tree` idempotence for escaped and named blocks"}

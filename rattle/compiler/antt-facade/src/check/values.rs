@@ -72,10 +72,11 @@ pub(super) fn find(
         return;
     }
 
+    // Definitions may share a location, but no handle.
     let found = attempt.errors(&project).into_iter().filter(Error::has_values);
-    let mut found = HashMap::<_, _>::from_iter(found.map(|it| (it.location_id(), it)));
+    let mut found = HashMap::<_, _>::from_iter(found.map(|it| (it.handle(), it)));
     for error in errors.iter_mut().filter(|it| is_without_values(it)) {
-        if let Some(it) = found.remove(&error.location_id()) {
+        if let Some(it) = found.remove(&error.handle()) {
             *error = it;
         }
     }

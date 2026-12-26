@@ -84,6 +84,8 @@ impl Report {
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct Error {
     location_id: u32,
+    /// The facade's own number for that location, which no two definitions share.
+    handle: Option<u32>,
     /// The bytes at fault, if the error is in a file or a snippet.
     range: Option<Range<u32>>,
     is_undefined: bool,
@@ -117,6 +119,15 @@ impl Error {
         &self.message
     }
 
+    pub(crate) fn handle(&self) -> Option<u32> {
+        self.handle
+    }
+
+    /// The same for errors that tell an author the same.
+    pub(crate) fn told(&self) -> (u32, Option<Range<u32>>, bool, String) {
+        (self.location_id, self.range.clone(), self.is_undefined, self.message.clone())
+    }
+
     pub(crate) fn has_values(&self) -> bool {
         self.has_values
     }
@@ -128,6 +139,7 @@ impl Error {
     pub(crate) fn in_file(location_id: u32, range: Range<u32>, message: &str) -> Error {
         Error {
             location_id,
+            handle: None,
             range: Some(range),
             is_undefined: false,
             has_values: false,
@@ -138,6 +150,7 @@ impl Error {
     pub(crate) fn without_location(message: String) -> Error {
         Error {
             location_id: NO_LOCATION,
+            handle: None,
             range: None,
             is_undefined: false,
             has_values: false,
@@ -194,6 +207,10 @@ pub(crate) fn errors_in(
             Placed::Text(bytes) => (file, Some(bytes)),
             Placed::Nowhere => (file, Some(0..0)),
         };
+        let handle = match module.placed(span) {
+            Placed::Host(handle) | Placed::Written { stretch: handle, .. } => Some(handle.0),
+            Placed::Text(_) | Placed::Nowhere => None,
+        };
         let message = match location_id {
             NO_LOCATION => format!("in `{}`: {message}", module.name),
             _ => message,
@@ -201,6 +218,7 @@ pub(crate) fn errors_in(
         let message = libraries.put_in(without_pieces(&message));
         Error {
             location_id,
+            handle,
             range,
             ..Error::without_location(message)
         }

@@ -563,7 +563,7 @@ impl Attempt {
 
         // An import is refused once for each snippet that it serves.
         let mut seen = HashSet::new();
-        errors.retain(|it| seen.insert(it.clone()));
+        errors.retain(|it| seen.insert(it.told()));
 
         // An error with no location mostly repeats an earlier one, from a module that it imports.
         if errors.iter().any(Error::has_location) {
