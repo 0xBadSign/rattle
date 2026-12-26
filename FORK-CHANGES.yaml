@@ -1852,3 +1852,5 @@ files:
   - {"path": "rattle/library/core/tests/sequences/disjoint/src/lib.rt", "change": "edited", "why": "Caller ends_unchecked exercising get_disjoint_unchecked_mut beside ends"}
   - {"path": "rattle/library/third_party/rust/core/src/slice/disjoint.rt", "change": "edited", "why": "Adds slice get_disjoint_unchecked_mut with a contract; it still checks indices and its abort is proved out of reach"}
   - {"path": "rattle/library/core/tests/sequences/disjoint/proofs/Lib.antt", "change": "edited", "why": "Prove the lent clause of `ends_unchecked`"}
+  - {"path": "rattle/bootstrap/modules.sh", "change": "edited", "why": "`each` passes each input line to its function as one argument, never as shell text"}
+  - {"path": "rattle/reference/stage0/stage0.sh", "change": "edited", "why": "A crate name has to be an identifier, as it becomes part of file names and AnTT text"}
