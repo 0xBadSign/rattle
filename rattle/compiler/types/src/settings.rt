@@ -38,6 +38,8 @@ pub struct Settings {
     pub late_temporaries: bool,
     /// In a crate's root, this lets all its functions do any IO, unless `main` has a clause.
     pub unconfined_by_default: bool,
+    /// Method lookup pins no value that dereferences to another, so a `Box<F>` runs `F`'s own `poll`.
+    pub unpinned_pointers: bool,
 }
 
 impl Settings {
@@ -57,6 +59,7 @@ impl Settings {
             comparing_patterns: false,
             late_temporaries: false,
             unconfined_by_default: false,
+            unpinned_pointers: false,
         }
     }
 }
