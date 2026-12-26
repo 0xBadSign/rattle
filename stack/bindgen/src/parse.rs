@@ -7,6 +7,7 @@
 //! (`Type::Refused`, `Body::Refused`, `Header.unread`), so that nothing is
 //! translated by a guess.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::lex::{Placed, Source, Token};
@@ -93,6 +94,9 @@ pub struct Header {
     /// The file, the line and the reason of each declaration that wasn't read.
     pub unread: Vec<(usize, usize, String)>,
     pub constants: BTreeMap<String, Value>,
+    /// The layout of each struct and union that was laid out, by its tag. A struct that names another one
+    /// twice, which names a third one twice, and so on, would otherwise be laid out twice as often at each step.
+    layouts: RefCell<BTreeMap<usize, (u64, u64)>>,
 }
 
 /// Typedefs whose meaning is the same everywhere, whatever a libc makes them of.
@@ -170,6 +174,7 @@ pub fn read(source: &Source) -> Header {
             functions: BTreeMap::new(),
             unread: Vec::new(),
             constants: BTreeMap::new(),
+            layouts: RefCell::default(),
         },
     };
     while parser.at < parser.tokens.len() {
@@ -254,6 +259,9 @@ impl Header {
                 Body::Unknown | Body::Refused(_) => None,
                 Body::Constants { of, .. } => self.layout(&Type::Scalar(*of)),
                 Body::Fields(fields) => {
+                    if let Some(known) = self.layouts.borrow().get(index) {
+                        return Some(*known);
+                    }
                     let mut size: u64 = 0;
                     let mut align = 1;
                     for (_, field) in fields {
@@ -265,7 +273,9 @@ impl Header {
                             size = size.checked_next_multiple_of(field_align)?.checked_add(field_size)?;
                         }
                     }
-                    Some((size.checked_next_multiple_of(align)?, align))
+                    let layout = (size.checked_next_multiple_of(align)?, align);
+                    self.layouts.borrow_mut().insert(*index, layout);
+                    Some(layout)
                 }
             },
         }
@@ -523,7 +533,9 @@ impl Parser {
             if let Body::Fields(fields) = &body {
                 // The layout, the writing and the checks walk a struct's fields by recursion, so a struct
                 // that holds itself, or holds others without end, is refused here and none of them loops.
-                let holds_itself = fields.iter().any(|(_, field)| self.header.holds(field, index, &mut BTreeSet::new()));
+                // What one field was found not to hold needs no second look from the next.
+                let mut seen = BTreeSet::new();
+                let holds_itself = fields.iter().any(|(_, field)| self.header.holds(field, index, &mut seen));
                 depth = 1 + fields.iter().map(|(_, field)| self.header.nesting(field)).max().unwrap_or(0);
                 if holds_itself {
                     body = Body::Refused("a field that holds the struct itself".to_string());
@@ -532,6 +544,10 @@ impl Parser {
                 }
             }
             self.header.tags[index].depth = if matches!(body, Body::Fields(_)) { depth } else { 0 };
+            // A second definition, which C refuses, changes what was laid out from the first.
+            if self.header.tags[index].body != Body::Unknown {
+                self.header.layouts.borrow_mut().clear();
+            }
             self.header.tags[index].body = body;
             self.item(Item::Tag(index), file);
         } else if self.header.tags[index].name.is_none() {

@@ -479,3 +479,55 @@ fn a_folder_that_is_there_is_left_alone() {
     std::fs::remove_dir_all(&first).unwrap();
     std::fs::remove_dir_all(&second).unwrap();
 }
+
+#[test]
+fn types_that_use_the_one_before_twice_are_read_once() {
+    let mut header = "struct s0 { int x; };\ntypedef void F0(int);\n".to_string();
+    for at in 1..80 {
+        header.push_str(&format!("struct s{at} {{ struct s{0} a; struct s{0} b; }};\ntypedef void F{at}(F{0} *, F{0} *);\n", at - 1));
+    }
+    header.push_str("void f(struct s40 v);\nvoid g(F79 *p);\n");
+    let text = within(move || rattle(&header));
+    assert!(text.contains("pub fn f(v: s40);"), "{text}");
+    assert!(text.contains("pub fn g(p: *const c_void);") && text.len() < 1 << 20, "{}", text.len());
+}
+
+#[test]
+fn macros_that_grow_to_nothing_are_given_up() {
+    let mut header = "#define KEPT 7\n#define e0\n".to_string();
+    for at in 1..60 {
+        let ten = vec![format!("e{}", at - 1); 10].join(" ");
+        header.push_str(&format!("#define e{at} {ten}\n"));
+    }
+    let written = within(move || module(&header));
+    assert!(written.rattle.contains("pub const KEPT: c_int = 7;"), "{}", written.rattle);
+    assert!(written.left_out.iter().any(|(_, reason)| reason.contains("grow to more")), "{:?}", written.left_out);
+}
+
+#[cfg(all(target_os = "linux", panic = "unwind"))]
+#[test]
+fn a_compiler_that_does_not_end_is_stopped_with_what_it_started() {
+    use std::time::Duration;
+    let folder = folder("bounded");
+    let shell = |script: &str| {
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", script]).current_dir(&folder);
+        command
+    };
+    let long = run::bounded(&mut shell("sleep 60 & echo $! > started; wait"), Duration::from_secs(1), 1000);
+    assert!(long.err().is_some_and(|reason| reason.contains("did not end")));
+    let started = fs::read_to_string(folder.join("started")).unwrap();
+    // Gone, or a dead process that nothing has collected yet.
+    let lives = || fs::read_to_string(format!("/proc/{}/stat", started.trim())).is_ok_and(|stat| !stat.contains(") Z "));
+    for _ in 0..100 {
+        if lives() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    assert!(!lives());
+    let loud = run::bounded(&mut shell("yes"), Duration::from_secs(30), 1000);
+    assert!(loud.err().is_some_and(|reason| reason.contains("more than 1000 bytes")));
+    let done = run::bounded(&mut shell("echo out; echo errors >&2; exit 3"), Duration::from_secs(30), 1000).unwrap();
+    assert_eq!((done.status.code(), done.stdout.as_slice(), done.stderr.as_slice()), (Some(3), "out\n".as_bytes(), "errors\n".as_bytes()));
+    fs::remove_dir_all(&folder).unwrap();
+}
