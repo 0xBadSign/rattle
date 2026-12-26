@@ -39,8 +39,8 @@ pub fn list(registry: &Path) -> io::Result<Vec<String>> {
 ///
 /// The source is read before anything is written. Canonical paths keep the
 /// source inside the registry and the destination inside the project, even
-/// when a folder is a link, and on Linux also when one becomes a link while
-/// this runs. An existing destination is refused, so installing
+/// when a folder is a link, and on Linux and macOS also when one becomes a
+/// link while this runs. An existing destination is refused, so installing
 /// a component cannot overwrite local work.
 pub fn install(registry: &Path, name: &str, project: &Path) -> io::Result<PathBuf> {
     if !valid_name(name) {
@@ -93,9 +93,14 @@ pub fn install(registry: &Path, name: &str, project: &Path) -> io::Result<PathBu
 /// Opens `source`, a canonical path in `root`, and then asks what was opened:
 /// who can write the tree can put a link there, or a linked folder above it,
 /// between the check of the path and the open. Unix sees a link at the end of
-/// the path, and Linux, which can name what a handle holds, one above it too.
+/// the path; macOS opens none at all, and Linux, which can name what a handle
+/// holds, sees one above it too.
 pub(crate) fn open_inside(source: &Path, root: &Path) -> io::Result<File> {
-    let file = File::open(source).map_err(|error| at(source, error))?;
+    let mut read = OpenOptions::new();
+    read.read(true);
+    #[cfg(unix)]
+    no_links(&mut read);
+    let file = read.open(source).map_err(|error| at(source, error))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -118,10 +123,13 @@ pub(crate) fn open_inside(source: &Path, root: &Path) -> io::Result<File> {
 /// Creates the new file `destination`, whose folder was found to be in `root`.
 /// On Linux the folder is opened first, looked at through that handle, and the
 /// file is made through it too, so a link put in the folder's place afterwards
-/// changes nothing. Elsewhere there is a moment between the check and this.
+/// changes nothing. macOS refuses a link in the path as it opens. Windows has a
+/// moment between the check and this.
 pub(crate) fn create_inside(destination: &Path, root: &Path) -> io::Result<File> {
     let mut create = OpenOptions::new();
     create.write(true).create_new(true);
+    #[cfg(unix)]
+    no_links(&mut create);
     #[cfg(target_os = "linux")]
     if let (Some(folder), Some(name)) = (destination.parent(), destination.file_name()) {
         use std::os::fd::AsRawFd;
@@ -133,6 +141,16 @@ pub(crate) fn create_inside(destination: &Path, root: &Path) -> io::Result<File>
     #[cfg(not(target_os = "linux"))]
     let _ = root;
     create.open(destination).map_err(|error| at(destination, error))
+}
+
+/// On macOS the open itself refuses a link anywhere in the path, which is a
+/// canonical one and so has none (`O_NOFOLLOW_ANY`, since macOS 11).
+#[cfg(unix)]
+fn no_links(options: &mut OpenOptions) {
+    use std::os::unix::fs::OpenOptionsExt;
+    if cfg!(target_os = "macos") {
+        options.custom_flags(0x2000_0000);
+    }
 }
 
 /// Where the file that `file` holds is now.

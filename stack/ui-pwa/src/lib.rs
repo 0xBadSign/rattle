@@ -272,9 +272,19 @@ fn read_inside(dir: &Path, path: &str) -> Result<Vec<u8>, PwaError> {
     if !real.starts_with(&root) {
         return Err(PwaError::BadPath { path: path.to_owned() });
     }
-    let mut file = fs::File::open(&real).map_err(error)?;
+    let mut open = fs::OpenOptions::new();
+    open.read(true);
+    // macOS: no link anywhere in the path, which is canonical and so has none (`O_NOFOLLOW_ANY`).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        if cfg!(target_os = "macos") {
+            open.custom_flags(0x2000_0000);
+        }
+    }
+    let mut file = open.open(&real).map_err(error)?;
     // Who can write the folder can put a link there between the check and the
-    // open, so what was opened is looked at too (on Linux, which can name it).
+    // open: macOS refuses that above, and Linux, which can name what was opened, looks at it.
     #[cfg(target_os = "linux")]
     {
         use std::os::fd::AsRawFd;
