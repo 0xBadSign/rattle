@@ -144,7 +144,9 @@ that the model leaves open is a difference, but for PCMPESTRM and PCMPESTRI with
 from 32 or 64 bits there, so only cases where that comes to the same are kept.
 
 AMD's manual lets some instructions do a part, such as setting flags, and then start again. The model does, and the
-comparison follows it to the end.
+comparison follows it to the end. If one of these faults with #XM (HADDPS, HSUBPD and the like, DPPS, DPPD), it may
+have flagged more in MXCSR than what it faults for, and so may VCVTPS2PH. The flags of MXCSR may then be any that the
+model allows.
 
 ## What is not
 

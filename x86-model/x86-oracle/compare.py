@@ -956,7 +956,7 @@ def differences(real, answer):
         for i, name in enumerate(NAMES, 1):
             for at in range(0, 64, size):
                 element = real[i] >> at & (1 << size) - 1
-                if every[i] != some[i] and all(element != s[i] >> at & (1 << size) - 1 for s in states):
+                if name.startswith("ymm") and every[i] != some[i] and all(element != s[i] >> at & (1 << size) - 1 for s in states):
                     wrong.append(f"{name}: processor {real[i]:#x}, and its {size} bits from {at} are none of the model's outcomes")
     free = every[0] ^ some[0]
     wrong += [f"{name}: processor {int(bool(real[0] & bit))}, model {int(bool(every[0] & bit))}"

@@ -269,6 +269,13 @@ the register undefined. -/
 def leavesVectorOpen (rule : Nat × Nat) : Bool :=
   (dotProduct rule).isSome || [0x0F78, 0x0F79].contains (firstOpcode rule)
 
+/-- Whether an instruction that faults may flag more in MXCSR than what it faults for. AMD's manual lets the SSE
+instructions of several steps do so: HADDPS, HSUBPD and the like, DPPS and DPPD. VCVTPS2PH may flag what it would if
+the exception were masked. -/
+def mayFlagMore (rule : Nat × Nat) (code : List Byte) : Bool :=
+  let vex := [some 0xC4#8, some 0xC5#8].contains code.head?
+  (if vex then [0x0F3A1D] else [0x0F7C, 0x0F7D, 0x0F3A40, 0x0F3A41]).contains (firstOpcode rule)
+
 def dialect (r : Regs) (cpu : CpuModel) : Decode.Dialect :=
   { cpu, mode := r.mode, apxEnabled := false, allSegments := false }
 
@@ -287,6 +294,15 @@ structure Path where
 def Path.of (exception : Option Nat) (r : Regs) (m : Contents) (rules : List (Nat × Nat))
     (vectors : Bool) : Path :=
   { exception, regs := r, memory := filled (words m), rules, numbers := _root_.numbers r m vectors, vectors }
+
+/-- Whether two outcomes of one instruction are the same but for the status flags. With `mayFlag` the flags of MXCSR may
+differ too after #XM. -/
+def Path.agrees (mayFlag : Bool) (x y : Path) : Bool :=
+  let rest (o : Path) :=
+    if mayFlag && o.exception == some 19 then
+      (_root_.numbers { o.regs with mxcsr := .initial } o.memory o.vectors).tail
+    else o.numbers.tail
+  x.exception == y.exception && rest x == rest y
 
 /-- Paths that stand alike are one from there on, so that their number stays small. It has the rules of all. -/
 def merged (all : List Path) : List Path :=
@@ -344,12 +360,11 @@ def runOne (h : Held) (code : List Byte) (o : Path) : Except String (List Path) 
       return (← outcomes h.profile r false 65536 m run) ++ (← outcomes h.profile r true 65536 m run)
     let all ← if o.vectors then untilDone once 8 [] o.regs o.memory else once o.regs o.memory
     let paths := merged (all.map fun (exception, r, m) => .of exception r m (o.rules ++ [rule]).eraseDups o.vectors)
-    if paths.any fun x => paths.any fun y => x.exception != y.exception || x.numbers.tail != y.numbers.tail then
+    if paths.any fun x => paths.any fun y => !x.agrees (mayFlagMore rule code) y then
       .error "one instruction leaves more open than flags"
     return paths
   let paths := merged ends.flatten
-  if !leavesVectorOpen rule && paths.any fun x => paths.any fun y =>
-      x.exception != y.exception || x.numbers.tail != y.numbers.tail then
+  if !leavesVectorOpen rule && paths.any fun x => paths.any fun y => !x.agrees (mayFlagMore rule code) y then
     .error "one instruction leaves more open than flags"
   return paths
 
