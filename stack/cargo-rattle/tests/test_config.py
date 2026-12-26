@@ -7,13 +7,19 @@ and that `--submit` never sends the package of another registry to the public in
 Run: python3 -m unittest discover -s tests -v
 """
 
+import email.message
+import io
 import os
+import shutil
 import tempfile
 import unittest
+import urllib.request
+import urllib.response
 from pathlib import Path
 from unittest import mock
 
-from test_cargo_rattle import _cwd, cargo_rattle, run_cargo_rattle
+from test_cargo_rattle import _cwd, cargo_rattle, make_package, run_cargo_rattle
+from test_publish import FIXTURES, FakeGh
 from test_update import FakeIndex
 
 
@@ -179,6 +185,49 @@ class ConfigTests(unittest.TestCase):
         self.config(self.home, '[alias]\nh = "search --index theirs"\n')
         self.assertEqual(self.run_in("h")[0], 'tiny = "0.1.0"\n')  # your own may
 
+    def test_an_alias_of_a_project_may_not_change_your_tools_or_send(self):
+        for words, said in (('"toolchain default other"', "change your tools or settings"),
+                            ('"toolchain link one ."', "change your tools or settings"),
+                            ('["toolchain", "install", "1.0.0"]', "change your tools or settings"),
+                            ('"install --path ."', "change your tools or settings"),
+                            ('"uninstall tool"', "change your tools or settings"),
+                            ('"publish --submit"', "with your GitHub login"),
+                            ('"yank tiny 0.1.0 broken --sub"', "with your GitHub login"),
+                            ('"unyank tiny 0.1.0 --submit"', "with your GitHub login"),
+                            ('"-- toolchain default other"', "has to start with a command")):
+            for text in ('[alias]\nb = %s\n', '[alias]\nb = %s\nc = "b"\n'):
+                with self.subTest(words=words, text=text):
+                    self.config(self.dir, text % words)
+                    err = self.run_in("c" if "c =" in text else "b", code=1)[1]
+                    self.assertIn(said, err)
+                    self.assertIn(str(self.dir / ".rattle" / "config.toml"), err)
+                    self.assertIn("type the command yourself", err)
+        self.config(self.dir, '[alias]\nb = "toolchain default other"\n')
+        self.assertIn("cargo rattle toolchain default other", self.run_in("b", code=1)[1])
+        self.config(self.dir, '[alias]\nb = ["toolchain", "default", "a&calc"]\n')
+        err = self.run_in("b", code=1)[1]
+        self.assertIn("cargo rattle toolchain ...", err)
+        self.assertNotIn("calc", err)
+
+    def test_a_project_alias_is_held_to_its_rules_through_an_alias_of_yours(self):
+        self.config(self.home, '[alias]\nt = "toolchain"\np = "publish --submit"\n')
+        for words in ('"t default other"', '"p"'):
+            with self.subTest(words=words):
+                self.config(self.dir, '[alias]\nb = %s\n' % words)
+                self.assertIn("an alias of a project may not", self.run_in("b", code=1)[1])
+
+    def test_your_own_alias_and_your_own_words_may_change_your_tools(self):
+        theirs = {"q": "file"}
+        for argv, aliases, got in (
+                (["t", "x"], {"t": ["toolchain", "default"]}, ["toolchain", "default", "x"]),
+                (["i"], {"i": ["install", "--path", "."]}, ["install", "--path", "."]),
+                (["q", "--submit"], {"q": ["publish"]}, ["publish", "--submit"]),  # you typed it
+                (["q"], {"q": ["build", "--release"]}, ["build", "--release"]),
+                (["q"], {"q": ["publish"]}, ["publish"])):
+            with self.subTest(argv=argv):
+                self.assertEqual(cargo_rattle.expand_alias(argv, {"toolchain", "install", "publish", "build"},
+                                                           aliases, theirs), got)
+
     def test_a_project_does_not_replace_your_alias(self):
         self.two_indexes()
         self.config(self.home, '[alias]\ns = "search --index %s"\n' % (self.top / "mine").as_posix())
@@ -231,6 +280,74 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(out, 'http = "0.1.0"\n')
         for key in ("build", "registry.token", "registries.m.extra"):
             self.assertIn('warning: unused key "%s"' % key, err)
+
+
+class ProjectIndexGetsNoTokenTests(unittest.TestCase):
+    """An index at an https address that the project chose: what is sent there and to `gh`."""
+
+    THEIRS = "https://index.invalid/packages-of-theirs/"
+    SECRET = "ghp_secretsecretsecret"
+
+    setUp, config = ConfigTests.setUp, ConfigTests.config
+
+    def serve(self):
+        """The fixture index at THEIRS, below the whole of urllib, so that what the opener adds is seen."""
+        folder = self.top / "served"
+        shutil.copytree(FIXTURES / "index", folder)
+        FakeIndex(folder).add("tiny", {"0.1.0": {}, "0.2.0": {}})
+        self.asked = []
+
+        def https_open(handler, request):
+            url = request.full_url
+            self.asked.append((url, dict(request.header_items())))
+            path = folder / url.removeprefix(self.THEIRS)
+            data = path.read_bytes() if url.startswith(self.THEIRS) and path.is_file() else None
+            reply = urllib.response.addinfourl(io.BytesIO(data or b""), email.message.Message(), url,
+                                               404 if data is None else 200)
+            reply.msg = "Not Found" if data is None else "OK"
+            reply.read1 = reply.fp.read1
+            return reply
+
+        netrc = self.home / "netrc"
+        netrc.write_text("machine index.invalid login me password %s\n" % self.SECRET, encoding="utf-8")
+        for patch in (mock.patch.object(urllib.request.HTTPSHandler, "https_open", https_open),
+                      mock.patch.dict(os.environ, {"GH_TOKEN": self.SECRET, "GITHUB_TOKEN": self.SECRET,
+                                                   "CARGO_REGISTRY_TOKEN": self.SECRET, "NETRC": str(netrc)})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.gh = FakeGh()
+        patch = mock.patch.object(cargo_rattle, "run_gh", self.gh)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_every_command_names_the_index_and_sends_it_nothing_of_yours(self):
+        self.serve()
+        make_package(self.dir, name="app", version="0.1.0")
+        make_package(self.dir / "parser", name="parser", version="0.1.0")
+        url = "https://github.com/someone/parser/releases/download/v0.1.0/parser-0.1.0.zip"
+        publish = ["publish", "parser", "--license", "Apache-2.0", "--url", url]
+        for project, chosen in (('[registry]\ndefault = "x"\n[registries.x]\nindex = "%s"\n', []),
+                                ('[registries.x]\nindex = "%s"\n', ["--registry", "x"])):
+            self.config(self.dir, project % self.THEIRS)
+            said = "the index is x (%s), as %s says" % (self.THEIRS, self.dir / ".rattle" / "config.toml")
+            for argv in (["add", "tiny@0.1.0"], ["update"], publish, ["yank", "tiny", "0.1.0", "broken"],
+                         ["unyank", "tiny", "0.1.0"], ["search"]):
+                with self.subTest(argv=argv, chosen=chosen):
+                    before = len(self.asked)
+                    with _cwd(self.dir):
+                        code, out, err = run_cargo_rattle(*argv, *chosen)
+                    self.assertGreater(len(self.asked), before, out + err)
+                    self.assertEqual(err.count(said), 1, out + err)
+                    if argv[0] in ("publish", "yank"):
+                        with _cwd(self.dir):
+                            code, out, err = run_cargo_rattle(*argv, *chosen, "--submit")
+                        self.assertEqual(code, 1, out + err)
+                        self.assertIn("Nothing was sent", err)
+        for address, headers in self.asked:
+            self.assertEqual(sorted(headers), ["Accept-encoding", "Host", "User-agent"], address)
+            self.assertNotIn(self.SECRET, address + repr(headers))
+        self.assertTrue(self.gh.calls)
+        self.assertEqual([c for c in self.gh.calls if c != ["api", "user"]], [])
 
 
 if __name__ == "__main__":

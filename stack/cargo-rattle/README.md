@@ -1112,8 +1112,10 @@ with a clone:
 
 - A project does not replace your own alias of the same name, nor your own `registry.default`
   or the index that your file gives that name. The command says what it does not use.
-- An alias of a project may not pass `--compiler` or `--index`. Using one is refused: type the
-  command in full, or put the alias into your own file if you trust it.
+- An alias of a project may not pass `--compiler` or `--index`, may not run `toolchain`,
+  `install` or `uninstall`, and may not send anything (`publish`, `yank` or `unyank` with
+  `--submit`), also not through an alias of yours. Using one is refused, with its file and the
+  command: type it yourself if you trust it. What you type after an alias is your own.
 - An index that a project chose (its `registry.default`, or the address of a
   `[registries.NAME]`) is used, and each command that reads it names it and the file:
   `cargo rattle: the index is work (/src/work-index), as /src/app/.rattle/config.toml says`.

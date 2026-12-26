@@ -381,6 +381,13 @@ class Pin(Case):
                 self.assertNotIn("x.invalid", err)
                 self.assertEqual(self.left_over(), [])
 
+    def test_a_url_that_is_not_printed_stops_no_other_command(self):
+        """With the toolchain installed, the url of the pin is not used."""
+        self.install("one")
+        self.pin(self.text.replace(self.URL, "https://x.invalid/c.tar.gz?a=1&b=2"))
+        self.assertIn("one", self.tc("show"))
+        self.assertIn("url may hold only", self.tc("install", code=1))
+
     def test_a_url_with_a_query_is_quoted_so_that_every_shell_takes_it(self):
         url = "https://example.org/c.tar.gz?v=1,2@x%20y"
         self.served[url] = tar(FILES)

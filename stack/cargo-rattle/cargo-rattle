@@ -3096,9 +3096,10 @@ def read_config(folder, home):
 
     The file in your home folder is your own; every other one is a project's. Your own alias
     and your own `registry.default` (with the index that your file gives that name) win over a
-    project's. "from" says which file each entry is from, "refused" and "replaced" what to say
-    of an alias, "moved" of a registry and "not_default" of a project's default that is not used."""
-    config = {"alias": {}, "registries": {}, "default": None, "refused": {}, "replaced": {},
+    project's. "from" says which file each entry is from, "theirs" which aliases are a
+    project's, "replaced" what to say of an alias, "moved" of a registry and "not_default" of a
+    project's default that is not used."""
+    config = {"alias": {}, "registries": {}, "default": None, "theirs": {}, "replaced": {},
               "moved": {}, "not_default": None, "from": {"alias": {}, "registries": {}, "default": None}}
     says = config["from"]
     mine = {"alias": {}, "registries": {}, "default": None}  # what your own file says
@@ -3164,13 +3165,7 @@ def read_config(folder, home):
             config["replaced"][name] = ("`alias.%s` of %s is not used: a project may not replace your own "
                                         "alias, the one in %s" % (name, says["alias"][name], own))
         config["alias"][name], says["alias"][name] = words, own
-    for name, words in config["alias"].items():
-        flag = _compiler_or_index_flag(words)
-        if flag is not None and says["alias"][name] != own:
-            config["refused"][name] = ("`alias.%s` of %s has `%s`: an alias of a project may not choose the "
-                                       "compiler or the index. Type the command in full, or, if you trust it, "
-                                       "put the alias into your own %s"
-                                       % (name, says["alias"][name], flag, own or "~/.rattle/config.toml"))
+    config["theirs"] = {name: path for name, path in says["alias"].items() if path != own}
     name = mine["default"]
     if name is not None:
         if config["default"] != name:
@@ -3185,17 +3180,46 @@ def read_config(folder, home):
     return config
 
 
-def _compiler_or_index_flag(words):
-    """`--compiler` or `--index` if the words of an alias pass it, also cut short, as argparse
-    takes it; else None. What follows `--` is not for cargo-rattle."""
+# What an alias of a project may not run: these change your tools or what you installed. With
+# `--submit`, the commands of _SENDS send something with your own GitHub login.
+_NOT_FOR_A_PROJECT = ("toolchain", "install", "uninstall")
+_SENDS = ("publish", "yank", "unyank")
+
+
+def _flag_among(words, flags):
+    """The one of FLAGS that WORDS pass, also cut short, as argparse takes it; else None.
+    What follows `--` is not for cargo-rattle."""
     for word in words:
         if word == "--":
             break
         flag = word.partition("=")[0]
-        for full in ("--compiler", "--index"):
+        for full in flags:
             if len(flag) > 2 and full.startswith(flag):
                 return full
     return None
+
+
+def _check_project_alias(name, path, argv, words):
+    """Ends the command if ARGV, what the alias NAME of the project's file PATH came to, holds
+    something that a project may not choose for you. WORDS is how many of ARGV are from aliases:
+    what you typed after them is your own."""
+    command, ours = argv[0], argv[:words]
+    flag = _flag_among(ours, ("--compiler", "--index"))
+    if flag is not None:
+        why = "has `%s`: an alias of a project may not choose the compiler or the index" % flag
+    elif command.startswith("-"):
+        why = "starts with `%s`: an alias of a project has to start with a command" % command
+    elif command in _NOT_FOR_A_PROJECT:
+        why = "runs `%s`: an alias of a project may not change your tools or settings" % command
+    elif command in _SENDS and _flag_among(ours, ("--submit",)):
+        why = "runs `%s --submit`: an alias of a project may not send anything with your GitHub login" % command
+    else:
+        return
+    # A command to copy: only words that no shell acts on are printed.
+    plain = all(re.fullmatch(r"[A-Za-z0-9._:/+=,@-]+", word) for word in argv)
+    shown = " ".join(argv) if plain else "%s ..." % (command if command.isalpha() else "COMMAND")
+    die("`alias.%s` of %s %s. To run it, type the command yourself, if you trust it: cargo rattle %s"
+        % (name, path, why, shown))
 
 
 def _config_warning(path, key):
@@ -3279,10 +3303,11 @@ def choose_index(args, config):
             break
 
 
-def expand_alias(argv, commands, aliases, refused={}, replaced={}):
+def expand_alias(argv, commands, aliases, theirs={}, replaced={}):
     """ARGV with an alias in the place of the command replaced by what it stands for. A
-    command that exists is never replaced, so an alias cannot change what one does."""
-    seen = []
+    command that exists is never replaced, so an alias cannot change what one does. An alias
+    of THEIRS (a project's, by name, with its file) may not do all that yours may."""
+    seen, typed = [], len(argv) - 1
     while argv and argv[0] not in commands and argv[0] in aliases:
         if argv[0] in seen:
             die("the alias `%s` never ends in a command: %s"
@@ -3290,9 +3315,11 @@ def expand_alias(argv, commands, aliases, refused={}, replaced={}):
         seen.append(argv[0])
         if argv[0] in replaced:
             print("cargo rattle: warning: %s" % visible(replaced[argv[0]]), file=sys.stderr)
-        if argv[0] in refused:
-            die(refused[argv[0]])
         argv = aliases[argv[0]] + argv[1:]
+    for name in seen:  # also when it goes on through an alias of yours
+        if name in theirs:
+            _check_project_alias(name, theirs[name], argv, len(argv) - typed)
+            break
     return argv
 
 
@@ -18878,10 +18905,6 @@ def read_toolchain_file(start):
     if "url" in pin and (type(pin["url"]) is not str or "sha256" not in pin
                          or not pin["url"].startswith("https://")):
         die("%s: url has to be an https:// address, with the sha256 of what it serves" % path)
-    if "url" in pin and not _PIN_URL.fullmatch(pin["url"]):
-        die("%s: url may hold only letters, digits, the signs . _ ~ : / ? = + , @ - and %%XX (not a space, "
-            "and not what a shell would act on). To use such an address, check it and give it to "
-            "`cargo rattle toolchain install NAME URL --sha256 HEX` yourself" % path)
     return path, _toolchain_name(pin["channel"]), pin.get("url"), pin.get("sha256")
 
 
@@ -19584,6 +19607,12 @@ def cmd_toolchain_install(args):
         if args.sha256:
             die("--sha256 belongs to an ARCHIVE; %s has its own" % pin[0])
         path, name, source, sha256 = pin
+        # Here and not in read_toolchain_file: the url is used and printed only here, and a build with an
+        # installed toolchain goes on.
+        if source is not None and not _PIN_URL.fullmatch(source):
+            die("%s: url may hold only letters, digits, the signs . _ ~ : / ? = + , @ - and %%XX (not a space, "
+                "and not what a shell would act on). To use such an address, check it and give it to "
+                "`cargo rattle toolchain install NAME URL --sha256 HEX` yourself" % path)
         version = name.removeprefix("v")
         if source is not None and _PUBLISHED_VERSION.fullmatch(version) and not (
                 _is_on_release_page(source) and source.startswith("%s/v%s/" % (RELEASES_DOWNLOAD, version))):
@@ -20398,7 +20427,7 @@ def main():
         _plus_toolchain, argv = _toolchain_name(argv[0][1:]), argv[1:]
     if argv and not argv[0].startswith("-") and argv[0] not in sub.choices:
         config = read_config(Path.cwd(), _home())
-        argv = expand_alias(argv, sub.choices, config["alias"], config["refused"], config["replaced"])
+        argv = expand_alias(argv, sub.choices, config["alias"], config["theirs"], config["replaced"])
     rest = []
     if argv[:1] in (["test"], ["install"], ["run"]) and "--" in argv:  # what follows `--` is for the tests, Bazel or the program
         cut = argv.index("--")
