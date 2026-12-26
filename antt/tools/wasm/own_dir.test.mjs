@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { ownDir } from "./own_dir.mjs";
+import { newFile, ownDir } from "./own_dir.mjs";
 
 test("a cache folder that others can write, or a link, is refused", { skip: process.platform === "win32" }, () => {
   const top = fs.mkdtempSync(path.join(os.tmpdir(), "own-dir-"));
@@ -19,5 +19,16 @@ test("a cache folder that others can write, or a link, is refused", { skip: proc
   assert.throws(() => ownDir(at), /alone/);
   fs.symlinkSync(top, path.join(top, "link"));
   assert.throws(() => ownDir(path.join(top, "link")), /alone/);
+  fs.rmSync(top, { recursive: true });
+});
+
+test("a new file is not written over one that is there, nor through a link", { skip: process.platform === "win32" }, () => {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), "own-file-"));
+  fs.writeFileSync(path.join(top, "kept"), "kept");
+  fs.symlinkSync(path.join(top, "kept"), path.join(top, "link"));
+  assert.throws(() => newFile(path.join(top, "link")), /EEXIST/);
+  assert.throws(() => newFile(path.join(top, "kept")), /EEXIST/);
+  assert.strictEqual(fs.readFileSync(path.join(top, "kept"), "utf8"), "kept");
+  fs.closeSync(newFile(path.join(top, "new")));
   fs.rmSync(top, { recursive: true });
 });
