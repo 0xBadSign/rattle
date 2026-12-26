@@ -24,7 +24,44 @@ fn openssl(args: &[&str]) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
-struct Folder(PathBuf);
+/// A folder of the test's own for the key and the certificate, removed when dropped.
+pub(crate) struct Folder(pub(crate) PathBuf);
+
+impl Folder {
+    /// A new folder in the temporary directory, which other users of the machine can write to as well.
+    /// Its name has a random part, and an entry that is there already is an error, never used: a link
+    /// planted under the name would otherwise choose the file that the key is written to.
+    pub(crate) fn new(label: &str) -> Folder {
+        let random = std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), label);
+        let path = std::env::temp_dir().join(format!("{label}-{}-{random:016x}", std::process::id()));
+        Folder::create(path).expect("a new folder for the test")
+    }
+
+    /// `path` as a new folder, for this user alone; an error if anything has the name.
+    fn create(path: PathBuf) -> std::io::Result<Folder> {
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&path)?;
+        Ok(Folder(path))
+    }
+}
+
+#[test]
+fn a_test_folder_is_new_and_never_one_that_is_there() {
+    let first = Folder::new("rattle-tls-folder");
+    let second = Folder::new("rattle-tls-folder");
+    assert_ne!(first.0, second.0);
+    assert!(Folder::create(first.0.clone()).is_err(), "a folder that is there was taken over");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&first.0).unwrap().permissions().mode() & 0o777, 0o700);
+        let link = first.0.join("link");
+        std::os::unix::fs::symlink(&second.0, &link).unwrap();
+        assert!(Folder::create(link).is_err(), "a link to a folder was taken over");
+    }
+}
 
 impl Drop for Folder {
     fn drop(&mut self) {
@@ -32,10 +69,38 @@ impl Drop for Folder {
     }
 }
 
-/// Writes `bytes` to the client and keeps a copy.
-fn send(stream: &mut TcpStream, sent: &mut Vec<u8>, bytes: Vec<u8>) {
+/// Writes `bytes` to the client and keeps a copy. It gives up at `until`: a peer that stops reading
+/// would otherwise hold a blocked write, and with it the test, for ever. For that the stream has to
+/// have a write timeout.
+fn send(stream: &mut TcpStream, sent: &mut Vec<u8>, bytes: Vec<u8>, until: Instant) {
     sent.extend_from_slice(&bytes);
-    stream.write_all(&bytes).ok();
+    let mut rest = &bytes[..];
+    while !rest.is_empty() && Instant::now() < until {
+        match stream.write(rest) {
+            Ok(0) => break,
+            Ok(n) => rest = &rest[n..],
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+}
+
+#[test]
+fn a_peer_that_stops_reading_does_not_hold_the_write_past_its_end() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (mut stream, _) = listener.accept().unwrap();
+    stream.set_write_timeout(Some(Duration::from_millis(50))).unwrap();
+    let (done, heard) = mpsc::channel();
+    thread::spawn(move || {
+        // More than the two socket buffers take.
+        let bytes = vec![0; 64 << 20];
+        send(&mut stream, &mut Vec::new(), bytes, Instant::now() + Duration::from_millis(500));
+        done.send(()).ok();
+    });
+    assert!(heard.recv_timeout(Duration::from_secs(10)).is_ok(), "the write did not give up");
+    drop(peer);
 }
 
 /// What the server saw of one connection.
@@ -103,6 +168,7 @@ fn accept(listener: &TcpListener) -> TcpStream {
 fn serve(listener: TcpListener, config: Arc<ServerConfig>) -> Seen {
     let mut stream = accept(&listener);
     stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+    stream.set_write_timeout(Some(Duration::from_millis(50))).unwrap();
     let mut conn = ServerConnection::new(config, Box::new(SystemRandom));
     let started = Instant::now();
     let mut status = conn.status();
@@ -123,7 +189,7 @@ fn serve(listener: TcpListener, config: Arc<ServerConfig>) -> Seen {
                     let data = conn.read(1 << 16);
                     echoed.extend_from_slice(&data);
                     conn.write(&data).ok();
-                    send(&mut stream, &mut sent, conn.output());
+                    send(&mut stream, &mut sent, conn.output(), started + LIMIT);
                     if at < n && matches!(conn.status(), Status::Failed(_)) {
                         break;
                     }
@@ -135,11 +201,11 @@ fn serve(listener: TcpListener, config: Arc<ServerConfig>) -> Seen {
         if matches!(conn.status(), Status::Connected { .. }) {
             status = conn.status();
         }
-        send(&mut stream, &mut sent, conn.output());
+        send(&mut stream, &mut sent, conn.output(), started + LIMIT);
         match conn.status() {
             Status::Closing => {
                 conn.close();
-                send(&mut stream, &mut sent, conn.output());
+                send(&mut stream, &mut sent, conn.output(), started + LIMIT);
                 break;
             }
             Status::Failed(_) => break,
@@ -228,8 +294,7 @@ fn live(groups: &str, retry: bool, group: u16, suite: &str) {
         }
         Some(_) => {}
     }
-    let folder = Folder(std::env::temp_dir().join(format!("rattle-tls-live-{}-{}-{}", std::process::id(), groups.replace(':', "-"), suite)));
-    std::fs::create_dir_all(&folder.0).unwrap();
+    let folder = Folder::new(&format!("rattle-tls-live-{}-{suite}", groups.replace(':', "-")));
     let key_path = folder.0.join("key.der");
     let cert_path = folder.0.join("cert.der");
     let (key_arg, cert_arg) = (key_path.to_str().unwrap(), cert_path.to_str().unwrap());
