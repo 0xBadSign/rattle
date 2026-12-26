@@ -19,6 +19,8 @@ mod equals;
 #[cfg(test)]
 mod ids;
 #[cfg(test)]
+mod included;
+#[cfg(test)]
 mod lasting;
 #[cfg(test)]
 mod locations;

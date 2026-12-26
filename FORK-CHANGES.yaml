@@ -1859,3 +1859,8 @@ files:
   - {"path": "rattle/library/third_party/rust/std/src/fs/directory.rt", "change": "edited", "why": "DirEntry::file_name and path say what they give"}
   - {"path": "rattle/library/third_party/rust/std/src/path.rt", "change": "edited", "why": "Path::to_string_lossy says what it gives"}
   - {"path": "rattle/library/third_party/rust/std/src/sync/arc.rt", "change": "edited", "why": "as_ref of an Arc says that it gives the value"}
+  - {"path": "rattle/compiler/driver/src/modules/paths.rt", "change": "edited", "why": "An included file has to stay below the crate's root also where `\\` separates its path, as Windows reads it"}
+  - {"path": "rattle/compiler/driver/src/modules/included.rt", "change": "edited", "why": "`include_str!` and `include_bytes!` read a path with `\\` only below the crate's root"}
+  - {"path": "rattle/compiler/driver/proofs/Invariants/Modules/Paths.antt", "change": "edited", "why": "The loop of the check of an included path"}
+  - {"path": "rattle/compiler/driver/proofs/Invariants.antt", "change": "edited", "why": "The loop of the check of an included path"}
+  - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "Run the tests of included paths"}
