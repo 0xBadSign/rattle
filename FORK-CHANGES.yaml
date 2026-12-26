@@ -1959,3 +1959,8 @@ files:
   - {"path": "antt/kernels/proved/kernel/src/advice/data.rs", "change": "edited", "why": "its own work is no walk: counts it with spend"}
   - {"path": "antt/kernels/proved/kernel/src/advice/kan.rs", "change": "edited", "why": "its own work is no walk: counts it with spend"}
   - {"path": "antt/kernels/proved/kernel/src/advice/mod.rs", "change": "edited", "why": "tick counts a walk in bulk beside a wide numeral; spend is for advice itself"}
+  - {"path": "rattle/bootstrap/steps.sh", "change": "edited", "why": "`write_shims`, so that the image's Rust source can be written without a full stage 2 (#291); `dependencies` adds the crates of a `windows.deps` file when `TARGET=x86_64-windows` is set (#291); `crates` walks the graph in one awk process, from anthropics/rattle#382 (#217); the Cargo that builds the image runs under RUN_UNDER and writes only in stage 2's folder"}
+  - {"path": "rattle/bootstrap/recheck/README.md", "change": "edited", "why": "Which kernel is the default; says what the sandbox has to keep from Cargo"}
+  - {"path": "rattle/bootstrap/modules.sh", "change": "edited", "why": "`each` passes each input line to its function as one argument, never as shell text"}
+  - {"path": "rattle/reference/stage0/stage0.sh", "change": "edited", "why": "A crate name has to be an identifier, as it becomes part of file names and AnTT text"}
+  - {"path": "rattle/bootstrap/notices.sh", "change": "edited", "why": "Keep each discovered notice path intact when copying it into the release tree"}
