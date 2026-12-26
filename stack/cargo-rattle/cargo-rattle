@@ -15744,7 +15744,8 @@ class Watch:
     # --- one cycle
     def cycle(self):
         self.stop_phases()
-        self.scan_id += 1
+        with self.lock:  # so that a scan which is just ending puts its answer down before this, or not at all
+            self.scan_id += 1
         for _ in range(20):  # a save during the check starts the next one at once
             # The files before the compiler was asked (`result.before`) and after it, each as the file system
             # says it: no file's time is held against our clock, which a network drive or a virtual machine
@@ -16005,10 +16006,11 @@ class Watch:
         return "proof  state unknown: " + (_plain(s.get("why") or "") or "not looked at yet")
 
     def show_state(self):
-        """JSON: what changed beside the check: the state of the proofs, and each command that ended."""
+        """JSON: what changed beside the check: the state of the proofs, and each command that ended. After a check
+        that found errors `self.proof` is still of the files before them, and is not told, as `_proof_line` says it."""
         self.report.cycle = self.cycles
         key = (self.cycles, json.dumps(self.proof, sort_keys=True))
-        if key != getattr(self, "_told_proof", None):  # the same state twice in one cycle is one line
+        if self.result.ok and key != getattr(self, "_told_proof", None):  # the same state twice in one cycle is one line
             self._told_proof = key
             self.report.emit(dict(reason="proof-state", **self.proof))
         for name, phase in self.phases.items():

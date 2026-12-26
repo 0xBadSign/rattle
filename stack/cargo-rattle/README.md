@@ -423,7 +423,7 @@ name of its lint, such as `unused_variables`),
 `warnings`, `seconds`, `exit_status`), and for `watch` also `proof-state` (`state`: `looking`, `never`,
 `stale`, `proving`, `proved`, `refused`, with `changed`), `run-finished` and `test-finished`
 (`exit_status`, `output`) and `watch-stopped`. Each line of a `watch` has the `cycle` it belongs to. A
-reader skips a `reason` that it does not know.
+reader skips a `reason` that it does not know. `proof-state` comes only in a cycle whose check found no error.
 
 ## Print the contracts
 

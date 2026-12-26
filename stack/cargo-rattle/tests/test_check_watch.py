@@ -494,6 +494,36 @@ class WatchTests(Case):
         self.assertEqual(lines[-1]["reason"], "watch-stopped")
         self.assertIn("error", [l["reason"] for l in lines])
 
+    def test_json_tells_no_state_of_the_proof_for_code_that_does_not_check(self):
+        """The files are read, all proved, and a save breaks the code before that is told."""
+        report = {"summary": {"proved": 3, "proved-up-to": 0, "unproved": 0}, "crates": [], "assumptions": []}
+        out = io.StringIO()
+        w = cargo_rattle.Watch(self.ns(message_format="json"), out)
+
+        def proved():
+            self.until(lambda: w.proof["state"] == "proved")
+
+        def broken_after():
+            proved()
+            self.assertTrue(w.dirty)  # nobody was told yet
+            self.edit("BAD\n")
+        steps = [broken_after, lambda: self.edit("fn main() {}\n// mended\n"), proved]
+
+        def sleep(seconds):
+            if seconds == cargo_rattle._WATCH_SETTLE:
+                return
+            if not steps:
+                raise KeyboardInterrupt
+            steps.pop(0)()
+        w.sleep = sleep
+        with mock.patch.object(cargo_rattle, "status_report", lambda *_, **__: report), \
+                mock.patch.object(cargo_rattle, "_function_hashes", lambda *_: {}), _cwd(self.folder):
+            w.run()
+        lines = [json.loads(line) for line in out.getvalue().splitlines()]
+        said = [(line["cycle"], line.get("verdict") or line["state"]) for line in lines if "state" in line or "verdict" in line]
+        self.assertEqual([s for s in said if s[0] == 2], [(2, "refused")])
+        self.assertEqual([s for s in said if s[0] == 3], [(3, "checks"), (3, "proved")])
+
     def test_the_proof_line_says_not_proved_for_a_package_that_was_never_proved(self):
         w, shown, _ = self.watch([])
         deadline = time.time() + 10
