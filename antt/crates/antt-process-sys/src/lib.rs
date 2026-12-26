@@ -4,7 +4,7 @@
 
 //! The process-level system calls that std does not offer safely: an exit status in place of an abort where memory runs out
 //! ([`exit_where_memory_ran_out`]), no huge pages ([`no_huge_pages`]), an exit that runs nothing more ([`exit_now`]), two
-//! questions about processes, on Windows what a process and the machine hold of memory (`working_set_bytes`, `committed_bytes`, `machine_memory`), who an open file or folder is (`file_id`) and how many names it has (`link_count`), on Linux whether it has an access list (`has_access_list`), and on macOS the resident and physical memory sizes (`resident_bytes`, `physical_memory`)
+//! questions about processes, on Windows what a process and the machine hold of memory (`working_set_bytes`, `committed_bytes`, `machine_memory`), who an open file or folder is (`file_id`) and how many names it has (`link_count`), on Linux and macOS whether it has an access list (`has_access_list`), on Windows its access list itself (`access_list`), and on macOS the resident and physical memory sizes (`resident_bytes`, `physical_memory`)
 //! and the load commands of the image that the caller is in and of the main program (`own_load_commands`). Each unsafe block carries its safety argument; nothing here touches antt's own data.
 #![allow(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
@@ -678,6 +678,77 @@ pub fn has_access_list(file: &std::fs::File) -> bool {
     // to the null pointer.
     let size = unsafe { libc::fgetxattr(file.as_raw_fd(), name.as_ptr(), std::ptr::null_mut(), 0) };
     size >= 0
+}
+
+/// Whether the open file has an extended access list (`chmod +a`), which grants or refuses more than its mode says. `false` also
+/// where the file system keeps none.
+#[cfg(target_os = "macos")]
+pub fn has_access_list(file: &std::fs::File) -> bool {
+    use std::ffi::{c_int, c_void};
+    use std::os::fd::AsRawFd;
+    /// `ACL_TYPE_EXTENDED` of sys/acl.h, the one kind of list that macOS keeps
+    const EXTENDED: c_int = 0x100;
+    unsafe extern "C" {
+        fn acl_get_fd_np(descriptor: c_int, kind: c_int) -> *mut c_void;
+        fn acl_free(list: *mut c_void) -> c_int;
+    }
+    // SAFETY: the descriptor is open while `file` is borrowed; the call gives a list of its own or a null pointer.
+    let list = unsafe { acl_get_fd_np(file.as_raw_fd(), EXTENDED) };
+    if list.is_null() {
+        return false;
+    }
+    // SAFETY: the list came from `acl_get_fd_np`, is freed once and is not used again.
+    unsafe { acl_free(list) };
+    true
+}
+
+/// The discretionary access list of the open file, as the security descriptor that `GetKernelObjectSecurity` gives for it: two
+/// files with equal ones grant and refuse the same. `None` if the call fails. The file has to be opened with `READ_CONTROL`, as
+/// every file opened to be read is.
+#[cfg(windows)]
+pub fn access_list(file: &std::fs::File) -> Option<Vec<u32>> {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    const DACL_SECURITY_INFORMATION: u32 = 4;
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn GetKernelObjectSecurity(
+            handle: *mut c_void,
+            asked: u32,
+            descriptor: *mut c_void,
+            length: u32,
+            needed: *mut u32,
+        ) -> i32;
+    }
+    let handle = file.as_raw_handle().cast();
+    let mut needed = 0;
+    // SAFETY: the handle is open while `file` is borrowed; with a length of 0 nothing is written to the null pointer, and
+    // `needed` is a `u32` to write to.
+    unsafe {
+        GetKernelObjectSecurity(
+            handle,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            0,
+            &mut needed,
+        )
+    };
+    if needed == 0 {
+        return None;
+    }
+    // (in words of 4 bytes: a descriptor is aligned to them)
+    let mut descriptor = vec![0u32; needed.div_ceil(4) as usize];
+    // SAFETY: as above, and `descriptor` holds at least the `needed` bytes that are stated as its length.
+    let got = unsafe {
+        GetKernelObjectSecurity(
+            handle,
+            DACL_SECURITY_INFORMATION,
+            descriptor.as_mut_ptr().cast(),
+            needed,
+            &mut needed,
+        )
+    };
+    (got != 0).then_some(descriptor)
 }
 
 /// How many names (hard links) the open file has: `nNumberOfLinks` of `BY_HANDLE_FILE_INFORMATION`, which `GetFileInformationByHandle` fills in.
