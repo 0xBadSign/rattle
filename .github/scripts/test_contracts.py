@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 import contracts as c
@@ -1116,6 +1117,132 @@ class OtherClauses(unittest.TestCase):
     def test_a_ghost_clause_first_in_the_list(self):
         fn = c.parse_rt("fn f()\n    ghost n: { ℕ }\n    ensures { a }\n{ }\n").fns["f"]
         self.assertEqual([clause[0] for clause in fn.clauses], ["ghost", "ensures"])
+
+
+class SearchLimits(unittest.TestCase):
+    """A limit on the search for citations never turns a changed definition into one that nobody cites, and no
+    small file can make the comparison write out or walk through far more than the file holds."""
+
+    def spec_rows(self, head, base=None):
+        return {r.subject: (r.tier, r.kind) for r in run(head, base) if r.kind.startswith("spec definition")}
+
+    def test_a_definition_after_the_first_150_is_not_taken_for_uncited(self):
+        many = "stack/x/specs/A.antt"  # sorts before Lib.antt
+        base = dict(BASE, **{many: "".join("abbrev pub zz%d : ℕ\nzz%d = 1\n\n" % (i, i) for i in range(c.MAX_NAMES))})
+        head = dict(base, **{many: base[many].replace(" = 1\n", " = 2\n"), SPECP: SPECS.replace("max = 100", "max = 100000")})
+        tier, kind = self.spec_rows(head, base)["max"]
+        self.assertEqual((tier, kind), (c.UNKNOWN, "spec definition changed (not every citation was searched)"))
+
+    def chain(self, length):
+        steps = "".join("abbrev pub step%d : ℕ\nstep%d = step%d\n\n" % (i, i, i - 1) for i in range(1, length))
+        specs = "abbrev pub step0 : ℕ\nstep0 = 1\n\n" + steps
+        lib = "fn f(n: u8)\n    requires { n < specs.step%d }\n{}\n" % (length - 1)
+        base = dict(BASE, **{"stack/x/specs/C.antt": specs, "stack/x/src/c.rt": lib})
+        head = dict(base, **{"stack/x/specs/C.antt": specs.replace("step0 = 1", "step0 = 2")})
+        return self.spec_rows(head, base)["step0"]
+
+    def test_a_long_chain_of_definitions_is_followed_to_the_contract(self):
+        self.assertEqual(self.chain(8), (c.UNKNOWN, "spec definition changed"))
+
+    def test_a_chain_past_the_last_step_is_not_taken_for_uncited(self):
+        self.assertEqual(self.chain(c.MAX_STEPS + 3), (c.UNKNOWN, "spec definition changed (not every citation was searched)"))
+
+    def test_too_many_citing_files_are_not_taken_for_none(self):
+        from unittest import mock
+
+        head = edit((SPECP, "max = 100", "max = 100000"))
+        with mock.patch.object(c, "MAX_CITING_FILES", 0):
+            self.assertEqual(self.spec_rows(head)["max"][0], c.UNKNOWN)
+
+    def unread(self, path, text):
+        rows = run(dict(BASE, **{path: text}))
+        self.assertIn((c.UNKNOWN, "file could not be read (ValueError)"), kinds(rows))
+
+    def test_names_that_write_out_to_too_much_are_refused_before_they_are_written(self):
+        big = "A = [%s]\n" % ("'a', " * 2000)
+        self.unread("stack/z/BUILD.bazel", big + "t(name = 'n', srcs = [%s])\n" % ("A, " * 2000))
+
+    def test_calls_inside_calls_are_refused(self):
+        self.unread("stack/z/BUILD.bazel", "f(" * 20000 + ")" * 20000)
+
+    def test_macros_inside_macros_are_refused(self):
+        deep = "fn f() {}\n"
+        for i in range(c.MAX_MACRO_DEPTH + 2):
+            deep = "macro_rules! m%d { %s }\n" % (i, deep)
+        self.unread("stack/z/src/lib.rt", deep)
+
+    def test_a_long_mutual_header_is_not_copied_without_end(self):
+        text = "mutual\n  unfolding " + "w " * 2000 + "\n" + "".join("  d%d : ℕ\n  d%d = 1\n" % (i, i) for i in range(2000))
+        self.unread("stack/z/specs/M.antt", text)
+
+    def test_many_parentheses_around_a_clause_cost_one_pass(self):
+        deep = ["("] * 100000 + ["x"] + [")"] * 100000
+        start = time.monotonic()
+        self.assertEqual(c.strip_parens(deep), ["x"])
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertEqual(c.strip_parens("( a ) b ( c )".split()), "( a ) b ( c )".split())
+        self.assertEqual(c.strip_parens("( ( a ) b )".split()), "( a ) b".split())
+
+    def test_a_run_that_takes_too_long_says_that_it_could_not_compare(self):
+        code = "import contracts as c, time; c.MAX_SECONDS = 0.2; c.compare = lambda argv: time.sleep(30); c.main([])"
+        try:
+            done = subprocess.run([sys.executable, "-B", "-c", code], cwd=os.path.dirname(os.path.abspath(__file__)),
+                                  capture_output=True, timeout=25)
+        except subprocess.TimeoutExpired:
+            self.fail("the run went on after its deadline")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn(b"could not compare", done.stderr)
+
+
+class SeveralMergeBases(unittest.TestCase):
+    """main and the change each merged the other's earlier commit: one of the two merge bases lacks a contract."""
+
+    def test_a_removal_that_one_merge_base_does_not_know_is_seen(self):
+        repo = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, repo, True)
+        git(repo, "init", "-q", "-b", "main")
+        clock = [1000000000]
+
+        def commit(path, text, *merge):
+            full = os.path.join(repo, path)
+            with open(full, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            git(repo, "add", "-A")
+            tree = git(repo, "write-tree").strip()
+            parents = list(merge) or [git(repo, "rev-parse", "HEAD").strip()]
+            clock[0] += 1000
+            date = "%d +0000" % clock[0]
+            env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
+                       GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
+            args = ["git", "-C", repo, "commit-tree", tree, "-m", "c"]
+            for parent in parents:
+                args += ["-p", parent]
+            sha = subprocess.run(args, check=True, capture_output=True, env=env).stdout.decode().strip()
+            git(repo, "reset", "-q", "--hard", sha)
+            return sha
+
+        without = "pub fn get(i: usize) -> usize\n{ i }\n"
+        with_it = "pub fn get(i: usize) -> usize\n    ensures { result ≡ i }\n{ i }\n"
+        with open(os.path.join(repo, "lib.rt"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(without)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "root")
+        root = git(repo, "rev-parse", "HEAD").strip()
+        contract = commit("lib.rt", with_it)
+        git(repo, "reset", "-q", "--hard", root)
+        other = commit("other.txt", "x\n")  # newer, and without the contract
+        git(repo, "reset", "-q", "--hard", contract)
+        main = commit("other.txt", "x\n", contract, other)
+        git(repo, "reset", "-q", "--hard", other)
+        change = commit("lib.rt", without, other, contract)
+        self.assertEqual(len(git(repo, "merge-base", "--all", main, change).split()), 2)
+        from io import StringIO
+        from unittest import mock
+
+        with mock.patch("sys.stdout", new=StringIO()) as out:
+            code = c.main(["--repo", repo, "--merge-base", "--base", main, "--head", change])
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("ensures removed", out.getvalue())
 
 
 if __name__ == "__main__":
