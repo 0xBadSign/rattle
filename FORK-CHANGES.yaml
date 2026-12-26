@@ -1858,3 +1858,4 @@ files:
   - {"path": "antt/crates/antt-values/src/globals/need.rs", "change": "edited", "why": "Roots that are to be built are counted as the other parts are"}
   - {"path": "antt/crates/antt-values/src/write.rs", "change": "edited", "why": "Counts a long dimension list against the memory limit"}
   - {"path": "antt/crates/antt-values/tests/machine.rs", "change": "edited", "why": "Test of the dimension count"}
+  - {"path": "antt/crates/antt-text/src/ide.rs", "change": "edited", "why": "The check of a core text takes the step limit"}
