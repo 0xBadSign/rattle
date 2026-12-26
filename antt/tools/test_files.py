@@ -6,6 +6,7 @@
 Linux and macOS: the cases make symbolic links."""
 
 import importlib.util
+import json
 import os
 import pathlib
 import subprocess
@@ -90,6 +91,69 @@ class Files(unittest.TestCase):
         antt_files.clear(self.at("in"))
         self.assertFalse(os.path.lexists(self.at("in")))
         self.assertEqual(self.got("outside/file"), "mine\n")
+
+    def a_set(self, label, folder="f1"):
+        """A set for match-laws' plant.py: three families in one folder, all of them admitted."""
+        lines = ["  %s%d-%s x = zero" % (k, f, label) for k, f in (("g", 1), ("i", 1), ("g", 2))]
+        lines.append("  w3-%s = k" % label)
+        part = {"label": label, "sub": "abct"}
+        meta = [
+            {"fid": f, "folder": folder, "form": "c", "decl": "d = zero", "parts": [part, part]}
+            for f in (1, 2, 3)
+        ]
+        self.put("src/meta.json", json.dumps(meta))
+        self.put("src/fam-L.tsv", "".join("%d\tx\ty\tadmitted\t-\t-\n" % f for f in (1, 2, 3)))
+        for k in "ve":
+            self.put("src/%s/way-L.txt" % k, "a\nb\nc\n")
+            for name in ("antt-project.json", "L.json", "L.err"):
+                self.put("src/%s/f1/%s" % (k, name), "{}\n")
+            self.put("src/%s/f1/Lib.antt" % k, "\n".join(lines) + "\n")
+
+    def run_script(self, path, *args):
+        return subprocess.run(
+            [sys.executable, "-B", os.path.join(HERE, path), *args],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def plant(self):
+        return self.run_script("match-laws/law2/plant.py", self.at("src"), "L", self.at("dst"))
+
+    def test_plant_reads_a_label_as_text_not_as_a_pattern(self):
+        self.a_set("a(+)b")
+        said = self.plant()
+        self.assertEqual(said.returncode, 0, said.stderr)
+
+    def test_plant_makes_nothing_outside_for_a_folder_name_with_a_path(self):
+        self.a_set("a", folder="../../escaped")
+        self.assertNotEqual(self.plant().returncode, 0)
+        self.assertFalse(os.path.lexists(self.at("escaped")))
+
+    def test_match_laws_refuses_a_workspace_with_a_link(self):
+        self.put("outside")
+        self.link("outside", "root/s/way-run.json")
+        said = self.run_script("match-laws/law1/run.py", self.at("root"), "s", "L", "/no/such")
+        self.assertIn("is a symbolic link", said.stderr)
+        self.assertEqual(self.got("outside"), "mine\n")
+
+    def test_a_label_of_mathlib_s_check_is_one_file_name(self):
+        name = tool("../mathlib/tools/check.py").file_name("a/../../b")
+        self.assertEqual(os.path.basename(name), name)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root removes what it may not")
+    def test_reach_writes_through_no_link_that_it_could_not_remove(self):
+        library = os.path.join(HERE, "..", "mathlib")
+        os.makedirs(self.at("out"))
+        os.symlink(os.path.join(library, "antt-project.json"), self.at("out/antt-project.json"))
+        self.put("in/x.antt", "open import mathlib.Aesop.BuiltinRules\n")
+        self.put("victim")
+        self.link("victim", "out/src/Aesop/BuiltinRules.antt")
+        os.chmod(self.at("out/src/Aesop"), 0o500)
+        self.addCleanup(os.chmod, self.at("out/src/Aesop"), 0o700)
+        said = self.run_script("../mathlib/tools/reach.py", self.at("out"), self.at("in"))
+        self.assertNotEqual(said.returncode, 0, said.stdout)
+        self.assertEqual(self.got("victim"), "mine\n")
 
     def library_paths(self, *dirs, check=False):
         said = []
