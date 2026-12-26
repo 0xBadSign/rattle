@@ -50,6 +50,7 @@ NOT_COVERED = {
     "MapViewOfFile": "gives memory that shows a file, which others can change; the model has no such region",
     "SetStdHandle": "changes what `GetStdHandle` gives, which the model takes to stay the same",
     "WSADuplicateSocketW": "describes a socket for another process; the model has one process",
+    "VirtualQuery": "asks about the page after a range, which may be another's; the model speaks only of the program's own regions",
 }
 
 
