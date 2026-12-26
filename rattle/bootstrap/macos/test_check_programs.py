@@ -165,5 +165,61 @@ class Printing(unittest.TestCase):
             self.check(in_source=True)
 
 
+class CaseFiles(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.package = self.root / "compiler/typeck/tests"
+        self.package.mkdir(parents=True)
+        (self.package / "BUILD.bazel").write_text(
+            'load("//bazel:runfiles.bzl", "runfile")\n'
+            'load(":defs.bzl", "program_test")\n'
+            'program_test(name="cases_test", program="//compiler/typeck/tests/run:run_cases",\n'
+            '             args=["core=" + runfile("library/core/src"), "cases=" + runfile("compiler/typeck/tests/cases")],\n'
+            '             data=["//library/core:core_files", "cases/one.rt"])\n')
+        for name in ("library/core/BUILD.bazel", "library/core/src/lib.rt", "compiler/typeck/tests/cases/one.rt",
+                     "compiler/typeck/tests/cases/two.rt"):
+            file = self.root / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(name)
+        patcher = patch.object(check_programs, "RATTLE", self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.builder = unittest.mock.Mock()
+        self.builder.crate.return_value = object()
+        self.label = "//compiler/typeck/tests:cases_test"
+        graph = check_programs.Graph()
+        graph.read("compiler/typeck/tests")
+        self.checks = check_programs.checks_of(self.builder, graph.tests[self.label])
+
+    def test_runs_the_declared_binary_with_its_arguments_and_data(self):
+        for suffix, level in (("_test", []), (".baseline_test", ["--baseline"])):
+            scratch = self.root / suffix
+            scratch.mkdir()
+            with patch.object(check_programs, "run_in_sandbox", return_value=b"") as run:
+                self.checks[self.label + suffix](scratch)
+            self.builder.crate.assert_called_with("//compiler/typeck/tests/run:run_cases")
+            self.builder.program.assert_called_with(self.builder.crate.return_value, level)
+            args = run.call_args.args
+            self.assertEqual(args[1], ["core=library/core/src", "cases=compiler/typeck/tests/cases"])
+            for name in ("library/core/src/lib.rt", "compiler/typeck/tests/cases/one.rt"):
+                self.assertEqual((args[2] / name).read_text(), name)
+            self.assertFalse((args[2] / "compiler/typeck/tests/cases/two.rt").exists())
+
+    def test_a_missing_fixture_is_a_failure(self):
+        (self.package / "cases/one.rt").unlink()
+        with self.assertRaises(check_programs.Failure):
+            self.checks[self.label + "_test"](self.root)
+
+    def test_invalid_runfile_paths_are_not_staged(self):
+        with self.assertRaises(check_programs.Failure):
+            check_programs.case_files("//compiler/typeck/tests:../tests/cases/one.rt")
+
+    def test_interpret_cannot_feed_the_program_its_runfiles(self):
+        with self.assertRaises(check_programs.Unsupported):
+            self.checks[self.label + "_interpreter_test"](self.root)
+
+
 if __name__ == "__main__":
     unittest.main()
