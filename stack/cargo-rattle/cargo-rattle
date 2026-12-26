@@ -8852,6 +8852,9 @@ _RESTS_ON = ("the compiler, the proof checker and the standard library's contrac
 _LEXEME = re.compile(r'r#[A-Za-z_]\w*|[A-Za-z_]\w*|\d[\w.]*|"[^"\n]*"|->|::|=>|\S')
 
 
+_RAW_OPEN = re.compile(r'[bc]?r(#*)"')
+
+
 def _blank(text):
     """TEXT with the insides of comments, strings and character literals replaced by spaces, so
     that nothing in them is read as code. Newlines stay, so a position keeps its line."""
@@ -8878,9 +8881,10 @@ def _blank(text):
                     j += 1
             out.append(gap(i, j))
             i = j
-        elif c == "r" and re.match(r'r#*"', text[i:i + 40]) and (i == 0 or not text[i - 1].isalnum() and text[i - 1] != "_"):
-            hashes = len(re.match(r"r(#*)", text[i:]).group(1))
-            end = text.find('"' + "#" * hashes, i + 2 + hashes)
+        elif c in "rbc" and (i == 0 or not text[i - 1].isalnum() and text[i - 1] != "_") \
+                and (raw := _RAW_OPEN.match(text, i)):
+            hashes = len(raw.group(1))
+            end = text.find('"' + "#" * hashes, raw.end())
             j = n if end < 0 else end + 1 + hashes
             out.append(gap(i, j))
             i = j
@@ -8895,10 +8899,14 @@ def _blank(text):
                 out.append('"' + gap(i + 1, j - 1) + '"' if j - i >= 2 else gap(i, j))
             i = j
         elif c == "'":
-            match = re.match(r"'(?:\\[^']*|[^\\'\n])'", text[i:i + 12])
-            if match:  # a character; `'a` with no closing quote is a lifetime and stays
-                out.append(gap(i, i + match.end()))
-                i += match.end()
+            j = 0  # a character; `'a` with no closing quote is a lifetime and stays
+            if text[i + 1:i + 2] == "\\" or text[i + 2:i + 3] == "'":
+                j = i + 1
+                while j < n and text[j] != "'":
+                    j += 2 if text[j] == "\\" else 1
+            if j and j < n:
+                out.append(gap(i, j + 1))
+                i = j + 1
             else:
                 out.append(c)
                 i += 1
@@ -9025,6 +9033,36 @@ def _doubt_of(body):
     return None
 
 
+# What may declare a foreign function or name a file, in the text as it is written: an `extern` that a block may
+# follow (`{`, also after an ABI, a comment or a macro's `$`), a `mod NAME;`, a `mod $name` with no `{` (in a `.rs` file,
+# whose macros may name files) and `include!`.
+_MAY_DECLARE = re.compile(
+    r'(?<!\w)(?<!r#)(?:'
+    r'(?P<extern>extern)(?!\w)(?=\s*(?:(?:r#*)?"(?:[^"\\\n]|\\[\s\S])*"#*\s*)?(?:\{|/[/*]|\$))'
+    r'|(?P<mod>mod)(?=\s*/[/*]|\s+(?:r#)?\w+\s*(?:;|/[/*]))'
+    r'|(?P<macro>mod)(?=\s+\$\w+(?!\w)(?!\s*[{:]))'
+    r'|(?P<include>include)(?=\s*!))')
+
+
+def _not_followed(text, followed, is_rs):
+    """(line, what) for each place of TEXT, as it is written, that may declare a foreign function or name a file, and
+    that the scan did not look into (FOLLOWED has where those start). This does not take `_blank`'s word for what is a
+    comment or a string, so that a difference between it and the compiler's lexer is said and not silent. Only a line
+    that starts with `//` is left alone, if no `*/` and no odd number of quotes comes before the word."""
+    found = []
+    for match in _MAY_DECLARE.finditer(text):
+        at = match.start()
+        if at in followed or match.lastgroup == "macro" and not is_rs:
+            continue
+        before = text[text.rfind("\n", 0, at) + 1:at]
+        if before.lstrip().startswith("//") and not before.count('"') % 2 and "*/" not in before:
+            continue
+        word = match.group(match.lastgroup)
+        found.append((text.count("\n", 0, at) + 1, "%s `%s` that this scan did not follow"
+                      % ("an" if word[0] in "ei" else "a", word)))
+    return found
+
+
 def _scan_crate(crate, root_folder):
     scan = _Scan(crate)
     seen = set()
@@ -9034,10 +9072,16 @@ def _scan_crate(crate, root_folder):
             return
         seen.add(file)
         try:
-            text = file.read_text(encoding="utf-8", errors="replace")
+            # the bytes as they are: a lone carriage return ends no line, and so no comment
+            text = file.read_bytes().decode("utf-8", errors="replace")
         except OSError as e:
             scan.problems.append("%s: %s" % (file, e))
             return
+        text = text.removeprefix("\ufeff")  # a byte order mark is no part of the source
+        if file.suffix == ".rs" and text.startswith("#!") and not _blank(text[2:]).lstrip().startswith("["):
+            end = text.find("\n")  # a `#!` line, which the compiler skips; `#![..]` is an attribute
+            end = len(text) if end < 0 else end
+            text = " " * end + text[end:]
         scan.files += 1
         _scan_text(scan, file, folder, text, path, defaults, root_folder, read, in_test, trail, doubt)
 
@@ -9054,11 +9098,19 @@ def _scan_crate(crate, root_folder):
 def _scan_text(scan, file, folder, text, path, defaults, root_folder, read, in_test_file, trail=(), doubt=()):
     rel = file.relative_to(root_folder).as_posix() if _under(file, root_folder) else file.as_posix()
     blanked = _blank(text)
-    lexemes, line, last = [], 1, 0
+    lexemes, starts, line, last = [], [], 1, 0
+    followed = set()  # where an `extern` or `mod` starts that this scan has looked into
     for match in _LEXEME.finditer(blanked):
         line += blanked.count("\n", last, match.start())
         last = match.start()
         lexemes.append((match.group(), line))
+        starts.append(match.start())
+
+    def counted(a, b):
+        """The `extern`s of lexemes[a:b], a macro that `macros_with_extern` counts."""
+        found = [starts[k] for k in range(a, b) if lexemes[k][0] == "extern"]
+        followed.update(found)
+        scan.macros_with_extern += bool(found)
     is_rs = file.suffix == ".rs"
     n = len(lexemes)
 
@@ -9173,12 +9225,14 @@ def _scan_text(scan, file, folder, text, path, defaults, root_folder, read, in_t
                 i += 1
             word = lexemes[i][0] if i < n else ""
             if word == "extern":
+                at = starts[i]
                 j = i + 1
                 abi = "C"
                 if j < n and lexemes[j][0].startswith('"'):
                     abi, j = lexemes[j][0].strip('"'), j + 1
                 if j < n and lexemes[j][0] == "{":
                     # An extern block: each `fn` in it is declared here and defined elsewhere.
+                    followed.add(at)
                     i = foreign_block(j, path, abi)
                     continue
                 i = j  # `extern "C" fn name() {..}` is defined here, so it reads as a fn
@@ -9207,11 +9261,13 @@ def _scan_text(scan, file, folder, text, path, defaults, root_folder, read, in_t
                     scan.functions.append(fn)
                 continue
             if word == "mod" and i + 1 < n:
+                followed.add(starts[i])
                 name = lexemes[i + 1][0]
                 # the compiler takes the `r#` of `mod r#name;` off before it looks for the file or folder
                 bare = name.removeprefix("r#")
                 # a `.rs` file may move a module with `#[path]`; a `.rt` file's is ignored by the compiler
-                moved = is_rs and any(b[:1] == ["path"] for b in outer)
+                moved = is_rs and any(b[:1] == ["path"] or (b[:1] == ["cfg_attr"] and "path" in b)
+                                      for b in outer)
                 inner_folder = None if (moved or folder is None) else folder / bare
                 if i + 2 < n and lexemes[i + 2][0] == "{":
                     i = items(i + 3, inner_folder, path + [name], set(flags), in_test or cfg_test, True,
@@ -9241,7 +9297,7 @@ def _scan_text(scan, file, folder, text, path, defaults, root_folder, read, in_t
             if word == "macro_rules":
                 scan.macros += 1
                 end = skip_item(i)
-                scan.macros_with_extern += any(x[0] == "extern" for x in lexemes[i:end])
+                counted(i, end)
                 i = end
                 continue
             last = i + 1 if word == "::" else i  # the last name of `a::b::name!`
@@ -9252,7 +9308,7 @@ def _scan_text(scan, file, folder, text, path, defaults, root_folder, read, in_t
             if i + 1 < n and lexemes[i + 1][0] == "!" and re.fullmatch(r"[A-Za-z_]\w*", word or ""):
                 scan.macros += 1  # a call at item level may write functions
                 end = skip_item(i)
-                scan.macros_with_extern += any(x[0] == "extern" for x in lexemes[i:end])
+                counted(i, end)
                 i = end
                 continue
             i = skip_item(i)
@@ -9263,6 +9319,9 @@ def _scan_text(scan, file, folder, text, path, defaults, root_folder, read, in_t
         end = skip_balanced(i)
         j = i + 1
         while j < end - 1:
+            if lexemes[j][0] == "!" and re.fullmatch(r"[A-Za-z_]\w*", lexemes[j - 1][0]):
+                scan.problems.append("%s:%d: a macro in an `extern` block, which may declare functions"
+                                     % (rel, lexemes[j][1]))
             if lexemes[j][0] == "fn" and j + 1 < end:
                 name, line = lexemes[j + 1][0], lexemes[j + 1][1]
                 fn = _Function(name, path + [name], rel, line)
@@ -9273,6 +9332,7 @@ def _scan_text(scan, file, folder, text, path, defaults, root_folder, read, in_t
         return end
 
     items(0, folder, path, defaults, in_test_file, False, tuple(trail), tuple(doubt))
+    scan.problems += ["%s:%d: %s" % (rel, at, what) for at, what in _not_followed(text, followed, is_rs)]
 
 
 def _shown(path, folder):
@@ -9746,6 +9806,8 @@ def status_lines(report):
                                                  ", ".join(a["name"] for a in foreign[:3])
                                                  + (", ..." if len(foreign) > 3 else ""))
                  if foreign else "no foreign function", report["rests_on"]))
+    if report["assumptions_may_lack"]:
+        second += "; the source may declare more, which `cargo rattle status` says"
     third = "note: `cargo rattle status` lists every function; `--json` gives the same for tools"
     return [first, second, third]
 
@@ -9787,6 +9849,10 @@ def status_text(report):
         out.append("assumed, not proved:")
         out += ["  %s (%s:%d, extern \"%s\")" % (a["name"], a["file"], a["line"], a["abi"])
                 for a in report["assumptions"]]
+    if report["assumptions_may_lack"]:
+        out.append("this list of what is assumed may be too short: %d place%s in the source (a macro that holds `extern`, "
+                   "or code that was not read; `--all` shows those of dependencies)"
+                   % (report["assumptions_may_lack"], "" if report["assumptions_may_lack"] == 1 else "s"))
     if report.get("reused_steps"):
         out.append("the last proof took the results of %d step%s from an earlier run: for a verdict that others "
                    "rely on, run `cargo rattle prove --no-cache`"
@@ -12144,7 +12210,7 @@ class Prove:
                   file=sys.stderr)
         if self.assumed_may_lack:
             print("note: this list of what is taken on trust may be too short: %d place%s in the source (a macro that holds "
-                  "`extern`, or a file that could not be read) may declare foreign functions that are not named here, and a "
+                  "`extern`, or code that could not be read) may declare foreign functions that are not named here, and a "
                   "proof takes their contracts on trust too" % (self.assumed_may_lack, "" if self.assumed_may_lack == 1 else "s"),
                   file=sys.stderr)
         if self.alone:

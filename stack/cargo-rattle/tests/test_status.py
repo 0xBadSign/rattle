@@ -299,10 +299,74 @@ class StatusTests(ProveBase):
                                         "src/r#loop/in.rt": "pub fn other() {}\n"}),
                          [("app::r#loop::r#in::f", "src/loop/in.rt")])
 
+    BLOCK = 'unsafe extern "C" {\n    pub safe fn getpid() -> u32;\n}\n'
+
+    def assumed(self, files):
+        """(names, how many places may declare more) of a package with these files."""
+        shutil.rmtree(self.dir, ignore_errors=True)
+        write_package(self.dir, {"app": {"path": ".", "deps": ["std"]}}, {})
+        for path, text in files.items():
+            (self.dir / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.dir / path).write_bytes(text.encode("utf-8"))  # the line ends as they are here
+        report = self.report()
+        return [a["name"] for a in report["assumptions"]], report["assumptions_may_lack"]
+
+    def test_text_that_the_compiler_reads_as_code_hides_no_foreign_function(self):
+        for label, before in (("a byte order mark", "\ufeff"),
+                              ("a raw byte string that ends in a backslash", 'const A: &[u8] = br"\\";\n'),
+                              ("a raw C string that ends in a backslash", 'const A: &CStr = cr"a\\";\n'),
+                              ("a raw byte string with a quote in it", 'const A: &[u8] = br#"a"b"#;\n'),
+                              ("a quote after an escaped quote", "const A: (char, char) = ('\\'','\"');\n")):
+            with self.subTest(label):
+                self.assertEqual(self.assumed({"src/main.rt": before + self.BLOCK}), (["app::getpid"], 0))
+
+    def test_a_rs_file_is_read_as_the_compiler_reads_it(self):
+        for label, text in (("a lone carriage return ends no comment", "// a\r/*\n" + self.BLOCK + "// */\n"),
+                            ("a `#!` line is skipped", "#!/usr/bin/env run\n" + self.BLOCK)):
+            with self.subTest(label):
+                self.assertEqual(self.assumed({"src/main.rt": "mod sys;\n", "src/sys.rs": text}),
+                                 (["app::sys::getpid"], 0))
+
+    def test_a_module_that_the_scan_cannot_follow_is_said(self):
+        for label, text in (("cfg_attr with a path", '#[cfg_attr(all(), path = "other.rs")]\nmod sys;\n'),
+                            ("a macro names it", "macro_rules! declare {\n    ($n:ident) => { mod $n; };\n}\n"
+                                                 "declare!(sys);\n"),
+                            ("a macro writes it", "macro_rules! declare {\n    () => { mod sys; };\n}\n"
+                                                  "declare!();\n")):
+            with self.subTest(label):
+                names, may_lack = self.assumed({"src/main.rt": "mod m;\n", "src/m.rs": text,
+                                                "src/m/sys.rs": "", "src/other.rs": self.BLOCK})
+                self.assertEqual(names, [])
+                self.assertGreater(may_lack, 0)
+                self.assertIn("may be too short", self.status())
+
+    def test_an_extern_block_that_the_scan_does_not_look_into_is_said(self):
+        for label, text in (("in a body", "fn f() {\n" + self.BLOCK + "}\n"),
+                            ("in a constant", "const _: () = {\n" + self.BLOCK + "};\n"),
+                            ("a comment before the brace", "fn f() {\n    extern /* C */ {}\n}\n"),
+                            ("a macro inside one", 'unsafe extern "C" {\n    declare!();\n}\n'),
+                            ("after a result that reads as a clause", "fn f() -> always { 0 }\n" + self.BLOCK)):
+            with self.subTest(label):
+                names, may_lack = self.assumed({"src/main.rt": text})
+                self.assertGreater(may_lack + len(names), 0)
+                self.assertIn("not read: src/main.rt:", self.status())
+
+    def test_ordinary_code_that_names_extern_or_mod_gets_no_note(self):
+        text = ('//! An `extern "C" { .. }` block and `mod x;` are only named here.\n'
+                "extern crate core;\n"
+                'pub extern "C" fn f(g: extern "C" fn() -> u8) -> u8 {\n'
+                '    let _a = "an extern block";  // a mod here\n'
+                "    let _b = \"mod\";\n"
+                "    g()\n}\n"
+                "mod inline {}\n")
+        self.assertEqual(self.assumed({"src/main.rt": text}), ([], 0))
+        self.assertNotIn("may be too short", self.status())
+
     def test_a_rs_file_with_a_raw_module_is_read_the_same_way(self):
         self.assertEqual(self.files_of({"src/main.rs": "mod r#match;\n", "src/match.rs": "pub fn f() {}\n"}),
                          [("app::r#match::f", "src/match.rs")])
 
+    def test_a_file_that_a_mod_names_and_is_missing_is_said(self):
         write_package(self.dir, {"app": {"path": ".", "deps": ["std"]}},
                       {"src/main.rt": "mod gone;\nfn f() {}\n"})
         self.assertIn("no file for `mod gone;`", self.status())
