@@ -401,3 +401,15 @@ fn an_offset_with_seconds_is_written_in_whole_minutes_and_utc_keeps_the_instant(
     let utc = DateTime::from_unix(time.unix(), time.nanos(), Offset::UTC).unwrap();
     assert_eq!(DateTime::parse_rfc3339(&utc.rfc3339()).map(|t| t.unix()), Some(time.unix()));
 }
+
+/// Every type may point at the same bytes of the abbreviations, so their number and length are bounded: a small
+/// file makes no large zone.
+#[test]
+fn a_zone_file_with_too_many_types_or_too_long_an_abbreviation_is_refused() {
+    let chars = |length: usize| [vec![b'A'; length], vec![0]].concat();
+    let zone = |types: usize, length: usize| Zone::tzif(&tzif(&[], &vec![(0, 0, 0); types], &chars(length), 0, ""));
+    assert!(zone(256, 255).is_ok());
+    assert_eq!(zone(257, 3).unwrap_err(), ZoneError::Malformed);
+    assert_eq!(zone(1, 256).unwrap_err(), ZoneError::Malformed);
+    assert_eq!(zone(100_000, 100_000).unwrap_err(), ZoneError::Malformed);
+}

@@ -43,7 +43,7 @@ fn word(agg: Agg) -> &'static str {
 /// at a time. NULLs are skipped; with no value at all the result is NULL, as
 /// in SQL. `sum` and `avg` add up in `i128` and check the result against
 /// `i64` only at the end, so the answer does not depend on the row order.
-pub fn fold(agg: Agg, values: impl Iterator<Item = Result<Value, String>>) -> Result<Value, String> {
+pub(crate) fn fold(agg: Agg, values: impl Iterator<Item = Result<Value, String>>) -> Result<Value, String> {
     match agg {
         Agg::Min | Agg::Max => {
             let mut best: Option<Value> = None;
@@ -93,7 +93,7 @@ pub fn fold(agg: Agg, values: impl Iterator<Item = Result<Value, String>>) -> Re
 }
 
 /// Whether `expr` calls an aggregate anywhere in it.
-pub fn has_agg(expr: &Expr) -> bool {
+pub(crate) fn has_agg(expr: &Expr) -> bool {
     match expr {
         Expr::Agg(_, _) | Expr::Count(_) => true,
         Expr::Not(inner) | Expr::Neg(inner) | Expr::IsNull(inner, _) => has_agg(inner),
@@ -106,7 +106,7 @@ pub fn has_agg(expr: &Expr) -> bool {
 /// column it names outside an aggregate must be a grouping column, or the
 /// whole expression must be one of the GROUP BY expressions, so that all
 /// rows of a group agree on it.
-pub fn check_grouped(expr: &Expr, group: &[Expr]) -> Result<(), String> {
+pub(crate) fn check_grouped(expr: &Expr, group: &[Expr]) -> Result<(), String> {
     fn outside<'a>(expr: &'a Expr, in_agg: bool, named: &mut Vec<&'a str>) {
         match expr {
             Expr::Agg(_, inner) => outside(inner, true, named),
@@ -140,7 +140,7 @@ pub fn check_grouped(expr: &Expr, group: &[Expr]) -> Result<(), String> {
 /// In a grouped query, whether an aggregate call sits inside the argument
 /// of another one: SQL refuses that, and the error has to come before any
 /// row of the group is read, not in the middle of evaluating it.
-pub fn check_nested(expr: &Expr) -> Result<(), String> {
+pub(crate) fn check_nested(expr: &Expr) -> Result<(), String> {
     match expr {
         Expr::Agg(_, inner) => {
             if has_agg(inner) {
@@ -190,7 +190,7 @@ fn known_type(expr: &Expr, columns: &[ColumnDef]) -> Option<Type> {
 /// negation of one or an arithmetic operation with a known text operand —
 /// is refused here, before any row is read, so the error does not depend on
 /// what the group holds.
-pub fn check_types(expr: &Expr, columns: &[ColumnDef]) -> Result<(), String> {
+pub(crate) fn check_types(expr: &Expr, columns: &[ColumnDef]) -> Result<(), String> {
     match expr {
         Expr::Agg(agg, inner) => {
             if matches!(*agg, Agg::Sum | Agg::Avg) && known_type(inner, columns) == Some(Type::Text) {
@@ -211,7 +211,7 @@ pub fn check_types(expr: &Expr, columns: &[ColumnDef]) -> Result<(), String> {
 /// In a grouped query, every column the expression names must exist in the
 /// table, wherever it sits — inside an aggregate argument too — so an unknown
 /// column is an error whatever rows the table holds, as in SQL.
-pub fn check_columns(expr: &Expr, columns: &[ColumnDef]) -> Result<(), String> {
+pub(crate) fn check_columns(expr: &Expr, columns: &[ColumnDef]) -> Result<(), String> {
     match expr {
         Expr::Column(name) => {
             if columns.iter().any(|c| &c.name == name) {

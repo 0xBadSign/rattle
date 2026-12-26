@@ -602,3 +602,55 @@ fn a_read_or_a_no_op_writes_nothing() {
     db.execute("COMMIT", &[]).unwrap();
     assert!(!path.exists(), "a statement that changed nothing wrote the file");
 }
+
+/// A leftover that somebody else made and still holds open: what a commit writes must not reach it.
+#[cfg(unix)]
+#[test]
+fn a_commit_never_writes_into_a_leftover_that_is_held_open() {
+    use std::io::Read;
+    let path = scratch("held");
+    let partial = path.with_file_name("test.db.partial");
+    fs::write(&partial, b"planted").unwrap();
+    let mut held = fs::File::open(&partial).unwrap();
+    Database::open(&path).unwrap().execute("CREATE TABLE a (x INTEGER)", &[]).unwrap();
+    let mut seen = Vec::new();
+    held.read_to_end(&mut seen).unwrap();
+    assert_eq!(seen, b"planted");
+}
+
+/// The group's permissions open the file to the group it had, not to the one a new file gets. Needs a second group
+/// to give the file to (root, or a supplementary group): it says nothing without one.
+#[cfg(unix)]
+#[test]
+fn a_commit_keeps_the_group_that_may_read_the_database() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let path = scratch("group");
+    let mut db = Database::open(&path).unwrap();
+    db.execute("CREATE TABLE a (x INTEGER)", &[]).unwrap();
+    let group = fs::metadata(&path).unwrap().gid() + 4321;
+    if std::os::unix::fs::chown(&path, None, Some(group)).is_err() {
+        return;
+    }
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    db.execute("INSERT INTO a VALUES (1)", &[]).unwrap();
+    let now = fs::metadata(&path).unwrap();
+    assert_eq!((now.gid(), now.mode() & 0o777), (group, 0o640));
+}
+
+/// A database reached by a link (to another disk, say) stays behind the link.
+#[cfg(unix)]
+#[test]
+fn a_commit_through_a_link_writes_the_file_behind_it() {
+    let path = scratch("through");
+    let folder = path.parent().unwrap().to_path_buf();
+    fs::create_dir(folder.join("volume")).unwrap();
+    let target = folder.join("volume/real.db");
+    // The link is made before the file is there, and relative to its own folder.
+    std::os::unix::fs::symlink("volume/real.db", &path).unwrap();
+    let mut db = Database::open(&path).unwrap();
+    db.execute("CREATE TABLE a (x INTEGER)", &[]).unwrap();
+    db.execute("INSERT INTO a VALUES (1)", &[]).unwrap();
+    assert!(fs::symlink_metadata(&path).unwrap().file_type().is_symlink(), "the link was replaced");
+    let rows = Database::open(&target).unwrap().execute("SELECT x FROM a", &[]).unwrap().rows;
+    assert_eq!(rows, vec![vec![int(1)]]);
+}
