@@ -19414,7 +19414,7 @@ Operators: `≡` equals, `≢` differs, `×` and (`(k : ℕ) × P` is "some k wi
 
 | You see | It means | Do |
 |---|---|---|
-| `has goals that proofs/ doesn't answer` | no default tactic | `proofs/Lib.antt` needs `pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic` |
+| `has goals that proofs/ doesn't answer` | no default tactic, or a loop has no invariant | `proofs/Lib.antt` needs `pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic`. If it has a default tactic, look for `given loop-x : ..`, two rows down |
 | `has goals that its tactic doesn't prove`, with a `goal` line | a goal is left | see below |
 | `given loop-x : ..` and `each loop's invariant is ⊤` | a loop has no invariant | `proofs/Invariants.antt`, in the shape printed |
 | `is not in scope` | a name is missing | the message names the import to add |
@@ -19432,6 +19432,14 @@ When a goal is left, read the facts printed above it. If it follows from them, a
 - A struct or enum value cannot go out of scope unless it is `Copy` or marked `#[derive(Drop)]`.
 - Mark the code that you prove `#[total]`: without it nothing is promised about panics or termination.
 - A name in a clause's pattern is a new variable: `Some limit ↦ ..` matches anything. Write `result ≡ Some types.LIMIT`.
+
+## Pitfalls in proof files
+
+- `yes` and `no` are constructors, so a pattern cannot use them as names. `as` and `open` are reserved words.
+- There is no pattern `()`: give the argument a name and write `elim h [ ]`.
+- To move lemmas into `proofs/Facts.antt`, start that file with the import block. In `proofs/Lib.antt` write `pub mod Facts` above every definition, then `from Rattle.NAME.crate.proofs.Facts use total-append`, with your crate for `NAME`. `use *` takes only a module below the file's own, so from `Invariants.antt` or another proof file, name what you want.
+- For a record that another file uses, write `pub record Pair : Type 0 where` and under it `pub left : ℕ`: each field needs its own `pub`.
+- The order is `abbrev pub`, not `pub abbrev`.
 
 ## More lemmas
 

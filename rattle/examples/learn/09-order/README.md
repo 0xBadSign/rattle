@@ -18,7 +18,7 @@ error: the proof of `order` failed, so nothing is proved
 
 `same` still proves. A swap, right or wrong, only moves elements.
 
-**Exercise.** Write `swap_ends`, which swaps the first and last reading. Promise `same`.
+**Exercise.** Write `swap_ends`, which swaps the first and last reading. Promise `same`, and that each end now holds what the other end held.
 
 <!-- solution: solutions/09-order -->
 [Solution](../solutions/09-order/src/main.rt)
