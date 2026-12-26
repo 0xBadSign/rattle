@@ -5977,7 +5977,7 @@ CONTROLS = [
     ("http3", "http3/src/qpack/decoder.rs",
      "self.partial = if used > 0 { pending[used..].to_vec() } else { pending };",
      "self.partial = { pending.drain(..used); pending };",
-     "qpack::decoder::tests::an_unfinished_instruction_keeps_no_room_of_the_piece_it_came_in"),
+     "qpack::an_unfinished_instruction_keeps_no_room_of_the_piece_it_came_in"),
     ("http3", "http3/src/qpack/encoder.rs",
      "if self.table.dropped_for(room) > needed {",
      "if self.table.dropped_for(room) > needed + 1 {",

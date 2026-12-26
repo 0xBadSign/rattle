@@ -52,6 +52,12 @@ impl Decoder {
         }
     }
 
+    /// What is kept of an unfinished instruction.
+    #[cfg(test)]
+    pub(crate) fn unfinished(&self) -> &Vec<u8> {
+        &self.partial
+    }
+
     pub fn table(&self) -> &Table {
         &self.table
     }
@@ -275,20 +281,4 @@ fn push(fields: &mut Vec<Header>, left: &mut u64, name: &[u8], value: &[u8], sen
     *left = left.checked_sub(size).ok_or(Error::HeaderListTooLarge)?;
     fields.push(Header { name: name.to_vec(), value: value.to_vec(), sensitive });
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Decoder;
-
-    #[test]
-    fn an_unfinished_instruction_keeps_no_room_of_the_piece_it_came_in() {
-        let mut decoder = Decoder::new(4096, 0, 4096);
-        // Set Dynamic Table Capacity 0, many times over, then the first byte of a longer one.
-        let mut piece = vec![0x20; 100_000];
-        piece.push(0x3f);
-        decoder.read_encoder_stream(&piece).unwrap();
-        assert_eq!(decoder.partial, [0x3f]);
-        assert!(decoder.partial.capacity() < 1000, "{}", decoder.partial.capacity());
-    }
 }

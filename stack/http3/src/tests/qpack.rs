@@ -480,3 +480,14 @@ fn an_instruction_that_comes_in_small_pieces_is_decoded_once() {
     assert!(started.elapsed() < std::time::Duration::from_secs(30), "{:?}", started.elapsed());
     assert_eq!(decoder.inserted(), 1);
 }
+
+#[test]
+fn an_unfinished_instruction_keeps_no_room_of_the_piece_it_came_in() {
+    let mut decoder = Decoder::new(4096, 0, 4096);
+    // Set Dynamic Table Capacity 0, many times over, then the first byte of a longer one.
+    let mut piece = vec![0x20; 100_000];
+    piece.push(0x3f);
+    decoder.read_encoder_stream(&piece).unwrap();
+    assert_eq!(*decoder.unfinished(), [0x3f]);
+    assert!(decoder.unfinished().capacity() < 1000, "{}", decoder.unfinished().capacity());
+}
