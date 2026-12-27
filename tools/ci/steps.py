@@ -42,12 +42,23 @@ class Step:
         return " ".join(c if re.fullmatch(r"[\w./:=@+,-]+", c) else repr(c) for c in self.cmd)
 
 
+def has_gnu_version(tool):
+    path = shutil.which(tool)
+    if not path:
+        return False
+    try:
+        result = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    return result.returncode == 0 and b"GNU" in result.stdout
+
+
 def not_gnu(*tools):
     """Says which of TOOLS are not GNU's on this system, or None. On Linux they are taken to be: there the step runs, whatever it says."""
     if sys.platform == "linux":
         return None
-    others = [t for t in tools if not shutil.which(t) or b"GNU" not in subprocess.run(
-        [t, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout]
+    others = [t for t in tools if not has_gnu_version(t)]
     return f"needs GNU's {', '.join(others)} (coreutils and findutils) first in PATH" if others else None
 
 
