@@ -1968,3 +1968,4 @@ files:
   - {"path": "antt/lib/README.md", "change": "edited", "why": "Document std.Lrat, std.Lrat.Decide, and native.BitEq (#132)"}
   - {"path": "antt/lib/src/Lib.antt", "change": "edited", "why": "Export std.Lrat and std.Lrat.Decide from the AnTT standard library (#132)"}
   - {"path": "antt/lib/native/src/Lib.antt", "change": "edited", "why": "Export native.BitEq from the AnTT native library (#132)"}
+  - {"path": "rattle/compiler/antt-facade/src/stacks.rs", "change": "edited", "why": "A parser that gets no thread of its own waits for one that runs, instead of aborting (#517)"}
