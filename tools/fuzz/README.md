@@ -125,9 +125,16 @@ faults. It says nothing about how many faults a Rattle release has.
   other group separately for accidental matches.
 - `reduce.py` makes a program that differs small: whole items and statements first, then the insides of the blocks that stay, until
   nothing more goes (at most `--max-builds` builds, `--max-minutes` minutes). A candidate counts only if rustc builds it and Rattle
-  differs in the same kind of way. `python3 tools/fuzz/reduce.py --rattle BUILD --file fuzz-out/seed-N/p.rs --level=-O3` (with `=`: argparse takes a bare `-O3` for an option).
+  differs in the same kind of way (output, exit status, panic or a compiled program that hangs).
+  Use `python3 tools/fuzz/reduce.py --rattle BUILD --file fuzz-out/seed-N/p.rs --level=-O3`
+  (with `=`: argparse takes a bare `-O3` for an option). For an interpreter difference use `--level=interp --std-mir library-mir`
+  with the same package and library MIR as the run. Each candidate gets fresh program MIR and an interpreter outcome of its own.
+  A refusal, build timeout, interpreter timeout or interpreter crash does not count as a difference.
 - `night.py` is one night of a few minutes with a new seed (far above the seeds of `nightly-fuzz.yml`): three levels of build, a difference
-  made small, `summary.md` and `result.json`. It is for a machine of our own; nothing public runs it.
+  made small, `summary.md` and `result.json`. It tries to reduce the first three seeds with differences, one level per seed,
+  with `--reduce-minutes` minutes each. `summary.md` gives the commands to repeat the reductions (on Windows, in PowerShell). For each attempt
+  `found/seed-N/reduce.txt` holds the log and `found/seed-N/reduced/` holds `p.rs` and `p.rt` on success.
+  It is for a machine of our own; nothing public runs it.
 - The public night is `nightly-fuzz.yml` (`tools/ci/free_night.py`): it builds every program plain, every fourth with `-O3` and every eighth
   also with `-O3 --whole-program`, on Linux and Windows. Each Linux shard makes the seven library MIR files once, within its 50 minutes,
   from `prove/source` in the same release as the compiler, not from the checkout,

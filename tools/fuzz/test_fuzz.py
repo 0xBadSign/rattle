@@ -8,6 +8,7 @@ import contextlib
 import io
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -263,12 +264,117 @@ class Reduce(unittest.TestCase):
         self.assertLessEqual(len(calls), 5)
         self.assertTrue(small)
 
+    def test_a_hung_executable_can_shrink_but_not_into_an_output_difference(self):
+        def limited(cmd, cwd, seconds):
+            if cmd[0] == str(build):
+                Path(cwd, cmd[2]).touch()
+            elif Path(cmd[0]).name == "rattle" + run.EXE:
+                source = Path(cwd, "p.rt").read_text(encoding="utf-8")
+                return ran(None) if "wait();" in source else ran(out=b"another answer")
+            return ran()
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(run, "limited", limited):
+            build = Path(folder, "build.sh").resolve()
+            build.touch()
+            src, out = Path(folder, "p.rs"), Path(folder, "small")
+            src.write_text("fn main() {\n    extra();\n    wait();\n}\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                status = reduce.main(["--rattle", str(build), "--level=-O3", "--file", str(src), "--out", str(out)])
+            self.assertEqual(status, 0)
+            self.assertEqual((out / "p.rs").read_text(), "\nfn main() {\n    wait();\n}\n")
+
     def test_a_generated_program_gets_small_with_a_fake_compiler(self):
         text = generate.generate(6, ["tryops"])
         fault = plant.PLANTS["question_mark_that_does_not_return"][1]
         self.assertNotEqual(fault(text), text)
         small = reduce.reduce(text, lambda t: "te_chain(" in t and t.count("{") == t.count("}") and fault(t) != t)
         self.assertLess(len(small.splitlines()), len(text.splitlines()) // 3)
+
+
+class ReduceInterpreter(unittest.TestCase):
+    PROGRAM = 'fn main() {\n    println!("1");\n    let spare = 7;\n}\n'
+    OTHER_OUTPUT = ("returned 0", ran(out=b"2\n"))
+
+    @mock.patch.dict(os.environ, RATTLE_STD="")
+    def attempt(self, present, absent=None, reference=ran(), seed=False):
+        """The interpreter gives different (outcome, result) pairs with and without the print statement."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            build, library, out = root / "build.sh", root / "library MIR", root / "small"
+            build.touch()
+            mir.compiler(build).touch()
+            (root / "std").mkdir()
+            library.mkdir()
+            for name in mir.LIBRARIES:
+                (library / f"{name}.rtm").touch()
+            for name in ("std", "core"):
+                for suffix in ("rti", "rtc"):
+                    (root / "std" / f"{name}.{suffix}").touch()
+            source = root / "input.rt"
+            source.write_text(run.DIALECT + self.PROGRAM, encoding="utf-8")
+            builds = 0
+
+            def limited(command, cwd, seconds):
+                nonlocal builds
+                work = Path(cwd)
+                if command[0] == "rustc":
+                    builds += 1
+                    self.assertEqual(seconds, 11)
+                    text = (work / "p.rs").read_text(encoding="utf-8")
+                    self.assertEqual((work / "p.rt").read_text(encoding="utf-8"), run.DIALECT + text[1:])
+                    return ran() if "fn main()" in text else ran(1)
+                if Path(command[0]).name == "reference" + run.EXE:
+                    self.assertEqual(seconds, 2.5)
+                    return reference
+                self.assertEqual(command[0], str(mir.compiler(build)))
+                if command[1] == "mir":
+                    self.assertEqual(seconds, 11)
+                    text = (work / "p.rt").read_text(encoding="utf-8")
+                    if "println!" in text or absent is not None:
+                        (work / "p.rtm").write_text(text, encoding="utf-8")
+                    return ran()
+                self.assertEqual((command[1], seconds), ("interpret", 2.5))
+                self.assertIn(str(library / "std.rtm"), command)
+                text = (work / "p.rtm").read_text(encoding="utf-8")
+                outcome, result = present if "println!" in text else absent
+                if outcome is not None:
+                    (work / "outcome").write_text(outcome, encoding="utf-8")
+                return result
+
+            args = ["--seed", "6", "--features", "none", "--max-builds", "1"] if seed else ["--file", str(source)]
+            with mock.patch.object(run, "limited", limited), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                status = reduce.main(["--rattle", str(build), "--level=interp", "--std-mir", str(library), "--out", str(out),
+                                      "--build-timeout", "11", "--run-timeout", "2.5", *args])
+            if seed:
+                self.assertEqual(builds, 1)
+            if not out.exists():
+                return status, None
+            small = (out / "p.rs").read_text(encoding="utf-8")
+            self.assertEqual((out / "p.rt").read_text(encoding="utf-8"), run.DIALECT + small[1:])
+            return status, small
+
+    def test_output_difference_does_not_shrink_to_an_exit_or_reuse_a_previous_file(self):
+        for absent in (("exited with status 37", ran()), None, (None, ran(out=b"2\n"))):
+            with self.subTest(absent=absent):
+                self.assertEqual(self.attempt(self.OTHER_OUTPUT, absent), (0, '\nfn main() {\n    println!("1");\n}\n'))
+
+    def test_a_panic_difference_and_an_explicit_exit_cannot_replace_each_other(self):
+        reference = ran(101, err=RUSTC_PANIC)
+        panic = ("aborted: UserAbort", ran(err=RATTLE_PANIC.replace(b":3:", b":4:")))
+        exited = ("exited with status 132", ran(err=RATTLE_PANIC))
+        for present, absent in ((panic, exited), (exited, panic)):
+            self.assertEqual(self.attempt(present, absent, reference), (0, '\nfn main() {\n    println!("1");\n}\n'))
+
+    def test_only_a_real_difference_can_start_or_continue_reduction(self):
+        for result in (("returned 0", ran()), ("returned 0", ran(None)), ("returned 0", ran(1)),
+                       ("ran out of steps", ran()), ("needs a system call that the interpreter doesn't have", ran()),
+                       ("faulted: Overflow", ran())):
+            with self.subTest(result=result):
+                self.assertEqual(self.attempt(result, self.OTHER_OUTPUT), (2, None))
+                self.assertEqual(self.attempt(self.OTHER_OUTPUT, result), (0, '\nfn main() {\n    println!("1");\n}\n'))
+
+    def test_the_first_build_checks_the_requested_seed_and_counts_towards_the_budget(self):
+        self.assertEqual(self.attempt(self.OTHER_OUTPUT, seed=True), (0, "\n" + generate.generate(6, [])))
 
 
 class Night(unittest.TestCase):
@@ -282,18 +388,20 @@ class Night(unittest.TestCase):
         def runner(command, **kwargs):
             calls.append(command)
             if "run.py" in command[2]:
-                text = self.TABLE.format(a=int(command[command.index("--start") + 1]), b=int(command[command.index("--start") + 1]) + 1,
-                                         kind=kind, n=n)
+                start = int(command[command.index("--start") + 1])
+                text = self.TABLE.format(a=start, b=start + 1, kind=kind, n=n)
+                if kind != "same":
+                    folder = Path(command[command.index("--out") + 1], f"seed-{start + 1}")
+                    folder.mkdir(parents=True)
+                    (folder / "p.rs").write_text("fn main() {}\n")
                 return subprocess.CompletedProcess(command, 1 if kind != "same" else 0, text, "")
             Path(command[command.index("--out") + 1]).mkdir(parents=True, exist_ok=True)
-            return subprocess.CompletedProcess(command, 0, "reduced", "")
+            return subprocess.CompletedProcess(command, 0, "private reduced source", "")
 
         with tempfile.TemporaryDirectory() as folder:
             script = Path(folder, "build.sh")
             script.write_text("")
             out = Path(folder, "out")
-            Path(out, "found", "seed-2000000001").mkdir(parents=True)
-            Path(out, "found", "seed-2000000001", "p.rs").write_text("fn main() {}\n")
             said = io.StringIO()
             with contextlib.redirect_stdout(said):
                 status = night.main(["--rattle", str(script), "--out", str(out), "--first-seed", "2000000000", "--minutes", str(minutes), *extra],
@@ -324,27 +432,60 @@ class Night(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertIn("slow", summary)
 
-    def test_a_difference_is_red_names_its_seed_and_is_reduced(self):
-        status, _, calls, summary = self.night("differs", 1, minutes=2)
+    def test_a_compiled_difference_uses_the_build_level_and_not_the_library_mir(self):
+        status, _, calls, summary = self.night("differs", 1, minutes=2, extra=["--interp-every", "3", "--std-mir", "lib"])
         self.assertEqual(status, 1)
-        self.assertIn("A difference", summary)
-        self.assertTrue(any("reduce.py" in c[2] for c in calls))
+        self.assertIn("2000000001 (-O3, differs)", summary)
+        reductions = [call for call in calls if call[2].endswith("reduce.py")]
+        self.assertIn("--level=-O3", reductions[0])
+        self.assertNotIn("--std-mir", reductions[0])
 
-    def test_interpreter_differences_are_kept_and_not_sent_to_the_build_reducer(self):
-        with mock.patch.object(self, "TABLE", self.TABLE.replace("-O3", "interp")):
-            status, _, calls, summary = self.night("differs", 1, minutes=2, extra=["--interp-every", "3", "--std-mir", "lib"])
+    def test_windows_replay_keeps_paths_literal(self):
+        path = r"C:\library&MIR\%TEMP%\Pat's kit"
+        with mock.patch.object(sys, "platform", "win32"), mock.patch.object(self, "TABLE", self.TABLE.replace("-O3", "interp")):
+            _, said, _, summary = self.night("differs", 1, minutes=2, extra=["--interp-every", "1", "--std-mir", path])
+        for text in (said, summary):
+            self.assertIn("in PowerShell:", text)
+            self.assertIn(r"'C:\library&MIR\%TEMP%\Pat''s kit'", text)
+
+    def test_interpreter_differences_are_reduced_privately_with_replay_commands(self):
+        extra = ["--interp-every", "3", "--std-mir", "library MIR", "--build-timeout", "11", "--run-timeout", "2.5",
+                 "--reduce-minutes", "1.5"]
+        table = self.TABLE.replace("-O3", "interp").replace("default same; interp {kind}", "default crashed; interp {kind}")
+        with mock.patch.object(self, "TABLE", table):
+            status, said, calls, summary = self.night("differs", 1, minutes=2, extra=extra)
         self.assertEqual(status, 1)
         self.assertIn("2000000001 (interp, differs)", summary)
-        self.assertIn("--interp-every 1 --std-mir DIR", summary)
-        self.assertGreater(len(calls), 1)
-        for i, call in enumerate(calls):
-            self.assertTrue(call[2].endswith("run.py"))
-            for arg, expected in (("--interp-every", "3"), ("--std-mir", "lib"), ("--interp-offset", str(i * night.CHUNK))):
+        self.assertIn("'--interp-every' '1' '--std-mir'" if os.name == "nt" else "--interp-every 1 --std-mir", summary)
+        self.assertNotIn("private reduced source", said + summary)
+        runs = [call for call in calls if call[2].endswith("run.py")]
+        reductions = [call for call in calls if call[2].endswith("reduce.py")]
+        self.assertGreater(len(runs), 3)
+        self.assertEqual(len(reductions), 3)
+        for call in calls:
+            for arg, expected in (("--std-mir", "library MIR"), ("--build-timeout", 11), ("--run-timeout", 2.5)):
+                value = call[call.index(arg) + 1]
+                self.assertEqual(value if arg == "--std-mir" else float(value), expected)
+        for i, call in enumerate(runs):
+            for arg, expected in (("--o3-every", "2"), ("--whole-program-every", "4"), ("--interp-every", "3"),
+                                  ("--interp-offset", str(i * night.CHUNK))):
                 self.assertEqual(call[call.index(arg) + 1], expected)
+        for i, call in enumerate(reductions):
+            seed = 2000000001 + i * night.CHUNK
+            folder = Path(runs[i][runs[i].index("--out") + 1], f"seed-{seed}")
+            self.assertEqual(Path(call[call.index("--file") + 1]), folder / "p.rs")
+            self.assertEqual(Path(call[call.index("--out") + 1]), folder / "reduced")
+            self.assertIn("--level=interp", call)
+            self.assertEqual(call[call.index("--max-minutes") + 1], "1.5")
+        if os.name != "nt":
+            self.assertEqual([shlex.split(line) for line in re.findall(r"^- `(.+)`$", summary, re.M)], reductions)
 
-    def test_the_night_keeps_its_programs_on_the_machine_and_the_levels_are_three(self):
-        source = (HERE / "night.py").read_text(encoding="utf-8")
-        self.assertIn('"--o3-every", "2", "--whole-program-every", "4"', source)
+    def test_interpreter_crashes_are_red_but_not_reduced(self):
+        with mock.patch.object(self, "TABLE", self.TABLE.replace("-O3", "interp")):
+            status, _, calls, summary = self.night("crashed", 1, minutes=2, extra=["--interp-every", "1"])
+        self.assertEqual(status, 1)
+        self.assertIn("2000000001 (interp, crashed)", summary)
+        self.assertTrue(all(call[2].endswith("run.py") for call in calls))
 
 
 # A small stand-in for the Rattle compiler: it takes the arguments that a build script takes (`p.rt OUT [flags]`), builds the program
@@ -537,9 +678,11 @@ class Interpreter(unittest.TestCase):
             self.check(outcome, "crashed")
 
     def test_a_missing_library_cannot_silently_disable_comparisons(self):
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
-            run.parse(["--rattle", str(Path(__file__)), "--interp-every", "1"])
-        self.assertEqual(error.exception.code, 2)
+        for entry, args in ((run.parse, ["--interp-every", "1"]), (reduce.main, ["--level=interp", "--seed", "6"])):
+            with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as error:
+                entry(["--rattle", str(Path(__file__)), *args])
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("missing", err.getvalue())
 
 
 class Run(unittest.TestCase):
