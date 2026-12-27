@@ -69,19 +69,19 @@ VECTOR_BUGS = [
     ("an SSE instruction clears the upper half of the register", "Insn/Simd/VecOperand.lean",
      "if encoding == .legacy then readVec 512 v else pure 0#512", "if encoding != encoding then readVec 512 v else pure 0#512", "sse_"),
     ("a VEX instruction keeps the upper half of the register", "Insn/Simd/VecOperand.lean",
-     "if encoding == .legacy then readVec 512 v else pure 0#512", "readVec 512 v", "vex_"),
+     "if encoding == .legacy then readVec 512 v else pure 0#512", "readVec 512 v", "^vex_"),
     ("a misaligned operand of an SSE instruction does not fault", "Insn/Simd/VecOperand.lean",
      "when (!(← regs).mxcsr.allowsMisaligned) (requireAligned a 16)", "pure ()", "sse_"),
     ("signed saturation stops one above the lowest number", "Arith/Lanes.lean",
-     "clamp (-Int.ofNat (2 ^ (w - 1)))", "clamp (-Int.ofNat (2 ^ (w - 1) - 1))", ""),
+     "clamp (-Int.ofNat (2 ^ (w - 1)))", "clamp (-Int.ofNat (2 ^ (w - 1) - 1))", "^(sse|vex)_"),
     ("a tie is rounded away from zero", "Arith/Ieee.lean",
-     "(b == twice && a / b % 2 == 1)", "b == twice", ""),
+     "(b == twice && a / b % 2 == 1)", "b == twice", "^(sse|vex)_"),
     ("a denormal result is flushed to zero by DAZ", "Arith/Ieee.lean",
-     "tiny && c.flushToZero", "tiny && c.denormalsAreZero", ""),
+     "tiny && c.flushToZero", "tiny && c.denormalsAreZero", "^(sse|vex)_"),
     ("an unmasked operand exception does not hide those of rounding", "Insn/Simd/FloatEnv.lean",
-     "if early.all r.mxcsr.masked.get then raised else early", "raised", ""),
+     "if early.all r.mxcsr.masked.get then raised else early", "raised", "^(sse|vex)_"),
     ("a gather zero-extends its indices", "Insn/Simd/MaskedMove.lean",
-     "let index := Bits.sext 64", "let index := Bits.zext 64", "vex_0f38"),
+     "let index := Bits.sext 64", "let index := Bits.zext 64", "^vex_0f38"),
     ("the result of LDDQU is undefined", "Insn/Simd/SimdMove.lean",
      "writeLanes shape dst (← loadVec shape .move shape.bits src)", "writeLanes shape dst ((← undefinedResult .extrq shape.bits) [])",
      "no answer: one instruction leaves more open than flags"),
@@ -93,18 +93,30 @@ VECTOR_BUGS = [
 WIDE_BUGS = [
     ("a VEX instruction clears no more than 256 bits", "Insn/Simd/VecOperand.lean",
      "if encoding == .legacy then readVec 512 v else pure 0#512",
-     "if encoding == .legacy then readVec 512 v else pure ((← readVec 512 v) &&& Bits.allOnes 512 <<< 256)", "vex_"),
+     "if encoding == .legacy then readVec 512 v else pure ((← readVec 512 v) &&& Bits.allOnes 512 <<< 256)", "^vex_"),
     ("KUNPCK swaps its halves", "Insn/Simd/Opmask.lean",
      "(← readLowMask half.size.bits high) ++ (← readLowMask half.size.bits low)",
      "(← readLowMask half.size.bits low) ++ (← readLowMask half.size.bits high)", "mask_"),
+    ("zeroing keeps the lanes that the mask leaves out", "Insn/Simd/VecOperand.lean",
+     "| .zero _ => pure 0#n", "| .zero _ => readVec n dst", "evex_"),
+    ("a displacement of one byte counts whole vectors although the operand is one element", "Decode/DecodeM.lean",
+     "if h.evexB then (broadcastBytes t).getD whole else whole", "whole", "evex_"),
+    ("a rounding mode in the instruction is always to nearest", "Decode/Field.lean",
+     "pure (meaning (RoundMode.ofBits (← head).ll))", "pure (meaning (RoundMode.ofBits 0#2))", "evex_"),
+    ("a scatter stores the lowest element in each place", "Insn/Simd/MaskedMove.lean",
+     "pure ⟨List.range' offset.toNat lane.bytes, i * lane.bytes, loc⟩",
+     "pure ⟨List.range' offset.toNat lane.bytes, 0, loc⟩", "evex_0f38"),
+    ("an estimate has no error", "Insn/Simd/Estimate.lean", "| .fine _ => 1\n", "| .fine _ => 0\n", "evex_0f38"),
 ]
 
 
-def forms_of(vectors):
-    """The forms with vectors, or those without."""
+def forms_of(vectors, expected):
+    """The forms without vectors, or those with them. There are many cases of these, so if `expected` is for forms and not
+    for what differs, they are only those that it is for."""
     r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "compare.py"), "--list"], capture_output=True, text=True,
                        encoding="utf-8", check=True)
-    return ["--form", *(n for n in r.stdout.split() if n.startswith(("sse_", "mask_", "vex_")) == vectors)]
+    some = [n for n in r.stdout.split() if n.startswith(("sse_", "mask_", "vex_", "evex_")) == vectors]
+    return ["--form", *(vectors and [n for n in some if re.search(expected, n)] or some)]
 
 
 def look(program, given, *options):
@@ -123,7 +135,7 @@ def refused(outcomes, processor):
         return [0] + [numbers.get(name, 0) for name in compare.names(compare.AVX)]
     states = [state(o) for o in outcomes]
     every, some = ([functools.reduce(op, column) for column in zip(*states)] for op in (operator.and_, operator.or_))
-    return bool(compare.differences(("none", state(processor)), ("none", every, some, [], (32, states)))[0])
+    return bool(compare.differences(("none", state(processor)), ("none", every, some, [], (32, states), []))[0])
 
 
 def dot_products_are_checked():
@@ -206,7 +218,7 @@ def main():
             if b.returncode:
                 print(f"the model does not build with this bug: {name}\n{b.stdout[-3000:]}{b.stderr[-1000:]}", file=sys.stderr)
                 return 2
-            r, first = look(program, given, *forms_of(vectors))
+            r, first = look(program, given, *forms_of(vectors, forms))
             case, _, what = first.partition("\n        ")
             hit = case.split(" in ")[-1].split(":")[0]
             ok = r.returncode == 1 and first and (re.search(forms, hit) or forms and forms == what)

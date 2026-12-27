@@ -88,4 +88,27 @@ def dotProductNumbers (vectors : List String) : Except String Nat := do
 #guard dotProductNumbers [] matches .ok 56
 #guard dotProductNumbers ("1f80" :: List.replicate 16 "0") matches .ok 136
 
+/-! Only some EVEX instructions leave the processor a choice between whole outcomes. -/
+
+def chooses (code : List Byte) : Option Bool :=
+  let d := dialect (registers (.replicate 16 0#64) 2#64 .avx512 []) (cpu .intel)
+  (ruleOf d code).map (choosesOutcome d · code)
+
+-- VMOVAPS zmm0{k1}, [rax], and with VEX VMOVAPS xmm0, [rax].
+#guard chooses [0x62#8, 0xF1#8, 0x7C#8, 0x49#8, 0x28#8, 0x00#8] == some true
+#guard chooses [0xC5#8, 0xF8#8, 0x28#8, 0x00#8] == some false
+
+/-! An estimate may be what the processor gave, if that is within the bound of the manual, and else only the exact one. -/
+
+/-- The elements that RCPPS xmm0, xmm1 may give for 3 in the lowest one, if the processor gave `given`. -/
+def estimates (given : Nat) : Except String (List Nat) := do
+  let all := Bits.allOnes 32
+  let start := .of none (registers (.replicate 16 0#64) 2#64 .avx [0x1F80, 0, 0x40400000]) memory [] .avx
+  let paths ← runOne (manual [((1, 0), ⟨all, all, all, all⟩)] .intel) [0x0F#8, 0x53#8, 0xC1#8] (some given) start
+  return (paths.map fun o => (o.regs.vec.get 0#5).toNat % 2 ^ 32).eraseDups
+
+-- 1 / 3 is 0x3EAAAAAB. 0x3EAAA000 is off by less than 1.5 / 2 ^ 12, and 0x3EAA0000 by more.
+#guard (estimates 0x3EAAA000) matches .ok [0x3EAAAAAB, 0x3EAAA000]
+#guard (estimates 0x3EAA0000) matches .ok [0x3EAAAAAB]
+
 end Checks
