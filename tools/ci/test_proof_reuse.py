@@ -159,6 +159,7 @@ class History(unittest.TestCase):
         self.assertEqual((new["merge"], new["parent"], old["merge"]), (last, parent, first))
         self.assertEqual(new["units"], old["units"] + 1)
         self.assertEqual(old["units"], old["reused"])
+        self.assertEqual(old["category"], "docs/tools")  # a quoted name would be "other"
         self.assertEqual(new["reused"], old["units"])
         md = self.cli("--ref", first, "--merges", "1")
         self.assertEqual(md.returncode, 0, md.stderr)
