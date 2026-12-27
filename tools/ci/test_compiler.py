@@ -375,6 +375,9 @@ class FetchMain(unittest.TestCase):
         with zipfile.ZipFile(dest, "w") as archive:
             archive.writestr("rattle", b"the compiler")
 
+    def no_download(self, repo, artifact, dest):
+        self.fail(f"unexpected download of {repo} artifact {artifact}")
+
     def fetch(self, download=None):
         return C.fetch_main(STAMP, self.out, api({7: (RUN, self.listed)}, [of_main()]), download or self.download)
 
@@ -383,13 +386,13 @@ class FetchMain(unittest.TestCase):
         self.assertTrue(os.access(self.out, os.X_OK))
         self.assertEqual(self.out.read_bytes(), b"the compiler")
         self.listed.pop()
-        self.assertEqual(self.fetch(self.fail), (7, self.digest))
+        self.assertEqual(self.fetch(self.no_download), (7, self.digest))
 
     def test_a_pull_request_an_expired_binary_and_a_sum_from_another_run_do_not_count(self):
         runs = {7: (dict(RUN, event="pull_request"), self.listed), 8: (RUN, [self.said, dict(self.binary, expired=True)]),
                 9: (RUN, [self.binary])}
         with self.assertRaisesRegex(ValueError, "no downloadable compiler"):
-            C.fetch_main(STAMP, self.out, api(runs, [of_main(i) for i in runs]), self.fail)
+            C.fetch_main(STAMP, self.out, api(runs, [of_main(i) for i in runs]), self.no_download)
         self.assertFalse(self.out.exists())
 
     def test_a_sum_for_other_bytes_and_a_wrong_archive_leave_no_executable(self):
@@ -411,7 +414,7 @@ class FetchMain(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.fetch(competing_build)
         with self.assertRaisesRegex(ValueError, "leaving it alone"):
-            self.fetch(self.fail)
+            self.fetch(self.no_download)
         self.assertEqual(self.out.read_bytes(), b"local build")
 
 
