@@ -90,5 +90,80 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(check_programs.first_difference(b"a", b"a\nb"), "line 2 is None, not b'b'")
 
 
+class Printing(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="printing test ")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.folder = self.root / "compiler/tests"
+        self.folder.mkdir(parents=True)
+        (self.folder / "stdout").write_bytes(b"ok\n")
+        patcher = patch.object(check_programs, "RATTLE", self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.scratch = self.root / "scratch"
+        self.scratch.mkdir()
+        self.program = self.root / "hello"
+        self.program.write_bytes(b"stand-in")
+        self.builder = unittest.mock.Mock()
+        self.builder.program.return_value = self.program
+
+    def check(self, in_source=False, returncode=0, stdout=b"ok\n"):
+        (self.folder / "BUILD.bazel").write_text(
+            f'printing_test(name="print_me", in_source={in_source!r}, arguments=["one argument"])\n')
+        graph = check_programs.Graph()
+        label = "//compiler/tests:print_me"
+        self.assertTrue(graph.crate(label).is_binary)
+        test = graph.tests[label]
+        with patch.object(check_programs, "run_limited") as run:
+            run.return_value = unittest.mock.Mock(returncode=returncode, stdout=stdout, stderr=b"")
+            check_programs.checks_of(self.builder, test)[label](self.scratch)
+        return run.call_args
+
+    def test_in_source_gets_the_package_and_the_writable_folder_first(self):
+        call = self.check(in_source=True)
+        self.assertEqual(call.kwargs["cwd"], self.folder)
+        self.assertEqual(call.args[0][-2:], [str(self.scratch), "one argument"])
+
+    def test_a_plain_test_gets_no_extra_argument(self):
+        call = self.check()
+        self.assertNotEqual(call.kwargs["cwd"], self.folder)
+        here = call.kwargs["cwd"]
+        self.assertEqual(call.args[0][-2:], [str(here / "compiler/tests/print_me"), "one argument"])
+        self.assertEqual((here / "compiler/tests/stdout").read_bytes(), b"ok\n")
+
+    def test_compare_rejects_a_changed_byte_or_a_nonzero_status(self):
+        for output in [b"ok", b"ok\r\n", b"ok\nmore", b"\xff\n"]:
+            with self.subTest(output=output), self.assertRaises(check_programs.Failure):
+                self.check(in_source=True, stdout=output)
+        with self.assertRaises(check_programs.Failure):
+            self.check(in_source=True, returncode=1)
+
+    def test_a_program_with_more_executables_cannot_pass_on_stdout_alone(self):
+        (self.folder / "runs").mkdir()
+        (self.folder / "runs/another.stdout").touch()
+        with self.assertRaisesRegex(check_programs.Unsupported, "x86-64 Linux executables"):
+            self.check(in_source=True)
+        self.builder.program.assert_not_called()
+
+    def test_a_missing_printed_dependency_fails_instead_of_skipping_the_test(self):
+        (self.folder / "BUILD.bazel").write_text(
+            'printed_crate(name="tables", uses_core=False)\n'
+            'printing_test(name="print_me", deps=[":tables"], uses_core=False)\n')
+        builder = check_programs.Builder(Path(__file__), self.root, 1)
+        builder.graph.read("compiler/tests")
+        test = builder.graph.tests["//compiler/tests:print_me"]
+        with self.assertRaisesRegex(check_programs.Failure, r"//compiler/tests:src/lib\.rt.*generate_sources\.py"):
+            check_programs.check_printing(builder, test, self.scratch)
+        # A different rule using the same builder can still leave this dependency to Bazel.
+        with self.assertRaises(check_programs.Unsupported):
+            builder.crate("//compiler/tests:tables")
+
+    def test_missing_expected_output_is_a_failure(self):
+        (self.folder / "stdout").unlink()
+        with self.assertRaises(check_programs.Failure):
+            self.check(in_source=True)
+
+
 if __name__ == "__main__":
     unittest.main()
