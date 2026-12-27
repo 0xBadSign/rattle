@@ -139,7 +139,7 @@ fn a_wrapped_router_answers_as_the_bare_router_does() {
         assert_eq!(bare, through, "{input}");
         assert!(bare.starts_with("HTTP/1.1 "));
     }
-    assert!(exchange(&wrapped, "POST /hi HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").contains("Allow: GET, PUT\r\n"));
+    assert!(exchange(&wrapped, "POST /hi HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").contains("Allow: GET, PUT, HEAD\r\n"));
 }
 
 #[test]

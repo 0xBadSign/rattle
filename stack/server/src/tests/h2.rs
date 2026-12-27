@@ -532,10 +532,13 @@ fn the_server_answers_errors_as_over_http_1() {
     client.get(1, "/nope").get(3, "/echo/x").get(5, "/boom").get(7, "/hi");
     client.headers(9, &[(":method", "HEAD"), (":scheme", "http"), (":path", "/hi"), (":authority", "a")], true);
     client.get(11, "/nocontent").get(13, "/unchanged");
+    client.headers(15, &[(":method", "PUT"), (":scheme", "http"), (":path", "/hi"), (":authority", "a")], true);
     let out = client.answer(&router);
     assert_eq!(out.on(1).status, 404);
     assert_eq!(out.on(3).status, 405);
     assert_eq!(out.on(3).field("allow"), Some("POST"));
+    assert_eq!(out.on(15).status, 405);
+    assert_eq!(out.on(15).field("allow"), Some("GET, HEAD"));
     // The panic is a 500 on its stream, and the connection goes on.
     assert_eq!(out.on(5).status, 500);
     assert_eq!(out.on(7).text(), "hi");
