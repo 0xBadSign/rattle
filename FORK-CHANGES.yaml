@@ -1969,4 +1969,5 @@ files:
   - {"path": "antt/lib/native/src/Lib.antt", "change": "edited", "why": "Export native.BitEq from the AnTT native library (#132)"}
   - {"path": "rattle/compiler/antt-facade/src/stacks.rs", "change": "edited", "why": "A parser that gets no thread of its own waits for one that runs, instead of aborting (#517)"}
   - {"path": "rattle/library/third_party/rust/std/src/macros.rt", "change": "edited", "why": "`dbg!` prints its place in front, as Rust's does (test added)"}
+  - {"path": "rattle/library/std/src/lang/rust/borrow.rt", "change": "edited", "why": "A `Vec` is borrowed as a slice through its own methods, since `AsSlice` is for any allocator (#786)"}
   - {"path": "rattle/library/std/README.md", "change": "edited", "why": "`dbg!` prints its place now"}
