@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -92,14 +93,21 @@ class Local(unittest.TestCase):
         (root / "rattle/library/std/b.rt").write_text("staged")
         subprocess.run(GIT + ["add", "rattle/library/std/b.rt"], cwd=root, check=True)
         (root / "rattle/tests/x/t.rt").unlink()
-        package = root / "rattle/tests/é"
+        package = root / "rattle/tests/new"
         package.mkdir()
         (package / "BUILD").touch()
         (root / ".git/info/exclude").write_text("ignored.rt\n")
         (root / "rattle/compiler/ignored.rt").touch()
-        here = {"library/std", "tests/x", "tests/é"}
+        here = {"library/std", "tests/x", "tests/new"}
         self.assertEqual(B.local_plan(root, "HEAD")[0].packages["rattle"], here)
         self.assertEqual(B.local_plan(root, "HEAD~1")[0].packages["rattle"], here | {"library/core"})
+
+    def test_a_new_package_with_a_letter_outside_ascii_is_seen_and_selects_everything(self):
+        # git quotes such a path unless it is asked with -z, and a quoted path is in no workspace.
+        package = self.root / "rattle/tests/é"
+        package.mkdir()
+        (package / "BUILD").touch()
+        self.assertIn("rattle/tests/é/BUILD", B.local_plan(self.root, "HEAD")[0].full["rattle"])
 
     def test_a_deleted_build_file_no_longer_claims_the_package(self):
         (self.root / "rattle/tests/x/BUILD.bazel").unlink()
@@ -378,6 +386,18 @@ class Heavy(unittest.TestCase):
     def test_nothing_is_heavy_when_the_closures_are_small(self):
         h, _, _ = B.heavy_targets("digraph mygraph {\n  \"//a:a\" -> \"//b:b\";\n}", ["//a:a", "//b:b"])
         self.assertEqual(h, [])
+
+    def test_the_shards_of_a_pull_request_hold_the_proofs_of_every_workspace(self):
+        # What a change to antt/ reached on 27 December 2026 (run 52134631535): with 16 shards, 5 targets of stack/crypto did not fit.
+        text = (B.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        budget, cap = map(int, re.search(r"--budget (\d+) --max-shards (\d+)", text).groups())
+        heavy = [("rattle", "//big:big_verdict_test")]
+        reached = {"rattle": 304, "stack/crypto": 77, "stack/http": 16}
+        sel = {"tests": [], "proofs": heavy + [(ws, f"//p{i:03}:t") for ws, n in reached.items() for i in range(n)],
+               "heavy": heavy, "notes": [], "errors": [], "reason": "", "full": {}}
+        timings = {"defaults": {"proofs": 100}}
+        self.assertEqual(B.split(sel, timings, budget=budget, cap=cap)["not_run"], [])
+        self.assertEqual(len(B.split(sel, timings, budget=2700, cap=16)["not_run"]), 5)
 
     def test_the_heavy_ones_are_one_shard_of_their_own_with_a_limit_of_their_own_and_it_comes_first(self):
         ws = "rattle"

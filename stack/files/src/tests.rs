@@ -769,10 +769,10 @@ fn a_mounted_folder_is_served_at_any_depth() {
             assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{prefix}: {head}");
             assert_eq!(got, body, "{prefix}");
         }
-        // Still no empty name, and only `GET` is routed.
+        // Still no empty name. The GET route also takes HEAD.
         assert!(fetch(address, "GET", &format!("{prefix}/d//file.txt"), "").0.starts_with("HTTP/1.1 404"));
         let (head, _) = fetch(address, "POST", &format!("{prefix}/{deep}file.txt"), "Content-Length: 0\r\n");
-        assert!(head.starts_with("HTTP/1.1 405") && header(&head, "Allow") == Some("GET"), "{head}");
+        assert!(head.starts_with("HTTP/1.1 405") && header(&head, "Allow") == Some("GET, HEAD"), "{head}");
     }
 }
 
@@ -860,7 +860,7 @@ fn files_are_served_over_a_real_socket_with_etag_range_and_conditions() {
     }
     // Not a method for a file: `server` answers for the routes it has.
     let (head, _) = fetch(address, "POST", "/static/hello.txt", "Content-Length: 0\r\n");
-    assert!(head.starts_with("HTTP/1.1 405") && header(&head, "Allow") == Some("GET"), "{head}");
+    assert!(head.starts_with("HTTP/1.1 405") && header(&head, "Allow") == Some("GET, HEAD"), "{head}");
 }
 
 #[test]

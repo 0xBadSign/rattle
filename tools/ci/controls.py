@@ -641,14 +641,17 @@ CONTROLS = [
     # A large workspace takes every shard, and the targets of the small ones are left out.
     (CI + "bazel_select.py", "min(room - later, math.ceil(total / budget))", "min(room, math.ceil(total / budget))",
      "test_bazel_select", ("test_a_large_workspace_leaves_a_shard_for_each_small_one",
-                           "test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last")),
+                           "test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last",
+                           "test_the_shards_of_a_pull_request_hold_the_proofs_of_every_workspace")),
     # Only Rattle keeps shards back for the workspaces after it: one in the middle takes them, and the last is left out.
     (CI + "bazel_select.py", "min(room - later, math.ceil(total / budget))",
      "min(room - later if ws == reach.RATTLE else room, math.ceil(total / budget))",
-     "test_bazel_select", "test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last"),
+     "test_bazel_select", ("test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last",
+                           "test_the_shards_of_a_pull_request_hold_the_proofs_of_every_workspace")),
     # The heavy shard is not counted in the cap of the shards.
     (CI + "bazel_select.py", "max(0, cap_kind - len(first))", "cap_kind",
-     "test_bazel_select", "test_the_heavy_ones_are_one_shard_of_their_own_with_a_limit_of_their_own_and_it_comes_first"),
+     "test_bazel_select", ("test_the_heavy_ones_are_one_shard_of_their_own_with_a_limit_of_their_own_and_it_comes_first",
+                           "test_the_shards_of_a_pull_request_hold_the_proofs_of_every_workspace")),
     # A test that is only built counts as done.
     (CI + "bazel_select.py", '("testSummary",) if kind == "tests" else ("testSummary", "targetCompleted")', '("testSummary", "targetCompleted")',
      "test_bazel_select", "test_a_test_that_is_only_built_is_not_done"),
@@ -747,7 +750,8 @@ CONTROLS = [
     # What does not fit a shard is dropped without a word.
     (CI + "bazel_select.py", "            else:\n                left.append((ws, l))\n", "            else:\n                pass\n",
      "test_bazel_select", ("test_the_summary_names_what_was_left_out", "test_what_does_not_fit_is_left_out_and_never_dropped_silently",
-                           "test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last")),
+                           "test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last",
+                           "test_the_shards_of_a_pull_request_hold_the_proofs_of_every_workspace")),
     # A target that was never timed is free, so one shard takes everything.
     (CI + "bazel_select.py", '    return float(timings.get("defaults", {}).get(kind, DEFAULT_SECONDS[kind]))', "    return 0.0",
      "test_bazel_select", ("test_a_target_that_was_never_timed_is_not_free", "test_the_longest_measured_prefix_wins",
@@ -755,7 +759,8 @@ CONTROLS = [
                            "test_a_large_workspace_leaves_a_shard_for_each_small_one",
                            "test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last",
                            "test_the_time_of_a_target_itself_wins_over_its_package",
-                           "test_the_slowest_tests_never_meet_in_one_shard")),
+                           "test_the_slowest_tests_never_meet_in_one_shard",
+                           "test_the_shards_of_a_pull_request_hold_the_proofs_of_every_workspace")),
     # The proofs of the compiler are run as plain tests.
     (CI + "bazel_select.py", "                tests += [(ws, l) for l in labels if l not in proved]", "                tests += [(ws, l) for l in labels]",
      "test_bazel_select", ("test_the_members_of_the_proved_set_are_proofs_not_tests", "test_a_change_to_a_build_input_selects_everything",

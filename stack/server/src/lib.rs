@@ -1262,8 +1262,7 @@ fn answer(stream: &mut (impl Read + Write), router: &Router<Handler>, buffer: &m
     if length > MAX_BODY {
         return Ok(Some(Answer { response: Response::text(413, "body too large"), head, keep: false }));
     }
-    let method = if head { "GET" } else { request.method.as_str() };
-    let (found, params) = match router.find(method, &request.path) {
+    let (found, params) = match router.find_request(&request) {
         Found::Route(handler, params) => (handler, params),
         Found::NotFound => return answer(Response::text(404, "not found")),
         Found::NotAllowed(methods) => {

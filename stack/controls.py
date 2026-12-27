@@ -4984,7 +4984,7 @@ CONTROLS = [
      ".iter().rev().fold(handler,", ".iter().fold(handler,",
      "layers_run_in_the_order_added_the_first_outermost"),
     ("middleware", "middleware/src/lib.rs",
-     "if request.method == \"HEAD\" { \"GET\" }", "if false { \"GET\" }",
+     "router.find_request(request)", "router.find(&request.method, &request.path)",
      "a_wrapped_router_answers_as_the_bare_router_does"),
     ("middleware", "middleware/src/lib.rs",
      "\"Allow\", &methods.join(\", \"))", "\"Allow\", &methods.join(\" \"))",

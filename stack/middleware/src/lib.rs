@@ -97,10 +97,8 @@ impl Stack {
 /// What the server does with a request: find its route, or answer 404 or 405
 /// (these two answers must stay the same as `server`'s).
 fn dispatch(router: &Router<Handler>, call: &Call) -> Response {
-    // `HEAD` is routed as `GET`, as the server does.
     let request = call.request;
-    let method = if request.method == "HEAD" { "GET" } else { request.method.as_str() };
-    match router.find(method, &request.path) {
+    match router.find_request(request) {
         Found::Route(handler, params) => handler(&Call { request, params, body: call.body, peer: call.peer }),
         Found::NotFound => Response::text(404, "not found"),
         Found::NotAllowed(methods) => {
