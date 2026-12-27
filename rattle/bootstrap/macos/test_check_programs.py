@@ -212,6 +212,12 @@ class CaseFiles(unittest.TestCase):
         with self.assertRaises(check_programs.Failure):
             self.checks[self.label + "_test"](self.root)
 
+    def test_a_missing_library_filegroup_fails_before_launch(self):
+        (self.root / "library/core/BUILD.bazel").unlink()
+        with self.assertRaisesRegex(check_programs.Failure, "core_files"):
+            self.checks[self.label + "_test"](self.root)
+        self.builder.program.assert_not_called()
+
     def test_invalid_runfile_paths_are_not_staged(self):
         with self.assertRaises(check_programs.Failure):
             check_programs.case_files("//compiler/typeck/tests:../tests/cases/one.rt")

@@ -453,6 +453,47 @@ def run_in_sandbox(program, arguments, folder, sources, scratch, seconds=PRINTIN
     return run.stdout
 
 
+def case_files(label):
+    """The files of one data label, including NAME_files from _export_files in bazel/rules.bzl."""
+    path = path_of(label)
+    if ".." in path.parts or not path.resolve().is_relative_to(RATTLE.resolve()):
+        raise Failure(f"test data outside the workspace: {label}")
+    if path.is_file():
+        return [path]
+    package, _, name = label[2:].partition(":")
+    if name.endswith("_files") and package == "library/" + name.removesuffix("_files"):
+        build = path.parent / "BUILD.bazel"
+        if not build.is_file():
+            raise Failure(f"missing {build} for {label}")
+        files = [build]
+        for folder in ("src", "specs", "lemmas", "proofs"):
+            files += [item for item in (path.parent / folder).rglob("*") if item.is_file()]
+        return files
+    raise Failure(f"missing test data {label}")
+
+
+def check_cases(builder, test, scratch, level):
+    """The program_test in compiler/typeck/tests/defs.bzl runs an existing binary with data and arguments."""
+    given, package = test.attributes, test.label[2:].partition(":")[0]
+    here, temporary = scratch / "runfiles", scratch / "tmp"
+    here.mkdir()
+    temporary.mkdir()
+    for item in given.get("data", []):
+        for file in case_files(absolute(item, package)):
+            if not file.resolve().is_relative_to(RATTLE.resolve()):
+                raise Failure(f"test data outside the workspace: {file}")
+            place = here / file.relative_to(RATTLE)
+            place.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, place)
+    built = builder.crate(absolute(given["program"], package))
+    program = builder.program(built, level)
+    return shown(run_in_sandbox(program, given.get("args", []), here, here, temporary, BUILD_SECONDS), 300)
+
+
+def no_case_interpreter(scratch):
+    raise Unsupported("the interpreter cannot supply the program's runfile arguments")
+
+
 def check_printing(builder, test, scratch):
     """The stdout check in compiler/test-harness/compare.sh. Some programs also make Linux executables."""
     given = test.attributes
@@ -527,44 +568,6 @@ wait $!"""
     expected = find(given["output"]).read_bytes() if given.get("output") else b""
     if output != expected:
         raise Failure(f"{first_difference(output, expected)}; wrote {shown(output, 600)!r}, not {shown(expected, 600)!r}")
-
-
-def case_files(label):
-    """The files of one data label, including NAME_files from _export_files in bazel/rules.bzl."""
-    path = path_of(label)
-    if ".." in path.parts or not path.resolve().is_relative_to(RATTLE.resolve()):
-        raise Failure(f"test data outside the workspace: {label}")
-    if path.is_file():
-        return [path]
-    package, _, name = label[2:].partition(":")
-    if name.endswith("_files") and package == "library/" + name.removesuffix("_files"):
-        files = [path.parent / "BUILD.bazel"]
-        for folder in ("src", "specs", "lemmas", "proofs"):
-            files += [item for item in (path.parent / folder).rglob("*") if item.is_file()]
-        return files
-    raise Failure(f"missing test data {label}")
-
-
-def check_cases(builder, test, scratch, level):
-    """The program_test in compiler/typeck/tests/defs.bzl runs an existing binary with data and arguments."""
-    given, package = test.attributes, test.label[2:].partition(":")[0]
-    here, temporary = scratch / "runfiles", scratch / "tmp"
-    here.mkdir()
-    temporary.mkdir()
-    for item in given.get("data", []):
-        for file in case_files(absolute(item, package)):
-            if not file.resolve().is_relative_to(RATTLE.resolve()):
-                raise Failure(f"test data outside the workspace: {file}")
-            place = here / file.relative_to(RATTLE)
-            place.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(file, place)
-    built = builder.crate(absolute(given["program"], package))
-    program = builder.program(built, level)
-    return shown(run_in_sandbox(program, given.get("args", []), here, here, temporary, BUILD_SECONDS), 300)
-
-
-def no_case_interpreter(scratch):
-    raise Unsupported("the interpreter cannot supply the program's runfile arguments")
 
 
 def check_interpreter(builder, built, test, scratch):
