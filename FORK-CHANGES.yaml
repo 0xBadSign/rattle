@@ -1382,6 +1382,8 @@ files:
   - {"path": "rattle/library/third_party/rust/std/src/sync/once.rt", "change": "edited", "why": "Names that Rust deprecated or moved and keeps, so older code builds"}
   - {"path": "rattle/library/core/proofs/Sequences/Slice/ByWords/Words.antt", "change": "edited", "why": "`read_lanes` cuts its slice by `split_at`, which a `const fn` can call"}
   - {"path": "rattle/library/core/src/array.rt", "change": "edited", "why": "More methods are `const`, as in Rust; `ensures` for `array::from_mut` (#17)"}
+  - {"path": "rattle/library/core/src/array/traits.rt", "change": "edited", "why": "Give and document the array Index and IndexMut contracts for selection, writeback and panics (#448)"}
+  - {"path": "rattle/library/core/tests/operators/src/indexing.rt", "change": "edited", "why": "Total callers read and replace an array element through the traits and keep the other elements (#448)"}
   - {"path": "rattle/library/core/src/cell/plain_cell.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/core/src/char/ascii.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/core/src/char/unicode.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
