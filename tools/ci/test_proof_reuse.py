@@ -145,11 +145,11 @@ class History(unittest.TestCase):
                               encoding="utf-8")
 
     def test_each_merge_uses_its_own_tree_and_first_parent(self):
-        first = self.merge("one", "docs/notes.md", "notes")
+        first = self.merge("one", "docs/café space/notes.md", "notes")
         self.write("rattle/compiler/changed.rt", "between merges")
         self.commit("direct change")
         parent = self.git("rev-parse", "HEAD")
-        last = self.merge("two", "rattle/café space/BUILD.bazel", 'sh_test(name="new")')
+        last = self.merge("two", "rattle/new/BUILD.bazel", 'sh_test(name="new")')
         self.write("rattle/c/BUILD.bazel", "invalid checkout!")
         result = self.cli("--merges", "2", "--json")
         self.assertEqual(result.returncode, 0, result.stderr)
