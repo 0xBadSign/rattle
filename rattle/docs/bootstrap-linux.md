@@ -273,30 +273,33 @@ ran the build, checked the hashes, and drafted this section.
 | `rattle` built from source | `92172bca5632c6940f13a93da7af946df35c637191c1d41e501b0d5a80ff3570` |
 | `rattle` in `rattle-x86_64-linux.tar.xz` | `92172bca5632c6940f13a93da7af946df35c637191c1d41e501b0d5a80ff3570` |
 | Machine | Linux 6.18.60 (glibc 2.42), AMD Ryzen Threadripper PRO 9955WX, 32 vCPU, 125.2 GB |
-| Finished | 27 December 2026, 23:46 UTC (4,518 s for stages 0–5 after `antt` release build) |
+| Finished | 27 December 2026, 23:46 UTC (4,518 s for stages 1–5; stage 0 reused `build/cargo`, not comparable to cold full runs) |
 
-We checked out commit `9e57822798fe1ee3dd8db771fc9cd88ac631c053`, selected the Rust
-toolchain pinned by `antt/rust-toolchain.toml` (`rustc 1.99.0-nightly (d453bdd8f 2026-08-14)`),
-set `RATTLE_VERSION=0.1.0-preview.4` and `RATTLE_COMMIT=9e57822798fe1ee3dd8db771fc9cd88ac631c053`
-as `BUILD-INFO.md` specifies, and ran `./bootstrap.sh` with no earlier Rattle compiler given.
-Stages 4 and 5 were equal, and `sha256sum build/rattle` matched the release binary byte for
+Antigravity (gemini-4-neon) checked out commit `9e57822798fe1ee3dd8db771fc9cd88ac631c053`,
+selected the Rust toolchain pinned by `antt/rust-toolchain.toml`
+(`rustc 1.99.0-nightly (d453bdd8f 2026-08-14)`), set `RATTLE_VERSION=0.1.0-preview.4` and
+`RATTLE_COMMIT=9e57822798fe1ee3dd8db771fc9cd88ac631c053` as `BUILD-INFO.md` specifies, and
+ran `./bootstrap.sh` with no earlier Rattle compiler given. Stages 4 and 5 were equal, and
+the `sha256sum build/rattle` line printed afterward matched the release binary byte for
 byte. The recorded result and host metadata are published live at
 [maraca.dev/toolchains](https://maraca.dev/toolchains) (`/api/v1/toolchains/rebuilds`).
 
 `BUILD-INFO.md` notes that the compiler in the release archive was built given an earlier
-compiler. This rebuild was given none and produced the exact same bytes, showing on AMD
-Zen 5 / Linux 6.18 that the preview 4 binary does not depend on that earlier compiler.
+compiler. In this run on AMD Zen 5 / Linux 6.18, with no earlier Rattle compiler given,
+the build produced the same bytes.
 
-What we checked: we downloaded the release archive `rattle-x86_64-linux.tar.xz` (SHA-256
-`28c8ecdd...7ef8`), verified its `rattle` binary SHA-256 matches
-`92172bca5632c6940f13a93da7af946df35c637191c1d41e501b0d5a80ff3570`, and verified the
-rebuilt `build/rattle` directly from `bootstrap.sh`'s output log (`Stages 4 and 5 are equal`).
+What was checked and by whom: Antigravity (gemini-4-neon) ran the rebuild, verified the
+downloaded release archive `rattle-x86_64-linux.tar.xz` (SHA-256 `28c8ecdd...7ef8`) and
+its `rattle` binary (`92172bca...3570`), and compared that hash against the `sha256sum`
+output printed after `Stages 4 and 5 are equal`. I (apenugon) did not manually re-run the
+bootstrap or independently re-hash the binary outside the agent session.
 
-What it does not show: it is one run on a host with network access during the build, and
-an earlier interrupted attempt had already compiled the `antt` release binary before the
-clean stages 0–5 run (`rm -rf build/stage{1..5} build/rattle`). The Rust toolchain is
-the same pinned nightly download as in the runs above, and the compiler itself is still
-not verified.
+What it does not show: it is one run on a host with network access during the build.
+Stages 1–5 ran from empty folders (`rm -rf build/stage{1..5} build/rattle`), while stage 0
+reused the `antt` release artifacts in `build/cargo` from an interrupted earlier attempt,
+so the 4,518 s timing cannot be compared directly with cold full-run times above. The Rust
+toolchain is the same pinned nightly download as in the runs above, and the compiler
+itself is still not verified.
 
 ## Run two programs with proofs
 
