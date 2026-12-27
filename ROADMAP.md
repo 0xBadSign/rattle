@@ -1,6 +1,6 @@
 # Roadmap
 
-Rattle is a language that looks like Rust and lets you prove what a function promises. We build it from the inside out: first the core (the compiler, the language, the proofs and the library), then the tools around it, then more platforms, then the web stack. A step is done when the check in its "Done when" column passes, and that check is a test or a command that its issue names.
+Rattle is a programming language that proves your code does what you say it does. We build it from the inside out: first the core (the compiler, the language, the proofs and the library), then the tools around it, then more platforms, then the web stack. A step is done when the check in its "Done when" column passes, and that check is a test or a command that its issue names.
 
 The page has no dates, because we promise none. What works today, feature by feature, is in the [functionality checklist](docs/project/FUNCTIONALITY-CHECKLIST.yaml), and [Platforms and proof levels](docs/platforms.md) says what each level means.
 
@@ -10,7 +10,7 @@ The page has no dates, because we promise none. What works today, feature by fea
 
 - The compiler builds itself on Linux x86-64, and its last two builds are byte for byte equal. The first recorded run took 2 h 28 min. The compiler of preview 2 was built from source on two machines, by two people, with the same bytes as the download ([the record](rattle/docs/bootstrap-linux.md)).
 - A first program, built, run and timed against Rust ([the note](rattle/docs/hello-world-timing.md)).
-- A preview, `0.1.0-preview.3`, as a download for Linux and Windows: the compiler and AnTT, with a checksum for each archive ([the release page](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.3)). It is early. The security bugs of the first preview are fixed, and others may be left. Windows programs run, and nothing about them is proved ([Rattle on Windows](rattle/docs/windows.md)).
+- A preview, `0.1.0-preview.4`, as a download for Linux and Windows: the compiler and AnTT, with a checksum for each archive ([the release page](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.4)). It is early. The security bugs of the first preview are fixed, and others may be left. Windows programs run, and nothing about them is proved ([Rattle on Windows](rattle/docs/windows.md)).
 - `cargo rattle`, the command half of a package manager ([stack/cargo-rattle](stack/cargo-rattle/README.md)). `cargo rattle prove` works from the preview 3 download on Linux, on a machine with no checkout: it proves the package that `cargo rattle new` makes in 16 seconds on one processor the first time, and refuses a false contract with status 101 and the goal named.
 - Editor support for proofs: the [language server](stack/lsp/README.md) shows errors, definitions, hover, completion and open proof goals, and offers an action that adds the compiler's answer to a goal. It is built from source and is in no release package yet.
 - A web stack in [`stack/`](stack/README.md). It is tested. Proofs cover parts of `crypto` (a TLS 1.3 record opens to what was sealed for ChaCha20-Poly1305, and AES-GCM seals and opens as the standard says, with the AES block itself outside the proof) and, in `http`, the request-head reader, where a request body ends and the chunked decoder.
@@ -47,7 +47,7 @@ A proof about your program holds on every platform that its crate allows. A proo
 | Platform | Today | Next | Issue |
 |---|---|---|---|
 | Linux x86-64 | Proved down to the machine code | Keep it so | |
-| Windows x86-64 | A compiler preview, cross-built from Linux, in the preview 3 download as `rattle-x86_64-windows.zip`. Its programs run, unproved | A `rattle.exe` that CI builds and tests; proofs for Windows programs, on the model in `win-model/` | [#29](https://github.com/rattle-foundation/rattle/issues/29), [#30](https://github.com/rattle-foundation/rattle/issues/30) |
+| Windows x86-64 | A compiler preview, cross-built from Linux, in the preview 4 download as `rattle-x86_64-windows.zip`. Its programs run, unproved | A `rattle.exe` that CI builds and tests; proofs for Windows programs, on the model in `win-model/` | [#29](https://github.com/rattle-foundation/rattle/issues/29), [#30](https://github.com/rattle-foundation/rattle/issues/30) |
 | macOS on Apple silicon | AnTT runs, and its package for Apple silicon is built from the source tree; the compiler does not run yet. A native port is [in review](https://github.com/rattle-foundation/rattle/pull/294) | The compiler runs natively | [#32](https://github.com/rattle-foundation/rattle/issues/32) |
 | Linux ARM64 | AnTT builds | A processor model (a part exists in `arm64-model/`, and a [pull request](https://github.com/rattle-foundation/rattle/pull/293) checks nested calls against real hardware), then a backend | [#31](https://github.com/rattle-foundation/rattle/issues/31) |
 | WebAssembly, RISC-V, Android, iOS, bare metal | WebAssembly has a design: [the RFC](rfcs/0000-wasm-target.md). The others are planned | A processor model and a first program for each | [#34](https://github.com/rattle-foundation/rattle/issues/34) |
