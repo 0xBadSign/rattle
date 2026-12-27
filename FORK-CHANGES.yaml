@@ -1667,3 +1667,5 @@ files:
   - {"path": "antt/tools/agda2antt/src/sample.rs", "change": "edited", "why": "sample copies the libraries into a new directory of its own"}
   - {"path": "antt/mathlib/DETAILS.md", "change": "edited", "why": "Record a held run after #618 on CPython 3.14.2 with the fork server, and the failing one before it (#616)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`cargo rattle check` gives `rattle lint` the crates that a crate depends on (#215)"}
+  - {"path": "antt/crates/antt-core/src/lib.rs", "change": "edited", "why": "Refuse a leading plus in a size, as `antt check` does"}
+  - {"path": "antt/crates/antt-core/tests/core/honest.rs", "change": "edited", "why": "Test that the three size options refuse a leading plus and still take plain sizes"}
