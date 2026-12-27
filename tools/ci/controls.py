@@ -35,6 +35,10 @@ ORDER_BAD = "      - id: ask\n        env:\n          GH_TOKEN: ${{ github.token
 
 
 CONTROLS = [
+    (CI + "proof_reuse.py", "plan.affected_crates(dirty, graph)", "dirty",
+     "test_proof_reuse", "test_transitive_package_reaches_suite_and_other_workspace"),
+    (CI + "proof_reuse.py", "2 * option(\"optimize_too\")", "option(\"optimize_too\")",
+     "test_proof_reuse", "test_bazel_variants_and_globs"),
     # --- plan.py: the mounts' source must select the AnTT proofs job
     (CI + "plan.py", '"lib": bool(self.antt_lib or self.mounts or self.postgres or self.spec_checks or self.full),', '"lib": bool(self.antt_lib or self.postgres or self.spec_checks or self.full),',
      "test_plan", "test_the_reference_mounts_and_their_source_select_the_library_check_only"),
