@@ -37,3 +37,8 @@ Selection follows packages, not individual functions. It includes the tests, man
 that CI selects, and builds affected library proof crates even if no test uses them. A change to `core` can reach most
 of the tree. There is no CI shard limit or automatic `bazel clean`. A partial query stops the run. A listing or an
 empty selection isn't a proof. This uses your local compiler and Bazel cache, not a freshly bootstrapped compiler.
+
+`--run` leaves jobs, CPU, memory, test retries and proof step caches to your Bazel settings. For example, put
+`build --config=small-disk` in `rattle/user.bazelrc` to drop step caches when disk is tight. Leave it out for
+[rechecking the compiler](../rattle/bootstrap/recheck/README.md). The command still sets `checked=off` so it
+doesn't take prechecked outputs. It checks versioned module locks and leaves ignored ones alone.
