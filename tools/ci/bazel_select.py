@@ -178,12 +178,12 @@ def shard(items, kind, timings, budget=SHARD_SECONDS, cap=None):
 
 # ---- asking Bazel
 
-def bazel_query(expr, cwd, bazel="bazel", *, local=False):
+def bazel_query(expr, cwd, bazel="bazel", *, local_lockfile=None):
     """Labels of a query. A package that does not load is an error of the tree, not an empty answer."""
-    lock = local_lock(cwd) if local else lockfile_flag(cwd)
+    lock = local_lockfile or lockfile_flag(cwd)
     done = subprocess.run([bazel, "query", expr, lock, "--keep_going", "--noshow_progress"], cwd=cwd,
                           capture_output=True, text=True)
-    if done.returncode and (local or done.returncode != 3):
+    if done.returncode and (local_lockfile is not None or done.returncode != 3):
         raise RuntimeError(f"bazel query failed in {cwd} (exit {done.returncode}): {done.stderr[-600:]}")
     errors = [l[:300] for l in done.stderr.splitlines() if l.startswith("ERROR:")][:5] if done.returncode == 3 else []
     return {l for l in done.stdout.splitlines() if l.strip() and not l.startswith(("INFO", "WARNING"))}, errors
@@ -477,8 +477,9 @@ def run_shard(shards_file, kind, index, root, bazel="bazel", runner=subprocess.c
 
 
 def local_lock(cwd):
-    # The stack workspaces don't check in lock files. Even a query in update mode would create one.
-    return "--lockfile_mode=error" if (Path(cwd) / "MODULE.bazel.lock").is_file() else "--lockfile_mode=off"
+    # Check a versioned lock, but neither read nor update one left by a build in a stack workspace.
+    tracked = subprocess.check_output(["git", "ls-files", "--", "MODULE.bazel.lock"], cwd=cwd)
+    return "--lockfile_mode=error" if tracked else "--lockfile_mode=off"
 
 
 def local_plan(root, base):
@@ -514,24 +515,26 @@ def local(root, base, bazel, run, query=bazel_query, runner=subprocess.call):
         if ws in plan.full:
             print(f"{ws}: {plan.full[ws]}")
 
+        lock = local_lock(root / ws)
+
         def ask(expr):
-            return query(expr, root / ws, bazel, local=True)[0]
+            return query(expr, root / ws, bazel, local_lockfile=lock)[0]
 
         if ws == reach.RATTLE:
             # Keep the tests and manual compiler proofs CI runs. Some library proof crates have no
             # test target or dependent executable at all; they must be built directly.
             tests = ask(all_targets if reached == all_targets else f"({reached}) intersect ({all_targets})")
-            groups.append((ws, "test", sorted(tests)))
+            groups.append((ws, "test", sorted(tests), lock))
             libs = f'kind("^_library rule$", filter("^//library/", {reach.affected_rules(plan, ws)}))'
             builds = ask(f'let libs = attr("proves_on_build", "1", attr("proved", "1", {libs})) in '
                          '$libs except attr("tags", "manual", $libs)')
             builds.update(reach.built_not_tested(plan, ws))
         else:
             builds = ask(reached)
-        groups.append((ws, "build", sorted(builds)))
+        groups.append((ws, "build", sorted(builds), lock))
 
     count = 0
-    for ws, verb, labels in groups:
+    for ws, verb, labels, _ in groups:
         for label in labels:
             print(f"{ws}: {verb} {label}")
         count += len(labels)
@@ -543,13 +546,12 @@ def local(root, base, bazel, run, query=bazel_query, runner=subprocess.call):
     status = 0
     with tempfile.TemporaryDirectory() as folder:
         targets = Path(folder) / "targets"
-        for ws, verb, labels in groups:
+        for ws, verb, labels, lock in groups:
             if not labels:
                 continue
             targets.write_text("\n".join(labels) + "\n", encoding="utf-8")
-            flags = TEST_FLAGS if verb == "test" else BUILD_FLAGS
-            code = runner([bazel, verb, *flags, *BAZEL_FLAGS, local_lock(root / ws), "--define=step_caches=drop",
-                           f"--target_pattern_file={targets}"], cwd=root / ws)
+            # Never take prechecked outputs. Leave resources, retries and step caches to the user's rc.
+            code = runner([bazel, verb, *BUILD_FLAGS, lock, f"--target_pattern_file={targets}"], cwd=root / ws)
             if code and not status:
                 status = code
     return status

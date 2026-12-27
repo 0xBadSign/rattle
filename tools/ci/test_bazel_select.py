@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -122,7 +123,7 @@ class Local(unittest.TestCase):
         done = subprocess.CompletedProcess([], 3, "//tests/x:one_test\n", "could not load a package")
         with mock.patch.object(subprocess, "run", return_value=done):
             with self.assertRaisesRegex(RuntimeError, "could not load a package"):
-                B.bazel_query("tests(//...)", self.root / "rattle", local=True)
+                B.bazel_query("tests(//...)", self.root / "rattle", local_lockfile="--lockfile_mode=off")
 
     def test_list_then_run_keeps_every_target_and_the_first_failure(self):
         (self.root / "stack/sample").mkdir(parents=True)
@@ -130,7 +131,7 @@ class Local(unittest.TestCase):
         tests = {f"//tests/x:test_{n}" for n in range(750)}
         calls = []
 
-        def ask(expr, cwd, bazel, *, local):
+        def ask(expr, cwd, bazel, *, local_lockfile):
             if cwd.name == "sample":
                 return {"//:example"}, []
             if "let libs" in expr:
@@ -148,6 +149,36 @@ class Local(unittest.TestCase):
         self.assertEqual(B.local(self.root, "HEAD~1", "bazel", True, ask, run), 7)
         self.assertEqual(calls, [("rattle", "test", tests), ("rattle", "build", {"//library/core:standalone"}),
                                  ("sample", "build", {"//:example"})])
+
+    def test_local_uses_the_developers_resources_and_only_versioned_locks(self):
+        lock = "MODULE.bazel.lock"
+        (self.root / "rattle" / lock).touch()
+        subprocess.run(GIT + ["add", "rattle/" + lock], cwd=self.root, check=True)
+        stack = self.root / "stack/sample"
+        stack.mkdir(parents=True)
+        (stack / "MODULE.bazel").touch()
+        (stack / ".gitignore").write_text("/" + lock + "\n")
+        (stack / lock).write_text("left by an earlier build")
+        seen = set()
+
+        modes = {"rattle": "--lockfile_mode=error", "sample": "--lockfile_mode=off"}
+
+        def ask(expr, cwd, bazel, *, local_lockfile):
+            self.assertEqual(local_lockfile, modes[cwd.name])
+            return {"//:one"}, []
+
+        def run(command, cwd):
+            seen.add((cwd.name, command[1]))
+            self.assertIn(modes[cwd.name], command)
+            self.assertIn("checked=off", command)
+            self.assertIn("--keep_going", command)
+            for flag in command:
+                self.assertFalse(flag.startswith(("--jobs", "--local_resources", "--flaky_test_attempts")), flag)
+                self.assertNotIn("step_caches=", flag)
+            return 0
+
+        self.assertEqual(B.local(self.root, "HEAD", "bazel", True, ask, run), 0)
+        self.assertEqual(seen, {("rattle", "test"), ("rattle", "build"), ("sample", "build")})
 
     def test_docs_alone_need_no_bazel(self):
         (self.root / "README.md").write_text("only docs")
@@ -348,6 +379,18 @@ class Heavy(unittest.TestCase):
     def test_nothing_is_heavy_when_the_closures_are_small(self):
         h, _, _ = B.heavy_targets("digraph mygraph {\n  \"//a:a\" -> \"//b:b\";\n}", ["//a:a", "//b:b"])
         self.assertEqual(h, [])
+
+    def test_the_shards_of_a_pull_request_hold_the_proofs_of_every_workspace(self):
+        # What a change to antt/ reached on 27 December 2026 (run 52134631535): with 16 shards, 5 targets of stack/crypto did not fit.
+        text = (B.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        budget, cap = map(int, re.search(r"--budget (\d+) --max-shards (\d+)", text).groups())
+        heavy = [("rattle", "//big:big_verdict_test")]
+        reached = {"rattle": 304, "stack/crypto": 77, "stack/http": 16}
+        sel = {"tests": [], "proofs": heavy + [(ws, f"//p{i:03}:t") for ws, n in reached.items() for i in range(n)],
+               "heavy": heavy, "notes": [], "errors": [], "reason": "", "full": {}}
+        timings = {"defaults": {"proofs": 100}}
+        self.assertEqual(B.split(sel, timings, budget=budget, cap=cap)["not_run"], [])
+        self.assertEqual(len(B.split(sel, timings, budget=2700, cap=16)["not_run"]), 5)
 
     def test_the_heavy_ones_are_one_shard_of_their_own_with_a_limit_of_their_own_and_it_comes_first(self):
         ws = "rattle"

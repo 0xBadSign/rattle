@@ -212,6 +212,7 @@ fn refused_requests_get_their_status_and_never_reach_a_handler() {
         assert_eq!(status(&out), want, "{}", String::from_utf8_lossy(request));
     }
     assert!(exchange(&router, b"GET /echo/x HTTP/1.1\r\nHost: a\r\n\r\n").contains("Allow: POST\r\n"));
+    assert!(exchange(&router, b"POST /hi HTTP/1.1\r\nHost: a\r\n\r\n").contains("Allow: GET, HEAD\r\n"));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
