@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Writes the input files of every program, the same bytes every time (fixed seeds).
-usage: gen.py OUTDIR [SCALE]   SCALE multiplies every size (default 1.0)."""
-import csv, math, random, struct, sys, os
+"""Writes the input files of every program, the same bytes every time (fixed seeds)."""
+import argparse, csv, math, os, random, struct
 
-out = sys.argv[1]
-scale = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
+ap = argparse.ArgumentParser(description=__doc__)
+ap.add_argument("out", help="directory for the input files")
+ap.add_argument("scale", nargs="?", type=float, default=1.0, help="multiply every size by this factor (default 1.0)")
+args = ap.parse_args()
+out, scale = args.out, args.scale
 os.makedirs(out, exist_ok=True)
 S = lambda n: max(1, int(n * scale))
 
@@ -43,3 +45,10 @@ with open(os.path.join(out, "csv_sales.in"), "w", encoding="ascii", newline="") 
     writer = csv.writer(f)
     for _ in range(S(1_000_000)):
         writer.writerow((r.randrange(8), r.choice(notes), r.randrange(1, 100_000)))
+
+r = random.Random(7)
+paths = ["/catalog", "/search", "/cart", "/checkout", "/static/app.js"]
+with open(os.path.join(out, "lz77.in"), "wb") as f:
+    for i in range(S(400_000)):
+        line = f"{i} GET {r.choice(paths)} HTTP/1.1 {r.choice([200, 200, 304, 404])} {r.randrange(65536)}\n"
+        f.write(line.encode("ascii"))

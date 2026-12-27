@@ -14,7 +14,7 @@ bash run.sh rattle-x86_64-linux out --runs 20
 | `bench.py` | The measuring: builds, sizes, run times, allocator diagnostics, proofs. One command at a time, the order shuffled in every round, a warm-up first |
 | `gen.py` | The input files, from fixed seeds |
 | `report.py` | `results.json` to tables, or to the tables of the web page |
-| `test_bench.py`, `test_report.py` | Driver checks and report tests on made-up results |
+| `test_bench.py`, `test_report.py`, `test_rust.py` | Driver checks, report tests on made-up results and generated input checks |
 | `programs/` | The programs below, `hello` for sizes, and `wordcount_fx` and `wordcount_sip` for diagnostics |
 | `proofs/spikes/` | A package with two functions that have contracts, one with a loop invariant |
 
@@ -24,6 +24,7 @@ The default run also includes these programs. To run a subset, pass `--only csv_
 | Program | Input at the default scale | What it checks or prints |
 |---|---|---|
 | `csv_sales` | 1 million orders with quoted commas, quotes and newlines in notes | Total cents for each of eight regions |
+| `lz77` | 400,000 HTTP log records | LZ77 round trip, original and compressed sizes and a rolling checksum |
 
 What it records: wall clock and CPU time (user plus system) of every run, from `wait4`. It does not record memory: Linux gives a child the peak of the process that started it, so a small program would show the script's. `perf stat` counts instructions and cycles too where the machine lets a program read the processor's counters; virtual machines often don't, and then only time is recorded, and the results file says so. Rust is built the way a user would (`cargo build`, `cargo build --release`) and with the flags the page names. Rattle is built with `rattle build --unproved` and with `-O3`; the proof is timed on its own, with `cargo-rattle prove`. A refused proof stops the script, like a failed build or run.
 
