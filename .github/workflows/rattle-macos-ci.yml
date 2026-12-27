@@ -23,6 +23,12 @@ on:
       - "stack/cargo-rattle/cargo-rattle"
       - "rattle/library/*/src/**"
       - "rattle/bootstrap/macos/**"
+      - "rattle/tests/unproved/BUILD.bazel"
+      - "rattle/tests/unproved/explained.sh"
+      - "rattle/tests/unproved/lints.sh"
+      - "rattle/tests/unproved/levels.sh"
+      - "rattle/tests/unproved/stale.sh"
+      - "rattle/tests/unproved/tables.sh"
       - "rattle/compiler/backend/arm64/**"
       - "rattle/compiler/backend/build/**"
       - "rattle/compiler/cli/**"
@@ -60,9 +66,9 @@ jobs:
       - name: The tests of the Mac scripts
         working-directory: .github/scripts
         run: python3 -B -m unittest test_rattle_macos_verdict test_rattle_macos_package test_rattle_macos_archive
-      - name: The test of the exceptions that name a version of macOS
+      - name: Unit tests of the Mac program runner
         working-directory: rattle/bootstrap/macos
-        run: python3 -B -m unittest test_check_programs
+        run: python3 -B -m unittest test_check_programs test_check_standalone
       - name: The given Linux compiler, by its checksum
         run: |
           mkdir -p "$RUNNER_TEMP/given"

@@ -623,9 +623,36 @@ def check_unit_tests(builder, test, scratch):
     return f"{passed} tests"
 
 
+# These scripts use neither the logic libraries nor the hashes and extra arguments from Bazel.
+STANDALONE = {
+    "//tests/unproved:levels_test": {"program": "levels.sh", "data": ["//library/core:core_files"]},
+    "//tests/unproved:stale_test": {"program": "stale.sh", "data": ["//library/core:core_files"]},
+    "//tests/unproved:tables_test": {"program": "tables.sh", "data": ["//library/core:core_files"]},
+    "//tests/unproved:explained_test": {"program": "explained.sh", "data": ["//library/core:core_files"], "size": "small"},
+    "//tests/unproved:lints_test": {"program": "lints.sh", "size": "small"},
+}
+
+
+def check_standalone(builder, test, scratch):
+    rule = STANDALONE[test.label]
+    expected = dict(rule, name=test.label.partition(":")[2], compiler="//bazel:rattle")
+    if test.attributes != expected:
+        raise Failure(f"{test.label} changed. Check which inputs the script needs on macOS.")
+    script = RATTLE / "tests/unproved" / rule["program"]
+    env = {"RATTLE": str(builder.compiler), "PYTHON": sys.executable, "PATH": os.defpath,
+           "HOME": str(scratch), "TMPDIR": str(scratch)}
+    # rattle/.bazelrc gives small tests 600 seconds and medium (the default) 1800.
+    seconds = 600 if rule.get("size") == "small" else 1800
+    run = run_limited(["/bin/bash", str(script), str(scratch)], seconds, cwd=scratch, env=env)
+    if run.returncode:
+        raise Failure(f"{script.name} exited with {run.returncode}: {shown(run.stdout)}\n{shown(run.stderr)}")
+
+
 def checks_of(builder, test):
     """The names of what a test checks, each with a function that takes a scratch folder."""
     given, label = test.attributes, test.label
+    if test.kind == "logic_test" and label in STANDALONE:
+        return {label: lambda scratch: check_standalone(builder, test, scratch)}
     if test.kind == "printing_test":
         return {label: lambda scratch: check_printing(builder, test, scratch)}
     if test.kind == "errors_test":

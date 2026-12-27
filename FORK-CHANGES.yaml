@@ -1549,4 +1549,6 @@ files:
   - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "Test ARM64 debug flag refusals"}
   - {"path": "rattle/tests/unproved/refusals.sh", "change": "edited", "why": "Include the ARM64 target spellings in the target-list assertion"}
   - {"path": "rattle/tests/unproved/BUILD.bazel", "change": "edited", "why": "Run `arm64_linker_test`, which compares the ARM64 linker at O3 with the same linker at the dev level"}
+  - {"path": "rattle/tests/unproved/tables.sh", "change": "edited", "why": "Count all 64 linker layouts in Bash so a failed seq command cannot skip them."}
+  - {"path": "rattle/tests/unproved/stale.sh", "change": "edited", "why": "Preserve the stale library edits with the Bash and sed shipped on macOS."}
   - {"path": "antt/crates/antt-formats/src/rows.rs", "change": "edited", "why": "Refuse an interface number past u32::MAX and an unknown fixity word (anthropics/rattle#1560, #244)"}

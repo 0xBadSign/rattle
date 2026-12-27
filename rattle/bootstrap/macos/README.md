@@ -56,6 +56,34 @@ workspace and the generated logic tables within one checkout.
 the compiler. To run the separate [refusal tests](../../tests/unproved/refusals.sh),
 put GNU `realpath` on `PATH`. They use `realpath -s`, which macOS lacks.
 
+To check the examples from `--explain` and the compiler's lint messages, run
+
+```sh
+python3 -B "$mac/check_programs.py" --compiler build/rattle \
+    //tests/unproved:explained_test //tests/unproved:lints_test
+```
+
+These two scripts run with the system Bash and a fresh directory for each.
+They check diagnostics. They do not run proofs or need Bazel's logic cache.
+
+To check linking across optimization levels and object table boundaries, run
+
+```sh
+python3 -B "$mac/check_programs.py" --compiler build/rattle \
+    //tests/unproved:levels_test //tests/unproved:tables_test
+```
+
+The first script links an optimized program with development objects. The
+second varies the number of functions from 64 through 127 to move a static
+across the linker's read boundary. Both run the compiler on macOS using its
+default Linux target. Neither runs the linked files or proves the programs.
+
+To check that a rebuilt library invalidates stale objects, run
+
+```sh
+python3 -B "$mac/check_programs.py" --compiler build/rattle //tests/unproved:stale_test
+```
+
 The raw compiler retains the original target default. Pass `--target arm64-macos`
 explicitly or use this wrapper, which selects it by default.
 
