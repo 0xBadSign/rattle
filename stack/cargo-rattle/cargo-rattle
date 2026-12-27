@@ -9614,7 +9614,8 @@ def _load_record(project, target):
         ok = (type(wrapper) is dict and wrapper["project"] == key and wrapper["sha256"] == _seal_of(key, data)
               and type(data) is dict and data["format"] == RECORD_FORMAT and type(data["programs"]) is dict
               and all(type(data[k]) is str and _SUM.fullmatch(data[k]) for k in ("compiler_sha256", "kit_sha256"))
-              and ("reused" not in data or (type(data["reused"]) is int and data["reused"] > 0)))
+              and ("reused" not in data or (type(data["reused"]) is int and data["reused"] > 0))
+              and ("taken" not in data or (type(data["taken"]) is list and all(type(c) is str for c in data["taken"]))))
         for entry in (data["programs"].values() if ok else ()):
             ok = ok and type(entry) is dict and type(entry["verdict"]) is str and _SUM.fullmatch(entry["verdict"]) \
                 and type(entry["crates"]) is list and all(type(c) is str for c in entry["crates"])
@@ -9828,6 +9829,9 @@ def status_report(project, target, everything=False, compiler=None):
     kept = (shared["record"][0] or {}).get("reused", 0) if "record" in shared else 0
     if kept:
         report["reused_steps"] = kept  # only when the last proof took results that an earlier run kept
+    taken = (shared["record"][0] or {}).get("taken") if "record" in shared else None
+    if taken:
+        report["taken_crates"] = taken  # only when the last proof took whole crates from a folder (`--proved`)
     return report
 
 
@@ -9898,6 +9902,10 @@ def status_text(report):
         out.append("the last proof took the results of %d step%s from an earlier run: for a verdict that others "
                    "rely on, run `cargo rattle prove --no-cache`"
                    % (report["reused_steps"], "" if report["reused_steps"] == 1 else "s"))
+    if report.get("taken_crates"):
+        out.append("the last proof took the results of %d crate%s from a folder (`--proved`), and trusts whoever can "
+                   "write to it: %s" % (len(report["taken_crates"]), "" if len(report["taken_crates"]) == 1 else "s",
+                                        ", ".join(report["taken_crates"])))
     out.append("every proof rests on " + report["rests_on"])
     return "\n".join(visible(line) for line in out)
 
@@ -10970,8 +10978,11 @@ class ProveCache:
     @staticmethod
     def for_job(job):
         """The cache of this run, or None where there is none: --no-cache, --recheck (which trusts nothing
-        that was made before), $CARGO_RATTLE_PROVE_CACHE=0, or no folder of the user's to keep it in."""
+        that was made before), --keep-proved (what it keeps must not rest on an earlier run unsaid),
+        $CARGO_RATTLE_PROVE_CACHE=0, or no folder of the user's to keep it in."""
         if getattr(job.args, "no_cache", False) or getattr(job.args, "recheck", False):
+            return None
+        if getattr(job.args, "keep_proved", None) is not None:
             return None
         if os.environ.get("CARGO_RATTLE_PROVE_CACHE") == "0":
             return None
@@ -11161,6 +11172,200 @@ class ProveCache:
             pass
 
 
+# --- the kept results of whole libraries
+#
+# The cache above saves the checking inside a step, and every step still starts. `--keep-proved DIR` keeps what
+# the steps of a library made, and `--proved DIR` takes it in place of those steps. An entry, `DIR/KEY/`, is named by
+# all that the steps read: the compiler, the kit, this script (which says what the steps are), the crate's name, kind
+# and features, the texts that the steps were given (their copies, not the package's folder), and the files of the
+# crates below that they read. Only the verdict reads the rest of what is below, and it always runs.
+#
+# The sums find a file that is damaged, not one that is forged: a verdict over taken results trusts whoever can
+# write to DIR. So it is only ever a folder that the person names, and each place that says `Proved` says it too.
+
+KEPT_FORMAT = 1
+_KEPT_FILE = "result.json"
+
+
+class KeptResults:
+    def __init__(self, job):
+        args = job.args
+        self.job = job
+        self.source = getattr(args, "proved", None)
+        self.dest = getattr(args, "keep_proved", None)
+        self.taken = {}  # {a crate: the names of the files that were put in place}
+        self.foreign = {}  # {a crate that this run proved: [its foreign functions, those that only the list with its
+        # tests has], or None without a whole list}
+        self.rejected = set()  # the keys of the entries that were there and could not be used
+        self.keys = {}  # {a library: its key}
+        for flag, folder in (("--proved", self.source), ("--keep-proved", self.dest)):
+            if folder is None:
+                continue
+            if getattr(args, "recheck", False):
+                die("%s does not go with --recheck, which trusts no earlier result" % flag)
+            if folder == "":
+                die("%s needs a folder" % flag)
+            if _under(Path(os.path.realpath(folder)), Path(os.path.realpath(job.out))):
+                die("%s names a folder in %s, which each `cargo rattle prove` deletes" % (flag, job.path(job.out)))
+        if self.source is not None and getattr(args, "no_cache", False):
+            die("--proved does not go with --no-cache, which proves from nothing")
+        if self.dest is not None:  # now, and not when all is proved
+            try:
+                os.makedirs(self.dest, exist_ok=True)
+            except OSError as e:
+                die("--keep-proved: cannot make the folder %s: %s" % (self.dest, e.strerror or e))
+        if self.source is not None and not os.path.isdir(self.source):
+            die("--proved: %s is not a folder" % self.source)
+        self.script = sha256_file(Path(__file__).resolve()) if self.source or self.dest else None
+
+    @staticmethod
+    def read_above(pc):
+        """The files of a library that the steps of the crates above it read."""
+        return [pc.rti, pc.rtc, pc.contracts] + [Path(str(pc.contracts) + end)
+                                                 for end in (".below", ".layouts", ".records")]
+
+    def key(self, item, tests):
+        """The name of the entry for the library ITEM, its `#[test]` functions proved too or not (`tests`). Every
+        crate below it is in place by now."""
+        job, crate = self.job, item["crate"]
+        folder = crate.folder
+        specs, _, proofs = job.groups(crate)
+        texts = [path for path in map(Path, job.made) if _under(path, folder / "src")] + specs + proofs
+        below = {}
+        for name in job.postorder(crate.name):
+            if name != crate.name and name not in job.kit.library:
+                below[name] = {path.name: job.made[str(path)] for path in self.read_above(job.items[name]["pc"])}
+        data = {"format": KEPT_FORMAT, "script": self.script, "compiler": job.kit.data["compiler_sha256"],
+                "kit": job.kit.json_sha, "crate": crate.name, "root": job.path(crate.root),
+                "features": [str(word) for word in job.feature_flags(crate.name)],
+                "step_limit": getattr(job.args, "step_limit", None), "tests": tests,
+                "deps": item["deps"], "library": item["library"], "below": below,
+                "texts": {path.relative_to(folder).as_posix(): job.made[str(path)] for path in texts}}
+        text = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    def files(self, item):
+        """({name in an entry: path}, the same for those that are there only if a program was proved above)."""
+        pc = item["pc"]
+        needed = {path.name: path for path in self.read_above(pc) + [pc.typing, _exports_of(pc.theorem)]}
+        return needed, {path.name: path for path in (pc.rtb, pc.rtg)}
+
+    def take_proved(self, item):
+        """Puts the kept results of a library in the place of its steps. False: there are none that are whole and
+        for exactly this, and the crate has to be proved."""
+        crate = item["crate"]
+        if crate.kind == "bin" or not (self.source or self.dest):
+            return False
+        tests = not self.job.leaves_tests(crate)
+        key = self.keys[crate.name] = self.key(item, tests)
+        if self.source is None:
+            return False
+        # A proof with the tests stands for one without them too, and never the other way round.
+        return self.take_entry(item, key, tests) or (not tests and self.take_entry(item, self.key(item, True), tests))
+
+    def take_entry(self, item, key, tests):
+        """`take_proved` from the one entry KEY."""
+        crate, entry = item["crate"], Path(self.source) / key
+        if not os.path.lexists(entry):
+            return False
+        needed, more = self.files(item)
+        placed = []
+        try:
+            text = read_regular(entry / _KEPT_FILE, _PROVE_KIT_TEXT)
+            if text is None:
+                raise ValueError("it has no plain %s" % _KEPT_FILE)
+            whole = json.loads(text.decode("utf-8"))
+            data = whole["result"]
+            if whole["sha256"] != _seal_of(key, data) or data["format"] != KEPT_FORMAT or data["crate"] != crate.name:
+                raise ValueError("%s is not as it was written" % _KEPT_FILE)
+            sums, foreign = data["files"], data["foreign"] + (data["foreign_in_tests"] if tests else [])
+            if set(sums) not in (set(needed), set(needed) | set(more)):
+                raise ValueError("it lists other files")
+            for name, path in {**needed, **more}.items():
+                if name not in sums:
+                    continue
+                if not stat.S_ISREG(os.lstat(entry / name).st_mode):
+                    raise ValueError("%s is not a plain file" % name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                placed.append(path)
+                shutil.copyfile(entry / name, path)
+                if _hash_file(path) != sums[name]:  # of the copy, which is what is read from here on
+                    raise ValueError("%s is damaged" % name)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
+            for path in placed:
+                with contextlib.suppress(OSError):
+                    path.unlink()
+            with contextlib.suppress(OSError):  # an empty cache folder would keep the theorem step from its cache
+                _exports_of(item["pc"].theorem).parent.rmdir()
+            self.rejected.add(key)
+            say("Note", "the kept result %s of `%s` is not used, and the crate is proved: %s"
+                % (entry, crate.name, (e.strerror or e) if isinstance(e, OSError) else e), self.job.quiet)
+            return False
+        self.job.check_lock()
+        self.job.note_made([path for path in placed if path != needed[_exports_of(item["pc"].theorem).name]]
+                           + [item["pc"].theorem])  # the theorem is not there: this notes the exports beside it
+        self.job.compiler_foreign += foreign
+        self.taken[crate.name] = set(sums)
+        self.job.say("Taking", "%s v%s, proved by an earlier run" % (crate.name, crate.package.version))
+        return True
+
+    def has_bodies(self, item):
+        return item["pc"].rtb.name in self.taken.get(item["crate"].name, ())
+
+    def keep(self):
+        """Once all is proved and the record is written: keeps the result of each library that this run proved. An
+        entry that is there already is left as it is, so that no later run can replace what an earlier one made. Only
+        one that this run found damaged is replaced."""
+        if self.dest is None:
+            return
+        kept = 0
+        same = self.source is not None and os.path.realpath(self.source) == os.path.realpath(self.dest)
+        for name, key in self.keys.items():
+            entry, foreign = Path(self.dest) / key, self.foreign.get(name)
+            damaged = same and key in self.rejected
+            if name in self.taken or (os.path.lexists(entry) and not damaged):
+                continue
+            if foreign is None:
+                say("Note", "the result of `%s` was not kept: the compiler gave no whole list of its foreign functions"
+                    % name, self.job.quiet)
+                continue
+            needed, more = self.files(self.job.items[name])
+            if all(str(path) in self.job.made for path in more.values()):
+                needed.update(more)
+            # not the process id: two containers that share the folder can have the same one
+            tmp = Path(self.dest) / (".new-%s-%s" % (key, os.urandom(8).hex()))
+            old, made = tmp.with_name(tmp.name + ".old"), False
+            try:
+                if any(str(path) not in self.job.made for path in needed.values()):
+                    raise OSError("a step left no list of the crate's functions")
+                tmp.mkdir()
+                made = True
+                for file, path in needed.items():
+                    shutil.copyfile(path, tmp / file)
+                    if _hash_file(tmp / file) != self.job.made[str(path)]:
+                        raise OSError("%s changed while it was copied" % file)
+                data = {"format": KEPT_FORMAT, "crate": name, "foreign": foreign[0], "foreign_in_tests": foreign[1],
+                        "files": {file: self.job.made[str(path)] for file, path in needed.items()}}
+                (tmp / _KEPT_FILE).write_text(json.dumps({"result": data, "sha256": _seal_of(key, data)},
+                                                         indent=1, sort_keys=True), encoding="utf-8")
+                if damaged and os.path.lexists(entry):
+                    os.rename(entry, old)
+                os.rename(tmp, entry)
+                kept += 1
+            except OSError as e:
+                if not os.path.lexists(entry):  # else another run kept the same one meanwhile
+                    say("Note", "the result of `%s` was not kept: %s" % (name, e.strerror or e), self.job.quiet)
+            finally:
+                if made:
+                    shutil.rmtree(tmp, ignore_errors=True)
+                if old.is_dir() and not old.is_symlink():
+                    shutil.rmtree(old, ignore_errors=True)
+                elif os.path.lexists(old):
+                    with contextlib.suppress(OSError):
+                        old.unlink()
+        self.job.say("Kept", "the results of %d librar%s in %s" % (kept, "y" if kept == 1 else "ies", self.dest))
+
+
 class Prove:
     def __init__(self, args):
         if IS_WINDOWS:  # first, so that no one is asked for a package or a compiler to no end
@@ -11188,6 +11393,7 @@ class Prove:
                         True: self.kit.p("prebuilt", "checked_linux_logic")}
         self.recheck_dir = None
         self.cache = ProveCache.for_job(self)
+        self.kept = KeptResults(self)
         self.items = {}
         self.unsnapped = []
         self.lock = self.outer_lock = None
@@ -11901,6 +12107,7 @@ class Prove:
         where there is none, the proof stands and says that its list may be too short."""
         crate = item["crate"]
         name, library = crate.name, item["library"]
+        found, self.kept.foreign[name] = [], None
         # without the tests and, where they are proved, with them: a `cfg` can leave a function out of either
         for tests in [[]] if self.leaves_tests(crate) else [[], ["--tests"]]:
             out = item["pc"].folder / (name + ".foreign.jsonl")
@@ -11914,14 +12121,18 @@ class Prove:
                 lines = _contract_lines(out.read_text(encoding="utf-8")) if status == 0 else []
                 if not lines or lines[-1]["reason"] != "contracts-finished":
                     raise ValueError("no whole list")
-                self.compiler_foreign += [line["path"] for line in lines if line["reason"] == "function"
-                                          and line["implementation"] == "foreign"]
+                more = [line["path"] for line in lines if line["reason"] == "function"
+                        and line["implementation"] == "foreign"]
+                self.compiler_foreign += more
+                found.append(more)
             except (OSError, ValueError, KeyError, StepTimedOut, SystemExit):
                 self.foreign_unlisted.append(name)
                 return
             finally:  # read, and no part of the proof
                 with contextlib.suppress(OSError):
                     out.unlink()
+        plain, in_tests = found[0], found[1] if len(found) > 1 else []
+        self.kept.foreign[name] = [plain, [path for path in in_tests if path not in plain]]
 
     def leaves_tests(self, crate):
         """Whether the `#[test]` functions of CRATE are not proved: it is of another package than yours, and
@@ -11983,6 +12194,8 @@ class Prove:
                 continue
             done.add(c)
             item = self.items[c]
+            if self.kept.has_bodies(item):
+                continue
             crate, pc = item["crate"], item["pc"]
             self.run_step(["bodies", "--crate-name", c, "--threads", 1, "--output", pc.rtb]
                           + self.feature_flags(c) + self.interface_words(item, codegen=True)
@@ -12169,6 +12382,8 @@ class Prove:
                 self.tests_left.append({"package": name, "tests": count, **({"may_be_more": True} if more else {})})
         for name in order:
             try:
+                if self.kept.take_proved(self.items[name]):
+                    continue
                 self.prove_crate(self.items[name])
             except Refused:
                 self.program_hint(self.items[name]["crate"])
@@ -12183,7 +12398,7 @@ class Prove:
             results.append(self.verdict(self.items[name]))
         used = {below for name, _ in programs for below in self.postorder(name)}
         self.alone = [name for name in order if name not in used]
-        if self.planned != self.ran or self.ran == 0:
+        if self.planned != self.ran or (self.ran == 0 and not self.kept.taken):
             raise Refused("a step did not run")
         self.check_unedited()
         self.check_own()
@@ -12195,6 +12410,7 @@ class Prove:
                     pass
             raise Refused("the proof kit or the compiler changed while the proof ran", _EXIT_EDITED)
         self.write_record(programs, results)
+        self.kept.keep()
         return order, results
 
     def write_record(self, programs, results):
@@ -12221,6 +12437,8 @@ class Prove:
                   "kit_sha256": self.kit.json_sha, "programs": entries}
         if self.cache is not None and self.cache.reused:
             record["reused"] = self.cache.reused  # steps that took what an earlier run kept (see `status`)
+        if self.kept.taken:
+            record["taken"] = sorted(self.kept.taken)  # the crates whose steps did not run (`--proved`)
         self.check_lock()  # the last look: all that the record says was read before it
         tmp = self.out / (RECORD_FILE + ".tmp")
         tmp.write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
@@ -12241,6 +12459,11 @@ class Prove:
                 say("Reused", "what antt kept of %d step%s of an earlier run (for a verdict that others rely on, "
                     "run `cargo rattle prove --no-cache`, which starts from nothing)"
                     % (self.cache.reused, "" if self.cache.reused == 1 else "s"), self.quiet)
+        if self.kept.taken:
+            count = len(self.kept.taken)
+            say("Taken", "from %s, and not proved by this run: %d crate%s (%s). The proof trusts whoever can write "
+                "to that folder" % (self.kept.source, count, "" if count == 1 else "s",
+                                    ", ".join("`%s`" % n for n in sorted(self.kept.taken))), False)
         for r in results:
             say("Made", "the proved program %s" % self.path(r), False)
         active_feats = ["%s: %s" % (n, ", ".join(self.project.crate_features(n)))
@@ -12529,7 +12752,7 @@ class JsonReport:
         self.errors += 1
 
     def finish(self, verdict, exit_status, message=None, assumed=None, may_lack=False, alone=None, tests_not_run=None,
-               tests_not_proved=None, tests_may_be_more=False):
+               tests_not_proved=None, tests_may_be_more=False, taken=None):
         line = {"reason": "prove-finished", "verdict": verdict, "exit_status": exit_status,
                 "goals": self.goals, "errors": self.errors, "message": message}
         if assumed:  # `proved` is up to these: their contracts are axioms (see `status`)
@@ -12538,6 +12761,8 @@ class JsonReport:
             line["assumed_may_lack"] = True
         if alone:  # `proved` says less of these: no program that was proved uses them
             line["alone"] = alone
+        if taken:  # their steps did not run: `proved` trusts the folder that they came from
+            line["taken"] = taken
         if tests_not_run:  # none of them was run
             line["tests_not_run"] = tests_not_run
         if tests_may_be_more:
@@ -13541,14 +13766,15 @@ def _tests_not_run(project):
 
 
 def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed=None, may_lack=False,
-                    alone=None, tests_not_run=None, tests_not_proved=None, tests_may_be_more=False):
+                    alone=None, tests_not_run=None, tests_not_proved=None, tests_may_be_more=False, taken=None):
     """The last line of `--message-format json`, whatever way `prove` ended. A command that stopped before
     its steps (no proof kit, a bad setting) has no job to count with, and still says how it ended."""
     if not wants_json:
         return
     report = job.json if job is not None and job.json is not None else JsonReport(None, str)
     report.finish(verdict, exit_status, message, assumed=assumed, may_lack=may_lack, alone=alone,
-                  tests_not_run=tests_not_run, tests_not_proved=tests_not_proved, tests_may_be_more=tests_may_be_more)
+                  tests_not_run=tests_not_run, tests_not_proved=tests_not_proved, tests_may_be_more=tests_may_be_more,
+                  taken=taken)
 
 
 def _prove_fill(args, job):
@@ -13787,7 +14013,7 @@ def cmd_prove(args):
     job.finish(order, results)  # first: it finds out what the proof takes on trust
     _prove_json_end(job, wants_json, "proved", 0, assumed=job.assumed, may_lack=bool(job.assumed_may_lack),
                     alone=job.alone, tests_not_run=job.tests_not_run, tests_not_proved=job.tests_left,
-                    tests_may_be_more=job.tests_may_be_more)
+                    tests_may_be_more=job.tests_may_be_more, taken=sorted(job.kept.taken))
 
 
 def exit_text(code):
@@ -21145,6 +21371,11 @@ def main():
     p.add_argument("--no-cache", action="store_true", help="start every step from nothing, and keep "
                    "nothing of antt's cache for the next run (the default keeps it, sealed, in your own "
                    "folder: see `clean`)")
+    p.add_argument("--keep-proved", metavar="DIR", help="once all is proved, keep the results of each library that "
+                   "this run proved in DIR, for --proved. Such a run takes nothing from the proof cache")
+    p.add_argument("--proved", metavar="DIR", help="take the results that --keep-proved kept in DIR for a library whose "
+                   "sources, features, compiler, proof kit and crates below are exactly the same, and do not run its "
+                   "steps. The proof then trusts whoever can write to DIR; the program's verdict is always made")
     p.add_argument("--check-kit", action="store_true", help="only check the files of the kit "
                    "against its KIT.json")
     p.add_argument("--step-limit", type=int, metavar="COUNT",

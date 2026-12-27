@@ -60,6 +60,34 @@ is shared, and make a verdict that others rely on with `cargo rattle prove --no-
 from an earlier one, its last lines and `cargo rattle status` say how many steps did. The entries live in
 `proof-cache` beside the records of `status`; delete that folder by hand to forget all of them.
 
+## Taking whole libraries from an earlier run
+
+The cache saves the checking inside a step, and every step still starts. Where the same libraries are proved again
+and again below other programs, `prove` can leave their steps out:
+
+```sh
+cargo rattle prove --keep-proved DIR   # once all is proved, keep the result of each library in DIR
+cargo rattle prove --proved DIR        # take from DIR what fits exactly, and prove the rest
+```
+
+Each library has a folder in `DIR`, named by the SHA-256 of all that its steps read: the compiler, the proof kit,
+`cargo-rattle` itself, the crate's name, features and `--step-limit`, whether its `#[test]` functions are proved too,
+the texts that the steps get, and the interfaces and contracts of the crates below. So folders of several runs can be
+put together in one, and a library with another text, or over a crate with another contract, is proved as usual. An
+entry that is there is never written over, unless the same run was to take it (`--proved` with the same folder) and
+found it damaged. A run with `--keep-proved` takes nothing from the proof cache above, so what it keeps does not rest
+on that. A library that was proved with its `#[test]` functions is also taken where they are left out, and not the
+other way round. One whose foreign functions the compiler does not list whole is not kept, and a note says so. A run that is refused keeps nothing, and a program is never kept: its own
+steps and its verdict over the whole always run. The bodies of a library are kept only by a run that made a program
+above it; where they are missing, only that step runs.
+
+**`--proved` trusts whoever can write to DIR.** The SHA-256 of each file is checked as it is taken, which finds a
+damaged file (the crate is then proved, and a note says so), and not a forged one. So take only from a folder that
+your own runs filled, and never let a run write to it whose packages you do not trust with the others'. The last lines
+of the run, `record.json` (`taken`), `cargo rattle status` and the JSON line `prove-finished` name each crate that was
+taken. The compiler's warnings about such a crate are not printed again. `--proved` does not go with `--no-cache`, and
+neither flag goes with `--recheck`.
+
 Two runs of `prove` can't work in one target folder at the same time: the second one stops at once. A run locks
 `target/prove.lock`, and an empty file in `proof-locks`, beside `proof-cache`, that is still there if you delete
 `target` meanwhile. If its own lock file disappears, a run ends with status 4 and proves nothing: run it again.
