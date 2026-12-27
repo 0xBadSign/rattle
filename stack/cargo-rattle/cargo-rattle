@@ -10325,7 +10325,7 @@ def _hash_file(path):
 # changes in place changes its modification time and its change time (which no program but the clock can set);
 # a file that is replaced has another inode. A file that was young when it was sealed (its times are within
 # `_KIT_SEAL_AGE_NS` of the moment when the listing was made) is never sealed, since a write in the same tick
-# of the clock would not show. `--recheck`, `--no-cache` and `--check-kit` always read and hash everything.
+# of the clock would not show. `--recheck`, `--no-cache`, `--keep-proved` and `--check-kit` always read and hash everything.
 KIT_SEAL_FORMAT = 1
 KIT_SEAL_LEAF = "kit-seal"
 _KIT_SEAL_AGE_NS = 3 * 10**9
@@ -11312,6 +11312,14 @@ class KeptResults:
     def has_bodies(self, item):
         return item["pc"].rtb.name in self.taken.get(item["crate"].name, ())
 
+    def tell_taken(self):
+        """At the end of a run, proved or refused: which crates it did not prove itself."""
+        if self.taken:
+            count = len(self.taken)
+            say("Taken", "from %s, and not proved by this run: %d crate%s (%s). The run trusts whoever can write "
+                "to that folder" % (self.source, count, "" if count == 1 else "s",
+                                    ", ".join("`%s`" % n for n in sorted(self.taken))), False)
+
     def keep(self):
         """Once all is proved and the record is written: keeps the result of each library that this run proved. An
         entry that is there already is left as it is, so that no later run can replace what an earlier one made. Only
@@ -11379,9 +11387,11 @@ class Prove:
         if getattr(args, "release", False):
             die("--release makes no difference to a proof; leave it out")
         say("Checking", "the proof kit of %s" % self.compiler.exe.parent, self.quiet)
-        # --no-cache and --recheck do everything: the kit is read and hashed whole, as it always was
+        # --no-cache and --recheck do everything: the kit is read and hashed whole, as it always was. So it is for
+        # --keep-proved, whose results later runs take
         self.kit = Kit.load(self.compiler, project=self.project,
-                            sealed=not (getattr(args, "no_cache", False) or getattr(args, "recheck", False)))
+                            sealed=not (getattr(args, "no_cache", False) or getattr(args, "recheck", False)
+                                        or getattr(args, "keep_proved", None) is not None))
         self.target = target_dir(self.project, args)
         self.out = self.target / "prove"
         guard(self.project, self.out)
@@ -12132,7 +12142,8 @@ class Prove:
                 with contextlib.suppress(OSError):
                     out.unlink()
         plain, in_tests = found[0], found[1] if len(found) > 1 else []
-        self.kept.foreign[name] = [plain, [path for path in in_tests if path not in plain]]
+        known = set(plain)
+        self.kept.foreign[name] = [plain, [path for path in in_tests if path not in known]]
 
     def leaves_tests(self, crate):
         """Whether the `#[test]` functions of CRATE are not proved: it is of another package than yours, and
@@ -12459,11 +12470,7 @@ class Prove:
                 say("Reused", "what antt kept of %d step%s of an earlier run (for a verdict that others rely on, "
                     "run `cargo rattle prove --no-cache`, which starts from nothing)"
                     % (self.cache.reused, "" if self.cache.reused == 1 else "s"), self.quiet)
-        if self.kept.taken:
-            count = len(self.kept.taken)
-            say("Taken", "from %s, and not proved by this run: %d crate%s (%s). The proof trusts whoever can write "
-                "to that folder" % (self.kept.source, count, "" if count == 1 else "s",
-                                    ", ".join("`%s`" % n for n in sorted(self.kept.taken))), False)
+        self.kept.tell_taken()
         for r in results:
             say("Made", "the proved program %s" % self.path(r), False)
         active_feats = ["%s: %s" % (n, ", ".join(self.project.crate_features(n)))
@@ -13766,7 +13773,7 @@ def _tests_not_run(project):
 
 
 def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed=None, may_lack=False,
-                    alone=None, tests_not_run=None, tests_not_proved=None, tests_may_be_more=False, taken=None):
+                    alone=None, tests_not_run=None, tests_not_proved=None, tests_may_be_more=False):
     """The last line of `--message-format json`, whatever way `prove` ended. A command that stopped before
     its steps (no proof kit, a bad setting) has no job to count with, and still says how it ended."""
     if not wants_json:
@@ -13774,7 +13781,7 @@ def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed
     report = job.json if job is not None and job.json is not None else JsonReport(None, str)
     report.finish(verdict, exit_status, message, assumed=assumed, may_lack=may_lack, alone=alone,
                   tests_not_run=tests_not_run, tests_not_proved=tests_not_proved, tests_may_be_more=tests_may_be_more,
-                  taken=taken)
+                  taken=sorted(job.kept.taken) if job is not None else None)
 
 
 def _prove_fill(args, job):
@@ -13994,6 +14001,8 @@ def cmd_prove(args):
                 args.fill = False  # the run that counts is an ordinary one
                 return _prove_filled(args, job.project.folder / "proofs", *filled)
         print("error: %s, so nothing is proved" % why, file=sys.stderr)
+        if job is not None:
+            job.kept.tell_taken()
         if job is not None and job.step_failed and job.json is None and not job.older_compiler:
             print("help: change the code, its contract or proofs/, then run `cargo rattle prove` again",
                   file=sys.stderr)
@@ -14013,7 +14022,7 @@ def cmd_prove(args):
     job.finish(order, results)  # first: it finds out what the proof takes on trust
     _prove_json_end(job, wants_json, "proved", 0, assumed=job.assumed, may_lack=bool(job.assumed_may_lack),
                     alone=job.alone, tests_not_run=job.tests_not_run, tests_not_proved=job.tests_left,
-                    tests_may_be_more=job.tests_may_be_more, taken=sorted(job.kept.taken))
+                    tests_may_be_more=job.tests_may_be_more)
 
 
 def exit_text(code):
@@ -21374,8 +21383,8 @@ def main():
     p.add_argument("--keep-proved", metavar="DIR", help="once all is proved, keep the results of each library that "
                    "this run proved in DIR, for --proved. Such a run takes nothing from the proof cache")
     p.add_argument("--proved", metavar="DIR", help="take the results that --keep-proved kept in DIR for a library whose "
-                   "sources, features, compiler, proof kit and crates below are exactly the same, and do not run its "
-                   "steps. The proof then trusts whoever can write to DIR; the program's verdict is always made")
+                   "sources, features, compiler, proof kit and crates below are exactly the same, and leave out its "
+                   "proof steps. The proof then trusts whoever can write to DIR; the program's verdict is always made")
     p.add_argument("--check-kit", action="store_true", help="only check the files of the kit "
                    "against its KIT.json")
     p.add_argument("--step-limit", type=int, metavar="COUNT",

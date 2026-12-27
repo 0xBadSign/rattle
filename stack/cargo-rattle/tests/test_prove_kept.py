@@ -123,6 +123,29 @@ class Taking(KeptBase):
         self.assertEqual(self.record(second)["taken"], ["low", "mid"])
         self.assertEqual(self.record(first)["programs"]["app"], self.record(second)["programs"]["app"])
 
+    def test_a_refused_run_names_the_taken_crates_too(self):
+        pkg = self.project()
+        self.keep(pkg)
+        self.exec.fail_on = "verdict"
+        status, out, err = self.take(pkg, "--message-format", "json", ok=False)
+        self.assertNotEqual(status, 0)
+        end = json.loads(out.splitlines()[-1])
+        self.assertEqual((end["verdict"], end["taken"]), ("refused", ["low", "mid"]))
+        self.assertIn("2 crates (`low`, `mid`)", err)
+        self.assertNotIn("Proved", err)
+
+    def test_an_entry_that_lists_a_file_elsewhere_opens_nothing(self):
+        pkg = self.project()
+        self.keep(pkg)
+        entry = self.entries()["low"]
+        whole = json.loads((entry / "result.json").read_text())
+        whole["result"]["files"]["../../x"] = "0" * 64
+        whole["sha256"] = cargo_rattle._seal_of(entry.name, whole["result"])
+        (entry / "result.json").write_text(json.dumps(whole))
+        _, _, err = self.take(pkg)
+        self.assertIn("it lists other files", err)
+        self.assertEqual(self.exec.proved(), ["app", "low"])
+
     def test_without_the_flags_nothing_is_said_or_written(self):
         pkg = self.project()
         _, out, err = self.run_prove(pkg, "--message-format", "json")
@@ -373,6 +396,18 @@ class Keeping(KeptBase):
         self.assertNotIn("Reused", err)
         self.assertNotIn("reused", self.record(pkg))
         self.assertEqual(sorted(self.entries()), ["low", "mid"])
+
+    def test_the_kit_is_read_whole_for_what_is_kept(self):
+        pkg, load, sealed = self.project(), cargo_rattle.Kit.load, []
+
+        def spy(*args, **more):
+            sealed.append(more["sealed"])
+            return load(*args, **more)
+        with mock.patch.object(cargo_rattle.Kit, "load", spy):
+            self.run_prove(pkg)
+            self.run_prove(pkg, "--keep-proved", str(self.dir))
+            self.take(pkg)
+        self.assertEqual(sealed, [True, False, True])
 
     def test_what_was_taken_is_not_kept_again(self):
         pkg = self.project()
