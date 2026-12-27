@@ -376,6 +376,67 @@ class AddAndUpdateResolverTests(unittest.TestCase):
             manifest = json.loads((prog / "Rattle.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["packages"]["ascii"]["version"], "0.2.1")
 
+    def test_update_never_downgrades_to_older_addressed_backport_and_terminates(self):
+        """@AlxcBTW review: never downgrade 0.2.5 (no `from`) to older 0.2.1 (with `from`),
+        and terminate cleanly when a second holder requires 0.2.5."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index = root / "index"
+            write_index_pkg(index, "ascii", [
+                make_version_record("ascii", "0.2.5", from_addr=None, sha="5" * 64),
+                make_version_record("ascii", "0.2.1", from_addr="github.com/someone/ascii", sha="1" * 64),
+            ])
+            write_index_pkg(index, "alpha", [
+                make_version_record(
+                    "alpha",
+                    "0.1.0",
+                    from_addr="github.com/a/alpha",
+                    requires={"ascii": {"version": "0.2.1", "from": "github.com/someone/ascii"}},
+                    sha="2" * 64,
+                ),
+            ])
+            write_index_pkg(index, "beta", [
+                make_version_record(
+                    "beta",
+                    "0.1.0",
+                    from_addr="github.com/b/beta",
+                    requires={"ascii": "0.2.5"},
+                    sha="3" * 64,
+                ),
+            ])
+
+            # Case 1: single holder (alpha) with ascii 0.2.5 listed must refuse, not downgrade.
+            prog1 = root / "app1"
+            prog1.mkdir()
+            (prog1 / "Rattle.json").write_text(json.dumps({"packages": {}}) + "\n", encoding="utf-8")
+            for pkg in ("ascii@0.2.5", "alpha"):
+                code, out, err = run_cli("add", pkg, "--index", str(index), cwd=prog1)
+                self.assertEqual(code, 0, out + err)
+            code, out, err = run_cli("update", "--index", str(index), cwd=prog1)
+            self.assertNotEqual(code, 0)
+            self.assertIn("github.com/someone/ascii", out + err)
+            self.assertIn("no `from` address", out + err)
+            manifest1 = json.loads((prog1 / "Rattle.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest1["packages"]["ascii"]["version"], "0.2.5")
+
+            # Case 2: alpha (wants 0.2.1 with `from`) + beta (wants 0.2.5) must refuse quickly,
+            # never oscillating between 0.2.1 and 0.2.5.
+            prog2 = root / "app2"
+            prog2.mkdir()
+            (prog2 / "Rattle.json").write_text(json.dumps({"packages": {}}) + "\n", encoding="utf-8")
+            for pkg in ("ascii@0.2.5", "alpha", "beta"):
+                code, out, err = run_cli("add", pkg, "--index", str(index), cwd=prog2)
+                self.assertEqual(code, 0, out + err)
+            env = os.environ.copy()
+            env.pop("RATTLE_COMPILER", None)
+            proc = subprocess.run(
+                [sys.executable, str(CARGO_RATTLE), "update", "--index", str(index)],
+                cwd=str(prog2), capture_output=True, text=True, env=env, timeout=5,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("github.com/someone/ascii", proc.stdout + proc.stderr)
+            self.assertIn("no `from` address", proc.stdout + proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

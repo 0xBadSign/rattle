@@ -5320,20 +5320,27 @@ class _Resolver:
                             unchecked.add((who, dep, want_from))
                             continue
                         if want_from is not None and dep in chosen:
-                            rec = _release(self.known.package(dep), chosen[dep])
+                            file = self.known.package(dep)
+                            rec = _release(file, chosen[dep])
                             rec_from = rec.get("from") if rec is not None else None
-                            if rec_from != want_from:
-                                if dep in self.pins:
-                                    return holder, (
-                                        "%s requires %s from %s, while the index lists %s %s under %s"
-                                        % (who, dep, q(want_from), dep, chosen[dep],
-                                           q(rec_from) if rec_from is not None else "no `from` address"))
-                                # Fall through to candidate search: a newer compatible release
-                                # of a movable dependency may carry the expected `from`.
-                            else:
+                            if rec_from == want_from:
                                 continue
-                        else:
-                            continue
+                            if dep not in self.pins and file is not None:
+                                newer = [v for v in file.versions if _usable(file, v)
+                                         and (dep, v) not in self.excluded
+                                         and _number(v) > _number(have)
+                                         and version_satisfies(v, want) is True
+                                         and _same_line(v, have)
+                                         and _release(file, v).get("from") == want_from]
+                                if newer:
+                                    chosen[dep] = min(newer, key=_number)
+                                    changed = True
+                                    continue
+                            return holder, (
+                                "%s requires %s from %s, while the index lists %s %s under %s"
+                                % (who, dep, q(want_from), dep, chosen[dep],
+                                   q(rec_from) if rec_from is not None else "no `from` address"))
+                        continue
                     if dep in self.fixed or dep in self.pins:
                         return holder, "%s requires %s %s, and %s stays at %s" % (
                             who, dep, want, dep, have)
