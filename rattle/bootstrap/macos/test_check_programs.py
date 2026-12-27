@@ -3,6 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """What check_programs.py decides without a compiler."""
 from pathlib import Path
+import errno
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -118,7 +121,32 @@ class Printing(unittest.TestCase):
         with patch.object(check_programs, "run_limited") as run:
             run.return_value = unittest.mock.Mock(returncode=returncode, stdout=stdout, stderr=b"")
             check_programs.checks_of(self.builder, test)[label](self.scratch)
+        command = run.call_args.args[0]
+        self.assertEqual(command[0], "/usr/bin/sandbox-exec")
+        self.assertIn("-f", command)
+        self.assertEqual(command[command.index("-f") + 1], str(check_programs.MACOS / "printing.sb"))
         return run.call_args
+
+    @unittest.skipUnless(sys.platform == "darwin", "uses the macOS sandbox")
+    def test_printing_can_write_only_in_scratch_and_cannot_bind_a_socket(self):
+        source = Path(__file__).parent / "tests/printing_sandbox.c"
+        probe = self.root / "probe"
+        subprocess.run(["/usr/bin/cc", str(source), "-o", str(probe)], check=True, timeout=60)
+        sibling = self.root / "scratch sibling"
+        sibling.mkdir()
+        folders = (self.scratch, self.folder, sibling)
+
+        # Check all three locations and the loopback bind before applying the profile.
+        control = [str(folder / "control") for folder in folders]
+        self.assertEqual(subprocess.check_output([str(probe), *control], cwd=self.folder, timeout=10), b"0 0 0 0\n")
+
+        markers = [folder / "marker" for folder in folders]
+        output = check_programs.run_in_sandbox(probe, list(map(str, markers)), self.folder, self.folder, self.scratch)
+        inside, sources, outside, network = map(int, output.split())
+        self.assertEqual(inside, 0)
+        for operation, result in (("source", sources), ("sibling", outside), ("bind", network)):
+            self.assertIn(result, (errno.EPERM, errno.EACCES), operation)
+        self.assertEqual([p.exists() for p in markers], [True, False, False])
 
     def test_in_source_gets_the_package_and_the_writable_folder_first(self):
         call = self.check(in_source=True)
