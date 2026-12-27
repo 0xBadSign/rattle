@@ -170,7 +170,7 @@ class StepBehavior(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             tmp = Path(t)
             gh = tmp / "gh"
-            gh.write_text("#!/bin/bash\n" + gh_body + "\n", encoding="utf-8", newline="\n")
+            gh.write_text("#!/usr/bin/env bash\n" + gh_body + "\n", encoding="utf-8", newline="\n")
             os.chmod(gh, 0o755)
             summary = tmp / "summary"
             summary.write_text("", encoding="utf-8")
@@ -311,7 +311,7 @@ exit 1
             stderr_file.write_text(stderr, encoding="utf-8", newline="\n")
             py = tmp / "python3"
             py.write_text(
-                f'#!/bin/bash\ncat "{stdout_file.as_posix()}"\ncat "{stderr_file.as_posix()}" >&2\nexit {compiler_exit}\n',
+                f'#!/usr/bin/env bash\ncat "{stdout_file.as_posix()}"\ncat "{stderr_file.as_posix()}" >&2\nexit {compiler_exit}\n',
                 encoding="utf-8",
                 newline="\n",
             )
@@ -384,11 +384,11 @@ exit 1
             tmp = Path(t)
             log = tmp / "nightly.log"
             py = tmp / "python3"
-            py.write_text(f'#!/bin/bash\necho "$@" >> "{log.as_posix()}"\n', encoding="utf-8", newline="\n")
+            py.write_text(f'#!/usr/bin/env bash\necho "$@" >> "{log.as_posix()}"\n', encoding="utf-8", newline="\n")
             os.chmod(py, 0o755)
             if perf_body is not None:
                 perf = tmp / "perf"
-                perf.write_text("#!/bin/bash\n" + perf_body + "\n", encoding="utf-8", newline="\n")
+                perf.write_text("#!/usr/bin/env bash\n" + perf_body + "\n", encoding="utf-8", newline="\n")
                 os.chmod(perf, 0o755)
             out = tmp / "output"
             out.write_text("", encoding="utf-8")
@@ -442,7 +442,7 @@ exit 1
             tmp = Path(t)
             log = tmp / "lanes.log"
             py = tmp / "python3"
-            py.write_text(f'#!/bin/bash\necho "$@" >> "{log.as_posix()}"\n', encoding="utf-8", newline="\n")
+            py.write_text(f'#!/usr/bin/env bash\necho "$@" >> "{log.as_posix()}"\n', encoding="utf-8", newline="\n")
             os.chmod(py, 0o755)
             env = dict(
                 os.environ,
