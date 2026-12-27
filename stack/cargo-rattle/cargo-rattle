@@ -20724,19 +20724,77 @@ def installed_sha256(folder):
 
 
 def _compiler_exe(folder):
-    """The compiler in a compiler package: `rattle`, or `rattle.exe` on Windows."""
+    """The compiler in a compiler package: `rattle`, or `rattle.exe` on Windows.
+
+    By `os.path.isfile`, as `which_on_path` does and for the reason written there: `Path.is_file()`
+    raises where a folder cannot be searched up to 3.13, and answers `False` from 3.14. Either way
+    the caller learns "absent" about a file it was never allowed to look at.
+    """
     for name in (("rattle.exe", "rattle") if IS_WINDOWS else ("rattle",)):
-        if (folder / name).is_file():
+        if os.path.isfile(folder / name):
             return folder / name
     return None
 
 
+def _unsearchable(folder):
+    """The outermost folder on the way to `folder`'s parts that cannot be searched, or None.
+
+    By `os.access`, which asks whether the walk may pass, rather than by a read, which is the thing
+    that cannot be done. By `os.path.isdir` to match the read in `_compiler_exe`, though here the
+    two spellings cannot differ: the loop returns at the outermost folder that refuses, so every
+    folder it asks about has searchable ancestors and `Path.is_dir()` would not raise either.
+
+    Every folder above `folder` is asked, not only `folder` and its `std/`. The path arrives
+    absolute, from `--compiler` or from a toolchain, so nothing walked down to it and a refusal
+    above it was never met; a complete package under a shut parent was answered "it has no
+    `rattle`" about files that were on the disk. Outermost first, because that is the folder whose
+    mode has to change.
+
+    `os.path.abspath` and not `resolve()`, which raises a `RuntimeError` on a link that points at
+    itself up to 3.12, where `main` catches only `OSError`.
+
+    On Windows this answers None for anything that exists: `os_access_impl` there reads only the
+    bit `W_OK` stands for, so `X_OK` is never consulted. The refusal this names cannot be seen.
+    """
+    here = Path(os.path.abspath(folder))
+    for path in list(reversed(here.parents)) + [here, here / "std"]:
+        if os.path.isdir(path) and not os.access(path, os.X_OK):
+            return path
+    return None
+
+
 def _compiler_problem(folder):
-    """Why `folder` is not a compiler package, or None."""
+    """Why `folder` cannot be used as a compiler package, or None.
+
+    Each message names what is absent, and does not name a part that is there. The test was an
+    `or` while the message said `and`, so a folder holding one of the two parts was told it held
+    neither; and a part under a folder that cannot be searched reads as absent, so the same
+    sentence was printed about files that were there -- or, up to 3.13, `Path.is_file()` raised
+    and the command ended in a traceback. A folder that refuses is reported as refusing rather
+    than as empty.
+
+    The refusal is reported before the absences, so a shut `std/` hides a `rattle` that is
+    genuinely gone, and the reader meets a second refusal after opening the folder. Naming what
+    cannot be read is the lesser of the two, because the other answer would be a guess.
+    """
     exe = _compiler_exe(folder)
-    if exe is None or not (folder / "std" / "std.rti").is_file():
-        return "it has no `rattle` and `std/std.rti`"
-    if not os.access(exe, os.X_OK):
+    has_std = os.path.isfile(folder / "std" / "std.rti")
+    if exe is None or not has_std:
+        shut = _unsearchable(folder)
+        if shut is not None:
+            return "`%s` cannot be searched, so what it holds cannot be read" % shut
+    if exe is None and not has_std:
+        return "it has no `rattle` and no `std/std.rti`"
+    if exe is None:
+        return "it has no `rattle`"
+    if not has_std:
+        return "it has no `std/std.rti`"
+    # Not on Windows, where `os.access` reads only the bit `W_OK` stands for, against
+    # FILE_ATTRIBUTE_READONLY, so the answer there is about writing rather than running.
+    # `find_program` skips it on Windows too, though it does not say why. What a real Windows host
+    # answers is not measured here: the test that showed this sets `IS_WINDOWS` and runs on a POSIX
+    # machine, where the mode is real.
+    if not IS_WINDOWS and not os.access(exe, os.X_OK):
         return "its `rattle` is not executable"
     return None
 
