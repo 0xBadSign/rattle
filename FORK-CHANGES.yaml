@@ -1410,6 +1410,14 @@ files:
   - {"path": "rattle/library/third_party/once_cell/core/src/cell/once_cell.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/third_party/postgresql/core/src/str/utf8/automaton.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/third_party/rust/alloc/src/vec.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
+  - {"path": "rattle/library/third_party/rust/alloc/src/vec.rt", "change": "edited", "why": "Construct an empty Vec without calling its allocator and make slice access total (#448)"}
+  - {"path": "rattle/library/alloc/src/vec/bounds.rt", "change": "edited", "why": "Specify indexed reads and writes for Vec with any allocator (#448)"}
+  - {"path": "rattle/library/alloc/specs/Allows.antt", "change": "edited", "why": "Keep generic indexing confined and remove the heap abort allowance from Vec::new_in (#448)"}
+  - {"path": "rattle/library/alloc/README.md", "change": "edited", "why": "Replace the old Vec::new_in abort warning with its proved guarantee (#448)"}
+  - {"path": "rattle/library/alloc/proofs/Vec/Empty.antt", "change": "edited", "why": "Transfer the supplied allocator into the empty Vec with a zero-capacity buffer (#448)"}
+  - {"path": "rattle/library/alloc/proofs/Vec/Answers.antt", "change": "edited", "why": "Use unconditional termination of slice access when cloning a Vec (#448)"}
+  - {"path": "rattle/library/alloc/proofs/Lib.antt", "change": "edited", "why": "Export the proof of the shared empty Vec constructor (#448)"}
+  - {"path": "rattle/library/arena/tests/vector/src/main.rt", "change": "edited", "why": "Prove generic construction and indexing on vectors allocated in an arena (#448)"}
   - {"path": "rattle/library/third_party/rust/core/src/alloc/layout.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/third_party/rust/core/src/cell/ref_cell.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/third_party/rust/core/src/char.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
