@@ -87,6 +87,13 @@ KNOWN_TEST_FAILS=(
 # folder:crate_name:dependencies (comma separated crate names), in build order: the list of test.sh
 CRATES=()
 while IFS=: read -r folder name deps; do CRATES+=("$folder:$name:$deps"); done < <(sed -n '/^CRATES=(/,/^)/p' test.sh | grep '"' | tr -d ' "')
+# crypto calls foreign on Windows alone. On a Mac foreign holds the calls to AppKit and WebKit, which Rattle does not
+# build yet (they need statics in `extern` blocks), so there crypto and the crates that use it are built without it.
+if [ "$(uname -s)" = Darwin ]; then
+  for i in "${!CRATES[@]}"; do
+    [ "${CRATES[i]}" != crypto:crypto:foreign ] || CRATES[i]=crypto:crypto:
+  done
+fi
 
 if [ $# -lt 1 ] || [ ! -x "$1/rattle" ] || [ ! -f "$1/std/std.rti" ]; then
   echo "usage: rattle.sh PACKAGE [CRATE...]   (PACKAGE holds rattle and std/)" >&2
