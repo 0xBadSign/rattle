@@ -250,7 +250,9 @@ own with no Rattle compiler, on an AMD EPYC 9B45.
 What I checked myself: I downloaded the archive of the release (SHA-256 `4da9a5f0...ff5c`,
 as on the release page), and its `rattle` has the sum above. For the rebuild I read the
 result that the registry recorded, not the log of the run. The registry does not publish
-that log, and its page does not say how long the run took.
+that log, and its page does not say how long the run took. The container, the steps in it
+and the size of the machine come from the registry's build script and configuration. These
+are not public either, so nobody outside can check them.
 
 What it does not show: it is one run. The Rust toolchain is the same download as in the
 runs above, so this says nothing about that toolchain. The container had network during
