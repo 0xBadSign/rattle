@@ -323,8 +323,10 @@ for spec in "${CRATES[@]}"; do
   if reason=$(listed "$name" "${KNOWN_LIBRARY[@]}"); then
     [ "$lib" = failed ] || problem "$name: listed in KNOWN_LIBRARY, but its library is $lib: delete the line if it builds ($reason)"
   else
-    # a crate that is blocked by one that does not build is no news: the one below is judged on its own
+    # In a run of every crate, one that is blocked by another is no news: the one below is judged on its own. A run of
+    # named crates judges those alone, so there it is an error: nothing of the crate was tested.
     [ "$lib" = failed ] && problem "$name: the library does not build and is not listed: $(first_error "$out/log/$name.lib.log")"
+    [[ -n ${want// /} && $lib == blocked:* ]] && problem "$name: not built, since ${lib#blocked:} did not build, so no test of it ran"
   fi
   if [ "$lib" = ok ]; then
     if reason=$(listed "$name" "${KNOWN_TESTS_DO_NOT_BUILD[@]}"); then
