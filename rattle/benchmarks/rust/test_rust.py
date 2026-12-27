@@ -18,3 +18,7 @@ class Inputs(unittest.TestCase):
             self.assertEqual(len(logs), 4)
             for i, line in enumerate(logs):
                 self.assertRegex(line, rb"^%d GET /\S+ HTTP/1\.1 (200|304|404) \d+$" % i)
+            paths = (Path(tmp) / "glob_match.in").read_text(encoding="ascii").splitlines()
+            self.assertEqual(len(paths), 6)
+            for i, path in enumerate(paths):
+                self.assertRegex(path, r"^[a-z]+/%d[/.]" % i)

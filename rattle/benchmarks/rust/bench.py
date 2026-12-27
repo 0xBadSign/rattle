@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROGRAMS = ["sha256", "sieve", "matmul", "nbody", "sort", "wordcount", "binary_trees", "numbers",
-            "csv_sales", "lz77"]
+            "csv_sales", "lz77", "glob_match"]
 LIBS = "core,os,access,heap,global,alloc,std"
 V3 = "-C target-cpu=x86-64-v3"
 CHECKED = " -C overflow-checks=on -C panic=abort"

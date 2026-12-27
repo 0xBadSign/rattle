@@ -52,3 +52,10 @@ with open(os.path.join(out, "lz77.in"), "wb") as f:
     for i in range(S(400_000)):
         line = f"{i} GET {r.choice(paths)} HTTP/1.1 {r.choice([200, 200, 304, 404])} {r.randrange(65536)}\n"
         f.write(line.encode("ascii"))
+
+r = random.Random(8)
+patterns = ["lib/{}/src/main.rs", "docs/{}/guide-07.md", "logs/{}/data/2025-12.csv", "images/{}.png",
+            "lib/{}/src/main.rst", "docs/{}/guide-109.md", "logs/{}/data/1999-12.csv", "cache/{}.tmp"]
+with open(os.path.join(out, "glob_match.in"), "wb") as f:
+    for i in range(S(600_000)):
+        f.write((r.choice(patterns).format(i) + "\n").encode("ascii"))
