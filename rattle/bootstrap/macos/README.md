@@ -78,6 +78,12 @@ second varies the number of functions from 64 through 127 to move a static
 across the linker's read boundary. Both run the compiler on macOS using its
 default Linux target. Neither runs the linked files or proves the programs.
 
+To check that a rebuilt library invalidates stale objects, run
+
+```sh
+python3 -B "$mac/check_programs.py" --compiler build/rattle //tests/unproved:stale_test
+```
+
 The raw compiler retains the original target default. Pass `--target arm64-macos`
 explicitly or use this wrapper, which selects it by default.
 

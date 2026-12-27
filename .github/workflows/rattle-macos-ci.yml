@@ -27,6 +27,7 @@ on:
       - "rattle/tests/unproved/explained.sh"
       - "rattle/tests/unproved/lints.sh"
       - "rattle/tests/unproved/levels.sh"
+      - "rattle/tests/unproved/stale.sh"
       - "rattle/tests/unproved/tables.sh"
       - "rattle/compiler/backend/arm64/**"
       - "rattle/compiler/backend/build/**"

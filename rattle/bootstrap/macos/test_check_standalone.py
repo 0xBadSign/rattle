@@ -25,10 +25,11 @@ class Standalone(unittest.TestCase):
             if test.kind == "logic_test" and check_programs.checks_of(self.builder, test)[label] is not None:
                 selected.append(label)
         self.assertCountEqual(selected, ["//tests/unproved:explained_test", "//tests/unproved:lints_test",
-                                         "//tests/unproved:levels_test", "//tests/unproved:tables_test"])
+                                         "//tests/unproved:levels_test", "//tests/unproved:tables_test",
+                                         "//tests/unproved:stale_test"])
 
     def test_the_link_scripts_use_the_compiler_and_a_private_directory(self):
-        for name in ("levels", "tables"):
+        for name in ("levels", "tables", "stale"):
             with self.subTest(name=name), patch.object(check_programs, "run_limited") as run:
                 label = f"//tests/unproved:{name}_test"
                 test = self.builder.graph.tests[label]

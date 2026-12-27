@@ -626,6 +626,7 @@ def check_unit_tests(builder, test, scratch):
 # These scripts use neither the logic libraries nor the hashes and extra arguments from Bazel.
 STANDALONE = {
     "//tests/unproved:levels_test": {"program": "levels.sh", "data": ["//library/core:core_files"]},
+    "//tests/unproved:stale_test": {"program": "stale.sh", "data": ["//library/core:core_files"]},
     "//tests/unproved:tables_test": {"program": "tables.sh", "data": ["//library/core:core_files"]},
     "//tests/unproved:explained_test": {"program": "explained.sh", "data": ["//library/core:core_files"], "size": "small"},
     "//tests/unproved:lints_test": {"program": "lints.sh", "size": "small"},
