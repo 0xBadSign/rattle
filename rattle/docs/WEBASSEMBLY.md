@@ -52,7 +52,7 @@ The program inside is the same: its `usize` still has 64 bits, and `cfg` still s
 - **An address of 4 GiB or more is not caught.** It wraps into the memory, where the module before stopped. A reference never has one; a wrong raw pointer, in `unsafe` code or from the page, can.
 - **Nothing is proved about it,** and `wasm-opt` is one more program to trust.
 
-[`tests/wasm/memory32.sh`](../tests/wasm/memory32.sh) runs the tests of `run.sh` on the new modules. They pass in Node 20.20.2, which has no memory64 and refuses the modules as they were. Playwright's WebKit 26.5 refuses `ink.wasm` too, and runs the new one. Safari itself was not tested. `ink.wasm` has 13,344 bytes, 14,030 after this step, and 10,502 with `-O3`, and draws the same pictures.
+[`tests/wasm/memory32.sh`](../tests/wasm/memory32.sh) runs the tests of `run.sh` on the new modules. The numbers, the ways to stop and the addresses are compared with the module as it was, so that part needs a Node with memory64. `exports.mjs`, `imports.mjs` and `e2e.mjs` also pass in Node 20.20.2, which has no memory64 and refuses the modules as they were. Playwright's WebKit 26.5 refuses `ink.wasm` too, and runs the new one. Safari itself was not tested. `ink.wasm` has 13,344 bytes, 14,030 after this step, and 10,502 with `-O3`, and draws the same pictures.
 
 ## What is proved, and what isn't
 
