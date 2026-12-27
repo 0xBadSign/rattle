@@ -224,7 +224,7 @@ class Shard(unittest.TestCase):
             if Path(cmd[2]).name == "mir.py":
                 self.assertEqual(Path(cmd[cmd.index("--rattle") + 1]), build)
                 self.assertEqual(Path(cmd[cmd.index("--sources") + 1]), build.parent / "prove/source")
-                self.assertEqual(kw["timeout"], 60)
+                self.assertEqual(float(cmd[cmd.index("--timeout") + 1]), 60)
                 self.assertEqual((kw["stdout"], kw["stderr"]), (subprocess.DEVNULL, subprocess.DEVNULL))
                 folder = Path(cmd[cmd.index("--out") + 1])
                 made.append(folder)
@@ -268,8 +268,6 @@ class Shard(unittest.TestCase):
         def runner(cmd, **kw):
             nonlocal now
             if Path(cmd[2]).name == "mir.py":
-                if isinstance(setup, subprocess.TimeoutExpired):
-                    raise setup
                 return setup or done()
             now += 10
             return next(replies)
@@ -284,12 +282,37 @@ class Shard(unittest.TestCase):
 
     def test_missing_sources_failed_mir_and_timeout_stop_before_the_first_seed(self):
         for kw, reason in (({"sources": False}, "prove/source/library"), ({"setup": done(1, "private", "private")}, "could not make"),
-                           ({"setup": subprocess.TimeoutExpired("private", 10)}, "timed out")):
+                           ({"setup": done(124)}, "timed out")):
             with self.subTest(reason=reason):
                 result, status = self.linux(**kw)
                 self.assertEqual((status, result["seeds"]), (2, 0))
                 self.assertIn(reason, result["stopped"])
                 self.assertNotIn("private", json.dumps(result))
+
+    def test_repeating_a_shard_rebuilds_mir_without_touching_previous_outputs(self):
+        def runner(cmd, **kw):
+            if Path(cmd[2]).name == "mir.py":
+                folder = Path(cmd[cmd.index("--out") + 1])
+                folder.mkdir()
+                (folder / "core.rtm").touch()
+                made.append(folder)
+                return done()
+            self.assertTrue((Path(cmd[cmd.index("--std-mir") + 1]) / "core.rtm").is_file())
+            return done(0, table() + "  interp same 1\n")
+
+        made = []
+        with tempfile.TemporaryDirectory() as t:
+            Path(t, "prove/source/library").mkdir(parents=True)
+            previous = Path(t, "library-mir")
+            previous.mkdir()
+            (previous / "keep").touch()
+            args = self.make(out=t, index=0, rattle=Path(t, "build.sh"), minutes=1)
+            for _ in range(2):
+                result, status = F.fuzz_shard(args, runner, self.clock(15))
+                self.assertEqual(status, 0, result)
+                self.assertFalse(made[-1].exists())
+                self.assertTrue((previous / "keep").is_file())
+        self.assertEqual(len(made), 2)
 
     def test_missing_results_are_not_hidden_by_a_successful_chunk(self):
         good = done(0, table() + "  interp same 1\n")

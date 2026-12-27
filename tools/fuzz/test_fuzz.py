@@ -469,6 +469,16 @@ class Difference(unittest.TestCase):
 
 
 class Interpreter(unittest.TestCase):
+    def test_library_mir_shares_one_deadline_across_compiler_calls(self):
+        with tempfile.TemporaryDirectory() as folder:
+            argv = ["mir.py", "--rattle", "build.sh", "--sources", folder, "--out", str(Path(folder, "mir")), "--timeout", "10"]
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(mir.time, "monotonic", side_effect=[0, 1, 8]), \
+                    mock.patch.object(subprocess, "run", side_effect=[None, subprocess.TimeoutExpired("rattle", 2)]) as compiler:
+                with self.assertRaises(SystemExit) as stopped:
+                    mir.main()
+                self.assertEqual(stopped.exception.code, 124)
+                self.assertEqual([call.kwargs["timeout"] for call in compiler.call_args_list], [9, 2])
+
     def check(self, outcome, expected, reference=ran(), interpreted=ran(), lowered=ran()):
         with tempfile.TemporaryDirectory() as work:
             options = mock.Mock(rattle=Path(work, "build.sh"), std_mir=Path(work), build_timeout=60, run_timeout=5)

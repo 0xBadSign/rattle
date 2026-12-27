@@ -34,6 +34,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.request
 import zipfile
@@ -214,11 +215,10 @@ def library_mir(build, folder, timeout, env, runner):
     sources = build.parent / "prove/source"
     if not (sources / "library").is_dir():
         return "the release has no prove/source/library"
-    try:
-        made = runner([sys.executable, "-B", str(ROOT / "tools/fuzz/mir.py"), "--rattle", str(build),
-                       "--sources", str(sources), "--out", str(folder)], env=env, timeout=timeout,
-                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
+    made = runner([sys.executable, "-B", str(ROOT / "tools/fuzz/mir.py"), "--rattle", str(build),
+                   "--sources", str(sources), "--out", str(folder), "--timeout", str(timeout)],
+                  env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if made.returncode == 124:
         return "making library MIR timed out"
     return "could not make library MIR from the release" if made.returncode else ""
 
@@ -226,6 +226,13 @@ def library_mir(build, folder, timeout, env, runner):
 def fuzz_shard(args, runner=subprocess.run, clock=time.monotonic, queue=None):
     """Runs chunks of seeds until the minutes are used up. Returns (result, exit status): 0 nothing differs, 1 a difference or a
     crash, 2 the run cannot be trusted. Writes OUT/result.json after every chunk, so a kill leaves the count."""
+    if args.index < LINUX_SHARDS and args.minutes > 0:
+        with tempfile.TemporaryDirectory(prefix="rattle-night-") as scratch:
+            return run_chunks(args, runner, clock, queue, Path(scratch) / "library-mir")
+    return run_chunks(args, runner, clock, queue, None)
+
+
+def run_chunks(args, runner, clock, queue, std_mir):
     date = datetime.date.fromisoformat(args.date) if args.date else today()
     start = seed_start(date, args.index)
     out = Path(args.out)
@@ -233,9 +240,8 @@ def fuzz_shard(args, runner=subprocess.run, clock=time.monotonic, queue=None):
     result = empty_result(args.index, date, start)
     began, longest, worst_status, generator = clock(), 0.0, 0, []
     build = args.rattle.resolve()
-    std_mir, env = None, None
-    if result["os"] == "linux" and args.minutes > 0:
-        std_mir = out / "library-mir"
+    env = None
+    if std_mir:
         env = dict(os.environ, RATTLE_STD=str(build.parent / "std"))
         result["stopped"] = library_mir(build, std_mir, min(args.build_timeout, args.minutes * 60), env, runner)
     while not result["stopped"] and result["seeds"] + args.chunk <= STRIDE:
