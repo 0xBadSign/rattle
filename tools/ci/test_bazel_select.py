@@ -170,6 +170,7 @@ class Local(unittest.TestCase):
             seen.add((cwd.name, command[1]))
             self.assertIn(modes[cwd.name], command)
             self.assertIn("checked=off", command)
+            self.assertIn("--keep_going", command)
             for flag in command:
                 self.assertFalse(flag.startswith(("--jobs", "--local_resources", "--flaky_test_attempts")), flag)
                 self.assertNotIn("step_caches=", flag)

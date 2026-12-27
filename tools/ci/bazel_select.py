@@ -551,7 +551,7 @@ def local(root, base, bazel, run, query=bazel_query, runner=subprocess.call):
                 continue
             targets.write_text("\n".join(labels) + "\n", encoding="utf-8")
             # Never take prechecked outputs. Leave resources, retries and step caches to the user's rc.
-            code = runner([bazel, verb, "--define", "checked=off", lock, f"--target_pattern_file={targets}"], cwd=root / ws)
+            code = runner([bazel, verb, *BUILD_FLAGS, lock, f"--target_pattern_file={targets}"], cwd=root / ws)
             if code and not status:
                 status = code
     return status

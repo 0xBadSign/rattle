@@ -41,4 +41,5 @@ empty selection isn't a proof. This uses your local compiler and Bazel cache, no
 `--run` leaves jobs, CPU, memory, test retries and proof step caches to your Bazel settings. For example, put
 `build --config=small-disk` in `rattle/user.bazelrc` to drop step caches when disk is tight. Leave it out for
 [rechecking the compiler](../rattle/bootstrap/recheck/README.md). The command still sets `checked=off` so it
-doesn't take prechecked outputs. It checks versioned module locks and leaves ignored ones alone.
+doesn't take prechecked outputs, and `--keep_going` so a failed target doesn't hide other independent failures.
+It checks versioned module locks and leaves ignored ones alone.
