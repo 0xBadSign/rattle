@@ -334,21 +334,25 @@ def withEachFlag (paths : List Path) : List Path :=
       else paths
 
 /-- What `once` comes to from `r` and `m`. AMD's manual lets an instruction do a part, such as its flags, and then start
-again. That is a run which ends where it began, and here it goes on until the instruction is done. From a state that was
-there before nothing new can come. `most` is far above the number of states that a case needs. -/
-def untilDone (once : Regs → Contents → Except String (List Ending)) (most : Nat) (seen : List (List (Bits 64)))
-    (r : Regs) (m : Contents) : Except String (List Ending) := do
-  let state (r : Regs) (m : Contents) := r.systemFlags.toBits.zext 64 :: numbers r m true
-  let ends ← once r m
-  let (again, done) := ends.partition fun (exception, after, _) => exception.isNone && after.rip == r.rip
-  let seen := state r m :: seen
-  let next := again.foldl (init := []) fun kept (_, r, m) =>
-    if (seen ++ kept.map (·.1)).contains (state r m) then kept else kept ++ [(state r m, r, m)]
-  match most with
-  | 0 => .error "it starts again too often"
-  | n + 1 =>
-    let all := done ++ (← next.mapM fun (_, r, m) => untilDone once n seen r m).flatten
-    if all.isEmpty then .error "it starts again and never ends" else return all
+again. That is a run which ends where it began, and here it goes on until the instruction is done. An instruction that
+only ever starts again gets no answer. -/
+def untilDone (once : Regs → Contents → Except String (List Ending)) (r : Regs) (m : Contents) :
+    Except String (List Ending) := do
+  let all ← go 8 [] r m
+  if all.isEmpty then .error "it starts again and never ends" else return all
+where
+  /-- From a state that was there before nothing new can come, so a way back to one adds no ending. `most` is far above
+  the number of states that a case needs. -/
+  go (most : Nat) (seen : List (List (Bits 64))) (r : Regs) (m : Contents) : Except String (List Ending) := do
+    let state (r : Regs) (m : Contents) := r.systemFlags.toBits.zext 64 :: numbers r m true
+    let ends ← once r m
+    let (again, done) := ends.partition fun (exception, after, _) => exception.isNone && after.rip == r.rip
+    let seen := state r m :: seen
+    let next := again.foldl (init := []) fun kept (_, r, m) =>
+      if (seen ++ kept.map (·.1)).contains (state r m) then kept else kept ++ [(state r m, r, m)]
+    match most with
+    | 0 => .error "it starts again too often"
+    | n + 1 => return done ++ (← next.mapM fun (_, r, m) => go n seen r m).flatten
 
 /-- One instruction, which is all of `code`. If it leaves a register or the memory open on one processor there is no
 answer: a store in pieces, say, has to come to the same as a whole one. -/
@@ -366,7 +370,7 @@ def runOne (h : Held) (code : List Byte) (o : Path) : Except String (List Path) 
       let past := { r with rip := r.rip + Bits.ofNat 64 code.length }
       let run := (i.runWithTraps r ⟨cpu, r⟩ past).bind fun x => .ret x.2
       return (← outcomes h.profile r false 65536 m run) ++ (← outcomes h.profile r true 65536 m run)
-    let all ← if o.vectors then untilDone once 8 [] o.regs o.memory else once o.regs o.memory
+    let all ← if o.vectors then untilDone once o.regs o.memory else once o.regs o.memory
     let paths := merged (all.map fun (exception, r, m) => .of exception r m (o.rules ++ [rule]).eraseDups o.vectors)
     if paths.any fun x => paths.any fun y => !x.agrees mayFlag y then
       .error "one instruction leaves more open than flags"

@@ -964,8 +964,9 @@ def differences(real, answer):
                 if name.startswith("ymm") and every[i] != some[i] and all(element != s[i] >> at & (1 << size) - 1 for s in states):
                     wrong.append(f"{name}: processor {real[i]:#x}, and its {size} bits from {at} are none of the model's outcomes")
         # After a fault the model gives only the fewest and the most flags.
-        if raised == "none" and all(real[-1] != s[-1] for s in states):
-            wrong.append(f"mxcsr: processor {real[-1]:#x} is none of the model's outcomes")
+        mxcsr = 1 + NAMES.index("mxcsr")
+        if raised == "none" and all(real[mxcsr] != s[mxcsr] for s in states):
+            wrong.append(f"mxcsr: processor {real[mxcsr]:#x} is none of the model's outcomes")
     free = every[0] ^ some[0]
     wrong += [f"{name}: processor {int(bool(real[0] & bit))}, model {int(bool(every[0] & bit))}"
               for name, bit in FLAGS.items() if not free & bit and (real[0] ^ every[0]) & bit]

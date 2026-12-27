@@ -18,6 +18,7 @@ links, since parts of the model are links.
 |---|---|
 | `cpu.c` | Sets the flags, registers and memory, runs the instructions of a case, and prints them after it |
 | `Main.lean` | Decodes the same bytes with the model, runs them in 64-bit user mode, and prints what it allows |
+| `Checks.lean` | Checks `Main.lean` itself where no case can show a mistake, each time it is built |
 | `compare.py` | Makes the cases, runs both, compares, and reports by form |
 | `plant.py` | Checks that a wrong model is noticed, and that the forms with several instructions notice some too |
 

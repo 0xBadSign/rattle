@@ -10,7 +10,7 @@ what is built. `--part 1/3` takes the first bug of each three, so that three run
 status 0 if every bug is found in a form that it can reach and the forms with several instructions notice one
 or more, if there are at least four bugs for them in this part, 1 if not, 2 if a bug cannot be planted or the
 model already differs without one. The bugs in vectors need a processor with AVX and AVX2."""
-import argparse, os, re, shutil, subprocess, sys, tempfile
+import argparse, functools, operator, os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
@@ -106,16 +106,24 @@ def look(program, given, *options):
     return r, "" if at is None else "\n        ".join([lines[at], lines[at + 1].strip()])
 
 
-def mixed_nan_is_noticed():
-    """Whether compare.py refuses an element that has some bits of one NaN that the model allows and some of another."""
-    state = [0] * (1 + len(compare.NAMES))
-    at = 1 + compare.NAMES.index("ymm3[63:0]")
-    nans = [0x7FC00001, 0x7FC00002]
-    states = [state[:at] + [nan] + state[at + 1:] for nan in nans]
-    model = ("none", states[0][:at] + [nans[0] & nans[1]] + state[at + 1:], states[0][:at] + [nans[0] | nans[1]] + state[at + 1:],
-             [], (32, states))
-    differs = [bool(compare.differences(("none", state[:at] + [nan] + state[at + 1:]), model)[0]) for nan in [*nans, 0x7FC00003]]
-    return differs == [False, False, True]
+def refused(outcomes, processor):
+    """Whether compare.py refuses what the processor gave for a dot product of 32-bit elements. Both arguments name only
+    the numbers that are not 0, and the model allows each of the `outcomes`."""
+    def state(numbers):
+        return [0] + [numbers.get(name, 0) for name in compare.NAMES]
+    states = [state(o) for o in outcomes]
+    every, some = ([functools.reduce(op, column) for column in zip(*states)] for op in (operator.and_, operator.or_))
+    return bool(compare.differences(("none", state(processor)), ("none", every, some, [], (32, states)))[0])
+
+
+def dot_products_are_checked():
+    """The checks of compare.py that no bug in the model reaches. An element is one of the NaNs that the model allows, and
+    not a mix of two, but the elements of a lane may have theirs from different outcomes. MXCSR is that of one outcome."""
+    low, top, a, b = "ymm3[63:0]", "ymm15[255:192]", 0x7FC00001, 0x7FC00002
+    nans, lanes, flags = [{low: a}, {low: b}], [{top: a << 32 | a}, {top: b << 32 | b}], [{"mxcsr": 0x1F81}, {"mxcsr": 0x1F82}]
+    return (not any(refused(all_, one) for all_ in (nans, lanes, flags) for one in all_)
+            and not refused(lanes, {top: a << 32 | b})
+            and refused(nans, {low: a | b}) and refused(flags, {"mxcsr": 0x1F83}) and refused(flags, {"mxcsr": 0x1F80}))
 
 
 def part_of(text):
@@ -135,8 +143,8 @@ def main():
     bugs = [(bug, number >= len(BUGS)) for number, bug in enumerate(BUGS + VECTOR_BUGS)][n - 1::m]
     # A single bug may well not show in a random row.
     rows_expected = sum(not vectors for _, vectors in bugs) >= 4
-    if not mixed_nan_is_noticed():
-        print("a dot product that mixes two NaNs is not noticed")
+    if not dot_products_are_checked():
+        print("compare.py takes a wrong dot product for a right one, or a right one for a wrong one")
         return 1
     found = in_rows = 0
     with tempfile.TemporaryDirectory() as folder:
@@ -144,10 +152,15 @@ def main():
             shutil.copytree(os.path.join(HERE, "..", *part), os.path.join(folder, *part))
         ours = os.path.join(folder, "x86-oracle")
         program = os.path.join(ours, ".lake", "build", "bin", "x86-oracle" + ".exe" * (os.name == "nt"))
-        b = subprocess.run(["lake", "build"], cwd=ours, capture_output=True, text=True, encoding="utf-8")
+        # Only the program, since `Checks.lean` is about the model without a bug.
+        build = ["lake", "build", "x86-oracle"]
+        b = subprocess.run(build, cwd=ours, capture_output=True, text=True, encoding="utf-8")
+        if b.returncode:
+            print(f"the model does not build:\n{b.stdout[-3000:]}{b.stderr[-1000:]}", file=sys.stderr)
+            return 2
         r, first = look(program, given)
-        if b.returncode or r.returncode:
-            print(f"the model without a bug already differs or does not run:\n{first}\n{b.stderr[-1000:]}{r.stderr[-1000:]}", file=sys.stderr)
+        if r.returncode:
+            print(f"the model without a bug already differs or does not run:\n{first}\n{r.stderr[-1000:]}", file=sys.stderr)
             return 2
         for (name, source, old, new, forms), vectors in bugs:
             path = os.path.join(folder, "x86", "lean", "X86", *source.split("/"))
@@ -158,7 +171,7 @@ def main():
                 return 2
             with open(path, "w", encoding="utf-8", newline="") as f:
                 f.write(text.replace(old, new))
-            b = subprocess.run(["lake", "build"], cwd=ours, capture_output=True, text=True, encoding="utf-8")
+            b = subprocess.run(build, cwd=ours, capture_output=True, text=True, encoding="utf-8")
             if b.returncode:
                 print(f"the model does not build with this bug: {name}\n{b.stdout[-3000:]}{b.stderr[-1000:]}", file=sys.stderr)
                 return 2
