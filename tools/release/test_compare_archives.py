@@ -97,6 +97,26 @@ class ComparisonTest(unittest.TestCase):
         ], compression="xz")
         self.assertIsNone(compare(first, second))
 
+    def test_an_order_unlike_the_names_does_not_rewind_for_each_member(self):
+        rewinds = []
+
+        class Counted(lzma.LZMAFile):
+            def seek(self, offset, whence=io.SEEK_SET):
+                if whence == io.SEEK_SET and offset < self.tell():
+                    rewinds.append(offset)
+                return super().seek(offset, whence)
+
+        names = [f"file-{number:02}" for number in range(40)]
+        first = self.tar_archive("first.tar.xz", [self.regular(name) for name in reversed(names)], compression="xz")
+        second = self.tar_archive("second.tar.xz", [
+            self.regular(name, b"first\x00LAST" if name == names[20] else b"first\x00last")
+            for name in reversed(names)
+        ], compression="xz")
+        with patch("lzma.LZMAFile", Counted):
+            self.assertIsNone(compare(first, first))
+            self.assertEqual(compare(first, second), "file-20 differs at byte 6 (zero based)")
+        self.assertLessEqual(len(rewinds), 8)
+
     def test_first_differing_byte_and_its_offset(self):
         first = self.tar_archive("first.tar.gz", [self.regular("bin/rattle")])
         second = self.tar_archive("second.tar.gz", [self.regular("bin/rattle", b"first\x00LAST")])
