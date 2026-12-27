@@ -99,6 +99,18 @@ fn reaches(kind: BranchKind, delta_words: i64) -> bool {
     distance >= 0i64.wrapping_sub(reach) && distance < reach
 }
 
+/// The conditional branch that is taken when `kind` is not. `B` and `ADR` have none.
+fn opposite(kind: BranchKind) -> Option<BranchKind> {
+    match kind {
+        BranchKind::Cond(c) => Some(BranchKind::Cond(c.invert())),
+        BranchKind::Flags(code) => Some(BranchKind::Flags(code ^ 1)),
+        BranchKind::Cbz(rt) => Some(BranchKind::Cbnz(rt)),
+        BranchKind::Cbnz(rt) => Some(BranchKind::Cbz(rt)),
+        BranchKind::Test(nonzero) => Some(BranchKind::Test(!nonzero)),
+        BranchKind::B | BranchKind::Adr(_) => None,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct BranchPatch {
     word_idx: usize,
@@ -255,10 +267,65 @@ impl CodeBuf {
         });
     }
 
-    /// Resolve all internal label branches inside this function/routine. A branch to a label that was never bound, or
-    /// too far for its instruction, is left as a NOP and recorded in `failure`.
+    /// The conditional branches that don't reach their label, by their index in `patches`.
+    fn far_branches(&self) -> Vec<usize> {
+        let mut far = Vec::new();
+        for (index, patch) in self.patches.iter().enumerate() {
+            if let Some(Some(target)) = self.labels.get(patch.label).copied() {
+                let delta_words = (target as i64).wrapping_sub(patch.word_idx as i64);
+                if opposite(patch.kind).is_some() && !reaches(patch.kind, delta_words) {
+                    far.push(index);
+                }
+            }
+        }
+        far
+    }
+
+    /// Turns each conditional branch that doesn't reach its label into the opposite one, which skips a `B` to there. The
+    /// words that this adds can put more branches out of reach, so it goes on until there is none.
+    #[partial]
+    fn lengthen_branches(&mut self) {
+        loop {
+            let far = self.far_branches();
+            if far.is_empty() {
+                return;
+            }
+            let mut grows = vec![false; self.words.len()];
+            for &index in &far {
+                if let Some(patch) = self.patches.get(index) {
+                    if let Some(flag) = grows.get_mut(patch.word_idx) { *flag = true; }
+                }
+            }
+            let mut now = Vec::with_capacity(self.words.len().wrapping_add(1));
+            let mut out = Vec::with_capacity(self.words.len().wrapping_add(far.len()));
+            for (pc, &word) in self.words.iter().enumerate() {
+                now.push(out.len());
+                out.push(word);
+                if grows.get(pc).copied().unwrap_or(false) { out.push(NOP); }
+            }
+            now.push(out.len());
+            self.reindex(&now);
+            self.words = out;
+            for &index in &far {
+                let Some(patch) = self.patches.get(index).copied() else { continue; };
+                let Some(kind) = opposite(patch.kind) else { continue; };
+                let next = patch.word_idx.wrapping_add(1);
+                let skip = self.labels.len();
+                self.labels.push(Some(next.wrapping_add(1)));
+                if let Some(slot) = self.patches.get_mut(index) {
+                    *slot = BranchPatch { word_idx: patch.word_idx, label: skip, kind };
+                }
+                self.patches.push(BranchPatch { word_idx: next, label: patch.label, kind: BranchKind::B });
+            }
+        }
+    }
+
+    /// Resolve all internal label branches inside this function/routine. A conditional branch that is too far for its
+    /// instruction gets a `B`. A branch to a label that was never bound, and a `B` or `ADR` that is too far, is left as a
+    /// NOP and recorded in `failure`. Call it last, since it can move words.
     #[partial]
     pub fn resolve_labels(&mut self) {
+        self.lengthen_branches();
         let mut i: usize = 0;
         while i < self.patches.len() {
             if let Some(patch) = self.patches.get(i).copied() {
