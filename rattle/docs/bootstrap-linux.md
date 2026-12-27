@@ -220,6 +220,44 @@ So the published bytes came out on AMD and on Intel, with AVX-512 and without, a
 Ubuntu and on Debian. What the section above lists as not shown stays open: the Rust
 toolchain is the same download each time, and the compiler is still not verified.
 
+## Preview 3, rebuilt by a package registry
+
+On 26 December 2026 the builder of [rattlebell](https://rattlebell.com), a registry of
+Rattle packages, built the commit of preview 3 from source, with no compiler given. The
+result is the `rattle` in the package of preview 3, byte for byte. I (oskarfreye) work on
+rattlebell, which is a project separate from this one. Claude Code looked up the facts and
+wrote this section.
+
+| | |
+|---|---|
+| Commit | `5e4eded2ac5599c3f13a62d70219694c4853e85e` |
+| `rattle` built from source | `33525ba65db786494e1b135bd06d6937dfe7d22267247e68f6c09980a6676cc5` |
+| `rattle` in `rattle-x86_64-linux.tar.xz` | `33525ba65db786494e1b135bd06d6937dfe7d22267247e68f6c09980a6676cc5` |
+| Machine | AWS Fargate, us-west-1a, Intel Xeon Platinum 8259CL, 16 vCPU, 64 GB |
+| Finished | 26 December 2026, 17:00 UTC |
+
+The builder fetched the commit into an empty folder of a Debian 12 container, installed
+the Rust toolchain that `antt/rust-toolchain.toml` pins, set `RATTLE_VERSION` and
+`RATTLE_COMMIT` as `BUILD-INFO.md` in the package says, and ran `./bootstrap.sh`. The
+registry compares the SHA-256 of the result with that of the release and shows the outcome
+under "Rebuild" on its [page of toolchains](https://rattlebell.com/toolchains).
+
+`BUILD-INFO.md` also says that the compiler in the package was built with an earlier
+compiler given. This run was given none and has the same bytes, so they do not depend on
+that earlier compiler. The release notes give the same sum for a build of the project's
+own with no Rattle compiler, on an AMD EPYC 9B45.
+
+What I checked myself: I downloaded the archive of the release (SHA-256 `4da9a5f0...ff5c`,
+as on the release page), and its `rattle` has the sum above. For the rebuild I read the
+result that the registry recorded, not the log of the run. The registry does not publish
+that log, and its page does not say how long the run took. The container, the steps in it
+and the size of the machine come from the registry's build script and configuration. These
+are not public either, so nobody outside can check them.
+
+What it does not show: it is one run. The Rust toolchain is the same download as in the
+runs above, so this says nothing about that toolchain. The container had network during
+the build, unlike the one of the section above. The compiler is still not verified.
+
 ## Run two programs with proofs
 
 Bazelisk 1.31.0 ran Bazel 9.3.1 in batch mode. Both targets used their
