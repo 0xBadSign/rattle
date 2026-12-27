@@ -86,6 +86,24 @@ class Steps(unittest.TestCase):
             with mock.patch.object(S.sys, "platform", "linux"):
                 self.assertIsNone(S.not_gnu("find", "sort", "none"))  # CI runs the step, it never skips it
 
+    def test_release_sh_needs_gnu_seq_for_one_round(self):
+        # With ROUNDS=1 the comparison loop needs seq 2 1 to print nothing. The Mac's seq counts down.
+        def missing(seq):
+            def which(tool):
+                return None if tool == "seq" and seq is None else "/bin/" + tool
+
+            def version(command, **_):
+                return subprocess.CompletedProcess(command, 0, seq if command[0] == "seq" else b"GNU")
+
+            with mock.patch.object(S.sys, "platform", "darwin"), mock.patch.object(S.shutil, "which", which), \
+                 mock.patch.object(S.subprocess, "run", version):
+                return next(step for step in S.script_steps() if step.id == "tests-release-sh").missing
+
+        reason = "needs GNU's seq (coreutils and findutils) first in PATH"
+        self.assertEqual(missing(b""), reason)
+        self.assertEqual(missing(None), reason)
+        self.assertIsNone(missing(b"seq (GNU coreutils) 9.5"))
+
     def test_a_failing_step_is_reported_with_the_command_that_shows_it(self):
         step = S.Step("naming", "repo", "names", ["x"])
         said = []

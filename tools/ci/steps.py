@@ -104,7 +104,7 @@ def script_steps():
     add("tests-release", "scripts", "unit tests of the release scoreboard", PY + ["-m", "unittest", "discover", "-s", "tools/release", "-p", "test_*.py"])
     add("tests-release-sh", "scripts", "unit tests of the script that packs a release",
         PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_release_sh.py"],
-        skip=not_gnu("find", "sha256sum", "sort", "xargs"))
+        skip=not_gnu("find", "seq", "sha256sum", "sort", "xargs"))
     add("tests-package-scripts", "scripts", "the scripts of the Linux package need no GNU tool",
         PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_package_scripts.py"])
     add("tests-notices-sh", "scripts", "unit tests of the script that collects the notices",
