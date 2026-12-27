@@ -16,7 +16,7 @@
 //!   nanosecond counts it refuses. Darwin checks none of these, so the arm has to.
 //!
 //! - `unlinkat`, `linkat`, `dup3`, `pipe2`, `getrandom`, `newfstatat`, `statx` — a flag that Linux refuses changes
-//!   nothing, and each flag that it takes still passes.
+//!   nothing, and each flag that it takes still passes. `AT_EMPTY_PATH` for the last two: the name decides.
 //!
 //! The lseek test creates a 1 MB sparse file (ftruncate, one byte at the end)
 //! so that SEEK_DATA from 0 must skip the hole and SEEK_HOLE from 0 must land
@@ -799,6 +799,84 @@ fn check_refused_flags_of_files() -> Result<(), u8> {
     Ok(())
 }
 
+/// The kind of file and its size, by `newfstatat` and `statx`, which have to agree.
+#[unconfined]
+fn kind_and_size(dir: u32, name: &[u8], flags: u32) -> Result<(u32, u64), isize> {
+    let mut plain: [u8; STAT_SIZE] = [0; STAT_SIZE];
+    let mut extended: [u8; 256] = [0; 256];
+    let answer = linux::newfstatat(dir, name, &mut plain, flags);
+    let second = linux::statx(dir, name, flags, 0x7FF, &mut extended);
+    if answer != second {
+        eprintln!("FAIL: newfstatat answers {answer} and statx {second} for {name:?} with the flags {flags}");
+        return Err(1);
+    }
+    if answer != 0 {
+        return Err(answer);
+    }
+    let kind = u32::from_le_bytes([plain[24], plain[25], plain[26], plain[27]]) & 0xF000;
+    let second = u32::from_le_bytes([extended[28], extended[29], 0, 0]) & 0xF000;
+    let size = get_u64(&plain, 48);
+    if kind != second || size != get_u64(&extended, 40) {
+        eprintln!("FAIL: newfstatat and statx disagree about {name:?} with the flags {flags}");
+        return Err(1);
+    }
+    Ok((kind, size))
+}
+
+/// `AT_EMPTY_PATH` lets an empty name through, which is then the descriptor's own file or the working directory. It
+/// doesn't make the call one on the descriptor: beside a name, a port that looks at the flag alone gives the size of
+/// the directory and answers 0.
+#[unconfined]
+fn check_stat_empty_path() -> Result<(), u8> {
+    let dir = b"empty_path_dir\0";
+    let inside = b"empty_path_dir/target\0";
+    let _ = linux::unlink(inside);
+    let _ = linux::rmdir(dir);
+    if linux::mkdir(dir, 0o700) != 0 {
+        eprintln!("FAIL: could not make {dir:?}");
+        return Err(113);
+    }
+    let file = linux::open(inside, O_RW_CE, 0o600);
+    let folder = linux::open(dir, 0, 0);
+    if file < 0 || folder < 0 || linux::write(file as u32, b"seven b") != 7 {
+        eprintln!("FAIL: could not make {inside:?} ({file}, {folder})");
+        return Err(113);
+    }
+    let regular = Ok((0x8000, 7));
+    let answers = [
+        kind_and_size(folder as u32, b"target\0", AT_EMPTY_PATH),
+        kind_and_size(AT_FDCWD, inside, AT_EMPTY_PATH),
+        kind_and_size(file as u32, b"\0", AT_EMPTY_PATH),
+    ];
+    if answers != [regular, regular, regular] {
+        eprintln!("FAIL: the file by its name from the directory, by its path and by its descriptor: {answers:?}");
+        return Err(114);
+    }
+    let is_folder = |answer: Result<(u32, u64), isize>| matches!(answer, Ok((0x4000, _)));
+    if !is_folder(kind_and_size(folder as u32, b"\0", AT_EMPTY_PATH))
+        || !is_folder(kind_and_size(AT_FDCWD, b"\0", AT_EMPTY_PATH))
+    {
+        eprintln!("FAIL: an empty name should be the descriptor's directory, or the working directory");
+        return Err(115);
+    }
+    // A name in a file is ENOTDIR, a name that isn't there and an empty one without the flag ENOENT.
+    let answers = [
+        kind_and_size(file as u32, b"target\0", AT_EMPTY_PATH),
+        kind_and_size(folder as u32, b"gone\0", AT_EMPTY_PATH),
+        kind_and_size(AT_FDCWD, b"\0", 0),
+    ];
+    if answers != [Err(-20), Err(ENOENT), Err(ENOENT)] {
+        eprintln!("FAIL: names that can't be resolved: {answers:?}");
+        return Err(116);
+    }
+    let _ = unsafe { linux::close(file as u32) };
+    let _ = unsafe { linux::close(folder as u32) };
+    let _ = linux::unlink(inside);
+    let _ = linux::rmdir(dir);
+    println!("PASS: newfstatat and statx with AT_EMPTY_PATH look at the name first");
+    Ok(())
+}
+
 #[unconfined]
 fn check_refused_flags_of_descriptors() -> Result<(), u8> {
     // Neither end is there before, so the two numbers stay 255 when no pipe is made.
@@ -919,6 +997,9 @@ fn main() -> ExitCode {
         return ExitCode::from(code);
     }
     if let Err(code) = check_refused_flags_of_descriptors() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_stat_empty_path() {
         return ExitCode::from(code);
     }
     println!("syscall_verify ok");

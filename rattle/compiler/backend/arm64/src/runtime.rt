@@ -1285,6 +1285,8 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
         }
         CallKind::Newfstatat | CallKind::Statx => {
             let is_extended = matches!(lookup_syscall(name), CallKind::Statx);
+            let no_name = b.new_label();
+            let the_working_directory = b.new_label();
             let do_fstatat = b.new_label();
             let skip_nf = b.new_label();
             let after_call = b.new_label();
@@ -1315,13 +1317,25 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
                 b.emit(mov_reg(X20, X2));
             }
             b.emit(add_imm(X19, SP, 32));
+            // AT_EMPTY_PATH only permits an empty name, or a null one: a name with something in it is resolved with
+            // the flag too. An empty one is the descriptor's own file, or the working directory for AT_FDCWD.
             b.load_imm(X9, 0x1000);
             b.emit(and_reg(X9, X3, X9));
-            b.emit(cmp_imm(X9, 0));
-            b.b_cond(Cond::Eq, do_fstatat);
+            b.cbz(X9, do_fstatat);
+            b.cbz(X1, no_name);
+            b.emit(ldr_uoff(Width::B8, X9, X1, 0));
+            b.cbnz(X9, do_fstatat);
+            b.bind(no_name);
+            leave_if_at_fdcwd(&mut b, the_working_directory);
             b.emit(mov_reg(X1, X19));
             b.call_import(IMP_FSTAT);
             b.b(after_call);
+
+            // Darwin resolves no empty name, so it is `.`, as for `Utimensat`, in the 16 bytes above its stat.
+            b.bind(the_working_directory);
+            b.emit(movz(X9, 0x2E, 0)); // '.', and the byte above it is zero
+            b.emit(str_uoff(Width::B16, X9, SP, 88)); // scaled by two: byte 176
+            b.emit(add_imm(X1, SP, 176));
 
             b.bind(do_fstatat);
             fix_dirfd(&mut b, X0);
