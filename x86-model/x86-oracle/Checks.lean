@@ -13,14 +13,20 @@ namespace Checks
 def cpu (vendor : Vendor) : CpuModel :=
   { processor [] vendor fun _ n _ => 0#n with features := fun _ => true }
 
-def start : Regs := registers (.replicate 16 0#64) 2#64 []
+def start : Regs := registers (.replicate 16 0#64) 2#64 .none []
 
-def memory : Contents := filled (.replicate 4 0#64)
+def memory : Contents := filled (.replicate windowWords 0#64)
+
+/-! Numbers of any length are read and written in hexadecimal. -/
+
+#guard [0, 1, 0xABC, 2 ^ 64 - 1, 2 ^ 64, 2 ^ 68 + 5, 2 ^ 128, 2 ^ 512 - 1, 3 ^ 300].all fun n =>
+  hex n == .ofList (Nat.toDigits 16 n) && parseHex (hex n) == some n
+#guard ["", "g", "12x", "A", " 1"].all fun s => parseHex s == none
 
 /-! After #XM the flags of MXCSR may differ, but not its masks or its rounding. -/
 
 def afterXM (mxcsr : Nat) : Path :=
-  .of (some 19) { start with mxcsr := .ofBits (Bits.ofNat 32 mxcsr) } memory [] true
+  .of (some 19) { start with mxcsr := .ofBits (Bits.ofNat 32 mxcsr) } memory [] .avx
 
 #guard (afterXM 0x1F80).agrees true (afterXM 0x1FBF)
 #guard !(afterXM 0x1F80).agrees false (afterXM 0x1FBF)
@@ -76,10 +82,10 @@ def fails (e : Except String Nat) : Bool := e matches .error _
 /-- How many numbers the answer has for DPPS xmm0, xmm1, 0xFF. -/
 def dotProductNumbers (vectors : List String) : Except String Nat := do
   let held : Held := { cpus := [cpu .amd], profile := Vendor.amd.profile }
-  let state := "2" :: List.replicate 20 "0" ++ vectors
+  let state := "2" :: List.replicate (16 + windowWords) "0" ++ vectors
   return ((← answer held (" ".intercalate ("660f3a40c1ff" :: "0" :: state))).splitOn " ").length - 2
 
-#guard dotProductNumbers [] matches .ok 44
-#guard dotProductNumbers ("1f80" :: List.replicate 64 "0") matches .ok 262
+#guard dotProductNumbers [] matches .ok 56
+#guard dotProductNumbers ("1f80" :: List.replicate 16 "0") matches .ok 136
 
 end Checks
