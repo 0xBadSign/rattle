@@ -10,7 +10,7 @@ let router = Files::new("public", "/static")?.mount(Router::new());
 server::serve(std::net::TcpListener::bind("127.0.0.1:8080")?, router)?;
 ```
 
-`GET /static/app.css` sends `public/app.css`. `Files::new(folder, prefix)` takes `""` for the whole site or a prefix such as `/static`; a prefix that starts with `//` or `/\` is refused. `serve_dotfiles(true)` turns the dotfile rule off. `mount` routes `GET` for the prefix and up to 16 names below it. `respond(&request)` is the same without a router, for a caller that wants to route itself.
+`GET /static/app.css` sends `public/app.css`. `Files::new(folder, prefix)` takes `""` for the whole site or a prefix such as `/static`; a prefix that starts with `//` or `/\`, or holds `%`, `?`, `#`, `:` or `*`, is refused. `serve_dotfiles(true)` turns the dotfile rule off. `mount` routes `GET` for the prefix and every path below it; add narrower routes under the prefix before it. `respond(&request)` is the same without a router, for a caller that wants to route itself.
 
 The decisions are pure, in modules that never see the file system or the clock, and the part that touches the disk is small:
 
