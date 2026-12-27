@@ -147,6 +147,12 @@ class RecordAndPackageFileTests(unittest.TestCase):
             self.mod.PackageFile(bad_data, "http")
         self.assertIn("one name in an index belongs to one address", ctx.exception.detail)
 
+        rec2_omitted = make_version_record("http", "0.1.2", from_addr=None, sha="c" * 64)
+        omitted_data = (json.dumps(rec1) + "\n" + json.dumps(rec2_omitted) + "\n").encode("utf-8")
+        with self.assertRaises(self.mod.Refusal) as ctx2:
+            self.mod.PackageFile(omitted_data, "http")
+        self.assertIn("omits `from`", ctx2.exception.detail)
+
 
 class AddAndUpdateResolverTests(unittest.TestCase):
     def test_add_and_update_resolve_matching_from(self):
@@ -250,6 +256,125 @@ class AddAndUpdateResolverTests(unittest.TestCase):
             self.assertIn("beta 0.1.0", msg)
             self.assertIn("github.com/alice/hex", msg)
             self.assertIn("github.com/bob/hex", msg)
+
+    def test_update_warns_unchecked_from_on_fixed_path_dep_and_lock_keeps_from(self):
+        """@AlxcBTW #1 & #2: fixed path dep triggers warning; lock preserves `from`."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index = root / "index"
+            write_index_pkg(index, "http", [
+                make_version_record(
+                    "http",
+                    "0.1.0",
+                    from_addr="github.com/someone/http",
+                    requires={"ascii": {"version": "0.2.0", "from": "github.com/someone/ascii"}},
+                    sha="2" * 64,
+                ),
+            ])
+            local_ascii = root / "local_ascii"
+            local_ascii.mkdir()
+            (local_ascii / "Rattle.json").write_text(
+                json.dumps({"name": "ascii", "version": "0.2.0", "crates": {"ascii": {"path": "."}}}) + "\n",
+                encoding="utf-8",
+            )
+            prog = root / "app"
+            prog.mkdir()
+            (prog / "Rattle.json").write_text(
+                json.dumps({"packages": {"ascii": {"version": "0.2.0", "path": "../local_ascii"}}}) + "\n",
+                encoding="utf-8",
+            )
+            code, out, err = run_cli("add", "http", "--index", str(index), cwd=prog)
+            self.assertEqual(code, 0, out + err)
+            code, out, err = run_cli("update", "--index", str(index), cwd=prog)
+            self.assertEqual(code, 0, out + err)
+            self.assertIn("warning: http 0.1.0 asks for ascii from \"github.com/someone/ascii\", which was not checked", out)
+            lock = json.loads((prog / "Rattle.lock.json").read_text(encoding="utf-8"))
+            http_lock = next(p for p in lock["packages"] if p["name"] == "http")
+            self.assertEqual(
+                http_lock["requires"]["ascii"],
+                {"version": "0.2.0", "from": "github.com/someone/ascii"},
+            )
+
+    def test_update_checks_local_root_and_path_package_from(self):
+        """@PrivacyOnion #1: local root manifest and path packages keep `from`."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index = root / "index"
+            write_index_pkg(index, "ascii", [
+                make_version_record("ascii", "0.2.0", from_addr="github.com/other/ascii", sha="1" * 64),
+            ])
+            prog = root / "app"
+            prog.mkdir()
+            (prog / "Rattle.json").write_text(
+                json.dumps({
+                    "requires": {"ascii": {"version": "0.2.0", "from": "github.com/someone/ascii"}},
+                    "packages": {},
+                }) + "\n",
+                encoding="utf-8",
+            )
+            code, out, err = run_cli("update", "--index", str(index), cwd=prog)
+            self.assertNotEqual(code, 0)
+            self.assertIn("github.com/someone/ascii", out + err)
+            self.assertIn("github.com/other/ascii", out + err)
+
+            # Two path packages asking for `hex` from different addresses must be refused.
+            for pkg, addr in (("p1", "github.com/alice/hex"), ("p2", "github.com/bob/hex")):
+                d = root / pkg
+                d.mkdir()
+                (d / "Rattle.json").write_text(
+                    json.dumps({
+                        "name": pkg,
+                        "version": "0.1.0",
+                        "requires": {"hex": {"version": "0.1.0", "from": addr}},
+                        "crates": {pkg: {"path": "."}},
+                    }) + "\n",
+                    encoding="utf-8",
+                )
+            prog2 = root / "app2"
+            prog2.mkdir()
+            (prog2 / "Rattle.json").write_text(
+                json.dumps({
+                    "packages": {
+                        "p1": {"version": "0.1.0", "path": "../p1"},
+                        "p2": {"version": "0.1.0", "path": "../p2"},
+                    }
+                }) + "\n",
+                encoding="utf-8",
+            )
+            code, out, err = run_cli("update", "--index", str(index), cwd=prog2)
+            self.assertNotEqual(code, 0)
+            self.assertIn("github.com/alice/hex", out + err)
+            self.assertIn("github.com/bob/hex", out + err)
+
+    def test_update_upgrades_legacy_movable_dep_to_addressed_release(self):
+        """CodeRabbit #2: movable legacy 0.2.0 (no `from`) upgrades to compatible 0.2.1 (with `from`)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index = root / "index"
+            write_index_pkg(index, "ascii", [
+                make_version_record("ascii", "0.2.0", from_addr=None, sha="1" * 64),
+                make_version_record("ascii", "0.2.1", from_addr="github.com/someone/ascii", sha="9" * 64),
+            ])
+            write_index_pkg(index, "http", [
+                make_version_record(
+                    "http",
+                    "0.1.0",
+                    from_addr="github.com/someone/http",
+                    requires={"ascii": {"version": "0.2.0", "from": "github.com/someone/ascii"}},
+                    sha="2" * 64,
+                ),
+            ])
+            prog = root / "app"
+            prog.mkdir()
+            (prog / "Rattle.json").write_text(json.dumps({"packages": {}}) + "\n", encoding="utf-8")
+            code, out, err = run_cli("add", "ascii@0.2.0", "--index", str(index), cwd=prog)
+            self.assertEqual(code, 0, out + err)
+            code, out, err = run_cli("add", "http", "--index", str(index), cwd=prog)
+            self.assertEqual(code, 0, out + err)
+            code, out, err = run_cli("update", "http", "--index", str(index), cwd=prog)
+            self.assertEqual(code, 0, out + err)
+            manifest = json.loads((prog / "Rattle.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["packages"]["ascii"]["version"], "0.2.1")
 
 
 if __name__ == "__main__":

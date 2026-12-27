@@ -1100,6 +1100,13 @@ def _edges(requires, resolved):
     return edges
 
 
+def _edge_req(edge):
+    """The requirement carried by an edge: `{"version", "from"}` when addressed, else version."""
+    if "from" in edge:
+        return {"version": edge["req"], "from": edge["from"]}
+    return edge["req"]
+
+
 # ---------------------------------------------------------------------------
 # Workspaces: several programs and packages that share one lock file, as in Cargo.
 #
@@ -1644,8 +1651,17 @@ def _lock_problems(lock):
     holders = [("the program", lock["requires"])] if not lock.get("members") else []
     holders += [("the member %s" % q(m["path"]), m["requires"]) for m in lock.get("members", [])]
     holders += [(p["name"], p["requires"]) for p in lock["packages"]]
+    wanted_from = {}
     for holder, requires in holders:
-        for dep, want in sorted(requires.items()):
+        for dep, raw_want in sorted(requires.items()):
+            want, want_from = _require_parts(raw_want)
+            if want_from is not None:
+                prev = wanted_from.get(dep)
+                if prev is not None and prev[1] != want_from:
+                    problems.append("%s requires %s from %s, while %s requires %s from %s"
+                                    % (prev[0], dep, q(prev[1]), holder, dep, q(want_from)))
+                else:
+                    wanted_from[dep] = (holder, want_from)
             if dep not in versions:
                 other = by_crate.get(crate_name_for(dep))
                 problems.append("%s requires %s %s, and `packages` has no %s%s"
@@ -1667,7 +1683,7 @@ def _lock_from_graph(graph, known, comparing):
     for node in graph["packages"]:
         requires = None
         if node["dependencies"] is not None:
-            requires = {e["name"]: e["req"] for e in node["dependencies"]}
+            requires = {e["name"]: _edge_req(e) for e in node["dependencies"]}
         else:
             old = (known or {}).get(node["name"])
             # The sha256 fixes the archive, so what it requires is fixed with it.
@@ -1679,14 +1695,14 @@ def _lock_from_graph(graph, known, comparing):
                 unknown.append(node["name"])
         packages.append({"name": node["name"], "version": node["version"],
                          "source": node["source"], "requires": requires})
-    wanted = {e["name"]: e["req"] for e in graph["root"]["dependencies"]
+    wanted = {e["name"]: _edge_req(e) for e in graph["root"]["dependencies"]
               if e["req"] is not None}
     lock = {"format_version": LOCK_FORMAT_VERSION, "requires": wanted}
     if "workspace" in graph:
         # One lock for the workspace: what each member requires, since there is no program.
         lock["requires"] = {}
         lock["members"] = [
-            {"path": m["path"], "requires": {e["name"]: e["req"] for e in m["dependencies"]
+            {"path": m["path"], "requires": {e["name"]: _edge_req(e) for e in m["dependencies"]
                                              if e["req"] is not None}}
             for m in sorted(graph["workspace"]["members"], key=lambda m: m["path"])]
     lock["packages"] = packages
@@ -3073,6 +3089,11 @@ class PackageFile:
                                       "from %s to %s (one name in an index belongs to one "
                                       "address)" % (where, name, q(self.address), q(addr)))
                     self.address = addr
+                elif self.address is not None:
+                    raise Refusal("index-invalid", "%s of the index omits `from` for %s after "
+                                  "an earlier version set `from` to %s (once a name has a `from`, "
+                                  "every later version keeps the same address)"
+                                  % (where, name, q(self.address)))
                 self.versions[record.get("vers")] = record
             elif kind == "yank":
                 self.yanked.add(record.get("vers"))
@@ -5252,6 +5273,7 @@ class _Resolver:
         self.targets, self.pins = set(targets), dict(pins)
         self.excluded = set()
         self.added = set()
+        self.unchecked_from = []
 
     def newest(self, name):
         """Newest version that `name` may move to, within bounds (the current one if none)."""
@@ -5279,7 +5301,7 @@ class _Resolver:
             for holder, requires in holders:
                 who = "the program" if holder is None else "%s %s" % holder
                 for dep, raw_want in sorted(requires.items()):
-                    want, want_from = _require_parts(raw_want)
+                    _want, want_from = _require_parts(raw_want)
                     if want_from is not None:
                         prev = wanted_from.get(dep)
                         if prev is not None and prev[1] != want_from:
@@ -5287,17 +5309,31 @@ class _Resolver:
                                 "%s requires %s from %s, while %s requires %s from %s"
                                 % (prev[0], dep, q(prev[1]), who, dep, q(want_from)))
                         wanted_from[dep] = (who, want_from)
+            unchecked = set()
+            for holder, requires in holders:
+                who = "the program" if holder is None else "%s %s" % holder
+                for dep, raw_want in sorted(requires.items()):
+                    want, want_from = _require_parts(raw_want)
                     have = chosen.get(dep) or (self.fixed[dep][0] if dep in self.fixed else None)
                     if have is not None and version_satisfies(have, want) is True:
+                        if want_from is not None and dep in self.fixed:
+                            unchecked.add((who, dep, want_from))
+                            continue
                         if want_from is not None and dep in chosen:
                             rec = _release(self.known.package(dep), chosen[dep])
                             rec_from = rec.get("from") if rec is not None else None
                             if rec_from != want_from:
-                                return holder, (
-                                    "%s requires %s from %s, while the index lists %s %s under %s"
-                                    % (who, dep, q(want_from), dep, chosen[dep],
-                                       q(rec_from) if rec_from is not None else "no `from` address"))
-                        continue
+                                if dep in self.pins:
+                                    return holder, (
+                                        "%s requires %s from %s, while the index lists %s %s under %s"
+                                        % (who, dep, q(want_from), dep, chosen[dep],
+                                           q(rec_from) if rec_from is not None else "no `from` address"))
+                                # Fall through to candidate search: a newer compatible release
+                                # of a movable dependency may carry the expected `from`.
+                            else:
+                                continue
+                        else:
+                            continue
                     if dep in self.fixed or dep in self.pins:
                         return holder, "%s requires %s %s, and %s stays at %s" % (
                             who, dep, want, dep, have)
@@ -5327,6 +5363,7 @@ class _Resolver:
                     chosen[dep] = min(fits, key=_number)
                     changed = True
             if not changed:
+                self.unchecked_from = sorted(unchecked)
                 return None
 
     def run(self):
@@ -5378,12 +5415,15 @@ class _Known:
 def _workspace_root_requires(graph):
     """What the members of a workspace need together: for each package the greatest least
     version that any member asks for, or die if two members ask for versions that no one
-    version meets."""
+    version meets or for different `from` addresses."""
     asked = {}
+    asked_from = {}
     for member in graph["workspace"]["members"]:
         for edge in member["dependencies"]:
             if edge["req"] is not None:
                 asked.setdefault(edge["name"], {})[member["path"]] = edge["req"]
+                if "from" in edge:
+                    asked_from.setdefault(edge["name"], {})[member["path"]] = edge["from"]
     root = {}
     for dep, who in sorted(asked.items()):
         top = max(who.values(), key=lambda v: _number(v) if _VERS.fullmatch(v) else (-1,))
@@ -5392,7 +5432,16 @@ def _workspace_root_requires(graph):
             if _VERS.fullmatch(top) and _VERS.fullmatch(want) and not _same_line(top, want):
                 die("the members need %s in versions that no one version meets: %s asks for "
                     "%s, and %s asks for %s" % (dep, q(path), want, q(keeper), top))
-        root[dep] = top
+        addrs = asked_from.get(dep, {})
+        chosen_from = None
+        if addrs:
+            first_path, first_addr = next(iter(sorted(addrs.items())))
+            for path, addr in sorted(addrs.items()):
+                if addr != first_addr:
+                    die("the members need %s from different addresses: %s asks for %s, "
+                        "and %s asks for %s" % (dep, q(first_path), q(first_addr), q(path), q(addr)))
+            chosen_from = first_addr
+        root[dep] = {"version": top, "from": chosen_from} if chosen_from is not None else top
     return root
 
 
@@ -5460,7 +5509,7 @@ def plan_update(folder, index, names, precise, recursive):
             movable[name] = entry["version"]
             continue
         if node["dependencies"] is not None:
-            requires = {e["name"]: e["req"] for e in node["dependencies"]}
+            requires = {e["name"]: _edge_req(e) for e in node["dependencies"]}
         else:
             old = ({p["name"]: p for p in old_lock["packages"]} if old_lock else {}).get(name)
             if old is None or old.get("version") != node["version"] \
@@ -5510,10 +5559,13 @@ def plan_update(folder, index, names, precise, recursive):
     if ws is not None:
         root = _workspace_root_requires(graph)
     else:
-        root = {e["name"]: e["req"] for e in graph["root"]["dependencies"]
+        root = {e["name"]: _edge_req(e) for e in graph["root"]["dependencies"]
                 if e["req"] is not None}
     resolver = _Resolver(known, root, movable, fixed, targets, pins)
     chosen = resolver.run()
+    for who, dep, want_from in resolver.unchecked_from:
+        lines.append("cargo rattle: warning: %s asks for %s from %s, which was not checked (%s)"
+                     % (who, dep, q(want_from), stays[dep]))
 
     new_packages = dict(packages)
     for name in sorted(chosen):
@@ -5562,9 +5614,15 @@ def plan_update(folder, index, names, precise, recursive):
             requires = fixed[name][1]
         else:
             requires = _record_requires(_release(known.package(name), entry["version"]), name)
+        deps_out = []
+        for d in sorted(requires):
+            req_v, req_f = _require_parts(requires[d])
+            item = {"name": d, "req": req_v}
+            if req_f is not None:
+                item["from"] = req_f
+            deps_out.append(item)
         new_nodes.append({"name": name, "version": entry["version"], "source": source,
-                          "dependencies": [{"name": d, "req": _require_parts(requires[d])[0]}
-                                           for d in sorted(requires)]})
+                          "dependencies": deps_out})
     shaped = {"packages": new_nodes, "root": graph["root"]}
     if ws is not None:
         shaped["workspace"] = graph["workspace"]
