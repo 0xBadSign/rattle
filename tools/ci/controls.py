@@ -1279,7 +1279,8 @@ CONTROLS = [
      "test_a_difference_stays_red_among_chunks_that_were_only_untrusted"),
     # a program that rustc refused turns the night red every night
     (CI + "free_night.py", "        if status == 2 and compared_in(got) and", "        if False and", "test_free_night",
-     "test_a_program_that_rustc_refuses_is_told_and_not_red_but_a_slow_build_is"),
+     ("test_a_program_that_rustc_refuses_is_told_and_not_red_but_a_slow_build_is",
+      "test_a_seed_rustc_refused_is_not_missing_from_the_interpreter_sample")),
     # the folders are kept in the order of their names as text: seed-10 before seed-2
     (CI + "free_night.py", 'key=lambda p: int(p.name.split("-")[1]))', "key=lambda p: p.name)", "test_free_night",
      "test_a_fault_that_hits_every_program_keeps_only_the_first_few"),
@@ -1289,12 +1290,14 @@ CONTROLS = [
     # a difference does not make the night red
     (CI + "free_night.py", 'or kinds["differs"] > 0 or kinds["crashed"] > 0', 'or kinds["crashed"] > 0', "test_free_night",
      ("test_a_difference_is_red_names_its_seeds_and_keeps_no_program", "test_every_level_that_run_py_can_name_is_read_and_counted")),
-    # a level that run.py names with a space or with another word than `baseline` is not read: the night counts nothing for it
-    (CI + "free_night.py", 'LINE = re.compile(r"^\\s+(\\S.*?)\\s+(same|differs|crashed|refused|slow|generator)\\s+(\\d+)\\s*$", re.M)',
-     'LINE = re.compile(r"^\\s+(baseline|-O3)\\s+(\\w+)\\s+(\\d+)\\s*$", re.M)',
+    # the interpreter starts again with the first seed of every chunk
+    (CI + "free_night.py", '"--interp-offset", str(offset)', '"--interp-offset", "0"',
+     "test_free_night", "test_the_command_that_the_shard_gives_run_py_is_one_that_run_py_takes"),
+    # a level that run.py names with a space is not read: the night counts nothing for it
+    (CI + "free_night.py", 'default|--baseline|-O3(?: --whole-program)?|interp|rustc', 'default|--baseline|-O3|interp|rustc',
      "test_free_night", "test_every_level_that_run_py_can_name_is_read_and_counted"),
     # the kind is the first word after the level, and a level with a space gives the wrong word
-    (CI + "free_night.py", 'if key.rsplit(" ", 1)[1] in ("same", "differs"))', 'if key.split()[1] in ("same", "differs"))',
+    (CI + "free_night.py", 'and key.rsplit(" ", 1)[1] in ("same", "differs"))', 'and key.split()[1] in ("same", "differs"))',
      "test_free_night", "test_every_level_that_run_py_can_name_is_read_and_counted"),
     (CI + "free_night.py", 'kinds[key.rsplit(" ", 1)[1]] += n', "kinds[key.split()[1]] += n",
      "test_free_night", "test_every_level_that_run_py_can_name_is_read_and_counted"),
@@ -1556,7 +1559,7 @@ CONTROLS = [
      'test_delete_only_ours', ('test_a_debug_folder_of_the_person_without_our_sign_is_not_deleted', 'test_clean_release_of_a_named_folder_with_a_release_folder_of_the_person_deletes_nothing',
                                'test_a_release_folder_that_cargo_made_is_not_deleted')),
     # shards that all ended well and left no result make a green night
-    (CI + "free_night.py", ', red or "skipped" not in results', ', red', "test_free_night", "test_no_shard_without_a_reason_is_red"),
+    (CI + "free_night.py", ', not gave_way', ', red', "test_free_night", "test_no_shard_without_a_reason_is_red"),
     # the rows of the twenty parts land on one file, and one part is all that the week reads
     (".github/workflows/nightly-packages.yml", 'path: ${{ runner.temp }}/rows-${{ matrix.index }}.jsonl\n', 'path: ${{ runner.temp }}/rows.jsonl\n',
      "test_free_packages", "test_the_rows_of_every_part_reach_the_report_under_a_name_of_their_own"),

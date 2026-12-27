@@ -469,6 +469,16 @@ class Difference(unittest.TestCase):
 
 
 class Interpreter(unittest.TestCase):
+    def test_library_mir_shares_one_deadline_across_compiler_calls(self):
+        with tempfile.TemporaryDirectory() as folder:
+            argv = ["mir.py", "--rattle", "build.sh", "--sources", folder, "--out", str(Path(folder, "mir")), "--timeout", "10"]
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(mir.time, "monotonic", side_effect=[0, 1, 8]), \
+                    mock.patch.object(subprocess, "run", side_effect=[None, subprocess.TimeoutExpired("rattle", 2)]) as compiler:
+                with self.assertRaises(SystemExit) as stopped:
+                    mir.main()
+                self.assertEqual(stopped.exception.code, 124)
+                self.assertEqual([call.kwargs["timeout"] for call in compiler.call_args_list], [9, 2])
+
     def check(self, outcome, expected, reference=ran(), interpreted=ran(), lowered=ran()):
         with tempfile.TemporaryDirectory() as work:
             options = mock.Mock(rattle=Path(work, "build.sh"), std_mir=Path(work), build_timeout=60, run_timeout=5)
@@ -501,6 +511,19 @@ class Interpreter(unittest.TestCase):
         self.check("aborted: UserAbort", "differs", reference)
         self.check("exited with status 132", "differs", reference, ran(err=RATTLE_PANIC))
         self.check("aborted: StackOverflow", "crashed", reference, ran(err=RATTLE_PANIC))
+
+    def test_preview_4_reports_the_program_stopping_twice(self):
+        reference = ran(101, err=RUSTC_PANIC)
+        stopped = b"error: the program was stopped, since it "
+        panic = RATTLE_PANIC + stopped + b"aborted: UserAbort\n"
+        self.check("aborted: UserAbort\n  thread 0, in main", "same", reference, ran(1, err=panic))
+        self.check("aborted: UserAbort", "differs", reference, ran(1, err=panic.replace(b":3:", b":4:")))
+        for outcome, kind in (("ran out of steps", "slow"), ("needs a system call that the interpreter doesn't have", "refused")):
+            self.check(outcome, kind, interpreted=ran(1, err=stopped + outcome.encode() + b"\n"))
+        for outcome in (None, "returned 0", "ran out of steps", "aborted: OutOfMemory"):
+            self.check(outcome, "crashed", reference, ran(1, err=panic))
+        self.check("aborted: UserAbort", "crashed", reference, ran(1, err=RATTLE_PANIC))
+        self.check("aborted: UserAbort", "crashed", reference, ran(2, err=panic))
 
     def test_refusals_failures_and_limits(self):
         self.check(None, "refused", lowered=ran(1, err=b"error: not supported"))

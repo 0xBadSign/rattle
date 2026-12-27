@@ -144,13 +144,18 @@ def interpret(work, options, reference, notes):
     if got.status is None:
         return "slow", "interpreter timed out"
     notes.append("--- interpret\n" + (got.out + got.err).decode("utf-8", "replace"))
-    if got.status != 0:
-        # At this step only MIR is read. Even an ordinary error (e.g. incompatible library MIR) breaks the run.
-        return "crashed", first_error(got)
     path = Path(work, "outcome")
     outcome = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
     notes.append(outcome)
     first = outcome.partition("\n")[0]
+    if got.status != 0:
+        # Preview 4 writes the outcome, then exits 1 and appends its own line to the program's stderr.
+        # Never accept a failed command on the strength of an outcome file alone.
+        trailer = f"error: the program was stopped, since it {first}\n".encode()
+        if (got.status != 1 or first not in ("aborted: UserAbort", "ran out of steps", "needs a system call that the interpreter doesn't have")
+                or not got.err.endswith(trailer)):
+            return "crashed", first_error(got)
+        got = got._replace(err=got.err.removesuffix(trailer))
     status = re.fullmatch(r"(?:returned|exited with status) ([0-9]{1,3})", first)
     if status and int(status[1]) <= 255:
         got = got._replace(status=int(status[1]))
