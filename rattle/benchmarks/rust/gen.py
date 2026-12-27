@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Writes the input files of every program, the same bytes every time (fixed seeds).
 usage: gen.py OUTDIR [SCALE]   SCALE multiplies every size (default 1.0)."""
-import math, random, struct, sys, os
+import csv, math, random, struct, sys, os
 
 out = sys.argv[1]
 scale = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
@@ -36,3 +36,10 @@ w("wordcount.in", "\n".join(lines) + "\n")
 w("binary_trees.in", f"{max(4, round(18 + math.log2(scale)))}\n")      # the work doubles with each level
 r = random.Random(5)
 w("numbers.in", "".join(f"{r.getrandbits(r.randint(1, 40))}\n" for _ in range(S(5_000_000))))
+
+r = random.Random(6)
+notes = ["", "shipped", "collect, after noon", 'label "fragile"', "desk 2\nwest entrance"]
+with open(os.path.join(out, "csv_sales.in"), "w", encoding="ascii", newline="") as f:
+    writer = csv.writer(f)
+    for _ in range(S(1_000_000)):
+        writer.writerow((r.randrange(8), r.choice(notes), r.randrange(1, 100_000)))
