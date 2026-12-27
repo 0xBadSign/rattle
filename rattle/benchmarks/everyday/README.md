@@ -1,6 +1,58 @@
 # Everyday functions
 
-How much everyday code does Rattle prove when nobody writes a proof? The first 20 of the 100 functions planned in [#458](https://github.com/rattle-foundation/rattle/issues/458) give an initial answer. On Linux x86-64, preview 3 (`5e4eded2ac55`) proved 9 of 20 with the default tactic alone.
+How much everyday code does Rattle prove when nobody writes a proof? Here are 30 of the 100 functions planned in [#458](https://github.com/rattle-foundation/rattle/issues/458). Run `python3 rattle/benchmarks/everyday/run.py --compiler ~/rattle-x86_64-linux --goals` to measure all the pairs on one compiler.
+
+## Third batch: 10 functions on preview 4
+
+On Linux x86-64, preview 4 (`9e57822798fe`) proved 3 of these 10 with the default tactic alone. It proved none of the wrong versions. Five right versions need help with loops. Two more have no loops and still don't prove. The [preview 4 result for the earlier 20](https://github.com/rattle-foundation/rattle/issues/458#issuecomment-8122805838) is separate.
+
+```console
+$ python3 rattle/benchmarks/everyday/run.py --compiler ~/rattle-x86_64-linux --threads 3 --goals --only balanced_parens,caret_allows,carry_forward,copy_into,edit_layers,frame_size,heating_on,normalize_lines,shortest_turn,split_stereo
+...
+everyday functions: 10
+    3  proved by the default tactic alone
+    -  proved with a language model's help: not measured
+    7  not proved by the default tactic
+         5  a loop with no invariant
+         2  the tactic finds no proof
+wrong versions: 10
+    3  refused at a clause, with values that the tactic suggests
+    0  refused at a clause, without values
+    7  not proved, like the right version
+    0  NOT PROVED, BUT NO CLAUSE IS REFUSED
+    0  PROVED
+```
+
+The two bodies, contract and example of each pair were fixed before the first run. The times below are from individual `--only` runs, two pairs at a time, three prover threads each. They aren't a speed comparison with the earlier runs.
+
+| Function | What it is for | Seconds | Right version | Wrong version | Mistake |
+|---|---|---:|---|---|---|
+| [`balanced_parens`](functions/balanced_parens/lib.rt) | Checks nesting in a text field | 12 | no invariant | both unproved | Accepts `)(` because the counts match |
+| [`caret_allows`](functions/caret_allows/lib.rt) | Checks a numeric version against a caret requirement | 11 | proved | with values | Accepts a later patch for `^0.0.3` |
+| [`carry_forward`](functions/carry_forward/lib.rt) | Fills gaps in a series of readings | 10 | no invariant | both unproved | Forgets the reading after one gap |
+| [`copy_into`](functions/copy_into/lib.rt) | Writes as much as fits at an offset | 10 | no invariant | both unproved | Overwrites the beginning of the buffer |
+| [`edit_layers`](functions/edit_layers/lib.rt) | Sets selected visibility bits and reports which changed | 5 | no proof | both unproved | Sets bits outside the selection |
+| [`frame_size`](functions/frame_size/lib.rt) | Reads the length of the first complete frame | 6 | no proof | both unproved | Rejects a second frame in the same buffer |
+| [`heating_on`](functions/heating_on/lib.rt) | Keeps a thermostat from switching too often | 5 | proved | with values | Swaps the thresholds |
+| [`normalize_lines`](functions/normalize_lines/lib.rt) | Converts CR, LF and CR LF to LF | 5 | no invariant | both unproved | Makes two line breaks out of CR LF |
+| [`shortest_turn`](functions/shortest_turn/lib.rt) | Chooses the shorter turn between headings | 6 | proved | with values | Turns left on a half-turn tie |
+| [`split_stereo`](functions/split_stereo/lib.rt) | Separates interleaved audio samples | 6 | no invariant | both unproved | Advances by one sample instead of one frame |
+
+For `shortest_turn` the tactic suggested `start = 180, target = 0, clockwise = 180`. Only the first two are inputs. Running the two functions on them gave `Some(Right(180))` and `Some(Left(180))`. For `heating_on` the suggestions omit `was_on`. At 1 degree with thresholds 0 and 2, trying both settings shows the mistake: the wrong body flips the heating instead of leaving it alone.
+
+| Function | Goals that stay open in the right version |
+|---|---|
+| `balanced_parens` | Increasing the depth without overflow, the early rejection and the final answer |
+| `carry_forward` | The length, measured values, first missing reading and recurrence across a gap |
+| `copy_into` | The contents, both for an offset beyond the end and after the copy. The count proves. |
+| `edit_layers` | The selected and unselected bits. The mask of changes proves. |
+| `frame_size` | Ruling out a complete two-byte header in the short-header branch of `payload` |
+| `normalize_lines` | Relating the previous character to the spec, which looks ahead by a byte |
+| `split_stereo` | The sizes and the two channel indices |
+
+## First two batches: 20 functions on preview 3
+
+On Linux x86-64, preview 3 (`5e4eded2ac55`) proved 9 of the first 20 with the default tactic alone. The following is the original run, before the third batch was added.
 
 ```console
 $ python3 rattle/benchmarks/everyday/run.py --compiler ~/rattle-x86_64-linux --goals --threads 4
@@ -50,9 +102,9 @@ Seconds are elapsed time per pair, rounded by `run.py`. This includes building a
 
 "Both unproved" gives no evidence that the tactic spotted the mistake. In `merge` it never even tried a goal. Every pair still has an example where the answers differ. The runner checks both answers against [the recorded examples](examples.json) before counting the pair.
 
-The first ten scored 4 of 10 on preview 2 (`af85f4ed9041`). The same four proved on preview 3. Of the ten added here, the five without loops proved and the five with loops did not. The mix of functions affects the score.
+The first ten scored 4 of 10 on preview 2 (`af85f4ed9041`). The same four proved on preview 3. Of the second ten, the five without loops proved and the five with loops did not. The mix of functions affects the score.
 
-## Why the other functions are not proved
+### Why the other functions in the first two batches are not proved
 
 | Function | Goals that stay open | What is missing |
 |---|---|---|
