@@ -37,6 +37,23 @@ An earlier version does not run a module at all: it refuses to compile it, with 
 const memory64 = WebAssembly.validate(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 0));
 ```
 
+## For an engine without memory64
+
+[`tools/memory32.sh`](../tools/memory32.sh) writes a finished module again, with a memory of 32-bit addresses. It uses Binaryen's `wasm-opt`, 120 or later, and passes options on to it:
+
+```sh
+tools/memory32.sh ink.wasm ink32.wasm -O3
+```
+
+The program inside is the same: its `usize` still has 64 bits, and `cfg` still says `wasm64`. Each load and store drops the high half of the address.
+
+- **For the page, one thing changes:** `memory.grow` takes and gives a number, not a `BigInt`. A pointer and a `usize` are still a `BigInt`.
+- **The memory ends at 4 GiB.** A program that needs more stops when it allocates.
+- **An address of 4 GiB or more is not caught.** It wraps into the memory, where the module before stopped. A reference never has one; a wrong raw pointer, in `unsafe` code or from the page, can.
+- **Nothing is proved about it,** and `wasm-opt` is one more program to trust.
+
+[`tests/wasm/memory32.sh`](../tests/wasm/memory32.sh) runs the tests of `run.sh` on the new modules. The numbers, the ways to stop and the addresses are compared with the module as it was, so that part needs a Node with memory64. `exports.mjs`, `imports.mjs` and `e2e.mjs` also pass in Node 20.20.2, which has no memory64 and refuses the modules as they were. Playwright's WebKit 26.5 refuses `ink.wasm` too, and runs the new one. Safari itself was not tested. `ink.wasm` has 13,344 bytes, 14,030 after this step, and 10,502 with `-O3`, and draws the same pictures.
+
 ## What is proved, and what isn't
 
 | | |
@@ -119,6 +136,7 @@ On Linux, with a compiler built from these sources (`./bootstrap.sh`, or `./boot
 
 ```sh
 tests/wasm/run.sh build/rattle out/wasm      # the cases, natively and as a module, and `build_wasm`
+tests/wasm/memory32.sh out/wasm              # the same modules with 32-bit addresses; needs `wasm-opt`
 tests/wasm/package.sh build/rattle out/pkg   # a compiler folder for `cargo rattle`, not a release package
 examples/wasm_ink/build.sh build/rattle out/ink
 python3 -m http.server -d out/ink            # then open http://localhost:8000/
