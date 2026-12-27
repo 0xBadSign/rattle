@@ -117,7 +117,7 @@ $ cargo rattle prove
     Checking the proof kit of /home/you/rattle-x86_64-linux
      Proving hello v0.1.0 (.)
      Proving the program `hello` as a whole
-      Proved `hello` (5 steps, 4.0s)
+      Proved `hello` (5 steps, 4.0s) for x86_64-linux
         Made the proved program target/prove/bin/hello
 note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (`requires`, `ensures`, and specs/ if there is one), and nothing about whether they say enough: read them.
 note: `prove` ran no tests, and this package has 1 `#[test]` function: a test that fails need not stop a proof. Run them with `cargo rattle test`.
@@ -295,7 +295,7 @@ $ cargo rattle prove
     Checking the proof kit of /home/you/rattle-x86_64-linux
      Proving mid v0.1.0 (.)
      Proving the program `mid` as a whole
-      Proved `mid` (5 steps, 4.4s)
+      Proved `mid` (5 steps, 4.4s) for x86_64-linux
         Made the proved program target/prove/bin/mid
 note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (`requires`, `ensures`, and specs/ if there is one), and nothing about whether they say enough: read them.
 $ target/prove/bin/mid
@@ -454,7 +454,7 @@ $ cargo rattle prove
     Checking the proof kit of /home/you/rattle-x86_64-linux
      Proving spikes v0.1.0 (.)
      Proving the program `spikes` as a whole
-      Proved `spikes` (5 steps, 6.2s)
+      Proved `spikes` (5 steps, 6.2s) for x86_64-linux
         Made the proved program target/prove/bin/spikes
 note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (`requires`, `ensures`, and specs/ if there is one), and nothing about whether they say enough: read them.
 $ target/prove/bin/spikes
@@ -475,7 +475,7 @@ note: --fill found a guess after 8 trial runs
     Checking the proof kit of /home/you/rattle-x86_64-linux
      Proving spikes v0.1.0 (.)
      Proving the program `spikes` as a whole
-      Proved `spikes` (5 steps, 7.7s)
+      Proved `spikes` (5 steps, 7.7s) for x86_64-linux
         Made the proved program target/prove/bin/spikes
 ...
 note: --fill wrote proofs/Invariants.antt and proofs/Lib.antt; they are yours to read and keep
@@ -516,7 +516,7 @@ $ cargo rattle prove
     Checking the proof kit of /home/you/rattle-x86_64-linux
      Proving mid v0.1.0 (.)
      Proving the program `mid` as a whole
-      Proved `mid` (5 steps, 4.4s)
+      Proved `mid` (5 steps, 4.4s) for x86_64-linux
         Made the proved program target/prove/bin/mid
 note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard library's proofs, which are taken from the proof kit, which was checked when it was made. It says that the code meets its contracts (`requires`, `ensures`, and specs/ if there is one), and nothing about whether they say enough: read them.
 $ target/prove/bin/mid

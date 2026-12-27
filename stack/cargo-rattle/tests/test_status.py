@@ -14,6 +14,8 @@ import io
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -329,6 +331,16 @@ class StatusTests(ProveBase):
         with mock.patch.object(cargo_rattle, "IS_WINDOWS", True):
             self.assertEqual(self.report()["crates"][0]["unproved_files"], files)
             self.assertEqual(self.proved_count(), 0)
+
+    def test_status_json_is_readable_on_a_console_that_lacks_a_letter_of_a_path(self):
+        write_package(self.dir, {"app": {"path": ".", "deps": ["std"]}}, {"src/main.rt": "fn main() {}\n"})
+        self.edit("src/caf\u00e9/io.windows.rt", "fn read() {}\n")
+        # a child, with the console that Python gives it: cp1251 has no letter e with an accent
+        child = subprocess.run(
+            [sys.executable, cargo_rattle.__file__, "status", "--json", "--manifest-path",
+             str(self.dir / "Rattle.json"), "--compiler", str(self.compiler)],
+            env=dict(os.environ, PYTHONIOENCODING="cp1251", PYTHONUTF8="0"), capture_output=True, check=True)
+        self.assertEqual(json.loads(child.stdout)["crates"][0]["unproved_files"], ["src/caf\u00e9/io.windows.rt"])
 
     def test_an_axiom_behind_a_dependency_makes_the_program_proved_only_up_to_it(self):
         write_package(self.dir, {

@@ -9932,7 +9932,7 @@ def cmd_status(args):
     if getattr(args, "json", False):
         # JSON has escapes for what is in its strings: the data is the same, and no control character is raw.
         print(_TERMINAL_CONTROL.sub(lambda found: "\n" if found[0] == "\n" else "\\u%04x" % ord(found[0]),
-                                    json.dumps(report, indent=2, ensure_ascii=False)))
+                                    json.dumps(report, indent=2)))
     else:
         print(status_text(report))
 
@@ -19518,7 +19518,7 @@ pub ruleset default_tactic = (auto, total-append)
 ```console
 $ cargo rattle prove
      Proving tally v0.1.0 (.)
-      Proved `tally` (5 steps, 3.0s)
+      Proved `tally` (5 steps, 3.0s) for x86_64-linux
 ```
 
 ## A second example: an index loop and one open goal
