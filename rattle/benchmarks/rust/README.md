@@ -25,6 +25,7 @@ The default run also includes these programs. To run a subset, pass `--only csv_
 |---|---|---|
 | `csv_sales` | 1 million orders with quoted commas, quotes and newlines in notes | Total cents for each of eight regions |
 | `lz77` | 400,000 HTTP log records | LZ77 round trip, original and compressed sizes and a rolling checksum |
+| `glob_match` | 600,000 ASCII paths | Count and sum of line numbers selected by four wildcard rules (`*` can cross directories) |
 
 What it records: wall clock and CPU time (user plus system) of every run, from `wait4`. It does not record memory: Linux gives a child the peak of the process that started it, so a small program would show the script's. `perf stat` counts instructions and cycles too where the machine lets a program read the processor's counters; virtual machines often don't, and then only time is recorded, and the results file says so. Rust is built the way a user would (`cargo build`, `cargo build --release`) and with the flags the page names. Rattle is built with `rattle build --unproved` and with `-O3`; the proof is timed on its own, with `cargo-rattle prove`. A refused proof stops the script, like a failed build or run.
 
