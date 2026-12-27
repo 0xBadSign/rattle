@@ -112,6 +112,12 @@ class Fill(unittest.TestCase):
         self.assertEqual(fill.decided("(most : ℤ) → (Some now.m) ≡ Some most → P most"), "P now.m")
         self.assertIsNone(fill.decided("false ≡ true → P"))
 
+    def test_many_colons_in_binders_take_no_time(self):
+        clause = "(i : ℕ) " + "(::)" * 60 + " get_elem? v i ≡ None"
+        start = time.monotonic()
+        self.assertIsNone(fill.restricted(clause, "now.k"))
+        self.assertLess(time.monotonic() - start, 5)
+
     def test_the_index_may_be_bound_before_another_name(self):
         said = fill.restricted("(i : ℕ) (x : ℤ) → get_elem? v i ≡ Some x → P x", "now.k")
         self.assertEqual(said, "(i : ℕ) (x : ℤ) → i < now.k → get_elem? v i ≡ Some x → P x")

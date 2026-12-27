@@ -338,7 +338,7 @@ def restricted(clause, index):
     if not binder:
         return None
     # The premise goes after the whole run of binders that this one is in: `(i : ℕ) (x : ℤ) →`.
-    arrow = re.compile(r"(?:\s*\([^()]*:[^()]*\))*\s*→").match(clause, binder.end())
+    arrow = re.compile(r"(?:\s*\([^():]*:[^()]*\))*\s*→").match(clause, binder.end())
     if not arrow:
         return None
     return clause[:arrow.end()] + " %s < %s →" % (var, index) + clause[arrow.end():]
