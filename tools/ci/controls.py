@@ -842,6 +842,9 @@ CONTROLS = [
     (".github/workflows/windows-package.yml", "          exit 0  # else", "          # else",
      "test_windows_package_workflow", "test_the_planted_faults_do_not_fail_the_step_that_plants_them"),
     # --- lean.py
+    # a second Lean version anywhere beside the comparison with the other model goes unseen
+    (".github/actions/lean/action.yml", "arm64-model/crosscheck/dmoracle/*", "arm64-model/crosscheck/*", "test_lean",
+     "test_the_action_leaves_out_only_the_folder_with_the_other_projects_lean"),
     (CI + "lean.py", "    if want != have:", "    if False:", "test_lean", "test_another_installed_version_stops_before_lake_runs"),
     # --- workflow_rules.py: the new rules
     (CI + "workflow_rules.py", "            if writes and not (cond and guarded(cond.group(1))):", "            if False:",
