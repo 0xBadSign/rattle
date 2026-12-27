@@ -17,3 +17,23 @@ Scripts for working on this repository: checks to run before a pull request, git
 | [`sync/`](sync) | Merges the main branch of a related project into this one, after moving its files to our layout. Maintainers use it; see [`docs/project/SYNC.md`](../docs/project/SYNC.md). |
 
 The checks themselves live in [`.github/scripts`](../.github/scripts). The tools of each part have their own folder: [`antt/tools`](../antt/tools) and [`rattle/tools`](../rattle/tools).
+
+## Which tests and proofs does my edit reach?
+
+From a full checkout you trust, with the [Bazel setup for Rattle](../rattle/README.md#building-from-source):
+
+```sh
+python3 tools/ci/bazel_select.py local                  # edits since HEAD, including new files
+python3 tools/ci/bazel_select.py local --base main      # also include commits since that base
+python3 tools/ci/bazel_select.py local --base main --run
+```
+
+The first two commands query Bazel without building. The last queries again and runs the list against the files on disk.
+It needs `rattle/build/rattle`. The comparison is with the exact commit you name. It includes staged and unstaged changes
+and untracked files that Git does not ignore. Save your edits first. As with any Bazel run, don't change the checkout
+underneath it.
+
+Selection follows packages, not individual functions. It includes the tests, manual compiler proofs and stack builds
+that CI selects, and builds affected library proof crates even if no test uses them. A change to `core` can reach most
+of the tree. There is no CI shard limit or automatic `bazel clean`. A partial query stops the run. A listing or an
+empty selection isn't a proof. This uses your local compiler and Bazel cache, not a freshly bootstrapped compiler.
