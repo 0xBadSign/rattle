@@ -1427,50 +1427,57 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             b.emit(RET);
         }
         CallKind::SchedAffinity => {
-            let gt0 = b.new_label();
+            let counted = b.new_label();
             let full_loop = b.new_label();
-            let after_full = b.new_label();
+            let rest = b.new_label();
             let done = b.new_label();
+            let refused = b.new_label();
+            let leave = b.new_label();
             b.emit(stp_pre(FP, LR, SP, -4));
             b.emit(stp_off(X19, X20, SP, 2));
             b.emit(mov_sp(FP, SP));
             b.emit(mov_reg(X19, X2));
             b.emit(uxt(Width::B32, X20, X1));
+            // Linux writes whole words of 64 bits, and refuses a size that isn't a multiple of one or that has
+            // fewer bits than there are processors.
+            b.emit(movz(X9, 7, 0));
+            b.emit(and_reg(X9, X20, X9));
+            b.cbnz(X9, refused);
             b.emit(movz(X0, 58, 0)); // _SC_NPROCESSORS_ONLN
             b.call_import(IMP_SYSCONF);
             b.emit(cmp_imm(X0, 0));
-            b.b_cond(Cond::Gt, gt0);
+            b.b_cond(Cond::Gt, counted);
             b.emit(movz(X0, 1, 0));
-            b.bind(gt0);
+            b.bind(counted);
+            b.emit(lsl_imm(X9, X20, 3));
+            b.emit(uxt(Width::B32, X9, X9)); // Linux counts the bits in 32 bits too
+            b.emit(cmp_reg(X9, X0));
+            b.b_cond(Cond::Lo, refused);
 
-            b.emit(mov_reg(X9, X0));
+            b.emit(mov_reg(X9, X0)); // the processors that are left
             b.emit(mov_reg(X10, X19));
-            b.emit(mov_reg(X11, X20));
             b.bind(full_loop);
-            b.emit(cmp_imm(X9, 8));
-            b.b_cond(Cond::Lo, after_full);
-            b.emit(cmp_imm(X11, 0));
-            b.b_cond(Cond::Eq, after_full);
-            b.emit(movz(X12, 0xFF, 0));
-            b.emit(str_uoff(Width::B8, X12, X10, 0));
-            b.emit(add_imm(X10, X10, 1));
-            b.emit(sub_imm(X9, X9, 8));
-            b.emit(sub_imm(X11, X11, 1));
+            b.emit(cmp_imm(X9, 64));
+            b.b_cond(Cond::Lo, rest);
+            b.emit(movn(X12, 0, 0));
+            b.emit(str_uoff(Width::B64, X12, X10, 0));
+            b.emit(add_imm(X10, X10, 8));
+            b.emit(sub_imm(X9, X9, 64));
             b.b(full_loop);
-
-            b.bind(after_full);
-            b.emit(cmp_imm(X9, 0));
-            b.b_cond(Cond::Eq, done);
-            b.emit(cmp_imm(X11, 0));
-            b.b_cond(Cond::Eq, done);
+            b.bind(rest);
+            b.cbz(X9, done);
             b.emit(movz(X12, 1, 0));
             b.emit(lslv(X12, X12, X9));
             b.emit(sub_imm(X12, X12, 1));
-            b.emit(str_uoff(Width::B8, X12, X10, 0));
-            b.emit(add_imm(X10, X10, 1));
+            b.emit(str_uoff(Width::B64, X12, X10, 0));
+            b.emit(add_imm(X10, X10, 8));
 
             b.bind(done);
             b.emit(sub_reg(X0, X10, X19));
+            b.b(leave);
+            b.bind(refused);
+            b.emit(movn(X0, 21, 0)); // -22 (-EINVAL)
+            b.bind(leave);
             b.emit(ldp_off(X19, X20, SP, 2));
             b.emit(ldp_post(FP, LR, SP, 4));
             b.emit(RET);

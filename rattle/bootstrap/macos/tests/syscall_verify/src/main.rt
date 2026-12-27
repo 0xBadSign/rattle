@@ -18,6 +18,8 @@
 //! - `unlinkat`, `linkat`, `dup3`, `pipe2`, `getrandom`, `newfstatat`, `statx` — a flag that Linux refuses changes
 //!   nothing, and each flag that it takes still passes. `AT_EMPTY_PATH` for the last two: the name decides.
 //!
+//! - `sched_getaffinity` — whole words, and the sizes that Linux refuses.
+//!
 //! The lseek test creates a 1 MB sparse file (ftruncate, one byte at the end)
 //! so that SEEK_DATA from 0 must skip the hole and SEEK_HOLE from 0 must land
 //! at 0.  Darwin has SEEK_DATA=4 and SEEK_HOLE=3 (Linux: 3 and 4).  If the
@@ -952,6 +954,35 @@ fn check_refused_flags_of_descriptors() -> Result<(), u8> {
     Ok(())
 }
 
+/// Linux gives the processors as whole words of 64 bits, and leaves what is after them alone. A size that isn't a
+/// multiple of 8 is EINVAL, even where it has room for each processor. (A machine with more than 64 of them, which
+/// this check doesn't expect, refuses 8 bytes as well.)
+#[unconfined]
+fn check_affinity() -> Result<(), u8> {
+    let mut mask: [u8; 24] = [0xAA; 24];
+    for size in [1, 4, 12, 20] {
+        let answer = linux::sched_getaffinity(0, size as u32, &mut mask[..size]);
+        if answer != EINVAL || mask != [0xAA; 24] {
+            eprintln!("FAIL: sched_getaffinity into {size} bytes should be EINVAL (answer={answer}, {mask:?})");
+            return Err(117);
+        }
+    }
+    let answer = linux::sched_getaffinity(0, 24, &mut mask);
+    if answer != 8 || get_u64(&mask, 0) == 0 || mask[8..] != [0xAA; 16] {
+        eprintln!("FAIL: sched_getaffinity should write one word (answer={answer}, {mask:?})");
+        return Err(118);
+    }
+    // Another filler, so that a byte that the call left alone is not the same in both.
+    let mut exact: [u8; 8] = [0x55; 8];
+    let answer = linux::sched_getaffinity(0, 8, &mut exact);
+    if answer != 8 || get_u64(&exact, 0) != get_u64(&mask, 0) {
+        eprintln!("FAIL: sched_getaffinity into one word gives another mask (answer={answer}, {exact:?})");
+        return Err(118);
+    }
+    println!("PASS: sched_getaffinity writes whole words and refuses other sizes");
+    Ok(())
+}
+
 #[unconfined]
 fn main() -> ExitCode {
     if let Err(code) = check_getcwd() {
@@ -1000,6 +1031,9 @@ fn main() -> ExitCode {
         return ExitCode::from(code);
     }
     if let Err(code) = check_stat_empty_path() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_affinity() {
         return ExitCode::from(code);
     }
     println!("syscall_verify ok");
