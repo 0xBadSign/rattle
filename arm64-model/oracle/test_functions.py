@@ -162,7 +162,7 @@ __DATA __got 0x100010018 bind libSystem/_write"""
 # as a detected fault. Only the Lean model changes, never the native code.
 BUGS = [
     ("BL skips the instruction at the return site",
-     "30 (s.pc + 4)", "30 (s.pc + 8)", "step failed"),
+     "branchTarget s.pc imm } 30 (s.pc + 4)", "branchTarget s.pc imm } 30 (s.pc + 8)", "step failed"),
     ("LDP loses the post-index writeback",
      "if idx.val == 2 then s' else writeRegSP s' rn (base + pairOffset imm)\n  | .str",
      "s'\n  | .str", "sp: spec="),
