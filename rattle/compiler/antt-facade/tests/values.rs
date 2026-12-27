@@ -246,6 +246,37 @@ fn keeps_every_field_of_an_author() {
     assert_eq!(values(&errors), expected, "{errors:#?}");
 }
 
+/// A loop's variable is told as `now.i`, and so would be the field `i` of an argument `now`.
+#[test]
+fn tells_apart_two_terms_of_one_name() {
+    let state = "; loop-i : record {i : ℕ; is : i ≡ 6}";
+    let cases = [
+        (
+            goal("now : record {i : ℕ}", &format!("; is : args.now.i ≡ 5{state}"), "known.loop-i.i ≤ known.args.now.i"),
+            "args.now.i = 5, loop-i.i = 6",
+        ),
+        // They stay apart if their values are the same.
+        (
+            goal("now : record {i : ℕ}", &format!("; is : args.now.i ≡ 6{state}"), "known.loop-i.i < known.args.now.i"),
+            "args.now.i = 6, loop-i.i = 6",
+        ),
+        // Two loops may have a variable of one name.
+        (
+            goal("", "; loop-a : record {i : ℕ; is : i ≡ 6}; loop-b : record {i : ℕ; is : i ≡ 7}", "known.loop-b.i ≤ known.loop-a.i"),
+            "loop-b.i = 7, loop-a.i = 6",
+        ),
+        // An argument that a loop's facts name too is one thing to an author, if it is told once.
+        (
+            goal("a : ℕ", "; is : args.a ≡ 5; loop-i : record {args : record {a : ℕ}; is : args.a ≡ 5}", "known.loop-i.args.a < known.args.a"),
+            "a = 5",
+        ),
+    ];
+    let claims = Vec::from_iter(cases.iter().map(|it| it.0.as_str()));
+    let errors = refusals("apart", &claims, false);
+    let expected = Vec::from_iter(cases.iter().map(|it| Some(it.1)));
+    assert_eq!(values(&errors), expected, "{errors:#?}");
+}
+
 /// A constructor is told by its own name, also where another in sight has that name too.
 #[test]
 fn says_the_constructor_and_not_its_type() {

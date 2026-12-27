@@ -19,6 +19,15 @@ proving_step contracts core "$core/src/lib.rt" $(find -L "$core/specs" -name '*.
 
 printf '%s\n' 'from RattleGenerated.Prelude use ThisTarget' 'mod proofs ⦃this_target : ThisTarget⦄ where' \
   'pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic' > "$work/Lib.antt"
+cat > "$work/Invariants.antt" << 'END'
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.app.crate.given use position-given
+from Prim.Native.Nat use ◌-◌
+from std.Path use ◌≡◌
+abbrev pub position {𝓁} : position-given {𝓁, _}
+position = record { loop-i = λ st. st.now.i ≡ st.args.now.i; loop-i-measure = λ st. st.now.i - st.i }
+END
 
 cat > "$work/app.rt" << 'END'
 #![total]
@@ -27,6 +36,7 @@ ghost { from native.List use get_elem? };
 #[derive(Clone, Copy)] struct Point { x: u8, y: i16 }
 #[derive(Clone, Copy)] enum Shape { Dot, Line(u32), Oblong { width: u32, height: i32 } }
 #[derive(Clone, Copy)] struct Clock { now: u64, end: u64 }
+#[derive(Clone, Copy)] struct Cursor { i: u8 }
 
 fn number(a: usize) -> usize requires { 2 < a } requires { a < 4 } ensures { result ≡ a } { a + 1 }
 fn option(o: Option<u32>) -> u32 ensures { o ≡ Some result } { match o { Some(x) => x, None => 0 } }
@@ -42,11 +52,16 @@ fn changed(x: &mut u8, p: (u8, bool)) ensures { x.new ≡ x.old } { *x = p.0; }
 fn whole(p: Point, q: Point) ensures { p ≡ q } {}
 fn behind(x: &u32) -> u32 { *x + 1 }
 fn clock(c: Clock) ensures { c.now ≡ 0 } {}
+fn position(now: Cursor) -> u8 requires { now.i ≡ 9 } ensures { result ≡ now.i } {
+    let mut i = 0;
+    while i < now.i { i += 1; }
+    i
+}
 fn unknown() ensures { (i : ℕ) → i * i ≡ 2 → ⊥ } {}
 END
 
 fails proving_step theorem app --interface "$work/core.interface" --contracts "$work/core.contracts" \
-  --antt "Lib.antt=$work/Lib.antt" "$work/app.rt" || { echo "expected a refusal"; cat "$work/errors"; exit 1; }
+  --antt "Lib.antt=$work/Lib.antt" --antt "Invariants.antt=$work/Invariants.antt" "$work/app.rt" || { echo "expected a refusal"; cat "$work/errors"; exit 1; }
 
 # Each function's name, and the values that its goal is told with.
 sed -nE 's/^error: `([a-z]+)` has goals .*/\1/p; s/^ *-- all that is known holds, and the goal fails, at /  /p' \
@@ -78,5 +93,7 @@ behind
   x.now = 4294967295
 clock
   c.now = 1, c.end = 0
+position
+  args.now.i = 9, result = 10
 unknown
 END

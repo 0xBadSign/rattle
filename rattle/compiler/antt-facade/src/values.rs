@@ -7,6 +7,8 @@
 //! names them by the terms of the goal. In a goal of the host's those are the fields of one record, `known`:
 //! `args` has the function's arguments, `loop-i` a loop's variables, and any other a step's.
 
+use std::collections::BTreeSet;
+
 use antt_elab::elab::error::ElabError;
 use antt_elab::elab::forms::grind::told::Finding;
 use antt_elab::elab::forms::grind::told::TermAt;
@@ -34,12 +36,14 @@ pub(crate) fn are_in(error: &ElabError) -> bool {
 /// The line that says them, unless no name or no value can be put in the host's words.
 pub(crate) fn line(error: &ElabError) -> Option<String> {
     let mut rows = Vec::from_iter(found(error)?.iter().filter_map(Row::of));
-    let whole = Vec::from_iter(rows.iter().filter(|it| it.is_whole()).map(|it| it.of.clone()));
+    tell_apart(&mut rows);
+    let whole = Vec::from_iter(rows.iter().filter(|it| it.is_whole() && it.value.is_some()).map(|it| it.of.clone()));
     rows.retain(|it| it.is_whole() || !whole.contains(&it.of));
     rows.sort_by_key(|it| it.rank);
 
     let mut shown = Vec::new();
     for Row { of, part, value, .. } in rows {
+        let Some(value) = value else { continue };
         let row = format!("{of}{part} = {value}");
         if !shown.contains(&row) {
             shown.push(row);
@@ -56,6 +60,21 @@ fn found(error: &ElabError) -> Option<&[TermAt]> {
     }
 }
 
+/// Two terms may have one name, as `x` of a parameter `now: Point` and `x` of a loop. Such a one is then named by its
+/// path in `known`: `args.now.x`, `loop-x.x`.
+fn tell_apart(rows: &mut [Row]) {
+    loop {
+        let shares = |it: &&Row| it.of != it.path && rows.iter().any(|other| it.is_taken_for(other));
+        let shared = BTreeSet::from_iter(rows.iter().filter(shares).map(|it| it.of.clone()));
+        if shared.is_empty() {
+            return;
+        }
+        for row in rows.iter_mut().filter(|it| shared.contains(&it.of)) {
+            row.of.clone_from(&row.path);
+        }
+    }
+}
+
 /// In the order in which they are shown.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Rank {
@@ -66,13 +85,22 @@ enum Rank {
     Target,
 }
 
+struct Name {
+    rank: Rank,
+    of: String,
+    path: String,
+}
+
 struct Row {
     rank: Rank,
     /// The name of a variable, or of a part of one.
     of: String,
+    /// The same by its path in `known`, if it is there. No two terms share that.
+    path: String,
     /// What is told of that: its length, one of its elements, or all of it if this is empty.
     part: String,
-    value: String,
+    /// It is missing if it can't be put in the host's words.
+    value: Option<String>,
 }
 
 impl Row {
@@ -81,27 +109,38 @@ impl Row {
         let known = |id| name_of(term, id);
 
         let (head, args) = applied(term, term.root());
-        let ((rank, of), part, value) = match (item_name(head), &args[..]) {
+        let (name, part, value) = match (item_name(head), &args[..]) {
             (Some("native.List.length"), [list]) => {
-                let length = say(value, value.root(), 0)?;
-                (known(*list)?, ".len()".to_string(), length)
+                (known(*list)?, ".len()".to_string(), say(value, value.root(), 0))
             }
             (Some("native.List.get_elem?"), [list, index]) => {
                 let index = say(term, *index, 0).filter(|it| it.parse::<u128>().is_ok())?;
                 let (some, element) = applied(value, value.root());
                 let [element] = element[..] else { return None };
                 let is_there = item_name(some) == Some("std.Option.some");
-                let element = is_there.then(|| say(value, element, 0))??;
-                (known(*list)?, format!("[{index}]"), element)
+                is_there.then_some(())?;
+                (known(*list)?, format!("[{index}]"), say(value, element, 0))
             }
             // On a target that few authors have in mind, so it is told.
             (Some("RattleSpecs.ThisTarget.usize_bits"), []) => {
                 let bits = say(value, value.root(), 0).filter(|it| it == "32")?;
-                ((Rank::Target, "usize::BITS".to_string()), String::new(), bits)
+                let name = "usize::BITS".to_string();
+                (Name { rank: Rank::Target, path: name.clone(), of: name }, String::new(), Some(bits))
             }
-            _ => (known(term.root())?, String::new(), say(value, value.root(), 0)?),
+            _ => (known(term.root())?, String::new(), say(value, value.root(), 0)),
         };
-        Some(Row { rank, of, part, value })
+        let Name { rank, of, path } = name;
+        Some(Row { rank, of, path, part, value })
+    }
+
+    /// Whether an author would take the two for one, and it matters: they are of different kinds, or what is told of
+    /// the one can't be told of the other. A loop's facts may name an argument too, and then the two mostly agree.
+    fn is_taken_for(&self, other: &Row) -> bool {
+        let disagree = match self.part == other.part {
+            true => self.value != other.value,
+            false => self.is_whole() || other.is_whole(),
+        };
+        self.of == other.of && self.path != other.path && (self.rank != other.rank || disagree)
     }
 
     fn is_whole(&self) -> bool {
@@ -117,7 +156,7 @@ fn term_of(shown: &ShownTerm) -> Option<&Term> {
 }
 
 /// The name that an author knows a term by, unless it is none of theirs.
-fn name_of(term: &Term, mut id: NodeId) -> Option<(Rank, String)> {
+fn name_of(term: &Term, mut id: NodeId) -> Option<Name> {
     let mut fields = Vec::new();
     while let Node::Proj(record, field) = term.node(id) {
         // A step's facts open those of the steps before it, and no author names that.
@@ -147,9 +186,13 @@ fn name_of(term: &Term, mut id: NodeId) -> Option<(Rank, String)> {
         _ => return None,
     };
 
+    let path = match rank {
+        Rank::Bound => start.clone(),
+        _ => fields.join("."),
+    };
     // `x.now` is the value of an `x: &T`, as a contract writes it.
     let rest = rest.iter().map(|it| format!(".{it}"));
-    Some((rank, start + &String::from_iter(rest)))
+    Some(Name { rank, of: start + &String::from_iter(rest), path })
 }
 
 /// The head of an application, and its arguments that are written.
