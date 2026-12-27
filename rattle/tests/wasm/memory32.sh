@@ -1,5 +1,5 @@
 #!/bin/bash
-# Copyright 2026 midagedev and Claude Code
+# Copyright 2026 midagedev
 # SPDX-License-Identifier: Apache-2.0
 
 # memory32.sh OUT: OUT is what run.sh filled. Gives its modules a memory of 32-bit addresses with tools/memory32.sh, as

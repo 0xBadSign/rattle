@@ -1,5 +1,5 @@
 #!/bin/bash
-# Copyright 2026 midagedev and Claude Code
+# Copyright 2026 midagedev
 # SPDX-License-Identifier: Apache-2.0
 
 # memory32.sh MODULE OUT [OPTION...]: writes a module of the target wasm64-unknown-unknown again, with a memory of 32-bit

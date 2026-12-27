@@ -1,9 +1,9 @@
-// Copyright 2026 midagedev and Claude Code
+// Copyright 2026 midagedev
 // SPDX-License-Identifier: Apache-2.0
 
 // node memory32.mjs MODULE NARROW EXPECTED BLOCKS: MODULE is the one that check.mjs takes, and NARROW is what
-// tools/memory32.sh made of it. BLOCKS is what it made of e2e.mjs's module. NARROW has to give the native program's numbers, stop where MODULE stops, and differ only
-// in what rattle/docs/WEBASSEMBLY.md says.
+// tools/memory32.sh made of it. BLOCKS is what it made of e2e.mjs's module. NARROW has to give the native program's
+// numbers, stop where MODULE stops, and differ only in what rattle/docs/WEBASSEMBLY.md says.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
