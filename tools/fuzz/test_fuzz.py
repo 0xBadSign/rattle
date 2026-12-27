@@ -502,6 +502,19 @@ class Interpreter(unittest.TestCase):
         self.check("exited with status 132", "differs", reference, ran(err=RATTLE_PANIC))
         self.check("aborted: StackOverflow", "crashed", reference, ran(err=RATTLE_PANIC))
 
+    def test_preview_4_reports_the_program_stopping_twice(self):
+        reference = ran(101, err=RUSTC_PANIC)
+        stopped = b"error: the program was stopped, since it "
+        panic = RATTLE_PANIC + stopped + b"aborted: UserAbort\n"
+        self.check("aborted: UserAbort\n  thread 0, in main", "same", reference, ran(1, err=panic))
+        self.check("aborted: UserAbort", "differs", reference, ran(1, err=panic.replace(b":3:", b":4:")))
+        for outcome, kind in (("ran out of steps", "slow"), ("needs a system call that the interpreter doesn't have", "refused")):
+            self.check(outcome, kind, interpreted=ran(1, err=stopped + outcome.encode() + b"\n"))
+        for outcome in (None, "returned 0", "ran out of steps", "aborted: OutOfMemory"):
+            self.check(outcome, "crashed", reference, ran(1, err=panic))
+        self.check("aborted: UserAbort", "crashed", reference, ran(1, err=RATTLE_PANIC))
+        self.check("aborted: UserAbort", "crashed", reference, ran(2, err=panic))
+
     def test_refusals_failures_and_limits(self):
         self.check(None, "refused", lowered=ran(1, err=b"error: not supported"))
         self.check(None, "crashed", lowered=ran(1, err=b"internal compiler error"))

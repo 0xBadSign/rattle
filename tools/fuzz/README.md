@@ -31,7 +31,6 @@ The `interp` row compares rustc with the same program lowered with checks and Ru
 output and writes its outcome separately. A successful command can still report a nonzero program exit or a panic. A user abort
 must match the rustc panic below. An unavailable system call counts as `refused`, a timeout or exhausted step budget as `slow`,
 and a fault, deadlock, missing or unknown outcome, or failed interpreter command as `crashed`. The private night keeps the report.
-Only differences in compiled builds go to `reduce.py`. The public workflow uses the release alone and leaves interpretation off.
 
 ## What a run says
 
@@ -130,8 +129,12 @@ faults. It says nothing about how many faults a Rattle release has.
 - `night.py` is one night of a few minutes with a new seed (far above the seeds of `nightly-fuzz.yml`): three levels of build, a difference
   made small, `summary.md` and `result.json`. It is for a machine of our own; nothing public runs it.
 - The public night is `nightly-fuzz.yml` (`tools/ci/free_night.py`): it builds every program plain, every fourth with `-O3` and every eighth
-  also with `-O3 --whole-program`, on Linux and Windows. It shows only that it is red and the seeds in its summary, never a program, a reduced
-  program or its output, neither as an artifact nor in the log; we reduce a difference ourselves, privately, with `reduce.py`, because a wrong translation can also touch a proved program.
+  also with `-O3 --whole-program`, on Linux and Windows. Each Linux shard makes the seven library MIR files once, within its 50 minutes,
+  from `prove/source` in the same release as the compiler, not from the checkout,
+  and compares the interpreter with rustc on the first seed and every eighth seed after it. A refusal is counted separately. Missing MIR,
+  a timeout, or a Linux shard without an interpreter comparison makes the night red. Only `result.json` goes into an artifact. The public
+  summary gives counts and seed ranges, never a program, its output or the compiler's diagnostics. We investigate differences privately
+  because a wrong translation can also touch a proved program.
 
 Not yet: `async`, unions (Rattle refuses them), integer overflow in constants that rustc rejects, anything that reads a file or the clock,
 `let` chains, panics inside threads, trait objects with generics and `where` clauses together.
