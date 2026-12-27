@@ -10976,7 +10976,8 @@ def _bb_split(text):
 
 def _bb_groups(notes):
     """The group of each of the user's names that the tactic writes as a term of `known`: {name: group}. A parameter can
-    be called `now`, and have a field `value`, so a name alone does not always tell. One that is in two groups is left out."""
+    be called `now`, and have a field `value`, so a name alone does not always tell. One that is in two groups is left out:
+    the compiler then says the term's path in `known` (`args.now.i`, `loop-i.i`), and that is here too."""
     groups = {}
     for path in _BB_KNOWN.findall(" ".join(notes)):
         first, _, rest = path.partition(".")
@@ -10986,7 +10987,8 @@ def _bb_groups(notes):
             rest = rest[len("args."):] if group == "arg" else "now." + rest
         elif group == "step":
             rest = path
-        groups.setdefault(rest, set()).add(group)
+        for name in {rest, path}:
+            groups.setdefault(name, set()).add(group)
     return {name: next(iter(of)) for name, of in groups.items() if len(of) == 1}
 
 
@@ -11003,7 +11005,7 @@ def _bb_checked(note, groups):
         known = groups.get(_BB_PART.sub("", name))
         if known is not None:
             group = known
-        elif name.startswith("now."):
+        elif name.startswith(("now.", "loop-")):
             group = "loop"
         elif name in ("result", "usize::BITS") or "-" in name or name.endswith((".result", ".value")):
             group = "step"
@@ -11205,10 +11207,14 @@ def _bb_holds(clause, env):
 def _bb_claim(message, values):
     """For a goal whose statement is only about the arguments (an overflow, a `requires` of a call): the statement in
     the user's names, with the numbers put in, if it is false for them. {"claim", "numbers"}, or None."""
-    env = {}
+    env, said = {}, {}
     for term, name, group, number in values:
         if group == "arg" and isinstance(number, int) and number >= 0 and "[" not in name and "(" not in name:
-            env["args." + name] = number
+            # one that shares its name is said with its path already
+            for path in ("args." + name, name):
+                if path.startswith("args."):
+                    env.setdefault(path, number)
+                    said.setdefault(path, name)
     if not env:
         return None
     try:
@@ -11216,8 +11222,8 @@ def _bb_claim(message, values):
             return None
     except (_BBUnknown, RecursionError, OverflowError):
         return None
-    numbers = re.sub(r"args\.[^\W\d]\w*(?:\.[^\W\d]\w*)*", lambda m: str(env[m.group(0)]), message)
-    return {"claim": message.replace("args.", ""), "numbers": numbers}
+    put = lambda what: re.sub(r"args\.[^\W\d]\w*(?:\.[^\W\d]\w*)*", lambda m: str(what[m.group(0)]), message)
+    return {"claim": put(said), "numbers": put(env)}
 
 
 def _bb_clause(message):

@@ -525,7 +525,8 @@ output, with each goal's place, facts and the text to paste. [PROVE-JSON.md](PRO
 **The values of a goal that does not follow.** When a tactic says that a goal does not follow, the compiler looks for
 values at which everything known holds and the goal fails, and has the prover's kernel check them. It says them in your
 names, under the goal: `all that is known holds, and the goal fails, at v = [7, 9], result = 9`. `balance.old` and `x.new`
-are a `&mut` before and after, `now.i` is a loop's state, and `result` is what the function returns. A list, an `Option`, a
+are a `&mut` before and after, `now.i` is a loop's state, and `result` is what the function returns. If a
+parameter `now` has a field `i` too, both are said with their paths, as `args.now.i` and `loop-i.i`. A list, an `Option`, a
 float, a struct and an enum are written as in your code. `usize::BITS = 32` says that the goal fails on a 32-bit
 target, which counts unless the crate's `#![targets]` leaves it out. Where it finds none, `grind_qf` and `omega` may still print
 numbers of their own, as terms of the prover (`known.args.a` = `2147483648`), and `prove` puts your names on them. It

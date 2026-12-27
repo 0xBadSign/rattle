@@ -4,6 +4,7 @@ ghost { from native.List use get_elem? };
 #[derive(Clone, Copy)] struct Point { x: u8, y: i16 }
 #[derive(Clone, Copy)] enum Shape { Dot, Line(u32), Oblong { width: u32, height: i32 } }
 #[derive(Clone, Copy)] struct Clock { now: u64, end: u64 }
+#[derive(Clone, Copy)] struct Cursor { i: u8 }
 
 fn number(a: usize) -> usize requires { 2 < a } requires { a < 4 } ensures { result ≡ a } { a + 1 }
 fn option(o: Option<u32>) -> u32 ensures { o ≡ Some result } { match o { Some(x) => x, None => 0 } }
@@ -19,4 +20,9 @@ fn changed(x: &mut u8, p: (u8, bool)) ensures { x.new ≡ x.old } { *x = p.0; }
 fn whole(p: Point, q: Point) ensures { p ≡ q } {}
 fn behind(x: &u32) -> u32 { *x + 1 }
 fn clock(c: Clock) ensures { c.now ≡ 0 } {}
+fn position(now: Cursor) -> u8 requires { now.i ≡ 9 } ensures { result ≡ now.i } {
+    let mut i = 0;
+    while i < now.i { i += 1; }
+    i
+}
 fn unknown() ensures { (i : ℕ) → i * i ≡ 2 → ⊥ } {}

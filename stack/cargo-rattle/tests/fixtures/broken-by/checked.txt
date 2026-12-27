@@ -1,7 +1,7 @@
 error: `number` has goals that its tactic doesn't prove
- --> src/lib.rt:8:1
+ --> src/lib.rt:9:1
   |
-8 | fn number(a: usize) -> usize requires { 2 < a } requires { a < 4 } ensures { result ≡ a } { a + 1 }
+9 | fn number(a: usize) -> usize requires { 2 < a } requires { a < 4 } ensures { result ≡ a } { a + 1 }
   | ^
       this-call : ThisCall
       args : { a : ℕ; }
@@ -9,7 +9,7 @@ error: `number` has goals that its tactic doesn't prove
       target : Target
       target-width : address_space target ≡ 2 ^ usize_bits
       ranges : { a : args.a < (address_space target); }
-    goal returns, line 8 : ⟦result ≡ a⟧ where a = args.a, result = args.a + 1
+    goal returns, line 9 : ⟦result ≡ a⟧ where a = args.a, result = args.a + 1
       -- all that is known holds, and the goal fails, at a = 3, usize::BITS = 32
       -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
       -- Take `known.args.a` = `3`, `known.target.pointer_size` = `RattleLanguage.Target.bits32`, `this_target.target.pointer_size` = `RattleLanguage.Target.bits32`, `RattleLanguage.Target.word_bytes known.target` = `4`, `Prim.Native.Nat.◌^◌ 256 (RattleLanguage.Target.word_bytes known.target)`
@@ -25,10 +25,10 @@ error: `number` has goals that its tactic doesn't prove
       number-returns known = grind_qf
 
 error: `option` has goals that its tactic doesn't prove
- --> src/lib.rt:9:1
-  |
-9 | fn option(o: Option<u32>) -> u32 ensures { o ≡ Some result } { match o { Some(x) => x, None => 0 } }
-  | ^
+  --> src/lib.rt:10:1
+   |
+10 | fn option(o: Option<u32>) -> u32 ensures { o ≡ Some result } { match o { Some(x) => x, None => 0 } }
+   | ^
       this-call : ThisCall
       args : { o : option-Option-Value ℕ; }
       ranges : { o-variants : { Some : (this-field-0 : ℕ) → (args.o ≡ option-Option-make-Some ℕ this-field-0) → this-field-0 < (2 ^ 32); }; }
@@ -42,7 +42,7 @@ error: `option` has goals that its tactic doesn't prove
         value-is : match-o.value ≡ 0
       }
       ranges-match-o : { value : match-o.value < (2 ^ 32); }
-    goal returns, line 9 : ⟦o ≡ Some result⟧ where o = args.o, result = match-o.value
+    goal returns, line 10 : ⟦o ≡ Some result⟧ where o = args.o, result = match-o.value
       -- all that is known holds, and the goal fails, at o = None, result = 0
       -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
       -- Take `known.args.o` = `std.Option.none`, `known.match-o.value` = `0`: the hypotheses hold, and the goal fails, since `Rattle.app.crate.contracts.option-ensures-as-written {𝓁} record {} known.this-call known.args.o known.match-o.value`
@@ -57,9 +57,9 @@ error: `option` has goals that its tactic doesn't prove
       option-returns known = grind_qf
 
 error: `list` has goals that its tactic doesn't prove
-  --> src/lib.rt:10:1
+  --> src/lib.rt:11:1
    |
-10 | fn list(v: &[u32]) -> u32 requires { 1 < length v.now } ensures { get_elem? v.now 0 ≡ Some result } { v[1] }
+11 | fn list(v: &[u32]) -> u32 requires { 1 < length v.now } ensures { get_elem? v.now 0 ≡ Some result } { v[1] }
    | ^
       this-call : ThisCall
       args : { v : slice-RefSlice-Value ℕ; }
@@ -69,7 +69,7 @@ error: `list` has goals that its tactic doesn't prove
       ranges : { v-length : (2 * (length args.v.now)) < (address_space target); v-items : EachItem ℕ (λ item. item < (2 ^ 32)) args.v.now; }
       element-v : { value : ℕ; is : get_elem? args.v.now 1 ≡ Some element-v.value; }
       ranges-v : { value : element-v.value < (2 ^ 32); }
-    goal returns, line 10 : ⟦get_elem? v.now 0 ≡ Some result⟧ where v = args.v, result = element-v.value
+    goal returns, line 11 : ⟦get_elem? v.now 0 ≡ Some result⟧ where v = args.v, result = element-v.value
       -- all that is known holds, and the goal fails, at v.now = [2, 0], result = 0, usize::BITS = 32
       -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
       -- Take `native.List.get_elem? known.args.v.now 0` = `std.Option.some 2`, `known.args.v.now` = `std.List.◌∷◌ 2 (std.List.◌∷◌ 0 std.List.[])`, `known.element-v.value` = `0`, `known.target.pointer_size` = `RattleLanguage.Target.bits32`, `this_target.target.pointer_size` = `RattleLanguage.Target.bits32`, `native.List.length known.args.v.now` = `2`,
@@ -86,9 +86,9 @@ error: `list` has goals that its tactic doesn't prove
       list-returns known = grind_qf
 
 error: `array` has goals that its tactic doesn't prove
-  --> src/lib.rt:11:1
+  --> src/lib.rt:12:1
    |
-11 | fn array(a: [u8; 3]) -> u8 ensures { get_elem? a 0 ≡ Some result } { a[2] }
+12 | fn array(a: [u8; 3]) -> u8 ensures { get_elem? a 0 ≡ Some result } { a[2] }
    | ^
       this-call : ThisCall
       args : { a : List ℕ; }
@@ -97,7 +97,7 @@ error: `array` has goals that its tactic doesn't prove
       ranges : { a-length : length args.a ≡ 3; a-items : EachItem ℕ (λ item. item < (2 ^ 8)) args.a; }
       element-a : { value : ℕ; is : get_elem? args.a 2 ≡ Some element-a.value; }
       ranges-a : { value : element-a.value < (2 ^ 8); }
-    goal returns, line 11 : ⟦get_elem? a 0 ≡ Some result⟧ where a = args.a, result = element-a.value
+    goal returns, line 12 : ⟦get_elem? a 0 ≡ Some result⟧ where a = args.a, result = element-a.value
       -- all that is known holds, and the goal fails, at a = [2, 0, 0], result = 0, usize::BITS = 32
       -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
       -- Take `native.List.get_elem? known.args.a 0` = `std.Option.some 2`, `known.args.a` = `std.List.◌∷◌ 2 (std.List.◌∷◌ 0 (std.List.◌∷◌ 0 std.List.[]))`, `known.element-a.value` = `0`
@@ -115,9 +115,9 @@ error: `array` has goals that its tactic doesn't prove
       array-returns known = grind_qf
 
 error: `larger` has goals that its tactic doesn't prove
-  --> src/lib.rt:12:1
+  --> src/lib.rt:13:1
    |
-12 | fn larger(a: f64, b: f64) -> f64 ensures { result ≡ a } { if a < b { b } else { a } }
+13 | fn larger(a: f64, b: f64) -> f64 ensures { result ≡ a } { if a < b { b } else { a } }
    | ^
       this-call : ThisCall
       args : { a : Float; b : Float; }
@@ -131,7 +131,7 @@ error: `larger` has goals that its tactic doesn't prove
         value-is : if-a-b.value ≡ args.a
       }
       ranges-if-a-b : { value : InRange (floats (plain_float binary64)) if-a-b.value; }
-    goal returns, line 12 : ⟦result ≡ a⟧ where a = args.a, result = if-a-b.value
+    goal returns, line 13 : ⟦result ≡ a⟧ where a = args.a, result = if-a-b.value
       -- all that is known holds, and the goal fails, at a = -inf, b = inf, result = inf
       -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
       -- Take `known.args.a` = `RattleIeee.Float.inf std.Bool.true`, `known.if-a-b.value` = `RattleIeee.Float.inf std.Bool.false`, `known.args.b` = `RattleIeee.Float.inf std.Bool.false`, `RattleSep.Proofs.Ieee.Class.fits (RattleOwnership.Values.plain RattleIeee.Float.binary64).format known.if-a-b.value`
@@ -148,14 +148,14 @@ error: `larger` has goals that its tactic doesn't prove
       larger-returns known = grind_qf
 
 error: `below` has goals that its tactic doesn't prove
-  --> src/lib.rt:13:1
+  --> src/lib.rt:14:1
    |
-13 | fn below(a: f64) -> bool ensures { result ≡ false } { a < 1.5 }
+14 | fn below(a: f64) -> bool ensures { result ≡ false } { a < 1.5 }
    | ^
       this-call : ThisCall
       args : { a : Float; }
       ranges : { a : InRange (floats (plain_float binary64)) args.a; }
-    goal returns, line 13 : ⟦result ≡ false⟧ where result = float_lt args.a (float_of_bits binary64 4609434218613702656)
+    goal returns, line 14 : ⟦result ≡ false⟧ where result = float_lt args.a (float_of_bits binary64 4609434218613702656)
       -- all that is known holds, and the goal fails, at a = -inf
       -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
       -- Take `RattleIeee.Compare.lt known.args.a (RattleIeee.Bits.of_bits RattleIeee.Float.binary64 4609434218613702656)` = `std.Bool.true`, `known.args.a` = `RattleIeee.Float.inf std.Bool.true`
@@ -173,9 +173,9 @@ error: `below` has goals that its tactic doesn't prove
       below-returns known = grind_qf
 
 error: `variant` has goals that its tactic doesn't prove
-  --> src/lib.rt:14:1
+  --> src/lib.rt:15:1
    |
-14 | fn variant(s: Shape) -> u32 ensures { result ≡ 0 } {
+15 | fn variant(s: Shape) -> u32 ensures { result ≡ 0 } {
    | ^
       this-call : ThisCall
       args : { s : Shape-Value; }
@@ -195,7 +195,7 @@ error: `variant` has goals that its tactic doesn't prove
         value-is : match-s.value ≡ in-Oblong.width
       }
       ranges-match-s : { value : match-s.value < (2 ^ 32); }
-    goal returns, line 15 : ⟦result ≡ 0⟧ where result = match-s.value
+    goal returns, line 16 : ⟦result ≡ 0⟧ where result = match-s.value
       -- all that is known holds, and the goal fails, at s = Line(1), result = 1
       -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
       -- Take `known.match-s.value` = `1`, `known.args.s` = `Rattle.app.types.Line 1`: the hypotheses hold, and the goal fails, since `Rattle.app.crate.contracts.variant-ensures-as-written {𝓁} record {} known.this-call known.args.s known.match-s.value`
@@ -210,14 +210,14 @@ error: `variant` has goals that its tactic doesn't prove
       variant-returns known = grind_qf
 
 error: `field` has goals that its tactic doesn't prove
-  --> src/lib.rt:17:1
+  --> src/lib.rt:18:1
    |
-17 | fn field(p: Point) -> i16 ensures { result ≡ pos 3 } { p.y }
+18 | fn field(p: Point) -> i16 ensures { result ≡ pos 3 } { p.y }
    | ^
       this-call : ThisCall
       args : { p : Point-Value; }
       ranges : { p-x : args.p.x < (2 ^ 8); p-y : InRange (int_sort i16) args.p.y; }
-    goal returns, line 17 : ⟦result ≡ pos 3⟧ where result = args.p.y
+    goal returns, line 18 : ⟦result ≡ pos 3⟧ where result = args.p.y
       -- all that is known holds, and the goal fails, at p.y = 0, p.x = 0
       -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
       -- Take `known.args.p.y` = `RattleIntegers.Integer.pos 0`, `known.args.p.x` = `0`, `RattleIntegers.Integer.negative_part known.args.p.y` = `0`, `RattleIntegers.Integer.positive_part known.args.p.y` = `0`: the hypotheses hold, and the goal fails, since `Rattle.app.crate.contracts.field-ensures-as-written {𝓁} record {} known.this-call known.args.p known.args.p.y`
@@ -232,15 +232,15 @@ error: `field` has goals that its tactic doesn't prove
       field-returns known = grind_qf
 
 error: `changed` has goals that its tactic doesn't prove
-  --> src/lib.rt:18:1
+  --> src/lib.rt:19:1
    |
-18 | fn changed(x: &mut u8, p: (u8, bool)) ensures { x.new ≡ x.old } { *x = p.0; }
+19 | fn changed(x: &mut u8, p: (u8, bool)) ensures { x.new ≡ x.old } { *x = p.0; }
    | ^
       this-call : ThisCall
       args : { x : MutValue ℕ; p : TupleOf (cons ℕ (cons Bool nil)); }
       ranges : { x : args.x.old < (2 ^ 8); p-field-0 : args.p.0 < (2 ^ 8); }
       end-x : args.x.new ≡ args.p.0
-    goal returns, line 18 : ⟦x.new ≡ x.old⟧ where x = args.x
+    goal returns, line 19 : ⟦x.new ≡ x.old⟧ where x = args.x
       -- all that is known holds, and the goal fails, at x.new = 1, x.old = 0, p.0 = 1
       -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
       -- Take `known.args.x.new` = `1`, `known.args.x.old` = `0`, `known.args.p.0` = `1`: the hypotheses hold, and the goal fails, since `Rattle.app.crate.contracts.changed-ensures-as-written {𝓁} record {} known.this-call known.args.x known.args.p record {}`
@@ -255,14 +255,14 @@ error: `changed` has goals that its tactic doesn't prove
       changed-returns known = grind_qf
 
 error: `whole` has goals that its tactic doesn't prove
-  --> src/lib.rt:19:1
+  --> src/lib.rt:20:1
    |
-19 | fn whole(p: Point, q: Point) ensures { p ≡ q } {}
+20 | fn whole(p: Point, q: Point) ensures { p ≡ q } {}
    | ^
       this-call : ThisCall
       args : { p : Point-Value; q : Point-Value; }
       ranges : { p-x : args.p.x < (2 ^ 8); p-y : InRange (int_sort i16) args.p.y; q-x : args.q.x < (2 ^ 8); q-y : InRange (int_sort i16) args.q.y; }
-    goal returns, line 19 : ⟦p ≡ q⟧ where p = args.p, q = args.q
+    goal returns, line 20 : ⟦p ≡ q⟧ where p = args.p, q = args.q
       -- all that is known holds, and the goal fails, at p.y = 0, q.y = 1, p.x = 0, q.x = 0
       -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
       -- Take `known.args.p.y` = `RattleIntegers.Integer.pos 0`, `known.args.q.y` = `RattleIntegers.Integer.pos 1`, `known.args.p.x` = `0`, `known.args.q.x` = `0`, `RattleIntegers.Integer.positive_part known.args.q.y` = `1`, `RattleIntegers.Integer.negative_part known.args.p.y` = `0`, `RattleIntegers.Integer.positive_part known.args.p.y` = `0`, `RattleIntegers.Integer.negative_part known.args.q.y` =
@@ -278,14 +278,14 @@ error: `whole` has goals that its tactic doesn't prove
       whole-returns known = grind_qf
 
 error: `behind` has goals that its tactic doesn't prove
-  --> src/lib.rt:20:1
+  --> src/lib.rt:21:1
    |
-20 | fn behind(x: &u32) -> u32 { *x + 1 }
+21 | fn behind(x: &u32) -> u32 { *x + 1 }
    | ^
       this-call : ThisCall
       args : { x : RefValue ℕ; }
       ranges : { x : args.x.now < (2 ^ 32); }
-    goal overflow_add-result, line 20 : (args.x.now + 1) < (2 ^ 32)
+    goal overflow_add-result, line 21 : (args.x.now + 1) < (2 ^ 32)
       -- all that is known holds, and the goal fails, at x.now = 4294967295
       -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
       -- Take `known.args.x.now` = `4294967295`: the hypotheses hold, and the goal fails, since `Prim.Native.Nat.◌<◌ (Prim.Native.Nat.◌+◌ known.args.x.now 1) (Prim.Native.Nat.◌^◌ 2 32)`
@@ -300,14 +300,14 @@ error: `behind` has goals that its tactic doesn't prove
       behind-overflow_add-result known = grind_qf
 
 error: `clock` has goals that its tactic doesn't prove
-  --> src/lib.rt:21:1
+  --> src/lib.rt:22:1
    |
-21 | fn clock(c: Clock) ensures { c.now ≡ 0 } {}
+22 | fn clock(c: Clock) ensures { c.now ≡ 0 } {}
    | ^
       this-call : ThisCall
       args : { c : Clock-Value; }
       ranges : { c-now : args.c.now < (2 ^ 64); c-end : args.c.end < (2 ^ 64); }
-    goal returns, line 21 : ⟦c.now ≡ 0⟧ where c = args.c
+    goal returns, line 22 : ⟦c.now ≡ 0⟧ where c = args.c
       -- all that is known holds, and the goal fails, at c.now = 1, c.end = 0
       -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
       -- Take `known.args.c.now` = `1`, `known.args.c.end` = `0`: the hypotheses hold, and the goal fails, since `Rattle.app.crate.contracts.clock-ensures-as-written {𝓁} record {} known.this-call known.args.c record {}`
@@ -321,13 +321,46 @@ error: `clock` has goals that its tactic doesn't prove
       -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
       clock-returns known = grind_qf
 
-error: `unknown` has goals that its tactic doesn't prove
-  --> src/lib.rt:22:1
+error: `position` has goals that its tactic doesn't prove
+  --> src/lib.rt:23:1
    |
-22 | fn unknown() ensures { (i : ℕ) → i * i ≡ 2 → ⊥ } {}
+23 | fn position(now: Cursor) -> u8 requires { now.i ≡ 9 } ensures { result ≡ now.i } {
+   | ^
+    given loop-i : position-loop-i → Type κ
+    given loop-i-measure : position-loop-i-measure → ℕ
+      -- position-loop-i is { this-call : ThisCall; args : { now : Cursor-Value; }; now : Cursor-Value; i : ℕ; i-initial : ℕ; }
+      -- position-loop-i-measure is { args : { now : Cursor-Value; }; now : Cursor-Value; i : ℕ; }
+      this-call : ThisCall
+      args : { now : Cursor-Value; }
+      requires : ⟦now.i ≡ 9⟧ where now = args.now
+      ranges : { now-i : args.now.i < (2 ^ 8); }
+      loop-i : { i : ℕ; invariant : position.loop-i { this-call = this-call; args = args; now = args.now; i = loop-i.i; i-initial = 0; }; }
+      ranges-loop-i : { i : loop-i.i < (2 ^ 8); }
+      loop-i-test : { is : loop-i.i < args.now.i; }
+      i : { result : ℕ; is : i.result ≡ loop-i.i + 1; range : i.result < (2 ^ 8); }
+      -- no longer known: loop-i-test, i
+      loop-i-test : { is : args.now.i ≤ loop-i.i; }
+    goal returns, line 26 : ⟦result ≡ now.i⟧ where now = args.now, result = loop-i.i
+      -- all that is known holds, and the goal fails, at args.now.i = 9, result = 10
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- Take `known.args.now.i` = `9`, `known.loop-i.i` = `10`: the hypotheses hold, and the goal fails, since `Rattle.app.crate.contracts.position-ensures-as-written {𝓁} record {} known.this-call known.args.now known.loop-i.i`
+      -- does not hold
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.app.crate.needs use position-returns-goal
+      pub position-returns {𝓁} : position-returns-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      position-returns known = grind_qf
+
+error: `unknown` has goals that its tactic doesn't prove
+  --> src/lib.rt:28:1
+   |
+28 | fn unknown() ensures { (i : ℕ) → i * i ≡ 2 → ⊥ } {}
    | ^
       this-call : ThisCall
-    goal returns, line 22 : ⟦(i : ℕ) → i * i ≡ 2 → ⊥⟧ where result = { }
+    goal returns, line 28 : ⟦(i : ℕ) → i * i ≡ 2 → ⊥⟧ where result = { }
     if a goal is false, fix the code, its contract or an invariant
     otherwise answer each goal in proofs/, like this:
       from RattleGenerated.Prelude use ThisTarget
@@ -337,4 +370,4 @@ error: `unknown` has goals that its tactic doesn't prove
       -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
       unknown-returns known = grind_qf
 
-found 13 errors
+found 14 errors

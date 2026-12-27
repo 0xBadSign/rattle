@@ -170,7 +170,9 @@ class Reading(unittest.TestCase):
             "whole": [("p.y", 0), ("q.y", 1), ("p.x", 0), ("q.x", 0)],
             "behind": [("x.now", 4294967295)],
             "clock": [("c.now", 1), ("c.end", 0)],
+            "position": [("args.now.i", 9), ("result", 10)],
             "unknown": None})
+        self.assertEqual([group for _, _, group, _ in read["position"]], ["arg", "step"])
 
     def test_a_goal_about_a_parameter_behind_a_reference_is_computed(self):
         # the goal says `args.x.now`, and so does the value
@@ -178,6 +180,12 @@ class Reading(unittest.TestCase):
         values, _, _ = cargo_rattle._bb_read(goal["notes"])
         self.assertEqual(cargo_rattle._bb_claim(goal["text"], values), {
             "claim": "(x.now + 1) < (2 ^ 32)", "numbers": "(4294967295 + 1) < (2 ^ 32)"})
+
+    def test_a_claim_about_a_parameter_that_is_said_with_its_path_is_computed(self):
+        note = "all that is known holds, and the goal fails, at args.now.i = 255, loop-i.i = 3, a = 1"
+        values, _, _ = cargo_rattle._bb_read([note, "Take `known.args.now.i` = `255`, `known.loop-i.i` = `3`, `known.args.a` = `1`"])
+        self.assertEqual(cargo_rattle._bb_claim("(args.now.i + args.a) < (2 ^ 8)", values), {
+            "claim": "(args.now.i + a) < (2 ^ 8)", "numbers": "(255 + 1) < (2 ^ 8)"})
 
     def test_the_group_of_a_value_goes_by_the_tactics_own_term(self):
         start = "all that is known holds, and the goal fails, at "
@@ -189,6 +197,12 @@ class Reading(unittest.TestCase):
             "length known.loop-i.args.now.v.now", "known.loop-i.i", "known.f.value"]), [
             ("now.old", "arg"), ("now.new", "arg"), ("p.value", "arg"), ("q.result", "arg"), ("now.v.now", "arg"),
             ("now.i", "loop"), ("f.value", "step")])
+        # where a parameter and a loop's variable share a name, the compiler says their paths
+        self.assertEqual(read("args.now.i = 1, loop-i.i = 1", ["known.args.now.i", "known.loop-i.i"]), [
+            ("args.now.i", "arg"), ("loop-i.i", "loop")])
+        self.assertEqual(read("args.now.value = 1, loop-i.args.x = 1", ["known.args.now.value", "known.loop-i.args.x"]), [
+            ("args.now.value", "arg"), ("loop-i.args.x", "arg")])
+        self.assertEqual(read("args.now.i = 1, loop-i.i = 1", ["known.args.a"]), [("args.now.i", "arg"), ("loop-i.i", "loop")])
         # a loop's variable has the name too, so the name decides
         self.assertEqual(read("now.old = 1", ["known.args.now.old", "known.loop-i.old"]), [("now.old", "loop")])
 
