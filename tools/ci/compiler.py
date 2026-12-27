@@ -32,12 +32,13 @@ and `main-compiler-sha-STAMP-SUM`, which no other run can make look like that (a
 push to main of this very repository, of that workflow, and it must have succeeded). `main-sums` finds them through the API of
 GitHub, `verify` compares the sum of a file with them.
 
-Standard library only. The local fetch-main command uses an authenticated GitHub CLI to download the artifact.
+Standard library only. The local fetch-main command uses the GitHub CLI for both lookups and the download.
 """
 import argparse
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import sys
@@ -274,20 +275,27 @@ def main_sums(stamp, repo, token, get=api_get):
     return sums
 
 
+def _gh_get(url, _token):
+    # Use the same gh login as the download, without reading a token out of gh.
+    if not url.startswith(API + "/"):
+        raise SystemExit("only the API of GitHub is asked")
+    return json.loads(subprocess.check_output(["gh", "api", "--hostname", "github.com", url[len(API) + 1:]], timeout=60))
+
+
 def _download_artifact(repo, artifact, dest):
     # Let gh handle GitHub's authenticated redirect. Use the artifact ID, not a URL or a path from the archive.
     subprocess.run(["gh", "api", "--hostname", "github.com", f"repos/{repo}/actions/artifacts/{artifact}/zip"],
                    stdout=dest, check=True)
 
 
-def fetch_main(trees, out, get=api_get, download_artifact=_download_artifact):
+def fetch_main(trees, out, get, download_artifact=_download_artifact):
     """Install only a verified executable for these inputs. Never replace a contributor's own build."""
     repo = "rattle-foundation/rattle"
     out = Path(out)
     if out.is_symlink() or (out.exists() and not (out.is_file() and os.access(out, os.X_OK))):
         raise ValueError(f"{out} is not a regular executable; choose another --out")
     existing = sha256_of(out) if out.exists() else None
-    for rid, sums, files in _publications(trees, repo, os.environ.get("GH_TOKEN", ""), get, lambda: False):
+    for rid, sums, files in _publications(trees, repo, None, get, lambda: False):
         if existing:
             if existing in sums:
                 return rid, existing
@@ -331,13 +339,16 @@ def main(argv):
     ap.add_argument("--cache", help="a folder that holds the compiler alone, from an earlier run")
     args = ap.parse_args(argv)
     if args.command == "fetch-main":
-        out = Path(args.out) if args.out else Path(args.root) / "rattle/build/rattle"
         try:
+            if platform.system() != "Linux" or platform.machine() != "x86_64":
+                raise ValueError("main publishes a compiler only for x86-64 Linux")
+            root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=args.root, text=True).rstrip("\n"))
+            out = Path(args.out) if args.out else root / "rattle/build/rattle"
             rev = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options", args.rev + "^{commit}"],
-                                          cwd=args.root, text=True).strip()
-            trees = stamp(rev, args.root)
-            rid, digest = fetch_main(trees, out)
-        except (ValueError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile) as e:
+                                          cwd=root, text=True).strip()
+            trees = stamp(rev, root)
+            rid, digest = fetch_main(trees, out, _gh_get)
+        except (ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as e:
             print(f"cannot fetch main's compiler: {e}", file=sys.stderr)
             return 1
         print(f"{out}: verified sha256 {digest} from run {rid} for {rev} (inputs {trees})")

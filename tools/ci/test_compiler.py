@@ -13,6 +13,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compiler as C  # noqa: E402
@@ -381,6 +382,15 @@ class FetchMain(unittest.TestCase):
     def fetch(self, download=None):
         return C.fetch_main(STAMP, self.out, api({7: (RUN, self.listed)}, [of_main()]), download or self.download)
 
+    def test_fetch_main_refuses_other_hosts_before_looking_for_a_checkout(self):
+        for system, machine in (("Darwin", "x86_64"), ("Linux", "aarch64"), ("Windows", "AMD64")):
+            err = io.StringIO()
+            with self.subTest(system=system), mock.patch.object(C.platform, "system", return_value=system), \
+                    mock.patch.object(C.platform, "machine", return_value=machine), contextlib.redirect_stderr(err):
+                self.assertEqual(C.main(["fetch-main", "--root", str(self.out)]), 1)
+                self.assertIn("x86-64 Linux", err.getvalue())
+                self.assertFalse(self.out.exists())
+
     def test_verifies_before_installing_and_reuses_even_after_the_binary_expires(self):
         self.assertEqual(self.fetch(), (7, self.digest))
         self.assertTrue(os.access(self.out, os.X_OK))
@@ -450,6 +460,19 @@ class Stamp(unittest.TestCase):
 
     def key(self):
         return C.cache_key(self.seed, "HEAD", self.root)
+
+    def test_fetch_main_from_a_subfolder_finds_the_same_inputs_and_build(self):
+        self.write("rattle/build/rattle", "local build")
+        binary = Path(self.root) / "rattle/build/rattle"
+        binary.chmod(0o755)
+        trees = C.stamp("HEAD", self.root)
+        checksum = {"name": f"main-compiler-sha-{trees}-{C.sha256_of(binary)}"}
+        get = api({7: (RUN, [checksum])}, [of_main()])
+        with mock.patch.object(C.platform, "system", return_value="Linux"), \
+                mock.patch.object(C.platform, "machine", return_value="x86_64"), \
+                mock.patch.object(C, "_gh_get", get), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(C.main(["fetch-main", "--root", str(Path(self.root) / "rattle")]), 0)
+        self.assertEqual(binary.read_bytes(), b"local build")
 
     def test_the_command_prints_the_stamp_that_the_key_ends_in(self):
         out = io.StringIO()
