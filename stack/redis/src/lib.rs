@@ -5,8 +5,9 @@
 //! and picks a database with `SELECT`, sends commands as arrays of bulk
 //! strings, and reads the replies with an incremental parser for RESP2 and
 //! RESP3 (after `HELLO 3`). Typed helpers cover `GET`, `SET` with expiry,
-//! `DEL`, `INCR` and `EXPIRE`; `pipe` sends several commands in one write and
-//! reads all the replies.
+//! `DEL`, `INCR` and `EXPIRE`, and in `collections.rs` hashes, lists, sets,
+//! `EXISTS` and `PTTL`; `pipe` sends several commands in one write and reads
+//! all the replies.
 //!
 //! With `Config::tls` the certificate is always checked, against the roots
 //! and the host name, before a password or a command is sent, and a server
@@ -32,9 +33,11 @@
 //! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so rustc builds
 //! them today; contracts come when a file is renamed to `.rt`.
 
+mod collections;
 pub mod error;
 pub mod resp;
 
+pub use collections::Ttl;
 pub use error::Error;
 pub use resp::{Limits, Parser, Value};
 pub use x509::trust::Roots;

@@ -35,11 +35,24 @@ ORDER_BAD = "      - id: ask\n        env:\n          GH_TOKEN: ${{ github.token
 
 
 CONTROLS = [
+    (CI + "proof_reuse.py", "plan.affected_crates(dirty, graph)", "dirty",
+     "test_proof_reuse", "test_transitive_package_reaches_suite_and_other_workspace"),
+    (CI + "proof_reuse.py", "2 * option(\"optimize_too\")", "option(\"optimize_too\")",
+     "test_proof_reuse", "test_bazel_variants_and_globs"),
     # --- plan.py: the mounts' source must select the AnTT proofs job
-    (CI + "plan.py", '"lib": bool(self.antt_lib or self.mounts or self.postgres or self.full),', '"lib": bool(self.antt_lib or self.postgres or self.full),',
+    (CI + "plan.py", '"lib": bool(self.antt_lib or self.mounts or self.postgres or self.spec_checks or self.full),', '"lib": bool(self.antt_lib or self.postgres or self.spec_checks or self.full),',
      "test_plan", "test_the_reference_mounts_and_their_source_select_the_library_check_only"),
+    # --- plan.py: the everyday spec-checks project must select it too, and the job must check it with no axiom
+    (CI + "plan.py", '"lib": bool(self.antt_lib or self.mounts or self.postgres or self.spec_checks or self.full),', '"lib": bool(self.antt_lib or self.mounts or self.postgres or self.full),',
+     "test_plan", ("test_the_everyday_spec_checks_select_the_library_check_and_no_antt_test",
+                   "test_the_everyday_spec_checks_rule_and_the_unread_rule_meet_without_taking_from_each_other",
+                   "test_a_green_ci_ok_needs_the_everyday_spec_checks_checked_never_a_silent_skip")),
+    (WF, '          ./target/release/antt check --no-cache ../rattle/benchmarks/everyday/spec-checks/src\n', '',
+     "test_plan", "test_the_antt_job_checks_the_everyday_spec_checks_with_the_checker_it_built"),
+    (WF, '          if got != ("accepted", [], []):\n', '          if False:\n',
+     "test_plan", "test_the_antt_job_checks_the_everyday_spec_checks_with_the_checker_it_built"),
     # --- plan.py: the PostgreSQL crate must select it too, for the framing proof, and the job must check that proof
-    (CI + "plan.py", '"lib": bool(self.antt_lib or self.mounts or self.postgres or self.full),', '"lib": bool(self.antt_lib or self.mounts or self.full),',
+    (CI + "plan.py", '"lib": bool(self.antt_lib or self.mounts or self.postgres or self.spec_checks or self.full),', '"lib": bool(self.antt_lib or self.mounts or self.spec_checks or self.full),',
      "test_plan", ("test_the_postgres_crate_selects_the_library_check_and_no_antt_test",
                    "test_a_green_ci_ok_needs_the_framing_proof_checked_never_a_silent_skip",
                    "test_the_postgres_rule_and_the_quiet_stack_rule_meet_without_taking_from_each_other")),
@@ -65,7 +78,9 @@ CONTROLS = [
      'test_workflow_rules', 'test_the_stamp_calls_an_entry_fresh_only_if_main_published_a_sum_for_it'),
     ('.github/workflows/ci.yml', '            elif python3 -B trusted/tools/ci/compiler.py main-sums --key "$KEY" --repo "$REPO" > "$RUNNER_TEMP/sums"; then', '            elif true; then',
      'test_workflow_rules', 'test_the_stamp_calls_an_entry_fresh_only_if_main_published_a_sum_for_it'),
-    ('.github/workflows/ci.yml', '  rattle-tests:\n    name: Rattle tests, shard ${{ matrix.index }} of ${{ matrix.of }}\n    needs: [plan, rattle-select, rattle-compiler, rattle-stamp]\n    if: ${{ !cancelled() && needs.rattle-stamp.result == \'success\' && needs.rattle-select.result == \'success\' && contains(fromJSON(\'["success", "skipped"]\'), needs.rattle-compiler.result) }}\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ matrix.limit }}\n    permissions:\n      contents: read\n      actions: read\n', '  rattle-tests:\n    name: Rattle tests, shard ${{ matrix.index }} of ${{ matrix.of }}\n    needs: [plan, rattle-select, rattle-compiler, rattle-stamp]\n    if: ${{ !cancelled() && needs.rattle-stamp.result == \'success\' && needs.rattle-select.result == \'success\' && contains(fromJSON(\'["success", "skipped"]\'), needs.rattle-compiler.result) }}\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ matrix.limit }}\n    permissions:\n      contents: read\n',
+    ('.github/workflows/ci.yml', '  rattle-tests:\n    name: Rattle tests, shard ${{ matrix.index }} of ${{ matrix.of }}\n    needs: [plan, rattle-select, rattle-compiler, rattle-stamp, rattle-remote]\n    if: ${{ !cancelled() && (needs.rattle-remote.result != \'success\' || needs.rattle-remote.outputs.outcome != \'pass\' || vars.BUILDBUDDY_COMPARE == \'on\') && needs.rattle-stamp.result == \'success\' && needs.rattle-select.result == \'success\' && contains(fromJSON(\'["success", "skipped"]\'), needs.rattle-compiler.result) }}\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ matrix.limit }}\n    permissions:\n      contents: read\n      actions: read\n', '  rattle-tests:\n    name: Rattle tests, shard ${{ matrix.index }} of ${{ matrix.of }}\n    needs: [plan, rattle-select, rattle-compiler, rattle-stamp, rattle-remote]\n    if: ${{ !cancelled() && (needs.rattle-remote.result != \'success\' || needs.rattle-remote.outputs.outcome != \'pass\' || vars.BUILDBUDDY_COMPARE == \'on\') && needs.rattle-stamp.result == \'success\' && needs.rattle-select.result == \'success\' && contains(fromJSON(\'["success", "skipped"]\'), needs.rattle-compiler.result) }}\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ matrix.limit }}\n    permissions:\n      contents: read\n',
+     'test_workflow_rules', 'test_the_jobs_that_ask_what_main_published_may_read_the_runs_of_the_repository'),
+    ('.github/workflows/ci.yml', '      contents: read\n      actions: read\n    outputs:\n      outcome:', '      contents: read\n    outputs:\n      outcome:',
      'test_workflow_rules', 'test_the_jobs_that_ask_what_main_published_may_read_the_runs_of_the_repository'),
     ('.github/actions/bazel/action.yml', 'if ! python3 -B "$TOOLS/tools/ci/compiler.py" verify --key "$KEY"', 'if false && python3 -B "$TOOLS/tools/ci/compiler.py" verify --key "$KEY"',
      'test_workflow_rules', 'test_the_bazel_action_compares_what_it_restored_with_what_main_published_before_it_uses_it'),
@@ -114,11 +129,18 @@ CONTROLS = [
      "test_steps", ("test_a_folder_of_tests_that_nobody_runs_is_found", "test_a_workflow_that_only_names_the_folder_does_not_run_its_tests")),
     (CI + "steps.py", 'r"test_[\\w-]*\\.py", workflows)', 'r"", workflows)',
      "test_steps", "test_a_workflow_that_only_names_the_folder_does_not_run_its_tests"),
+    # --- a step that needs GNU's tools is passed over elsewhere, never on Linux, where CI runs it
+    (CI + "steps.py", '    if sys.platform == "linux":\n        return None\n    others', '    others', "test_steps",
+     "test_a_step_for_gnu_tools_names_the_ones_that_another_system_lacks"),
     # --- gate.py: the one required check
     # A required job that was skipped passes.
     (CI + "gate.py", "        elif job in required and result != PASSED:", "        elif job in required and result == \"failure\":",
      "test_gate", ("test_a_skipped_required_job_is_red", "test_a_cancelled_required_job_is_red",
-                   "test_the_command_line_exits_one_when_red_and_zero_when_green", "test_the_report_names_each_problem")),
+                   "test_the_command_line_exits_one_when_red_and_zero_when_green", "test_the_report_names_each_problem",
+                   "test_a_pass_does_not_excuse_the_compiler_job", "test_a_pass_excuses_the_test_and_proof_jobs_and_no_others",
+                   "test_a_pass_with_no_count_or_no_outputs_is_not_a_pass", "test_a_remote_run_that_is_not_in_the_gates_needs_excuses_nothing",
+                   "test_every_answer_but_pass_leaves_the_skipped_jobs_red", "test_skipped_jobs_with_no_remote_run_are_red",
+                   "test_the_run_itself_must_have_succeeded")),
     # A job that nothing required, and that was cancelled, passes.
     (CI + "gate.py", 'FINE_WHEN_NOT_REQUIRED = {"success", "skipped"}', 'FINE_WHEN_NOT_REQUIRED = {"success", "skipped", "cancelled"}',
      "test_gate", "test_a_cancelled_job_that_nothing_required_is_still_red"),
@@ -185,7 +207,8 @@ CONTROLS = [
      "test_unread", ("test_a_file_of_a_package_that_the_change_deletes_is_not_unread",)),
     (CI + "plan.py", "        if why:\n            self.docs = True\n            return self.note(path, \"rattle, \" + why)\n", "",
      "test_plan", ("test_a_new_folder_with_no_build_file_under_rattle_selects_no_bazel_target",
-                   "test_the_target_of_a_link_and_a_file_of_a_deleted_package_are_selected")),
+                   "test_the_target_of_a_link_and_a_file_of_a_deleted_package_are_selected",
+                   "test_the_everyday_spec_checks_rule_and_the_unread_rule_meet_without_taking_from_each_other")),
     (CI + "bazel_select.py", "            changed.remove(path)\n", "            pass\n",
      "test_bazel_select", "test_a_new_folder_with_no_build_file_reaches_nothing_and_says_so"),
     # --- stack_scope.py
@@ -304,9 +327,27 @@ CONTROLS = [
     # Brackets are not counted.
     (CI + "workflow_rules.py", "    if not all(balanced(term) for term in terms):\n        return False\n", "",
      "test_workflow_rules", ("test_the_five_forms_that_the_review_found_are_refused", "test_brackets_that_do_not_balance_are_refused_and_balanced_ones_are_fine")),
+    # BuildBuddy: the run takes a result that was in the cache before it.
+    (CI + "remote.py", '"--noremote_accept_cached", ', "",
+     "test_workflow_rules", "test_bazel_takes_no_cached_result_and_no_action_may_be_answered_by_another_ones_run"),
+    # BuildBuddy: the answer of an identical action that somebody else started is taken.
+    (CI + "remote.py", '"--modify_execution_info=.*=+no-remote-cache", ', "",
+     "test_workflow_rules", "test_bazel_takes_no_cached_result_and_no_action_may_be_answered_by_another_ones_run"),
+    (CI + "remote.py", "[*root_flags, *extra], instance, helper", "[*root_flags, *extra], a.instance, helper",
+     "test_remote", ("test_every_run_has_a_cache_name_of_its_own", "test_the_key_is_in_no_command_and_no_stream_is_opened")),
+    (CI + "remote.py", "if status == 0 and CACHED.search", "if False and CACHED.search",
+     "test_remote", "test_a_result_from_a_cache_is_not_a_pass"),
+    (CI + "remote.py", ", *FRESH_STARTUP]", "]",
+     "test_workflow_rules", "test_no_repository_rule_is_answered_by_the_cache"),
+    # BuildBuddy: the job is a container job again, so main's compiler is looked for under another path.
+    (WF, "    outputs:\n      outcome: ${{ steps.remote.outputs.outcome }}", "    container:\n      image: x\n    outputs:\n      outcome: ${{ steps.remote.outputs.outcome }}",
+     "test_workflow_rules", "test_the_job_has_no_container_of_its_own"),
+    # BuildBuddy: the value of the key is written into the command line of docker.
+    (WF, "--env BUILDBUDDY_API_KEY --env RUNNER_TEMP", '--env BUILDBUDDY_API_KEY="$BUILDBUDDY_API_KEY" --env RUNNER_TEMP',
+     "test_plan", "test_the_key_is_given_to_the_one_step_that_runs_remote_py_and_to_no_command_line"),
     # Red tests hide the proofs.
-    (WF, '    needs: [plan, rattle-select, rattle-compiler, rattle-stamp]\n    if: ${{ !cancelled() && needs.rattle-stamp.result == \'success\' && needs.rattle-select.result == \'success\' && contains(fromJSON(\'["success", "skipped"]\'), needs.rattle-compiler.result) }}\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ matrix.limit }}\n    permissions:\n      contents: read\n      actions: read\n    strategy:\n      fail-fast: false\n      matrix: ${{ fromJSON(needs.rattle-select.outputs.proofs) }}',
-     '    needs: [plan, rattle-select, rattle-compiler, rattle-stamp, rattle-tests]\n    if: ${{ !cancelled() && needs.rattle-stamp.result == \'success\' && needs.rattle-select.result == \'success\' && contains(fromJSON(\'["success", "skipped"]\'), needs.rattle-compiler.result) }}\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ matrix.limit }}\n    permissions:\n      contents: read\n      actions: read\n    strategy:\n      fail-fast: false\n      matrix: ${{ fromJSON(needs.rattle-select.outputs.proofs) }}',
+    (WF, '    needs: [plan, rattle-select, rattle-compiler, rattle-stamp, rattle-remote]\n    if: ${{ !cancelled() && (needs.rattle-remote.result != \'success\' || needs.rattle-remote.outputs.outcome != \'pass\' || vars.BUILDBUDDY_COMPARE == \'on\') && needs.rattle-stamp.result == \'success\' && needs.rattle-select.result == \'success\' && contains(fromJSON(\'["success", "skipped"]\'), needs.rattle-compiler.result) }}\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ matrix.limit }}\n    permissions:\n      contents: read\n      actions: read\n    strategy:\n      fail-fast: false\n      matrix: ${{ fromJSON(needs.rattle-select.outputs.proofs) }}',
+     '    needs: [plan, rattle-select, rattle-compiler, rattle-stamp, rattle-remote, rattle-tests]\n    if: ${{ !cancelled() && (needs.rattle-remote.result != \'success\' || needs.rattle-remote.outputs.outcome != \'pass\' || vars.BUILDBUDDY_COMPARE == \'on\') && needs.rattle-stamp.result == \'success\' && needs.rattle-select.result == \'success\' && contains(fromJSON(\'["success", "skipped"]\'), needs.rattle-compiler.result) }}\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ matrix.limit }}\n    permissions:\n      contents: read\n      actions: read\n    strategy:\n      fail-fast: false\n      matrix: ${{ fromJSON(needs.rattle-select.outputs.proofs) }}',
      "test_workflow_rules", "test_the_proofs_do_not_wait_for_the_tests_and_every_shard_has_its_own_limit"),
     # A shard has the same limit as every other, and the proofs that take hours are killed at two.
     (WF, '    timeout-minutes: ${{ matrix.limit }}\n    permissions:\n      contents: read\n      actions: read\n    strategy:\n      fail-fast: false\n      matrix: ${{ fromJSON(needs.rattle-select.outputs.proofs) }}',
@@ -367,6 +408,13 @@ CONTROLS = [
     # bazel test is used for a workspace that holds no test.
     (CI + "bazel_select.py", "    if own is not None:\n        return float(own)\n", "",
      "test_bazel_select", ("test_the_time_of_a_target_itself_wins_over_its_package", "test_the_slowest_tests_never_meet_in_one_shard")),
+    (CI + "bazel_select.py", '            rc = runner([bazel, "build", *BUILD_FLAGS, *common], cwd=cwd)\n', "            rc = 0\n",
+     "test_bazel_select", ("test_proof_targets_without_a_test_are_decided_by_a_build", "test_that_build_can_fail_the_shard")),
+    (CI + "bazel_select.py", 'if rc == NO_TESTS and kind == "proofs" and', "if rc == NO_TESTS and",
+     "test_bazel_select", "test_a_test_shard_without_a_test_stays_red"),
+    (CI + "bazel_select.py", "if rc == NO_TESTS and kind", "if rc and kind",
+     "test_bazel_select", ("test_a_failed_proof_is_not_asked_again",
+                           "test_no_clean_while_the_disk_is_roomy_and_a_failure_does_not_stop_the_next_package")),
     (CI + "bazel_select.py", '["test", *TEST_FLAGS] if s["ws"] == "rattle" else', '["test", *TEST_FLAGS] if True else',
      "test_bazel_select", "test_a_workspace_without_tests_is_built_not_tested"),
     # A timed label that names no target (a renamed slow test) is a weight that balances nothing and hides the rename.
@@ -521,7 +569,7 @@ CONTROLS = [
      "test_bazel_select", ("test_the_matrix_has_at_least_one_entry_per_kind", "test_a_change_that_reaches_only_proofs_or_only_tests_still_gives_both_jobs_an_answer")),
     (CI + "bazel_select.py", "that is the answer, not a skipped job)\")\n        return 0", "that is the answer, not a skipped job)\")\n        return 1",
      "test_bazel_select", ("test_an_empty_shard_says_so_and_succeeds_without_calling_bazel", "test_a_change_that_reaches_only_proofs_or_only_tests_still_gives_both_jobs_an_answer")),
-    (WF, '    if: ${{ !cancelled() && needs.rattle-stamp.result == \'success\' && needs.rattle-select.result == \'success\' && contains(fromJSON(\'["success", "skipped"]\'), needs.rattle-compiler.result) }}\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ matrix.limit }}\n    permissions:\n      contents: read\n      actions: read\n    strategy:\n      fail-fast: false\n      matrix: ${{ fromJSON(needs.rattle-select.outputs.proofs) }}', '    if: ${{ !cancelled() && needs.rattle-stamp.result == \'success\' && needs.rattle-select.outputs.proofs != \'\' && needs.rattle-select.result == \'success\' && contains(fromJSON(\'["success", "skipped"]\'), needs.rattle-compiler.result) }}\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ matrix.limit }}\n    permissions:\n      contents: read\n      actions: read\n    strategy:\n      fail-fast: false\n      matrix: ${{ fromJSON(needs.rattle-select.outputs.proofs) }}',
+    (WF, '    if: ${{ !cancelled() && (needs.rattle-remote.result != \'success\' || needs.rattle-remote.outputs.outcome != \'pass\' || vars.BUILDBUDDY_COMPARE == \'on\') && needs.rattle-stamp.result == \'success\' && needs.rattle-select.result == \'success\' && contains(fromJSON(\'["success", "skipped"]\'), needs.rattle-compiler.result) }}\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ matrix.limit }}\n    permissions:\n      contents: read\n      actions: read\n    strategy:\n      fail-fast: false\n      matrix: ${{ fromJSON(needs.rattle-select.outputs.proofs) }}', '    if: ${{ !cancelled() && (needs.rattle-remote.result != \'success\' || needs.rattle-remote.outputs.outcome != \'pass\' || vars.BUILDBUDDY_COMPARE == \'on\') && needs.rattle-stamp.result == \'success\' && needs.rattle-select.outputs.proofs != \'\' && needs.rattle-select.result == \'success\' && contains(fromJSON(\'["success", "skipped"]\'), needs.rattle-compiler.result) }}\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ matrix.limit }}\n    permissions:\n      contents: read\n      actions: read\n    strategy:\n      fail-fast: false\n      matrix: ${{ fromJSON(needs.rattle-select.outputs.proofs) }}',
      "test_workflow_rules", "test_neither_rattle_job_waits_for_the_other_kind_to_have_targets"),
     # The plan and the gate use one commit of the tools; a push to main in between must not split them.
     (WF, "          ref: ${{ needs.plan.outputs.tools_sha || github.event.pull_request.base.ref || github.event.merge_group.base_sha || github.sha }}\n          path: trusted\n          sparse-checkout: tools/ci\n", "          ref: ${{ github.event.pull_request.base.ref || github.sha }}\n          path: trusted\n          sparse-checkout: tools/ci\n",
@@ -671,14 +719,15 @@ CONTROLS = [
      '    if plan["bazel"]["run"] and plan["bazel"]["compiler"] and plan["bazel"]["enabled"] and event != "merge_group":\n        jobs += ["rattle-compiler"]',
      "test_plan", ("test_a_change_to_the_compiler_the_library_bazel_or_the_bootstrap_needs_a_compiler_built_from_the_change",)),
     # the shards go on although the stamp job did not succeed
-    (WF, "    name: Rattle tests, shard ${{ matrix.index }} of ${{ matrix.of }}\n    needs: [plan, rattle-select, rattle-compiler, rattle-stamp]\n    if: ${{ !cancelled() && needs.rattle-stamp.result == 'success' && ",
-     "    name: Rattle tests, shard ${{ matrix.index }} of ${{ matrix.of }}\n    needs: [plan, rattle-select, rattle-compiler, rattle-stamp]\n    if: ${{ !cancelled() && ",
+    (WF, "    name: Rattle tests, shard ${{ matrix.index }} of ${{ matrix.of }}\n    needs: [plan, rattle-select, rattle-compiler, rattle-stamp, rattle-remote]\n    if: ${{ !cancelled() && (needs.rattle-remote.result != 'success' || needs.rattle-remote.outputs.outcome != 'pass' || vars.BUILDBUDDY_COMPARE == 'on') && needs.rattle-stamp.result == 'success' && ",
+     "    name: Rattle tests, shard ${{ matrix.index }} of ${{ matrix.of }}\n    needs: [plan, rattle-select, rattle-compiler, rattle-stamp, rattle-remote]\n    if: ${{ !cancelled() && (needs.rattle-remote.result != 'success' || needs.rattle-remote.outputs.outcome != 'pass' || vars.BUILDBUDDY_COMPARE == 'on') && ",
      "test_workflow_rules", ('test_tests_run_only_against_the_compiler_of_the_tree_they_judge', 'test_a_job_that_runs_when_another_was_skipped_still_needs_the_plan_to_have_run')),
     # A skipped compiler job is fine for ci-ok.
     (CI + "gate.py", '        elif job in required and result != PASSED:', '        elif job in required and result not in (PASSED, "skipped"):',
      "test_plan", ("test_a_green_ci_ok_needs_the_compiler_built_from_a_change_to_the_core_never_a_silent_skip",
                   "test_a_skipped_tests_or_proofs_job_is_red_also_when_the_other_kind_is_all_there_is",
-                  "test_a_green_ci_ok_needs_the_framing_proof_checked_never_a_silent_skip")),
+                  "test_a_green_ci_ok_needs_the_framing_proof_checked_never_a_silent_skip",
+                  "test_a_green_ci_ok_needs_the_everyday_spec_checks_checked_never_a_silent_skip")),
     # The Lean models are never required.
     (CI + "plan.py", '    if plan["lean"] and event != "merge_group":', '    if False:',
      "test_plan", "test_a_model_change_requires_the_lean_job"),
@@ -714,6 +763,8 @@ CONTROLS = [
     # Bazel's failure is not the shard's failure.
     (CI + "bazel_select.py", "        status = status or rc\n", "        status = 0\n",
      "test_bazel_select", ("test_a_status_that_is_not_zero_is_the_shards_status_in_every_workspace", "test_bazels_failure_is_the_shards_failure",
+                           "test_a_failed_proof_is_not_asked_again", "test_a_test_shard_without_a_test_stays_red",
+                           "test_that_build_can_fail_the_shard",
                            "test_no_clean_while_the_disk_is_roomy_and_a_failure_does_not_stop_the_next_package")),
     # A package that does not load is an empty answer.
     (CI + "bazel_select.py", "        except RuntimeError as e:\n            errors.append(str(e))", "        except RuntimeError:\n            pass",
@@ -845,6 +896,66 @@ CONTROLS = [
      "test_fill", "test_a_stopped_search_leaves_no_trial_running"),
     ("stack/cargo-rattle/cargo-rattle", "        _fill_leftovers(job.project.folder)\n", "",
      "test_fill", "test_the_next_run_names_what_a_killed_one_left"),
+    # --- proof_controls.py: an answer in the report is used although what it rests on has changed since, or during the run
+    ("stack/proof_controls.py", 'if row.get("state") != state:', "if False:",
+     "test_proof_controls", "test_an_old_answer_is_used_only_if_nothing_under_it_has_changed"),
+    ("stack/proof_controls.py", "            if prover.state(args.look_again) != state:", "            if False:",
+     "test_proof_controls", "test_a_crate_that_changes_during_the_run_gets_no_answer"),
+    # what the second look may not say: an open change counts as caught, or isn't counted
+    ("stack/proof_controls.py", '    return "open", reasons[0]', '    return "forbidden", reasons[0]',
+     "test_proof_controls.JudgingGoals", ("test_the_recorded_refusals_of_cargo_rattle", "test_only_values_that_the_kernel_checked_count",
+                                          "test_what_a_hand_proof_said_before_it_went_is_heard", "test_only_an_ensures_is_the_contract",
+                                          "test_a_function_that_knows_more_than_code_and_contracts_is_open",
+                                          "test_a_function_of_which_the_proofs_say_more_than_answers_is_open",
+                                          "test_another_error_in_the_same_refusal_leaves_it_open")),
+    ("stack/proof_controls.py", 'sum(r["look"] == "open" for r in looked)', 'sum(r["look"] == "forbidden" for r in looked)',
+     "test_proof_controls.Judging", "test_the_table_counts_each_verdict"),
+    # a goal counts as false although the kernel checked no values, or although it rests on more than the contract
+    ("stack/proof_controls.py", 'the goal does not follow\\. ((?:Take `.*?: t|T)he hypotheses hold, and the goal fails\\b.*)")', '.*?(the goal fails\\b.*)")',
+     "test_proof_controls.JudgingGoals", "test_only_values_that_the_kernel_checked_count"),
+    ("stack/proof_controls.py", "ENSURES.fullmatch(goal) and not", "not",
+     "test_proof_controls", ("test_only_an_ensures_is_the_contract", "test_the_recorded_refusals_of_cargo_rattle")),
+    ("stack/proof_controls.py", "|smaller|init|preserved|by_hand)(?:-clause-|$)", "|init)(?:-clause-|$)",
+     "test_proof_controls", "test_only_an_ensures_is_the_contract"),
+    ("stack/proof_controls.py", "(?:ends|effects|always|finite|settled|bounded)(?:-|$)", "(?:ends)(?:-|$)",
+     "test_proof_controls", "test_only_an_ensures_is_the_contract"),
+    ("stack/proof_controls.py", "all(PLAIN.fullmatch(x.strip()) and", "all(True and",
+     "test_proof_controls", ("test_the_recorded_refusals_of_cargo_rattle", "test_a_function_that_knows_more_than_code_and_contracts_is_open")),
+    ("stack/proof_controls.py", " and not by_hand(proofs, m.group(1)):", ":",
+     "test_proof_controls.JudgingGoals", "test_a_function_of_which_the_proofs_say_more_than_answers_is_open"),
+    ("stack/proof_controls.py", 'not (has_operators and " ensures : " in x)', "True",
+     "test_proof_controls", "test_no_call_counts_where_a_crate_has_operators_of_its_own"),
+    ("stack/proof_controls.py", "judge_goals(step.text, told, before, has_operators)", "judge_goals(step.text, told, {}, has_operators)",
+     "test_proof_controls", "test_what_the_proofs_state_by_hand_leaves_it_open"),
+    ("stack/proof_controls.py", "if forbidden and all(FUNCTION_GOALS.match(p) for p in parts):", "if forbidden:",
+     "test_proof_controls", "test_another_error_in_the_same_refusal_leaves_it_open"),
+    ("stack/proof_controls.py", "return word if word and is_one and", "return word if word and",
+     "test_proof_controls", "test_only_a_whole_answer_speaks_of_its_goal"),
+    # a proof that only holds over a cache, without the check of its types, or that never ended, is an answer
+    ("stack/proof_controls.py", 'failed = prover.from_nothing(root, folder / "clean", threads, proofs)', "failed = None",
+     "test_proof_controls", "test_only_a_proof_from_nothing_with_every_step_is_allowed"),
+    ("stack/proof_controls.py", '("typing", lambda: self.typing(clean, threads))', '("typing", lambda: Step(0, "", 0))',
+     "test_proof_controls", ("test_only_a_proof_from_nothing_with_every_step_is_allowed", "test_each_change_that_is_noticed_gets_an_answer")),
+    ("stack/proof_controls.py", "10 * self.first, contracts, proofs=proofs)", "10 * self.first, None, proofs=proofs)",
+     "test_proof_controls", "test_only_a_proof_from_nothing_with_every_step_is_allowed"),
+    ("stack/proof_controls.py", "            if prover.crate.unproved:", "            if False:",
+     "test_proof_controls", "test_a_crate_with_an_unproved_module_allows_nothing"),
+    ("stack/proof_controls.py", "        if step.status != 1:\n            return answer", "        if False:\n            return answer",
+     "test_proof_controls", "test_a_proof_that_stops_says_nothing"),
+    # an invariant is taken away with the proofs, or the crate's own proofs are changed and not a copy
+    ("stack/proof_controls.py", "if name is None or KEPT.match(name):", "if name is None:",
+     "test_proof_controls", "test_an_error_takes_only_from_the_proofs"),
+    ("stack/proof_controls.py", "take_away(step.text, own, proofs, prover.crate.name)", "take_away(step.text, own, own, prover.crate.name)",
+     "test_proof_controls", ("test_the_contract_decides", "test_what_proves_an_allowed_change_is_kept",
+                             "test_only_a_proof_from_nothing_with_every_step_is_allowed", "test_a_proof_that_stops_says_nothing",
+                             "test_a_crate_with_an_unproved_module_allows_nothing", "test_contracts_that_the_change_reaches_are_made_again",
+                             "test_what_the_proofs_state_by_hand_leaves_it_open",
+                             "test_no_call_counts_where_a_crate_has_operators_of_its_own")),
+    # what is kept lacks the proofs that show it, and --only counts the changes that were asked for
+    ("stack/proof_controls.py", 'if p.suffix in (".rt", ".antt"))', 'if p.suffix == ".rt")',
+     "test_proof_controls", "test_what_proves_an_allowed_change_is_kept"),
+    ("stack/proof_controls.py", "        for c in changes:\n            number += 1", "        for c in changes:\n            number += c.kind in kinds",
+     "test_proof_controls", ("test_one_change_can_be_asked_for", "test_what_proves_an_allowed_change_is_kept")),
     # --- a proof file whose name the compiler can't take, and a word for it with a second equals sign
     ("stack/cargo-rattle/cargo-rattle", '    if any("=" in part for part in below):', "    if False:",
      "test_proof_file_names", ("test_the_rule", "test_prove_refuses_it_in_a_library_below_the_program_before_any_step", "test_check_and_watch_refuse_it_and_build_does_not_read_it",
@@ -964,7 +1075,7 @@ CONTROLS = [
     ('stack/cargo-rattle/cargo-rattle', 'self.color = want == "always" or (want == "auto" and self.clear and "NO_COLOR" not in os.environ)', 'self.color = want == "always" or (want == "auto" and "NO_COLOR" not in os.environ)',
      'test_check_watch', ('test_without_a_terminal_there_are_no_colors_and_no_clearing', 'test_a_dumb_terminal_gets_no_escape_sequences_even_if_it_is_a_terminal')),
     ('stack/cargo-rattle/cargo-rattle', '            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)', '            pass',
-     'test_check_watch', 'test_a_second_watch_in_the_same_package_is_refused_and_a_first_that_ended_leaves_no_lock'),
+     'test_check_watch', ('test_a_second_watch_in_the_same_package_is_refused_and_a_first_that_ended_leaves_no_lock', 'test_a_file_system_without_locks_is_not_said_to_have_another_watch')),
     ('stack/cargo-rattle/cargo-rattle', 'room = max(0, self.height() - 1 - len(head) - len(foot) - 2)', 'room = 10 ** 6',
      'test_check_watch', 'test_the_screen_is_never_higher_than_the_terminal'),
     ('stack/cargo-rattle/cargo-rattle', 'self.out.write("\\x1b[H" + "".join(l + "\\x1b[K\\n" for l in lines) + "\\x1b[J")', 'self.out.write("\\x1b[H\\x1b[2J" + "\\n".join(lines) + "\\n")',
@@ -1320,6 +1431,84 @@ CONTROLS = [
     # the parts overlap or leave packages out
     ("tools/packages/crater.py", "entries = entries[shard[0]::shard[1]]", "entries = entries[shard[0]:shard[1]]", "test_crater",
      "test_shards_are_every_package_exactly_once"),
+    # --- BuildBuddy (tools/ci/remote.py): the run may stand in for the Rattle jobs of GitHub only by a pass that it says itself
+    # a "pass" that is not `pass`: any other answer excuses the skipped jobs
+    # the client writes results into the action cache
+    (CI + "buildbuddy.bazelrc", "build:buildbuddy --noremote_upload_local_results\n", "", "test_remote",
+     "test_the_rc_file_for_bazel_holds_no_key_and_no_header"),
+    # the nightly run, the check that does not trust BuildBuddy, starts to use it
+    (".github/workflows/nightly.yml", "name: nightly\n\non:", "name: nightly\nenv:\n  BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}\n\non:",
+     "test_workflow_rules", "test_only_ci_yml_and_the_files_of_the_remote_run_name_it"),
+    # the nightly run stops running every test and proof
+    (".github/workflows/nightly.yml", "--kind proofs --index", "--kind proofs-none --index", "test_workflow_rules",
+     "test_the_night_runs_the_shards_of_github_for_every_test_and_proof"),
+    (CI + "gate.py", 'and out.get("outcome") == "pass" and', 'and out.get("outcome") != "unavailable" and',
+     "test_gate", "test_every_answer_but_pass_leaves_the_skipped_jobs_red"),
+    # the result of the run itself is not read
+    (CI + "gate.py", 'if not isinstance(info, dict) or info.get("result") != PASSED:', "if not isinstance(info, dict):",
+     "test_gate", "test_the_run_itself_must_have_succeeded"),
+    # a pass with no count of the targets it ran
+    (CI + "gate.py", ' and str(out.get("checked", "")).strip().isdigit()', "",
+     "test_gate", "test_a_pass_with_no_count_or_no_outputs_is_not_a_pass"),
+    # targets that did not fit a shard are forgotten whether or not the run covered them
+    (CI + "gate.py", 'if "rattle-select" in required and not remote_passed(needs):', 'if "rattle-select" in required and False:',
+     "test_gate", ("test_a_select_job_that_does_not_say_how_many_were_left_out_is_red", "test_targets_that_did_not_fit_the_shards_make_it_red")),
+    # a skipped Rattle job is excused with no run on BuildBuddy at all
+    (CI + "gate.py", 'elif job in COVERED and job in required and result == "skipped" and remote_passed(needs):',
+     'elif job in COVERED and job in required and result == "skipped":',
+     "test_gate", ("test_a_pass_with_no_count_or_no_outputs_is_not_a_pass", "test_a_remote_run_that_is_not_in_the_gates_needs_excuses_nothing",
+                   "test_every_answer_but_pass_leaves_the_skipped_jobs_red", "test_skipped_jobs_with_no_remote_run_are_red",
+                   "test_the_run_itself_must_have_succeeded")),
+    # the GitHub jobs stay away after an answer that is not a pass (so nothing runs and ci-ok is red instead of a fallback)
+    (WF, "    name: Rattle tests, shard ${{ matrix.index }} of ${{ matrix.of }}\n    needs: [plan, rattle-select, rattle-compiler, rattle-stamp, rattle-remote]\n    if: ${{ !cancelled() && "
+     + "(needs.rattle-remote.result != 'success' || needs.rattle-remote.outputs.outcome != 'pass' || vars.BUILDBUDDY_COMPARE == 'on')" + " && ", "    name: Rattle tests, shard ${{ matrix.index }} of ${{ matrix.of }}\n    needs: [plan, rattle-select, rattle-compiler, rattle-stamp, rattle-remote]\n    if: ${{ !cancelled() && needs.rattle-remote.outputs.outcome == 'failed' && ",
+     "test_plan", "test_every_github_job_that_it_stands_in_for_runs_unless_the_run_succeeded_and_said_pass"),
+    # the run on BuildBuddy starts for a fork's pull request, or without the switch, or a death of the run stops the jobs below
+    (WF, "github.event.pull_request.head.repo.full_name == github.repository && contains(format(',on,{0},', github.event.pull_request.number), format(',{0},', vars.BUILDBUDDY)) && needs.rattle-select",
+     "contains(format(',on,{0},', github.event.pull_request.number), format(',{0},', vars.BUILDBUDDY)) && needs.rattle-select", "test_plan", "test_the_buildbuddy_job_runs_only_for_our_own_pull_requests_and_when_the_switch_is_on"),
+    (WF, "github.event.pull_request.head.repo.full_name == github.repository && contains(format(',on,{0},', github.event.pull_request.number), format(',{0},', vars.BUILDBUDDY)) && needs.rattle-select",
+     "github.event.pull_request.head.repo.full_name == github.repository && needs.rattle-select",
+     "test_plan", ("test_the_buildbuddy_job_runs_only_for_our_own_pull_requests_and_when_the_switch_is_on",
+                 "test_the_switch_of_the_buildbuddy_job_is_on_for_all_or_one_number_and_nothing_else")),
+    (WF, "    continue-on-error: true\n", "", "test_plan", "test_the_buildbuddy_job_runs_only_for_our_own_pull_requests_and_when_the_switch_is_on"),
+    # the guards of the one job that reads the key
+    (CI + "workflow_rules.py", "    for want in REMOTE_TERMS:", "    for want in ():", "test_workflow_rules",
+     ("test_an_or_in_the_condition_undoes_the_guards", "test_each_guard_is_needed",
+      "test_guards_under_a_not_or_inside_brackets_are_refused")),
+    (CI + "workflow_rules.py", '    if re.search(r"!\\s*\\(", text) or not all(balanced(term) for term in terms):\n        terms = []\n', "",
+     "test_workflow_rules", "test_guards_under_a_not_or_inside_brackets_are_refused"),
+    # remote.py: a failed target is a pass; the key left in a file is not noticed; two compilers that differ are taken;
+    # a command line may open a stream with the key; a selection with errors or in another workspace passes; no key runs on
+    (CI + "remote.py", '    if status == 0:\n        return "pass"', '    if status in (0, 3):\n        return "pass"',
+     "test_remote", "test_a_failing_target_is_not_a_pass"),
+    (CI + "remote.py", '    if status == 0 and WARNED.search(output or ""):', "    if False:", "test_remote",
+     "test_exit_zero_after_a_warning_from_the_service_is_not_a_pass"),
+    (CI + "remote.py", "        if found:\n", "        if False:\n", "test_remote",
+     ("test_java_log_is_removed_and_a_file_that_still_has_the_key_makes_the_run_fail",
+      "test_after_a_timeout_the_server_is_stopped_and_the_log_removed_and_searched")),
+    (CI + "remote.py", "        if any(a.startswith(f) for f in FORBIDDEN_FLAGS):", "        if False:",
+     "test_remote", "test_the_flags_that_write_the_key_into_a_file_are_refused"),
+    # a test that reads the whole source tree runs remotely, where it reads a part of it and passes; after a timeout `shutdown`
+    # has no time left; a cleanup that nothing confirms is a pass all the same
+    (CI + "remote.py", "    if whole:\n", "    if False:\n", "test_remote", "test_a_test_that_reads_the_whole_tree_is_never_run_or_counted_here"),
+    (CI + "remote.py", 'CLEANUP_SECONDS if command[-1] == "shutdown" else ', "", "test_remote",
+     "test_after_a_timeout_the_server_is_stopped_and_the_log_removed_and_searched"),
+    (CI + "remote.py", '            if state["outcome"] == "pass":\n                state["outcome"], state["reason"] = "unavailable"',
+     '            if False:\n                state["outcome"], state["reason"] = "unavailable"', "test_remote",
+     "test_a_cleanup_that_can_not_be_confirmed_is_not_a_pass"),
+    # status 4 from a selection of proof libraries is a failure, or any status 4 is handed to a build
+    (CI + "remote.py", "        if status == NO_TESTS and not any(", "        if False and not any(", "test_remote",
+     "test_proof_targets_with_no_test_among_them_are_decided_by_a_build"),
+    # what the first call printed is thrown away when a build follows it
+    (CI + "remote.py", "            text += more\n", "            text = more\n", "test_remote",
+     "test_exit_zero_after_a_warning_from_the_service_is_not_a_pass"),
+    (CI + "remote.py", ' and not any(s.get("labels") for s in shards.get("tests", []) if s.get("ws") == WORKSPACE):', ":",
+     "test_remote", "test_status_four_for_a_selection_with_tests_is_not_a_pass"),
+    (CI + "remote.py", '    if shards.get("errors"):', "    if False:", "test_remote", "test_a_selection_with_errors_or_in_other_workspaces_is_skipped_never_passed"),
+    (CI + "remote.py", "    if others:\n", "    if False:\n", "test_remote", "test_a_selection_with_errors_or_in_other_workspaces_is_skipped_never_passed"),
+    (CI + "remote.py", '    if not key:\n        state["outcome"]', '    if False:\n        state["outcome"]', "test_remote", "test_no_key_is_unavailable_and_runs_nothing"),
+    (CI + "remote.py", '    if status in UNAVAILABLE_CODES or REFUSED.search(output or ""):', "    if False:", "test_remote",
+     ("test_a_refusal_or_a_limit_is_unavailable_not_failed", "test_skipped_and_unavailable_say_so_in_the_summary_and_that_github_gives_the_answer")),
     # --- the workflow that runs `cargo-rattle prove` from the published package (prove-package.yml) and its script
     # A refusal with another exit status than 101 passes.
     (".github/scripts/prove_package.py", "        if status != 101:\n            problems.append(f\"the exit status is {status}, not 101\")",
@@ -1460,9 +1649,14 @@ CONTROLS = [
     # the rows of the twenty parts land on one file, and one part is all that the week reads
     (".github/workflows/nightly-packages.yml", 'path: ${{ runner.temp }}/rows-${{ matrix.index }}.jsonl\n', 'path: ${{ runner.temp }}/rows.jsonl\n',
      "test_free_packages", "test_the_rows_of_every_part_reach_the_report_under_a_name_of_their_own"),
-    # a part with no package asks tar for an empty archive, which it refuses
+    # a part with no package starts Docker for nothing
     ("tools/packages/crater.py", "    if not entries:", "    if False:",
      "test_crater", "test_a_part_with_no_package_starts_no_container_and_leaves_an_empty_file"),
+    # --- the stream into a volume is the same on every system, and an unpacking that failed is no volume
+    ("tools/packages/crater.py", "format=tarfile.GNU_FORMAT", "format=tarfile.PAX_FORMAT", "test_crater",
+     "test_the_package_goes_in_through_a_pipe_and_no_host_path_is_mounted"),
+    ("tools/packages/crater.py", "    if unpack.returncode != 0:\n", "    if False:\n", "test_crater",
+     "test_an_unpacking_that_fails_is_told"),
     # --- the launcher makes everything below it ignore Ctrl+C, as a null handler does
     ("stack/cargo-rattle/windows/launcher.rs", "SetConsoleCtrlHandler(Some(stay), 1);", "SetConsoleCtrlHandler(None, 1);",
      "test_windows_ctrl_c", "test_the_launcher_never_asks_windows_to_ignore_ctrl_c"),
@@ -1554,6 +1748,11 @@ CONTROLS = [
     ("stack/cargo-rattle/cargo-rattle", "                if not _lock_alone(self.outer_lock):\n                    raise BlockingIOError\n", "                if False:\n                    raise BlockingIOError\n",
      "test_prove_two_runs", ("test_a_home_whose_file_system_has_no_locks_keeps_nobody_from_proving", "test_a_second_run_is_refused_also_once_the_lock_file_is_gone",
       "test_clean_takes_no_folder_from_a_proof")),
+    # --- only a lock that somebody else holds is told as one: any other error of the lock is told as what it is
+    ("stack/cargo-rattle/cargo-rattle", "            except BlockingIOError:\n                self.lock.close()\n", "            except OSError:\n                self.lock.close()\n",
+     "test_prove_two_runs", "test_a_target_folder_that_cannot_be_locked_is_not_said_to_be_in_use"),
+    ("stack/cargo-rattle/cargo-rattle", "        if not isinstance(e, PermissionError if os.name == \"nt\" else BlockingIOError):", "        if False:",
+     "test_check_watch", "test_a_file_system_without_locks_is_not_said_to_have_another_watch"),
     # --- where the numbers of a file name are not those of the open file, the run rests on the second lock, and without one it says how to go on
     ("stack/cargo-rattle/cargo-rattle", "                self.names_unreliable = True\n                return\n", "                return\n",
      "test_prove_two_runs", ("test_a_file_system_with_other_numbers_for_the_name_rests_on_the_second_lock", "test_a_run_that_rests_on_the_second_lock_keeps_another_run_out")),
@@ -1752,11 +1951,87 @@ CONTROLS = [
     ('tools/partners/check.py', 'if not VERSION.fullmatch(version):', 'if False:', 'test_check.TwoBuilds', 'test_only_a_release_number_names_bazel'),
     ('stack/deploy/live/gcp-iac.sh', '--entrypoint sh "$tofu_image" -c', '--entrypoint sh ghcr.io/opentofu/opentofu:1.10 -c', 'test_live_scripts', 'test_an_image_that_gets_a_token_is_named_by_its_digest'),
     ('stack/deploy/live/gcp-iac.sh', 'tf init -lockfile=readonly -input=false', 'tf init -input=false', 'test_live_scripts', 'test_the_provider_is_the_one_of_the_lock_file'),
+    # --- source_check.py and stage0.sh --check: what a build from source can't translate
+    (CI + "source_check.py", "if status == 0 and not found:", "if not found:",
+     "test_source_check", "test_a_script_that_failed_in_another_way_is_red"),
+    (CI + "source_check.py", "if status == 0 and not found:", "if status == 0:",
+     "test_source_check", "test_a_refusal_is_red_even_if_the_script_ended_well"),
+    (CI + "source_check.py", "    if any(EVERYWHERE.match(path) for path in changed):", "    if False:",
+     "test_source_check", ("test_a_change_of_the_front_end_selects_every_crate",
+                           "test_a_change_of_what_the_front_end_mounts_selects_every_crate",
+                           "test_a_link_stands_for_its_target")),
+    # the reference's mounts and links, a deleted module, the generated listings and the check's own files
+    (CI + "source_check.py", 'r"logic/(semantics|guarantees/typecheck|triples)/|"', 'r""',
+     "test_source_check", ("test_a_change_of_what_the_front_end_mounts_selects_every_crate",
+                           "test_every_mount_and_link_of_the_front_end_is_covered")),
+    (CI + "source_check.py", 'path.startswith(folder + "/src/") and path.endswith(".rt")',
+     'path.startswith(folder + "/src/") and path.endswith("lib.rt")',
+     "test_source_check", ("test_a_deleted_module_selects_its_crate", "test_a_link_stands_for_its_target")),
+    (CI + "source_check.py", "listings/line\\.rt$|", "",
+     "test_source_check", "test_the_listing_header_selects_the_generated_crate"),
+    (CI + "source_check.py", "if itself and label in GENERATED or ", "if ",
+     "test_source_check", "test_a_change_of_the_check_or_of_the_generator_selects_the_generated_crates"),
+    (CI + "source_check.py", "    changed = with_links(changed, root)\n", "    changed = set(changed)\n",
+     "test_source_check", "test_a_link_stands_for_its_target"),
+    (CI + "source_check.py", "target = Path(os.path.realpath(link))",
+     "target = Path(os.path.normpath(link.parent / os.readlink(link)))",
+     "test_source_check", "test_a_link_stands_for_its_target"),
+    (".github/workflows/source-build.yml", "      - antt/lib/**\n", "",
+     "test_source_check", "test_the_workflow_starts_for_what_selects_a_crate"),
+    ("rattle/reference/stage0/stage0.sh", """  grep -q " $name\\$" batches || {""", """  true || {""",
+     "test_source_check", "test_a_crate_with_nothing_to_translate_stops_the_check"),
+    ("rattle/reference/stage0/stage0.sh", "for name in $check; do\n  grep", "for name in $checked; do\n  grep",
+     "test_source_check", "test_a_crate_with_nothing_to_translate_stops_the_check"),
+    # a target of a generated crate is renamed in its BUILD file, and GENERATED no longer names it
+    ("rattle/compiler/backend/abi/tables/listings/BUILD.bazel", 'name = "table_listings",', 'name = "table_listings_new",',
+     "test_source_check", "test_the_generated_crates_are_crates_of_the_build"),
+    ("rattle/reference/stage0/stage0.sh", '{ echo "$refused" >&2; exit 1; }', '{ echo "$refused" >&2; }',
+     "test_source_check", "test_the_check_fails_on_an_unlisted_refusal"),
+    # --- nightly-bench.yml: baseline upload guard, fail-closed restore, pin/report guards, bash pipefail default
+    (".github/workflows/nightly-bench.yml",
+     "      - if: ${{ steps.run.outputs.status == '0' && github.ref == 'refs/heads/main' }}\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          name: bench-baseline\n",
+     "      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          name: bench-baseline\n",
+     "test_nightly_bench_workflow", "test_baseline_is_uploaded_only_when_benchmarks_pass_on_main"),
+    (".github/workflows/nightly-bench.yml",
+     '          if [ "$state" = red ]; then exit 1; fi\n',
+     "",
+     "test_nightly_bench_workflow", "test_a_red_bench_night_makes_the_run_red_too"),
+    (".github/workflows/nightly-bench.yml",
+     "defaults:\n  run:\n    shell: bash\n",
+     "",
+     "test_nightly_bench_workflow", "test_defaults_sets_bash_shell_for_pipefail"),
+    (".github/workflows/nightly-bench.yml",
+     '          if [ "$PINNED" = true ]; then case " $RESULTS " in *" skipped "*) state=red;; esac; fi\n',
+     "",
+     "test_nightly_bench_workflow", "test_a_bench_night_with_a_skipped_job_is_red_when_a_compiler_is_pinned"),
+    (".github/workflows/nightly-bench.yml",
+     "              --jq '(.artifacts | length | tostring), (.artifacts[] | select((.expired | not) and .workflow_run.head_branch == \"main\" and .workflow_run.head_repository_id == .workflow_run.repository_id) | .workflow_run.id | tostring)')\n",
+     "              --jq '(.artifacts | length | tostring), (.artifacts[] | select((.expired | not) and .workflow_run.head_branch == \"main\" and .workflow_run.head_repository_id == .workflow_run.repository_id) | .workflow_run.id | tostring)' || echo 0)\n",
+     "test_nightly_bench_workflow", "test_baseline_download_fails_on_api_or_download_error"),
+    (".github/workflows/nightly-bench.yml",
+     '                gh run download "$id" --repo "$REPO" --name bench-baseline --dir "$RUNNER_TEMP/results"\n                test -f "$RUNNER_TEMP/results/baseline.json"\n                echo "Restored baseline from run $id." >> "$GITHUB_STEP_SUMMARY"\n                found="$id"\n                break\n',
+     '                if gh run download "$id" --repo "$REPO" --name bench-baseline --dir "$RUNNER_TEMP/results" 2>/dev/null; then\n                  echo "Restored baseline from run $id." >> "$GITHUB_STEP_SUMMARY"\n                  found="$id"\n                  break\n                fi\n',
+     "test_nightly_bench_workflow", "test_baseline_download_fails_on_api_or_download_error"),
+    (".github/workflows/nightly-bench.yml",
+     '            if [ "$count" -lt 100 ]; then\n',
+     '            if true; then\n',
+     "test_nightly_bench_workflow", "test_baseline_download_paginates_and_filters_to_main_nightly_bench"),
+    (".github/workflows/nightly-bench.yml",
+     '          elif [ "$rc" -eq 1 ] && [ ! -s "$err_file" ] && printf \'not pinned\\n\' | cmp -s - "$out_file"; then\n',
+     '          elif [ "$rc" -ne 0 ]; then\n',
+     "test_nightly_bench_workflow", ("test_broken_compiler_config_fails_pin_step_red",
+                                     "test_exit_1_with_traceback_or_unexpected_output_fails_pin_step_red")),
+    (".github/workflows/nightly-bench.yml",
+     '          if [ "$state" = green ] && [ "$PINNED" != true ]; then\n            echo "no compiler pinned: nothing ran, leaving any open issue untouched"\n            exit 0\n          fi\n',
+     "",
+     "test_nightly_bench_workflow", "test_unpinned_run_skips_without_closing_open_issue"),
 ]
 
-COPY = [CI.rstrip("/"), "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", ".github/rulesets", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/bazel/step_cache.sh", "rattle/bazel/step_cache_test.sh", "rattle/bazel/test_step_cache.py", "rattle/tests/windows/build", "stack/deploy/live", "tools/release", "tools/partners", "tools/contracts", "tools/sync", "tools/hooks", "docs/templates"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]
+COPY = [CI.rstrip("/"), "rattle/reference/stage0/stage0.sh", "rattle/reference/antt-project.json", "rattle/reference/stage0/antt-project.json", "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", ".github/rulesets", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/bazel/step_cache.sh", "rattle/bazel/step_cache_test.sh", "rattle/bazel/test_step_cache.py", "rattle/tests/windows/build", "rattle/compiler/syntax/tests/roundtrip/BUILD.bazel",
+        "rattle/compiler/backend/abi/tables/listings/BUILD.bazel", "rattle/compiler/cli/source-hash/BUILD.bazel", "stack/deploy/live", "tools/release", "tools/partners", "tools/contracts", "tools/sync", "tools/hooks", "docs/templates"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]
 
 
+COPY.append("stack/proof_controls.py")
 
 
 def apply(base, rel, old, new):
@@ -1768,7 +2043,7 @@ def apply(base, rel, old, new):
 
 
 RESULT = re.compile(r"^(FAIL|ERROR): (\w+) \(", re.M)
-SKIPPED = re.compile(r"^(\w+) \(.*\) \.\.\. skipped (.*)$", re.M)
+SKIPPED = re.compile(r"^(\w+) \(.*\)(?:\n[^\n]*)? \.\.\. skipped (.*)$", re.M)
 
 
 def run(control):

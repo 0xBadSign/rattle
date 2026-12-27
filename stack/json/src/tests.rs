@@ -181,7 +181,9 @@ fn an_object_of_many_keys_is_read_in_time_that_grows_with_its_size() {
 /// fixed value in a build with Rattle (rattle/library/std/README.md), so keys that collide can be chosen in advance.
 #[test]
 fn keys_from_the_input_are_kept_in_no_map_with_a_fixed_hash() {
-    for (file, source) in [("decode.rs", include_str!("decode.rs")), ("patch.rs", include_str!("patch.rs"))] {
+    let sources =
+        [("decode.rs", include_str!("decode.rs")), ("merge.rs", include_str!("merge.rs")), ("patch.rs", include_str!("patch.rs"))];
+    for (file, source) in sources {
         for (n, line) in source.lines().enumerate() {
             let code = line.split("//").next().unwrap_or("");
             assert!(!code.contains("HashMap") && !code.contains("HashSet"), "{file}:{}: {line}", n + 1);

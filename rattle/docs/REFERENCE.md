@@ -438,6 +438,12 @@ count_above = record {
 
 This loop needs no measure. One that does has a second field, such as `loop-index-measure = λ now. length now.bytes - now.index`.
 
+In a `#[total]` function you can give just the measure of a loop whose invariant would be `⊤`.
+Write the field directly in the record. If no other field states a proposition, the record type
+takes just `{𝓁}`, not `{𝓁, _}`. For example, [each_index](../compiler/proving/proof-terms/tests/examples/scalars/ranges/proofs/Invariants.antt)
+needs `loop-index-smaller` but no `loop-index-init` or `loop-index-preserved`. The measure must still
+decrease on every step back to the head, and the body must be safe without assuming any extra facts.
+
 ### Axioms
 
 By default a proof can use no axiom. To allow excluded middle or choice, list it in the crate's rule:
@@ -600,7 +606,7 @@ The READMEs of [`core`](../library/core/README.md) and [`std`](../library/std/RE
 - `std_name_collision`: an `impl` of a trait for a type of `std` that defines a method whose call `x.name()` means one thing in Rust and another here. Rust takes an inherent method of `std` before any trait's, and ignores one that `std` lacks. So where `std` has the inherent method and the library lacks it (`String::as_mut_str`), Rust runs `std`'s and here the impl's runs; where the library has inherent what `std` has only as a trait's (`Box::as_ref`), here the library's runs and in Rust the impl's. Where the library has an inherent method that `std` lacks, such as `Vec::try_push` or `File::close`, a call with a dot runs your trait's method, as in Rust, if a trait of your program's in scope has a method with `self` of that name; if that trait doesn't fit the type, the call is refused, and the path `Type::name(..)` calls the library's. With `SystemTime::try_elapsed`, `TypeId::fingerprint` and the `*_nearest` methods of `f32` and `f64`, the library's method can still run in place of yours. On a `String`, `make_ascii_lowercase` and `make_ascii_uppercase` are refused in this way, although Rust finds `str`'s there; write `*s = s.to_ascii_lowercase()`, which means the same in both. It fires if some file of the crate has a call `.name(`, or if the trait is `pub` (another crate may call it), and says how to write the call, `Trait::name(&x)`, so that it means the same in both. It knows no types, so it reads only the `impl`s whose type is written as a type of `std` or of the prelude, and misses a blanket impl and an impl for a reference, a slice or a `dyn`. The lists of names are in `lint/std_methods.rt`, which `tools/library/std_methods.py` makes from rustdoc's JSON and `rattle contract-list`.
 - `unfulfilled_lint_expectations`: an `#[expect(..)]` of one of these lints that surely nothing fulfills. The lints miss some of what rustc's find, so this one is silent where rustc might find something.
 
-No other step warns, and `cargo rattle check` runs this one for your own crates. It only parses the crate, so it needs no `--interface`. It knows of other crates what their source says: each `NAME=ROOT` is the root file of a crate that this one uses, such as `std=library/std/src/lib.rt`. About any other crate's items it is silent. `cargo rattle check` gives it no such source yet.
+No other step warns, and `cargo rattle check` runs this one for your own crates. It only parses the crate, so it needs no `--interface`. It knows of other crates what their source says: each `NAME=ROOT` is the root file of a crate that this one uses, such as `std=library/std/src/lib.rt`. About any other crate's items it is silent. `cargo rattle check` gives it the roots of the crates that the crate depends on, not yet the standard library.
 
 A name counts as used if its word is anywhere else in the function, or in the crate for an item, even in a string, a contract or a macro's arguments. So it misses some unused things, such as a variable that another one with its name hides. A use in a `proofs/` file doesn't count.
 

@@ -1,6 +1,6 @@
 # redis
 
-A blocking Redis client for the Rattle back end, on `std::net`. It connects over plain TCP or TLS 1.3, optionally signs in with `AUTH` and picks a database with `SELECT`, sends commands as arrays of bulk strings, and reads the replies with an incremental parser for RESP2 and RESP3 (after `HELLO 3`). Typed helpers cover `GET`, `SET` with expiry, `DEL`, `INCR` and `EXPIRE`; `pipe` sends several commands in one write and reads all the replies. Every decision lives in pure modules with no I/O (`resp`), so it can be proved; what remains in `lib.rs` is a small amount of trusted I/O (the socket and the deadlines).
+A blocking Redis client for the Rattle back end, on `std::net`. It connects over plain TCP or TLS 1.3, optionally signs in with `AUTH` and picks a database with `SELECT`, sends commands as arrays of bulk strings, and reads the replies with an incremental parser for RESP2 and RESP3 (after `HELLO 3`). Typed helpers cover `GET`, `SET` with expiry, `DEL`, `INCR`, `EXPIRE`, `EXISTS`, `PTTL`, hashes, lists and sets; `pipe` sends several commands in one write and reads all the replies. Every decision lives in pure modules with no I/O (`resp`), so it can be proved; what remains in `lib.rs` is a small amount of trusted I/O (the socket and the deadlines).
 
 **TLS is on only when you ask for it** (`Config::tls`, below). Without it everything, the password included, crosses the network readable, so use that on a private network, never across the internet.
 
@@ -31,6 +31,10 @@ db.expire("visits", 3600)?;
 | `del` | `DEL key ...`: how many keys were removed |
 | `incr` | `INCR key`: the value after the increment |
 | `expire` | `EXPIRE key seconds`: whether the expiry was set (the key exists) |
+| `exists`, `ttl` | `EXISTS key`, and `PTTL key` as a `Ttl`: `Missing`, `Persistent` or `Expires(Duration)` |
+| `hset`, `hget`, `hdel`, `hgetall` | One field of a hash set, read or several removed; `hgetall` gives every field with its value |
+| `lpush`, `rpush`, `lpop`, `rpop`, `lrange` | Values put at or taken from either end of a list, and a range of it |
+| `sadd`, `srem`, `sismember`, `smembers` | Members of a set added, removed, tested and listed |
 | `resp::Parser` | The incremental parser for every RESP2 and RESP3 reply type, with limits on depth, element count, bulk size, line length and reply size |
 | `resp::command` | Writes a command as an array of bulk strings; no argument is ever concatenated into another |
 | `Error` | `Connect`, `Timeout`, `Io`, `Tls`, `Protocol`, `TooLarge`, `Server` (the server's error text; for a refused start-up `AUTH` only its code), `BadRequest`, `Unusable` |
@@ -83,7 +87,7 @@ Commands are written as an array of bulk strings, each argument with its own len
 ## After an error
 
 - A server error reply (`Error::Server`, from a simple error or a blob error) is a whole reply, so the connection is in a known state and can carry on. The next command can be sent on this connection.
-- A reply of a type a typed helper (`get`, `set`, `del`, `incr`, `expire`) does not expect is a protocol error and makes the connection unusable, like any other protocol error.
+- A reply of a type a typed helper (such as `get` or `hgetall`) does not expect is a protocol error and makes the connection unusable, like any other protocol error.
 - A timeout, a protocol error, a reply over a limit, or an I/O error (including the server closing the connection) makes the connection **unusable**: every later call says `Error::Unusable` and sends nothing, and the socket is shut down. A late answer to a command that timed out can never be taken for the answer to the next.
 - A call that our own checks refuse (`BadRequest`) sends nothing and changes nothing.
 
@@ -91,11 +95,11 @@ Commands are written as an array of bulk strings, each argument with its own len
 
 `Options`: `connect_timeout` 10 s for connecting, the TLS handshake and the start-up commands together; `timeout` 30 s for one command or a whole `pipe` batch (writing and reading the replies under one deadline, so a server that sends a byte now and then cannot hold the caller); `limits` for the parser: `max_depth` 64, `max_elements` 1,000,000 (the most elements in one reply value: every element of every aggregate in it, a map or attribute entry counting as a key and a value), `max_bulk` 64 MiB, `max_line` 64 KiB (one line: a simple string, an error, a number or a header), `max_reply` 128 MiB (one whole reply value, headers and bodies together; keep it above `max_bulk` plus a header line, or a single bulk at the bulk limit is refused).
 
-Looking up a host name has no deadline (`std` cannot bound it); an address needs none.
+Looking up a host name counts toward `connect_timeout` too. `std` cannot give the lookup itself a time limit, so it runs in a thread of its own. If the deadline passes first, `connect` returns `Error::Timeout` and leaves the lookup to finish alone.
 
 ## Not here yet
 
-A client certificate for TLS, the system's root store, addresses written as `redis://` or `rediss://` (the host, the port and TLS are set one by one), Unix domain sockets, the other start-up options of `HELLO` (such as `SETNAME`), push message delivery to a callback (a push message is read and dropped while the client waits for a reply; it is never taken for the reply), so **subscribing is not supported** (in RESP3, `SUBSCRIBE` answers only with a push and times out), `SCAN` and the typed collections, connection pooling (see `postgres` for a pool) and connecting again by itself.
+A client certificate for TLS, the system's root store, addresses written as `redis://` or `rediss://` (the host, the port and TLS are set one by one), Unix domain sockets, the other start-up options of `HELLO` (such as `SETNAME`), push message delivery to a callback (a push message is read and dropped while the client waits for a reply; it is never taken for the reply), so **subscribing is not supported** (in RESP3, `SUBSCRIBE` answers only with a push and times out), `SCAN`, typed helpers for sorted sets and streams, connection pooling (see `postgres` for a pool) and connecting again by itself.
 
 ```sh
 stack/test.sh redis
