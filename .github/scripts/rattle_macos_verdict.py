@@ -75,18 +75,32 @@ def judge_programs(results, log):
     if not said or int(said.group(1)) != len(results):
         new.append("the report holds %d results, and the run said %s checks"
                    % (len(results), said.group(1) if said else "no number of"))
-    for result in results:
-        if result["result"] not in ("FAILED", "stale"):
+    names, passed = set(), 0
+    for number, result in enumerate(results, 1):
+        name = result.get("name") if isinstance(result, dict) else None
+        if not isinstance(name, str) or not name or name != name.strip():
+            new.append("result %d has an invalid check name" % number)
             continue
-        name = result["name"]
+        if name in names:
+            new.append("repeated check %s" % name)
+            continue
+        names.add(name)
+        outcome = result.get("result")
+        if outcome == "ok":
+            passed += 1
+            continue
+        if outcome in ("skipped", "excepted"):
+            continue
+        if outcome not in ("FAILED", "stale"):
+            new.append("unknown result for %s: %r" % (name, outcome))
+            continue
         group = next((i for i, (_, _, patterns) in enumerate(KNOWN_PROGRAMS)
                       if any(fnmatch.fnmatchcase(name, p) for p in patterns)), None)
-        if result["result"] == "FAILED" and group is not None and counts[group] < KNOWN_PROGRAMS[group][1]:
+        if outcome == "FAILED" and group is not None and counts[group] < KNOWN_PROGRAMS[group][1]:
             counts[group] += 1
             known.append("%s (%s)" % (name, KNOWN_PROGRAMS[group][0]))
         else:
-            new.append("%s %s: %s" % (result["result"], name, result["note"][:300]))
-    passed = sum(1 for r in results if r["result"] == "ok")
+            new.append("%s %s: %s" % (outcome, name, str(result.get("note", ""))[:300]))
     if not passed:
         new.append("no check passed")
     return new, known, "%d of %d checks passed" % (passed, len(results))
