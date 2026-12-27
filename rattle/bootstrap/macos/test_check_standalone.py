@@ -11,20 +11,37 @@ from unittest.mock import patch
 import check_programs
 
 
-class Diagnostics(unittest.TestCase):
+class Standalone(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory(prefix="diagnostic test ")
+        directory = tempfile.TemporaryDirectory(prefix="standalone test ")
         self.addCleanup(directory.cleanup)
         self.scratch = Path(directory.name).resolve()
         self.builder = check_programs.Builder(Path(__file__), self.scratch, 1)
         self.builder.graph.read("tests/unproved")
 
-    def test_only_the_two_standalone_scripts_run(self):
+    def test_only_the_standalone_scripts_run(self):
         selected = []
         for label, test in self.builder.graph.tests.items():
             if test.kind == "logic_test" and check_programs.checks_of(self.builder, test)[label] is not None:
                 selected.append(label)
-        self.assertCountEqual(selected, ["//tests/unproved:explained_test", "//tests/unproved:lints_test"])
+        self.assertCountEqual(selected, ["//tests/unproved:explained_test", "//tests/unproved:lints_test",
+                                         "//tests/unproved:levels_test", "//tests/unproved:tables_test"])
+
+    def test_the_link_scripts_use_the_compiler_and_a_private_directory(self):
+        for name in ("levels", "tables"):
+            with self.subTest(name=name), patch.object(check_programs, "run_limited") as run:
+                label = f"//tests/unproved:{name}_test"
+                test = self.builder.graph.tests[label]
+                run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
+                check_programs.checks_of(self.builder, test)[label](self.scratch)
+                words, seconds = run.call_args.args
+                script = check_programs.RATTLE / "tests/unproved" / f"{name}.sh"
+                self.assertEqual(words, ["/bin/bash", str(script), str(self.scratch)])
+                self.assertEqual(seconds, 1800)
+                self.assertEqual(run.call_args.kwargs["cwd"], self.scratch)
+                env = run.call_args.kwargs["env"]
+                self.assertEqual(env["RATTLE"], str(self.builder.compiler))
+                self.assertEqual(env["TMPDIR"], str(self.scratch))
 
     def test_a_changed_rule_cannot_silently_pass(self):
         label = "//tests/unproved:explained_test"
