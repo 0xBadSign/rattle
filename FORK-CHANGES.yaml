@@ -1910,7 +1910,7 @@ files:
   - {"path": "rattle/compiler/types/src/inference/instances.rt", "change": "edited", "why": "`function as fn(_) -> _` is a pointer at one choice of the function's lifetimes, as in rustc"}
   - {"path": "rattle/compiler/typeck/proofs/Answers/Checker/Calls/FunctionValues.antt", "change": "edited", "why": "Proof of `at_some_lifetimes`, the pointer at one choice of a function's lifetimes"}
   - {"path": "rattle/compiler/typeck/proofs/Invariants/Checker/Calls/FunctionValues.antt", "change": "edited", "why": "Proof of `at_some_lifetimes`, the pointer at one choice of a function's lifetimes"}
-  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`VirtualQuery` is the 14th function that the runtime of a Windows program imports"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`VirtualQuery` is the 14th function that the runtime of a Windows program imports; `cargo rattle check` gives `rattle lint` the crates that a crate depends on (#215); what `repr(C)` and `repr(packed)` accept (#229); `read_volatile` is supported (#886)"}
   - {"path": "antt/bench/measure.sh", "change": "edited", "why": "measure.sh passes file names as arguments, never as shell text; no longer speaks of an antt/.cargo/config.toml that is not there"}
   - {"path": "antt/tools/debug-only-places/places.py", "change": "edited", "why": "reads Rust sources by regular expression, so it takes a quarter of the time"}
   - {"path": "antt/tools/american/american.py", "change": "edited", "why": "skips the texts that no rule can turn, so it takes a fraction of the time"}
@@ -1960,7 +1960,6 @@ files:
   - {"path": "rattle/bootstrap/notices.sh", "change": "edited", "why": "Each license and notice path stays whole when it is copied; Keep each discovered notice path intact when copying it into the release tree"}
   - {"path": "antt/tools/agda2antt/src/sample.rs", "change": "edited", "why": "sample copies the libraries into a new directory of its own; sample copies libraries into a new private directory; Writes stay inside the output, work and copy directories"}
   - {"path": "antt/mathlib/DETAILS.md", "change": "edited", "why": "Record a held run after #618 on CPython 3.14.2 with the fork server, and the failing one before it (#616)"}
-  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`cargo rattle check` gives `rattle lint` the crates that a crate depends on (#215); what `repr(C)` and `repr(packed)` accept (#229); `read_volatile` is supported (#886)"}
   - {"path": "rattle/compiler/interpreter/src/machine/statics.rt", "change": "edited", "why": "A static that is an array of bytes from a file or a byte string is filled from the packed bytes, without a value per byte (#451)"}
   - {"path": "rattle/compiler/interpreter/tests/src/computed.rt", "change": "edited", "why": "Tests of the values and the limit of a packed byte array (#451)"}
   - {"path": "antt/crates/antt-core/src/lib.rs", "change": "edited", "why": "Refuse a leading plus in a size, as `antt check` does"}
@@ -1969,3 +1968,5 @@ files:
   - {"path": "antt/lib/src/Lib.antt", "change": "edited", "why": "Export std.Lrat and std.Lrat.Decide from the AnTT standard library (#132)"}
   - {"path": "antt/lib/native/src/Lib.antt", "change": "edited", "why": "Export native.BitEq from the AnTT native library (#132)"}
   - {"path": "rattle/compiler/antt-facade/src/stacks.rs", "change": "edited", "why": "A parser that gets no thread of its own waits for one that runs, instead of aborting (#517)"}
+  - {"path": "rattle/library/third_party/rust/std/src/macros.rt", "change": "edited", "why": "`dbg!` prints its place in front, as Rust's does (test added)"}
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "`dbg!` prints its place now"}
