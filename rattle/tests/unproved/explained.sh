@@ -23,14 +23,14 @@ compiles() {
 }
 
 "$rattle" --explain > codes
-[[ $(wc -l < codes) -ge 15 ]]
-[[ -z $(sort codes | uniq -d) ]]
+[[ $(wc -l < codes) -ge 15 ]] || { echo "--explain listed fewer than 15 codes"; exit 1; }
+[[ -z $(sort codes | uniq -d) ]] || { echo "--explain listed a code more than once"; exit 1; }
 while read -r code; do
     "$rattle" --explain "$code" > text
     # Its lines are indented, between the two headings and after the last.
     sed -n '/^This gives the error:$/,/^This doesn.t:$/s/^    //p' text > wrong.rt
     sed -n '/^This doesn.t:$/,$s/^    //p' text > right.rt
-    [[ -s wrong.rt && -s right.rt ]]
+    [[ -s wrong.rt && -s right.rt ]] || { echo "$code has an empty example"; exit 1; }
 
     if compiles wrong.rt; then echo "$code: the first example compiles"; exit 1; fi
     if [[ $(grep '^error' errors | cut -d: -f1 | sort -u) != "error[$code]" ]]; then

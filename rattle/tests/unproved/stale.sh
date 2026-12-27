@@ -122,7 +122,7 @@ fails 'two crates are named `a`' \
 # An earlier verdict's list of axioms doesn't stay beside another executable.
 touch "$work/app.axioms"
 link
-[[ ! -e $work/app.axioms ]]
+[[ ! -e $work/app.axioms ]] || { echo "link left the old app.axioms beside the new executable"; exit 1; }
 
 # A specialized object has copies of its dependencies' bodies. Takes a crate's name, its root, its options, the
 # kind of bodies that it reads and then its dependencies.
@@ -276,7 +276,7 @@ fails 'two items have the id' "$RATTLE" build --unproved --crate-name app --outp
   low="$work/low.rti,core" std="$work/std.rti,core,low" app="$work/colliding.rt,core,low,std"
 
 # An object doesn't grow with its dependencies.
-(($(wc -c < "$work/b.rto") < 1024))
+(($(wc -c < "$work/b.rto") < 1024)) || { echo "b.rto should be smaller than 1024 bytes"; exit 1; }
 
 fails 'core.rti is the wrong kind of file: expected `object`, found `interface`' \
   "$RATTLE" link --unproved --crate-name app --output "$work/app" "$work/core.rti"
