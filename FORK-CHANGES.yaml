@@ -1667,3 +1667,6 @@ files:
   - {"path": "antt/tools/agda2antt/src/sample.rs", "change": "edited", "why": "sample copies the libraries into a new directory of its own"}
   - {"path": "antt/mathlib/DETAILS.md", "change": "edited", "why": "Record a held run after #618 on CPython 3.14.2 with the fork server, and the failing one before it (#616)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`cargo rattle check` gives `rattle lint` the crates that a crate depends on (#215)"}
+  - {"path": "antt/lib/README.md", "change": "edited", "why": "Document std.Lrat, std.Lrat.Decide, and native.BitEq (#132)"}
+  - {"path": "antt/lib/src/Lib.antt", "change": "edited", "why": "Export std.Lrat and std.Lrat.Decide from the AnTT standard library (#132)"}
+  - {"path": "antt/lib/native/src/Lib.antt", "change": "edited", "why": "Export native.BitEq from the AnTT native library (#132)"}
