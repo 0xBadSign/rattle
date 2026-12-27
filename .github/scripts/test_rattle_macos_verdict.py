@@ -79,6 +79,25 @@ class Programs(unittest.TestCase):
         three = [result("//a/known:%d" % i) for i in range(3)]
         self.assertEqual(len(self.judge([fine] + three)[0]), 1)
 
+    def test_a_duplicate_can_hide_a_missing_check_even_when_the_count_matches(self):
+        fine = result("//a:b", "ok")
+        new, known, seen = self.judge([fine, fine.copy()], checks=2)
+        self.assertEqual((new, known), (["repeated check //a:b"], []))
+        self.assertEqual(seen, "1 of 2 checks passed")
+
+    def test_each_check_needs_a_name_and_a_recognised_result(self):
+        fine = result("//a:b", "ok")
+        for other in (result("", "ok"), result(" ", "ok"), result("//a:c", "failed"),
+                      result("//a:b ", "ok"), result("//a:b\n", "ok"), result("//a:c", None),
+                      {"name": "//a:c"}, {"result": "ok"}, None):
+            with self.subTest(other=other):
+                new, known, seen = self.judge([fine, other])
+                self.assertEqual((len(new), known, seen), (1, [], "1 of 2 checks passed"))
+
+    def test_skips_and_exceptions_are_valid_but_do_not_count_as_passes(self):
+        rows = [result("//a:b", "ok"), result("//a:c", "skipped"), result("//a:d", "excepted")]
+        self.assertEqual(self.judge(rows), ([], [], "1 of 3 checks passed"))
+
     def test_a_new_name_a_stale_exception_and_a_short_report_are_red(self):
         fine = result("//a:b", "ok")
         self.assertTrue(self.judge([fine, result("//a:c")])[0])
