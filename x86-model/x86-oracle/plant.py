@@ -136,6 +136,18 @@ def dot_products_are_checked():
             and refused(nans, {low: a | b}) and refused(flags, {"mxcsr": 0x1F83}) and refused(flags, {"mxcsr": 0x1F80}))
 
 
+def short_states_are_refused():
+    """Whether compare.py takes only the whole state of a case from cpu.c, with the vectors that the case has."""
+    def taken(vectors, count):
+        case = compare.Case("form", b"\x90", "nop", [], 0, vectors=[0] * vectors)
+        try:
+            return len(compare.state_after(case, "none" + " 0" * count)[1]) == count
+        except compare.HarnessError:
+            return False
+    whole = {n: 1 + len(compare.names(n)) for n in (0, compare.AVX, compare.AVX512)}
+    return all(taken(n, count) == (count == whole[n]) for n in whole for count in (*whole.values(), whole[n] - 1, whole[n] + 1))
+
+
 def part_of(text):
     m = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", text)
     if not m or int(m[1]) > int(m[2]):
@@ -156,6 +168,9 @@ def main():
     rows_expected = sum(not vectors for _, vectors in bugs) >= 4
     if not dot_products_are_checked():
         print("compare.py takes a wrong dot product for a right one, or a right one for a wrong one")
+        return 1
+    if not short_states_are_refused():
+        print("compare.py takes a state from cpu.c that is not whole, or refuses one that is")
         return 1
     found = in_rows = 0
     with tempfile.TemporaryDirectory() as folder:

@@ -715,7 +715,7 @@ NO_AVX512 = "no masks or 512-bit registers are compared, since the processor has
 # As in Main.lean. A candidate without an answer for any other reason than the first three is a difference.
 OUTSIDE, ON_MMX = "it reaches memory outside the window", "it uses the MMX registers"
 OTHER_STATE, MORE_OPEN = "it asks for more than registers and memory", "one instruction leaves more open than flags"
-VECTOR_FORMS = ["sse_0f", "sse_0f38", "sse_0f3a", "mask_0f", "mask_0f38", "mask_0f3a", "vex_0f", "vex_0f38", "vex_0f3a",
+VECTOR_FORMS = ["sse_0f", "sse_0f38", "sse_0f3a", "mask_0f", "mask_0f3a", "vex_0f", "vex_0f38", "vex_0f3a",
                 "vex_map5", "vex_map6", "vex_map7"]
 
 
@@ -911,7 +911,15 @@ def on_processor(program, cases):
         case = f"{cases[at].code.hex()}  {cases[at].text}" if 0 <= at < len(cases) else "none"
         raise HarnessError(f"the processor stopped after {max(at, 0)} of {len(cases)} cases, status {r.returncode}; "
                            f"the next was {case}\n{r.stderr[-500:]}")
-    return [(line.split()[0], [int(x, 16) for x in line.split()[1:]]) for line in lines[1:]]
+    return [state_after(case, line) for case, line in zip(cases, lines[1:], strict=True)]
+
+
+def state_after(case, line):
+    """What a line of cpu.c says. It has to be the whole state of the case, or what is missing would count as the same."""
+    raised, *numbers = line.split()
+    if len(numbers) != 1 + len(names(len(case.vectors))):
+        raise HarnessError(f"the processor gave {len(numbers)} numbers for {case.code.hex()}  {case.text}: {line[:200]}")
+    return raised, [int(n, 16) for n in numbers]
 
 
 def held_to(oracle, processor, chip):
@@ -1118,6 +1126,9 @@ def main():
           f"seed {a.seed}, {a.count} cases for each form, or {each} for each encoding of a vector form")
     if len(held) == 1:
         print("the model does not describe this family, so only the manual is compared")
+    tried = {c.form for c in cases} | {e.form() for e, _, _ in missing}
+    if vectors and (empty := [n for n in chosen if n in VECTOR_FORMS and n not in tried]):
+        print(f"this processor has no instruction of these forms: {' '.join(empty)}")
     answers = [on_model(oracle, h, cpuid, cases) for h in held]
     bad = [report(h, chosen, cases, real, m, a.show) for h, m in zip(held, answers)]
     bad.append(report_missing(missing, each))
