@@ -1529,7 +1529,12 @@ CONTROLS = [
      'test_check_watch', 'test_a_count_that_has_functions_up_to_assumptions_says_so'),
     ("stack/cargo-rattle/cargo-rattle", '_prove_json_end(job, wants_json, "proved", 0, assumed=job.assumed, may_lack', '_prove_json_end(job, wants_json, "proved", 0, may_lack',
      'test_prove_json', 'test_a_proof_of_a_program_with_foreign_functions_says_that_it_rests_on_them'),
-    ("stack/cargo-rattle/cargo-rattle", '        if os.path.isfile(candidate):  # not `candidate.is_file()`', '        if candidate.is_file():  # not `candidate.is_file()`',
+    # Stop searching PATH on a permission error. Path.is_file() no longer raises it on Python 3.14.
+    ("stack/cargo-rattle/cargo-rattle", "        if os.path.isfile(candidate):",
+     "        try:\n            regular = stat.S_ISREG(candidate.stat().st_mode)\n"
+     "        except PermissionError:\n            return None\n"
+     "        except OSError:\n            continue\n"
+     "        if regular:",
      'test_which_unreadable', 'test_a_folder_that_cannot_be_searched_is_passed_over'),
     ("stack/cargo-rattle/cargo-rattle", '            refuse_foreign_target(doomed, "cargo rattle clean")', '            pass',
      'test_delete_only_ours', ('test_a_debug_folder_of_the_person_without_our_sign_is_not_deleted', 'test_clean_of_a_named_folder_with_a_file_of_the_person_deletes_nothing',
