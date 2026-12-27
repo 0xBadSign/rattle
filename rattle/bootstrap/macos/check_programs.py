@@ -623,9 +623,33 @@ def check_unit_tests(builder, test, scratch):
     return f"{passed} tests"
 
 
+# These two scripts only need the compiler and a scratch directory. The other logic tests
+# can depend on the logic libraries, hashes and arguments set up by Bazel.
+DIAGNOSTICS = {
+    "//tests/unproved:explained_test": {"program": "explained.sh", "data": ["//library/core:core_files"]},
+    "//tests/unproved:lints_test": {"program": "lints.sh"},
+}
+
+
+def check_diagnostics(builder, test, scratch):
+    rule = DIAGNOSTICS[test.label]
+    expected = dict(rule, name=test.label.partition(":")[2], size="small", compiler="//bazel:rattle")
+    if test.attributes != expected:
+        raise Failure(f"{test.label} changed. Check which inputs the script needs on macOS.")
+    script = RATTLE / "tests/unproved" / rule["program"]
+    env = {"RATTLE": str(builder.compiler), "PYTHON": sys.executable, "PATH": os.defpath,
+           "HOME": str(scratch), "TMPDIR": str(scratch)}
+    # A small test gets 600 seconds in rattle/.bazelrc.
+    run = run_limited(["/bin/bash", str(script), str(scratch)], 600, cwd=scratch, env=env)
+    if run.returncode:
+        raise Failure(f"{script.name} exited with {run.returncode}: {shown(run.stdout)}\n{shown(run.stderr)}")
+
+
 def checks_of(builder, test):
     """The names of what a test checks, each with a function that takes a scratch folder."""
     given, label = test.attributes, test.label
+    if test.kind == "logic_test" and label in DIAGNOSTICS:
+        return {label: lambda scratch: check_diagnostics(builder, test, scratch)}
     if test.kind == "printing_test":
         return {label: lambda scratch: check_printing(builder, test, scratch)}
     if test.kind == "errors_test":

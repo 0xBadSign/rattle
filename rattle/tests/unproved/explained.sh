@@ -6,8 +6,10 @@
 # example compiles.
 set -euo pipefail
 
-rattle=$(realpath -s "$RATTLE")
-core=$(realpath -s "$(dirname "$0")/../../library/core/src/lib.rt")
+rattle=$RATTLE
+[[ $rattle = /* ]] || rattle=$PWD/$rattle
+core=$(dirname "$0")/../../library/core/src/lib.rt
+[[ $core = /* ]] || core=$PWD/$core
 mkdir -p "$1"
 cd "$1"
 

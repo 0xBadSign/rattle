@@ -5,16 +5,18 @@
 # Checks what the lint step warns about, what it leaves alone, and how an attribute sets a lint.
 set -euo pipefail
 
-rattle=$(realpath -s "$RATTLE")
+rattle=$RATTLE
+[[ $rattle = /* ]] || rattle=$PWD/$rattle
 mkdir -p "$1"
 cd "$1"
 
 # The crates below, each as NAME=ROOT.
 below=()
 
+# Bash 3.2 treats an empty array as unset under set -u.
 # lint FILE
 lint() {
-    "$rattle" lint --crate-name app --output app.lints "$1" "${below[@]}" 2> printed
+    "$rattle" lint --crate-name app --output app.lints "$1" ${below[@]+"${below[@]}"} 2> printed
 }
 
 # marked FILE LINT: the step warns of that lint at just the places that a `// ^` below them marks, in order.
@@ -791,5 +793,11 @@ done
     done
     printf 'fn main() {}\n'
 } > circles.rs
-timeout 60 "$rattle" lint --crate-name app --output app.lints circles.rs 2> printed || { echo "circles.rs should be done in a minute"; exit 1; }
+# Some versions of macOS have no timeout. Keep the same wall-clock limit there.
+limit=(timeout 60)
+if ! command -v timeout >/dev/null; then
+    limit=("${PYTHON:-python3}" -IB -c 'import subprocess, sys
+subprocess.run(sys.argv[1:], timeout=60, check=True)')
+fi
+"${limit[@]}" "$rattle" lint --crate-name app --output app.lints circles.rs 2> printed || { echo "circles.rs should be done in a minute"; exit 1; }
 if grep -qF "unused_must_use" printed; then echo "circles.rs: a call of a name that was not found must not warn"; exit 1; fi
