@@ -146,6 +146,19 @@ class Printing(unittest.TestCase):
             self.check(in_source=True)
         self.builder.program.assert_not_called()
 
+    def test_a_missing_printed_dependency_fails_instead_of_skipping_the_test(self):
+        (self.folder / "BUILD.bazel").write_text(
+            'printed_crate(name="tables", uses_core=False)\n'
+            'printing_test(name="print_me", deps=[":tables"], uses_core=False)\n')
+        builder = check_programs.Builder(Path(__file__), self.root, 1)
+        builder.graph.read("compiler/tests")
+        test = builder.graph.tests["//compiler/tests:print_me"]
+        with self.assertRaisesRegex(check_programs.Failure, r"//compiler/tests:src/lib\.rt.*generate_sources\.py"):
+            check_programs.check_printing(builder, test, self.scratch)
+        # A different rule using the same builder can still leave this dependency to Bazel.
+        with self.assertRaises(check_programs.Unsupported):
+            builder.crate("//compiler/tests:tables")
+
     def test_missing_expected_output_is_a_failure(self):
         (self.folder / "stdout").unlink()
         with self.assertRaises(check_programs.Failure):
