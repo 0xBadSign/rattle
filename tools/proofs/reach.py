@@ -112,12 +112,19 @@ def make_plan(changed, tree_paths, has_build, full_reason=None):
             pkg = package_of(path, ws, has_build)
             if pkg is None:
                 plan.left_out.append((path, f"in no Bazel package of {ws}"))
+            elif not PLAIN_PACKAGE.fullmatch(pkg):
+                plan.widen(f"{path!r}: a package whose name cannot be written in a query", [ws] if ws != RATTLE else None)
             elif ws == RATTLE:
                 plan.rattle_packages.add(pkg)
                 plan.packages[RATTLE].add(pkg)
             else:
                 plan.packages[ws].add(pkg)
     return plan
+
+
+# A package's folder as it can stand in a Bazel query word. Another name (a parenthesis, a space, a quote) would be read as
+# part of the query and could take targets out of it, so it selects everything that it could reach instead.
+PLAIN_PACKAGE = re.compile(r"[A-Za-z0-9_./~@-]*")
 
 
 def label_set(ws, pkgs, via_rattle=False):

@@ -93,14 +93,21 @@ class Local(unittest.TestCase):
         (root / "rattle/library/std/b.rt").write_text("staged")
         subprocess.run(GIT + ["add", "rattle/library/std/b.rt"], cwd=root, check=True)
         (root / "rattle/tests/x/t.rt").unlink()
-        package = root / "rattle/tests/é"
+        package = root / "rattle/tests/new"
         package.mkdir()
         (package / "BUILD").touch()
         (root / ".git/info/exclude").write_text("ignored.rt\n")
         (root / "rattle/compiler/ignored.rt").touch()
-        here = {"library/std", "tests/x", "tests/é"}
+        here = {"library/std", "tests/x", "tests/new"}
         self.assertEqual(B.local_plan(root, "HEAD")[0].packages["rattle"], here)
         self.assertEqual(B.local_plan(root, "HEAD~1")[0].packages["rattle"], here | {"library/core"})
+
+    def test_a_new_package_with_a_letter_outside_ascii_is_seen_and_selects_everything(self):
+        # git quotes such a path unless it is asked with -z, and a quoted path is in no workspace.
+        package = self.root / "rattle/tests/é"
+        package.mkdir()
+        (package / "BUILD").touch()
+        self.assertIn("rattle/tests/é/BUILD", B.local_plan(self.root, "HEAD")[0].full["rattle"])
 
     def test_a_deleted_build_file_no_longer_claims_the_package(self):
         (self.root / "rattle/tests/x/BUILD.bazel").unlink()
