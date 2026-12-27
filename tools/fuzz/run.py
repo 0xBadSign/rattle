@@ -211,6 +211,21 @@ def run_seed(seed, options, levels):
     return results, reference.status == 101
 
 
+def check_package(parser, options, interp_flag):
+    """Resolve paths before running in a temporary folder. Only interpretation needs the library MIR."""
+    if not options.rattle.is_file():
+        parser.error(f"--rattle: no file {options.rattle}")
+    options.rattle = options.rattle.resolve()
+    if interp_flag:
+        std = mir.standard_library(options.rattle)
+        options.std_mir = options.std_mir.resolve() if options.std_mir else std
+        needed = [mir.compiler(options.rattle)] + [options.std_mir / f"{name}.rtm" for name in mir.LIBRARIES]
+        needed += [std / f"{name}.{ext}" for name in ("core", "std") for ext in ("rti", "rtc")]
+        for path in needed:
+            if not path.is_file():
+                parser.error(f"{interp_flag}: missing {path} (see mir.py and --std-mir)")
+
+
 def parse(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--rattle", required=True, type=Path, help="the build script of a Rattle package: build.sh or build.cmd")
@@ -230,19 +245,9 @@ def parse(argv):
     parser.add_argument("--build-timeout", type=float, default=900, metavar="SECONDS")
     parser.add_argument("--run-timeout", type=float, default=30, metavar="SECONDS")
     options = parser.parse_args(argv)
-    if not options.rattle.is_file():
-        parser.error(f"--rattle: no file {options.rattle}")
-    options.rattle = options.rattle.resolve()
     if options.interp_every < 0:
         parser.error("--interp-every must be nonnegative")
-    if options.interp_every:
-        std = mir.standard_library(options.rattle)
-        options.std_mir = options.std_mir.resolve() if options.std_mir else std
-        needed = [mir.compiler(options.rattle)] + [options.std_mir / f"{name}.rtm" for name in mir.LIBRARIES]
-        needed += [std / f"{name}.{ext}" for name in ("core", "std") for ext in ("rti", "rtc")]
-        for path in needed:
-            if not path.is_file():
-                parser.error(f"--interp-every: missing {path} (see mir.py and --std-mir)")
+    check_package(parser, options, "--interp-every" if options.interp_every else None)
     if options.features is not None:
         options.features = [name for name in options.features.split(",") if name and name != "none"]
         unknown = sorted(set(options.features) - set(generate.FEATURES))

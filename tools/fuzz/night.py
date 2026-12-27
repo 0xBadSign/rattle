@@ -7,7 +7,7 @@
 
 It prints the first seed at once, so that anybody can repeat the night. Every seed gets a plain build, every second seed
 gets `-O3`, every fourth gets `-O3 --whole-program`. Optionally interpret every Nth seed. Compare each with rustc.
-DIR keeps the sources and report for each difference. Only compiled differences go to reduce.py (at most three seeds).
+DIR keeps the sources and report for each difference. The first three seeds with differences go to reduce.py.
 DIR/summary.md says what the night did.
 Exit status: 0 nothing differed, 1 a difference or a crash, 2 the night cannot be trusted (nothing was compared, rustc refused
 programs only, builds were too slow). It opens and uploads nothing: DIR stays on the machine.
@@ -16,6 +16,7 @@ import argparse
 import datetime
 import json
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -47,42 +48,41 @@ def main(argv=None, runner=subprocess.run, clock=time.monotonic):
     parser.add_argument("--reduce-minutes", type=float, default=6, help="for each program that differs (default 6)")
     parser.add_argument("--date")
     parser.add_argument("--first-seed", type=int)
-    parser.add_argument("--build-timeout", type=int, default=240)
+    parser.add_argument("--build-timeout", type=float, default=240)
+    parser.add_argument("--run-timeout", type=float, default=30)
     parser.add_argument("--interp-every", type=int, default=0, metavar="N", help="also interpret every Nth seed")
     parser.add_argument("--std-mir", type=Path, help="library .rtm files made by mir.py")
     options = parser.parse_args(argv)
     if options.interp_every < 0:
         parser.error("--interp-every must be nonnegative")
 
-    def repeat(every):
-        if not options.interp_every:
-            return ""
-        return f" --interp-every {every}" + (" --std-mir DIR" if options.std_mir else "")
+    show = subprocess.list2cmdline if sys.platform == "win32" else shlex.join
+    common = ["--rattle", str(options.rattle), "--build-timeout", str(options.build_timeout), "--run-timeout", str(options.run_timeout)]
+    library = ["--std-mir", str(options.std_mir)] if options.std_mir else []
+    run = [sys.executable, "-B", str(HERE / "run.py"), *common, "--out", str(options.out / "found")]
+    levels = ["--o3-every", "2", "--whole-program-every", "4"]
+    if options.interp_every:
+        levels += ["--interp-every", str(options.interp_every), *library]
 
     date = datetime.date.fromisoformat(options.date) if options.date else datetime.datetime.now(datetime.timezone.utc).date()
     start = options.first_seed if options.first_seed is not None else first_seed(date)
     if start < 0:
         parser.error("--first-seed must be nonnegative")
     options.out.mkdir(parents=True, exist_ok=True)
-    print(f"seeds from {start} on. To repeat: python3 tools/fuzz/run.py --rattle BUILD --start {start} --seeds N "
-          f"--o3-every 2 --whole-program-every 4 --out OUT{repeat(options.interp_every)}", flush=True)
+    repeat = [*run, "--start", str(start), "--seeds", "N", *levels]
+    print(f"seeds from {start} on. To repeat: {show(repeat)}", flush=True)
     began, longest, seeds = clock(), 0.0, 0
     counts, differing, status, log = {}, [], 0, open(options.out / "log.txt", "a", encoding="utf-8", newline="\n")
     while clock() - began + 1.5 * longest < options.minutes * 60:
         t0 = clock()
-        extra = []
-        if options.interp_every:
-            extra = ["--interp-every", str(options.interp_every), "--interp-offset", str(seeds)]
-            if options.std_mir:
-                extra.extend(["--std-mir", str(options.std_mir)])
-        done = runner([sys.executable, "-B", str(HERE / "run.py"), "--rattle", str(options.rattle), "--start", str(start + seeds),
-                       "--seeds", str(CHUNK), "--o3-every", "2", "--whole-program-every", "4", "--out", str(options.out / "found"),
-                       "--build-timeout", str(options.build_timeout), *extra], capture_output=True, encoding="utf-8", errors="replace")
+        offset = ["--interp-offset", str(seeds)] if options.interp_every else []
+        done = runner([*run, "--start", str(start + seeds), "--seeds", str(CHUNK), *levels, *offset],
+                      capture_output=True, encoding="utf-8", errors="replace")
         longest = max(longest, clock() - t0)
         log.write(done.stdout + done.stderr)
         log.flush()
         if done.returncode not in (0, 1, 2) or (done.returncode and not TABLE.search(done.stdout)):
-            print(f"run.py ended with status {done.returncode}: {done.stderr[-300:]}", flush=True)
+            print(f"run.py ended with status {done.returncode}: see {options.out / 'log.txt'}", flush=True)
             status = 2
             break
         for level, kind, n in TABLE.findall(done.stdout):
@@ -90,17 +90,24 @@ def main(argv=None, runner=subprocess.run, clock=time.monotonic):
         for seed, text in SEED_LINE.findall(done.stdout):
             bad = [(level, kind) for level, kind in levels_of(text) if kind in ("differs", "crashed")]
             if bad:
-                differing.append((int(seed), bad[0][0], bad[0][1]))
+                # Keep one level per seed. A crash at another level must not hide a difference.
+                level, kind = next((item for item in bad if item[1] == "differs"), bad[0])
+                differing.append((int(seed), level, kind))
         seeds += CHUNK
     log.close()
     compared = sum(n for key, n in counts.items() if key.rsplit(" ", 1)[1] in ("same", "differs"))
-    for seed, level, kind in [item for item in differing if item[1] != "interp"][:3]:
+    reductions = []
+    for seed, level, kind in differing:
+        if len(reductions) == 3:
+            break
         folder = options.out / "found" / f"seed-{seed}"
-        if kind == "differs" and (folder / "p.rs").exists():
-            small = options.out / "found" / f"seed-{seed}" / "reduced"
-            done = runner([sys.executable, "-B", str(HERE / "reduce.py"), "--rattle", str(options.rattle), "--file", str(folder / "p.rs"),
-                           f"--level={level}", "--out", str(small), "--max-minutes", str(options.reduce_minutes),
-                           "--build-timeout", str(options.build_timeout)], capture_output=True, text=True)
+        if kind == "differs" and (folder / "p.rs").is_file():
+            command = [sys.executable, "-B", str(HERE / "reduce.py"), *common, "--file", str(folder / "p.rs"),
+                       f"--level={level}", "--out", str(folder / "reduced"), "--max-minutes", str(options.reduce_minutes)]
+            if level == "interp":
+                command += library
+            done = runner(command, capture_output=True, encoding="utf-8", errors="replace")
+            reductions.append(show(command))
             (folder / "reduce.txt").write_text(done.stdout + done.stderr, encoding="utf-8", newline="\n")
     if differing:
         status = 1
@@ -110,10 +117,19 @@ def main(argv=None, runner=subprocess.run, clock=time.monotonic):
                f"First seed {start}; {seeds} programs; {compared} builds compared with rustc's.",
                "", "| level and kind | builds |", "|---|---|"] + [f"| {key} | {n} |" for key, n in sorted(counts.items())]
     if differing:
+        seed, level, _ = differing[0]
+        replay = [*run, "--start", str(seed), "--seeds", "1"]
+        if level == "interp":
+            replay += ["--interp-every", "1", *library]
+        elif level == "-O3":
+            replay += ["--o3-every", "1"]
+        elif level == "-O3 --whole-program":
+            replay += ["--whole-program-every", "1"]
         summary += ["", "**A difference.** Seeds: " + ", ".join(f"{s} ({level}, {kind})" for s, level, kind in differing) +
                     ". The folder holds each program, its report, and the reduced program where reduce.py got that far.",
-                    f"To repeat one: `python3 tools/fuzz/run.py --rattle BUILD --start {differing[0][0]} --seeds 1 "
-                    f"--o3-every 1 --whole-program-every 1{repeat(1)}`."]
+                    f"To repeat one: `{show(replay)}`."]
+        if reductions:
+            summary += ["", "To repeat the reductions:"] + [f"- `{command}`" for command in reductions]
     (options.out / "summary.md").write_text("\n".join(summary) + "\n", encoding="utf-8", newline="\n")
     (options.out / "result.json").write_text(json.dumps({"first_seed": start, "seeds": seeds, "counts": counts, "differing": differing,
                                                          "status": status}, indent=1), encoding="utf-8", newline="\n")
