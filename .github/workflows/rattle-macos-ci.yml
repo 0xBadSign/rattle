@@ -115,6 +115,9 @@ jobs:
         run: |
           { sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize; python3 --version; } | tee "$RUNNER_TEMP/machine.txt"
           [ "$(uname -m)" = arm64 ] || { echo "this is not an Apple silicon runner"; exit 1; }
+      - name: Check the printing sandbox on macOS
+        working-directory: rattle/bootstrap/macos
+        run: python3 -B -m unittest test_check_programs.Printing
       - name: Install the pinned toolchain
         working-directory: antt
         run: rustup show active-toolchain || rustup toolchain install

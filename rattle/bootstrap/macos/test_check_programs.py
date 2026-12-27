@@ -3,6 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """What check_programs.py decides without a compiler."""
 from pathlib import Path
+import errno
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -118,7 +121,40 @@ class Printing(unittest.TestCase):
         with patch.object(check_programs, "run_limited") as run:
             run.return_value = unittest.mock.Mock(returncode=returncode, stdout=stdout, stderr=b"")
             check_programs.checks_of(self.builder, test)[label](self.scratch)
+        run.assert_called_once()
+        command = run.call_args.args[0]
+        sources = self.root if in_source else self.scratch / "runfiles"
+        program = self.program if in_source else sources / "compiler/tests/print_me"
+        self.assertEqual(command[0], "/usr/bin/sandbox-exec")
+        self.assertIn("-f", command)
+        profile = command.index("-f")
+        self.assertEqual(command[1:profile:2], ["-D"] * 3)
+        params = [f"PROGRAM={program}", f"SOURCES={sources}", f"SCRATCH={self.scratch}"]
+        self.assertCountEqual(command[2:profile:2], params)
+        self.assertEqual(command[profile + 1:profile + 3], [str(check_programs.MACOS / "printing.sb"), str(program)])
         return run.call_args
+
+    @unittest.skipUnless(sys.platform == "darwin", "uses the macOS sandbox")
+    def test_printing_can_write_only_in_scratch_and_cannot_bind_a_socket(self):
+        source = Path(__file__).parent / "tests/printing_sandbox.c"
+        probe = self.root / "probe"
+        subprocess.run(["/usr/bin/cc", str(source), "-o", str(probe)], check=True, timeout=60)
+        sibling = self.root / "scratch sibling"
+        sibling.mkdir()
+        folders = (self.scratch, self.folder, sibling)
+
+        # Check all three locations and the loopback bind before applying the profile.
+        control = [str(folder / "control") for folder in folders]
+        self.assertEqual(subprocess.check_output([str(probe), *control], cwd=self.folder, timeout=10), b"0 0 0 0\n")
+
+        markers = [folder / "marker" for folder in folders]
+        output = check_programs.run_in_sandbox(probe, list(map(str, markers)), self.folder,
+                                               self.folder.parent, self.scratch)
+        inside, sources, outside, network = map(int, output.split())
+        self.assertEqual(inside, 0)
+        for operation, result in (("source", sources), ("sibling", outside), ("bind", network)):
+            self.assertIn(result, (errno.EPERM, errno.EACCES), operation)
+        self.assertEqual([p.exists() for p in markers], [True, False, False])
 
     def test_in_source_gets_the_package_and_the_writable_folder_first(self):
         call = self.check(in_source=True)
@@ -127,7 +163,7 @@ class Printing(unittest.TestCase):
 
     def test_a_plain_test_gets_no_extra_argument(self):
         call = self.check()
-        self.assertNotEqual(call.kwargs["cwd"], self.folder)
+        self.assertEqual(call.kwargs["cwd"], self.scratch / "runfiles")
         here = call.kwargs["cwd"]
         self.assertEqual(call.args[0][-2:], [str(here / "compiler/tests/print_me"), "one argument"])
         self.assertEqual((here / "compiler/tests/stdout").read_bytes(), b"ok\n")
