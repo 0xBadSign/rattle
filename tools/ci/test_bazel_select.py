@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -348,6 +349,18 @@ class Heavy(unittest.TestCase):
     def test_nothing_is_heavy_when_the_closures_are_small(self):
         h, _, _ = B.heavy_targets("digraph mygraph {\n  \"//a:a\" -> \"//b:b\";\n}", ["//a:a", "//b:b"])
         self.assertEqual(h, [])
+
+    def test_the_shards_of_a_pull_request_hold_the_proofs_of_every_workspace(self):
+        # What a change to antt/ reached on 27 December 2026 (run 52134631535): with 16 shards, 5 targets of stack/crypto did not fit.
+        text = (B.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        budget, cap = map(int, re.search(r"--budget (\d+) --max-shards (\d+)", text).groups())
+        heavy = [("rattle", "//big:big_verdict_test")]
+        reached = {"rattle": 304, "stack/crypto": 77, "stack/http": 16}
+        sel = {"tests": [], "proofs": heavy + [(ws, f"//p{i:03}:t") for ws, n in reached.items() for i in range(n)],
+               "heavy": heavy, "notes": [], "errors": [], "reason": "", "full": {}}
+        timings = {"defaults": {"proofs": 100}}
+        self.assertEqual(B.split(sel, timings, budget=budget, cap=cap)["not_run"], [])
+        self.assertEqual(len(B.split(sel, timings, budget=2700, cap=16)["not_run"]), 5)
 
     def test_the_heavy_ones_are_one_shard_of_their_own_with_a_limit_of_their_own_and_it_comes_first(self):
         ws = "rattle"
