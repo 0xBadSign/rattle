@@ -15,6 +15,9 @@
 # STACK_JOBS (a positive integer, default 4) is how many crates run their tests side by side, STACK_TEST_TIMEOUT (default 60)
 # the seconds that one test may take.
 #
+# On a Mac it makes and runs programs for Apple silicon. It needs a newer bash than macOS has, and `timeout`: run it as
+# `$(brew --prefix)/bin/bash stack/rattle.sh PACKAGE` after `brew install bash coreutils`. std/ needs no core.rts there.
+#
 # For each crate, in the order of test.sh: its library, then its tests, then each test in a process of its
 # own (the harness of rattle/bazel/harness, as the Bazel rule rattle_test runs it), and the programs
 # (src/main.rs) of the crates that have one. notes is also started and asked for /health.
@@ -25,6 +28,12 @@
 # so whoever fixes it also deletes its line. The exit status is 0 only when both hold.
 set -uo pipefail
 cd "$(dirname "$0")"
+
+# With macOS's bash 3.2 it would end with exit status 0 and no test run.
+if [ $((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1])) -lt 404 ] || ! command -v timeout > /dev/null; then
+  echo "rattle.sh: needs bash 4.4 or newer, and timeout (on a Mac: brew install bash coreutils)" >&2
+  exit 2
+fi
 
 # ---- what does not pass yet: "crate|reason" or "crate::path::of::the_test|reason" ----------------------
 
@@ -104,7 +113,8 @@ rattle=$package/rattle
 std=$package/std
 libraries=core,os,access,heap,global,alloc,std
 harness_source=$(cd ../rattle/bazel/harness && pwd)
-out=$(realpath -m "${STACK_OUT:-$(mktemp -d)}")
+out=${STACK_OUT:-$(mktemp -d)}
+mkdir -p "$out" && out=$(cd "$out" && pwd -P) || exit 2
 mkdir -p "$out"/{lib,tests,run,log,harness,programs}
 cp "$harness_source/plain.rt" "$harness_source/protocol.rt" "$out/harness/"
 here=$(pwd)
@@ -115,6 +125,16 @@ for spec in "${CRATES[@]}"; do
   folder_of[$name]=$folder
   deps_of[$name]=$deps
 done
+
+# On a Mac: the steps that read source take the target from #717 on, and an older compiler refuses it there. `object`
+# and `link` make x86-64 alone, so `build` makes each program from the interfaces and bodies.
+target=() mac=
+if [ "$(uname -s)" = Darwin ]; then
+  mac=yes
+  if "$rattle" --print cfg --target arm64-macos > /dev/null 2>&1; then target=(--target arm64-macos); fi
+fi
+declare -A std_deps=([core]= [os]=,core [global]=,core [access]=,core,os [alloc]=,core,global [heap]=,core,os,access,alloc
+  [std]=,core,os,access,heap,global,alloc)
 
 # The interface options for a crate: the standard library's, and each direct dependency's from $2.
 interfaces() {
@@ -135,13 +155,14 @@ below() { below_seen=; below_walk "$1"; local c; for c in $below_seen; do [ "$c"
 # build_crate NAME ROOT WHERE [--tests]: interface, bodies and object of one crate into WHERE
 build_crate() {
   local name=$1 root=$2 where=$3 tests=${4:-} dep
-  local common=(--library-crates "$libraries" --crate-name "$name" ${tests:+$tests})
+  local common=("${target[@]}" --library-crates "$libraries" --crate-name "$name" ${tests:+$tests})
   local opts=(); mapfile -t opts < <(interfaces "$name" "$out/lib")
   local exports=() lib; for lib in ${libraries//,/ }; do exports+=("$std/$lib.rtg"); done
   for dep in $(below "$name"); do exports+=("$out/lib/$dep.rtg"); done
   mkdir -p "$where"
   "$rattle" interface "${common[@]}" --output "$where/$name.rti" --codegen-output "$where/$name.rtc" "${opts[@]}" "$root" &&
-  "$rattle" bodies "${common[@]}" --output "$where/$name.rtb" --export-output "$where/$name.rtg" "${opts[@]}" "$root" &&
+  "$rattle" bodies "${common[@]}" --output "$where/$name.rtb" --export-output "$where/$name.rtg" "${opts[@]}" "$root" || return
+  [ -z "$mac" ] || return 0
   "$rattle" object "${common[@]}" --output "$where/$name.rto" "$where/$name.rtb" "${exports[@]}" &&
   ln -sfn "$name.rto" "$where/$name.rts"
 }
@@ -149,9 +170,10 @@ build_crate() {
 # link_program NAME ROOT DIRECT_DEPENDENCIES TESTS_CRATE_DIR: a program (or harness) crate NAME, linked to every crate below
 link_program() {
   local name=$1 root=$2 direct=$3 tested=${4:-} dep lib
-  local common=(--library-crates "$libraries" --crate-name "$name") opts=() exports=() objects=() seen=
+  local common=("${target[@]}" --library-crates "$libraries" --crate-name "$name") opts=() exports=() objects=() crates=() seen=
   for lib in core alloc std; do opts+=(--interface "$std/$lib.rti" --codegen-interface "$std/$lib.rtc"); done
   for lib in ${libraries//,/ }; do exports+=("$std/$lib.rtg"); objects+=("$std/$lib.rts"); done
+  for lib in core os global access alloc heap std; do crates+=("$lib=$std/$lib.rti${std_deps[$lib]}"); done
   for dep in $direct; do
     local where=$out/lib; [ "$dep" = "$tested" ] && where=$out/tests
     opts+=(--interface "$where/$dep.rti" --codegen-interface "$where/$dep.rtc")
@@ -160,10 +182,16 @@ link_program() {
       seen+=" $lib"
       where=$out/lib; [ "$lib" = "$tested" ] && where=$out/tests
       exports+=("$where/$lib.rtg"); objects+=("$where/$lib.rts")
+      crates+=("$lib=$where/$lib.rti,core,alloc,std${deps_of[$lib]:+,${deps_of[$lib]}}")
     done
   done
   "$rattle" interface "${common[@]}" --output "$out/programs/$name.rti" --codegen-output "$out/programs/$name.rtc" "${opts[@]}" "$root" &&
-  "$rattle" bodies "${common[@]}" --output "$out/programs/$name.rtb" --export-output "$out/programs/$name.rtg" "${opts[@]}" "$root" &&
+  "$rattle" bodies "${common[@]}" --output "$out/programs/$name.rtb" --export-output "$out/programs/$name.rtg" "${opts[@]}" "$root" || return
+  if [ -n "$mac" ]; then
+    "$rattle" build --unproved --target arm64-macos --library-crates "$libraries" --crate-name "$name" \
+      --output "$out/programs/$name" "${crates[@]}" "$name=$out/programs/$name.rti,core,alloc,std$(printf ',%s' $direct)"
+    return
+  fi
   "$rattle" object "${common[@]}" --output "$out/programs/$name.rto" "$out/programs/$name.rtb" "${exports[@]}" &&
   "$rattle" link --unproved "${common[@]}" --output "$out/programs/$name" "${objects[@]}" "$out/programs/$name.rto"
 }
@@ -199,7 +227,7 @@ run_crate() {
     echo "failed to build" > "$log.tests"; first_error "$log.tests.log" >> "$log.tests"; return
   fi
   local opts=(); mapfile -t opts < <(interfaces "$name" "$out/lib")
-  if ! "$rattle" test-list --library-crates "$libraries" --crate-name "$name" --tests --output "$log.list" "${opts[@]}" "$root" > "$log.list.log" 2>&1; then
+  if ! "$rattle" test-list "${target[@]}" --library-crates "$libraries" --crate-name "$name" --tests --output "$log.list" "${opts[@]}" "$root" > "$log.list.log" 2>&1; then
     echo "failed to list" > "$log.tests"; first_error "$log.list.log" >> "$log.tests"; return
   fi
   if ! link_program "${name}_tests" "$out/harness/plain.rt" "$name" "$name" > "$log.harness.log" 2>&1; then
