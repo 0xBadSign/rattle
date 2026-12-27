@@ -40,6 +40,13 @@ def levels_of(line):
     return [(level, kind) for level, kind in found]
 
 
+def powershell(command):
+    """PowerShell literal strings. cmd.exe can expand %names% even between double quotes."""
+    def quote(word):
+        return "'" + re.sub(r"['‘’‚‛]", r"\g<0>\g<0>", word) + "'"
+    return "& " + " ".join(map(quote, command))
+
+
 def main(argv=None, runner=subprocess.run, clock=time.monotonic):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--rattle", required=True, type=Path)
@@ -56,7 +63,8 @@ def main(argv=None, runner=subprocess.run, clock=time.monotonic):
     if options.interp_every < 0:
         parser.error("--interp-every must be nonnegative")
 
-    show = subprocess.list2cmdline if sys.platform == "win32" else shlex.join
+    show = powershell if sys.platform == "win32" else shlex.join
+    shell = " in PowerShell" if sys.platform == "win32" else ""
     common = ["--rattle", str(options.rattle), "--build-timeout", str(options.build_timeout), "--run-timeout", str(options.run_timeout)]
     library = ["--std-mir", str(options.std_mir)] if options.std_mir else []
     run = [sys.executable, "-B", str(HERE / "run.py"), *common, "--out", str(options.out / "found")]
@@ -70,7 +78,7 @@ def main(argv=None, runner=subprocess.run, clock=time.monotonic):
         parser.error("--first-seed must be nonnegative")
     options.out.mkdir(parents=True, exist_ok=True)
     repeat = [*run, "--start", str(start), "--seeds", "N", *levels]
-    print(f"seeds from {start} on. To repeat: {show(repeat)}", flush=True)
+    print(f"seeds from {start} on. To repeat{shell}: {show(repeat)}", flush=True)
     began, longest, seeds = clock(), 0.0, 0
     counts, differing, status, log = {}, [], 0, open(options.out / "log.txt", "a", encoding="utf-8", newline="\n")
     while clock() - began + 1.5 * longest < options.minutes * 60:
@@ -127,9 +135,9 @@ def main(argv=None, runner=subprocess.run, clock=time.monotonic):
             replay += ["--whole-program-every", "1"]
         summary += ["", "**A difference.** Seeds: " + ", ".join(f"{s} ({level}, {kind})" for s, level, kind in differing) +
                     ". The folder holds each program, its report, and the reduced program where reduce.py got that far.",
-                    f"To repeat one: `{show(replay)}`."]
+                    f"To repeat one{shell}: `{show(replay)}`."]
         if reductions:
-            summary += ["", "To repeat the reductions:"] + [f"- `{command}`" for command in reductions]
+            summary += ["", f"To repeat the reductions{shell}:"] + [f"- `{command}`" for command in reductions]
     (options.out / "summary.md").write_text("\n".join(summary) + "\n", encoding="utf-8", newline="\n")
     (options.out / "result.json").write_text(json.dumps({"first_seed": start, "seeds": seeds, "counts": counts, "differing": differing,
                                                          "status": status}, indent=1), encoding="utf-8", newline="\n")

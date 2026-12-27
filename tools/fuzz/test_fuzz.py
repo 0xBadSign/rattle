@@ -264,6 +264,25 @@ class Reduce(unittest.TestCase):
         self.assertLessEqual(len(calls), 5)
         self.assertTrue(small)
 
+    def test_a_hung_executable_can_shrink_but_not_into_an_output_difference(self):
+        def limited(cmd, cwd, seconds):
+            if cmd[0] == str(build):
+                Path(cwd, cmd[2]).touch()
+            elif Path(cmd[0]).name == "rattle" + run.EXE:
+                source = Path(cwd, "p.rt").read_text(encoding="utf-8")
+                return ran(None) if "wait();" in source else ran(out=b"another answer")
+            return ran()
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(run, "limited", limited):
+            build = Path(folder, "build.sh").resolve()
+            build.touch()
+            src, out = Path(folder, "p.rs"), Path(folder, "small")
+            src.write_text("fn main() {\n    extra();\n    wait();\n}\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                status = reduce.main(["--rattle", str(build), "--level=-O3", "--file", str(src), "--out", str(out)])
+            self.assertEqual(status, 0)
+            self.assertEqual((out / "p.rs").read_text(), "\nfn main() {\n    wait();\n}\n")
+
     def test_a_generated_program_gets_small_with_a_fake_compiler(self):
         text = generate.generate(6, ["tryops"])
         fault = plant.PLANTS["question_mark_that_does_not_return"][1]
@@ -421,6 +440,14 @@ class Night(unittest.TestCase):
         self.assertIn("--level=-O3", reductions[0])
         self.assertNotIn("--std-mir", reductions[0])
 
+    def test_windows_replay_keeps_paths_literal(self):
+        path = r"C:\library&MIR\%TEMP%\Pat's kit"
+        with mock.patch.object(sys, "platform", "win32"), mock.patch.object(self, "TABLE", self.TABLE.replace("-O3", "interp")):
+            _, said, _, summary = self.night("differs", 1, minutes=2, extra=["--interp-every", "1", "--std-mir", path])
+        for text in (said, summary):
+            self.assertIn("in PowerShell:", text)
+            self.assertIn(r"'C:\library&MIR\%TEMP%\Pat''s kit'", text)
+
     def test_interpreter_differences_are_reduced_privately_with_replay_commands(self):
         extra = ["--interp-every", "3", "--std-mir", "library MIR", "--build-timeout", "11", "--run-timeout", "2.5",
                  "--reduce-minutes", "1.5"]
@@ -429,7 +456,7 @@ class Night(unittest.TestCase):
             status, said, calls, summary = self.night("differs", 1, minutes=2, extra=extra)
         self.assertEqual(status, 1)
         self.assertIn("2000000001 (interp, differs)", summary)
-        self.assertIn("--interp-every 1 --std-mir", summary)
+        self.assertIn("'--interp-every' '1' '--std-mir'" if os.name == "nt" else "--interp-every 1 --std-mir", summary)
         self.assertNotIn("private reduced source", said + summary)
         runs = [call for call in calls if call[2].endswith("run.py")]
         reductions = [call for call in calls if call[2].endswith("reduce.py")]

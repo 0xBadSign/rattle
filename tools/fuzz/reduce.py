@@ -139,8 +139,7 @@ def compiler_check(options, text):
         if built.status != 0 or not Path(work, program).is_file():
             return "refused" if run.refusal(built) else "crashed", run.first_error(built)
         got = run.limited([str(Path(work, program))], work, options.run_timeout)
-        if got.status is None:
-            return "slow", "Rattle's program did not end in time"
+        # As in run_seed, a completed reference and a hanging executable differ. A slow build is not that.
         return run.compare(reference, got)
 
 
