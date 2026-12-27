@@ -18,6 +18,27 @@ Scripts for working on this repository: checks to run before a pull request, git
 
 The checks themselves live in [`.github/scripts`](../.github/scripts). The tools of each part have their own folder: [`antt/tools`](../antt/tools) and [`rattle/tools`](../rattle/tools).
 
+## Get the compiler for a checkout
+
+On x86-64 Linux, from the root of a checkout you trust, with Git and the [GitHub CLI](https://cli.github.com/)
+signed in to github.com:
+
+```sh
+python3 tools/ci/compiler.py fetch-main
+rattle/build/rattle --version
+```
+
+This gets just the compiler, not a proof kit or cached verdicts. The command compares the **committed** inputs at
+`HEAD` with those of successful `compiler.yml` pushes to `rattle-foundation/rattle`'s `main`. It verifies the
+executable against the SHA-256 from the same run before installing it. A commit that only changes docs can
+share a compiler, so the commit printed by `--version` can differ. A matching local binary is checked again,
+not downloaded. A different file is never replaced: move it aside or pass `--out FILE`.
+
+The binary is kept for one day, the checksums for 90. If your commit has no matching download, the command
+stops. Use `--rev main` to request the compiler for a local base branch explicitly, or
+[build from source](../rattle/README.md#building-from-source). A compiler for the base can check your library
+edits; it does **not** include any changes you made to the compiler. This is for local work, not a release build.
+
 ## Which tests and proofs does my edit reach?
 
 From a full checkout you trust, with the [Bazel setup for Rattle](../rattle/README.md#building-from-source):
