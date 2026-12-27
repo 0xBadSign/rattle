@@ -490,6 +490,14 @@ class Night(unittest.TestCase):
         self.assertIn("21 builds compared", summary)
         self.assertIn("4 interpreter comparisons", summary)
 
+    def test_a_reference_timeout_is_not_an_ordinary_rustc_refusal(self):
+        outcomes = {0: {"rustc": "slow"}, 1: {"rustc": "generator"}}
+        status, _, _, _ = self.night(outcomes, extra=["--interp-every", "3"])
+        self.assertEqual(status, 2)
+        self.assertEqual(self.result["counts"], {"rustc slow": 1, "rustc generator": 1, "default same": 6,
+                                                 "-O3 same": 3, "-O3 --whole-program same": 1, "interp same": 2})
+        self.assertIn("too long", self.result["problems"][0])
+
     def test_a_chunk_without_a_compiled_comparison_cannot_borrow_an_earlier_one(self):
         for changes in ({"rustc": "generator"}, {"default": "refused", "-O3": "refused", "-O3 --whole-program": "refused"}):
             status, _, _, summary = self.night({i: changes for i in range(8, 16)}, chunks=2, extra=["--interp-every", "3"])
@@ -577,6 +585,13 @@ class Night(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("2000000001 (interp, crashed)", summary)
         self.assertTrue(all(call[2].endswith("run.py") for call in calls))
+
+    def test_retry_keeps_the_log_of_an_incomplete_night(self):
+        status, _, _, _ = self.night(last_text=lambda _: "earlier failure\n", last_status=2)
+        self.assertEqual(status, 2)
+        self.assertEqual(self.night()[0], 0)
+        log = (self.out / "log.txt").read_text(encoding="utf-8")
+        self.assertLess(log.index("earlier failure"), log.index(f"seed {self.FIRST}: default same"))
 
     def test_repeating_a_seed_cannot_report_or_replay_an_old_reduction(self):
         outcomes = {0: {"default": "differs"}}
@@ -795,7 +810,7 @@ class Interpreter(unittest.TestCase):
 class Run(unittest.TestCase):
     """main(), with a fake in place of both compilers and of the programs."""
 
-    def campaign(self, rattle_build=ran(), rattle_run=ran(), rustc_build=ran(), extra=()):
+    def campaign(self, rattle_build=ran(), rattle_run=ran(), rustc_build=ran(), extra=(), reference=ran()):
         def limited(command, cwd, seconds):
             name = Path(command[0]).name
             if name == "rustc":
@@ -804,7 +819,7 @@ class Run(unittest.TestCase):
                 if rattle_build.status == 0:
                     Path(cwd, command[2]).write_bytes(b"")
                 return rattle_build
-            return ran() if name.startswith("reference") else rattle_run
+            return reference if name.startswith("reference") else rattle_run
 
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(run, "limited", limited):
             script = Path(folder, "build.sh")
@@ -865,6 +880,15 @@ class Run(unittest.TestCase):
         status, said, _ = self.campaign(rattle_build=ran(139, b"", b""))
         self.assertEqual(status, 1)
         self.assertIn("crashed", said)
+
+    def test_rustc_and_reference_timeouts_count_as_slow(self):
+        for side in ("rustc_build", "reference"):
+            with self.subTest(side=side):
+                status, said, kept = self.campaign(**{side: ran(None)})
+                self.assertEqual(status, 2)
+                self.assertRegex(said, r"rustc +slow +2\b")
+                self.assertNotIn("generator", said)
+                self.assertIn("seed-0/report.txt", kept)
 
     def test_rustc_refusing_is_a_fault_of_the_generator(self):
         status, said, _ = self.campaign(rustc_build=ran(1, b"", b"error: bad\n"))

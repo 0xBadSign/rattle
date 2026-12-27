@@ -187,7 +187,11 @@ def run_seed(seed, options, levels):
         reference = None
         if built.status == 0:
             reference = limited([str(Path(work, "reference" + EXE))], work, options.run_timeout)
-        if reference is None or not (reference.status is not None and 0 <= reference.status < 128):
+        if built.status is None or (reference is not None and reference.status is None):
+            detail = "rustc timed out" if reference is None else "reference program timed out"
+            keep(options.out, seed, source, notes + [detail])
+            return [("slow", "rustc", detail)], False
+        if reference is None or not 0 <= reference.status < 128:
             detail = built.err if reference is None else f"status {reference.status}".encode()
             keep(options.out, seed, source, notes + ["rustc's side failed:", detail.decode("utf-8", "replace")])
             return [("generator", "rustc", first_error(built))], False

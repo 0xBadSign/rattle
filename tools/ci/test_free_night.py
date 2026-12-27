@@ -341,6 +341,15 @@ class Shard(unittest.TestCase):
         self.assertEqual((status, result["seeds"], result["generator_seeds"]), (0, 16, [str(first)]))
         self.assertEqual(self.linux(refused(first + 1), good)[1], 2)
 
+    def test_reference_timeout_skips_a_sample_without_masking_the_next_chunk(self):
+        first = F.seed_start(datetime.date.fromisoformat(self.Args.date), 0)
+        slow = done(2, f"seed {first}: rustc slow private\n  default same 7\n  rustc slow 1\n")
+        result, status = self.linux(slow, done(0, table() + "  interp same 1\n"))
+        self.assertEqual((status, result["seeds"], result["generator_seeds"]), (2, 16, []))
+        self.assertEqual(result["counts"]["interp same"], 1)
+        self.assertEqual(result["counts"]["rustc slow"], 1)
+        self.assertNotIn("private", json.dumps(result))
+
     def test_interpreter_failures_beat_successful_builds_without_publishing_diagnostics(self):
         for kind, want in (("differs", 1), ("crashed", 1), ("slow", 2)):
             with self.subTest(kind=kind):
