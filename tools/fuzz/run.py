@@ -261,6 +261,22 @@ def parse(argv):
     return options
 
 
+def report(count, errors, out):
+    """The final table and exit status. night.py checks both against the individual seeds."""
+    total, lines = collections.Counter(), []
+    for (kind, level), n in sorted(count.items()):
+        total[kind] += n
+        lines.append(f"  {level:8} {kind:9} {n}")
+    for message, n in errors.most_common():
+        lines.append(f"  refused {n} times: {message}")
+    if total["differs"] or total["crashed"]:
+        lines.append(f"kept in {out}")
+        status = 1
+    else:
+        status = 2 if total["generator"] or total["slow"] or not total["same"] else 0
+    return "\n".join(lines), status
+
+
 def main(argv=None):
     options = parse(argv)
     count, errors, panics = collections.Counter(), collections.Counter(), 0
@@ -270,23 +286,20 @@ def main(argv=None):
                                                           ("-O3 --whole-program", options.whole_program_every)) if due(every)]
         results, panicked = run_seed(seed, options, levels)
         panics += panicked
+        fields = []
         for kind, level, detail in results:
+            # A diagnostic or the program's output must not introduce another level or seed.
+            detail = detail.rstrip().replace("; ", r"\x3b ").replace("\r", r"\r").replace("\n", r"\n")
+            fields.append(f"{level} {kind} {detail}".rstrip())
             count[kind, level] += 1
             if kind == "refused":
                 errors[detail] += 1
-        print(f"seed {seed}: " + "; ".join(f"{level} {kind} {detail}".rstrip() for kind, level, detail in results), flush=True)
-    total = collections.Counter()
-    for (kind, _), n in count.items():
-        total[kind] += n
+        print(f"seed {seed}: " + "; ".join(fields), flush=True)
     print(f"\nseeds {options.start}..{options.start + options.seeds - 1}; {panics} of the programs panic under rustc")
-    for (kind, level), n in sorted(count.items()):
-        print(f"  {level:8} {kind:9} {n}")
-    for message, n in errors.most_common():
-        print(f"  refused {n} times: {message}")
-    if total["differs"] or total["crashed"]:
-        print(f"kept in {options.out}")
-        return 1
-    return 2 if total["generator"] or total["slow"] or not total["same"] else 0
+    table, status = report(count, errors, options.out)
+    if table:
+        print(table)
+    return status
 
 
 if __name__ == "__main__":

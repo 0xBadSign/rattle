@@ -37,7 +37,7 @@ and a fault, deadlock, missing or unknown outcome, or failed interpreter command
 | Word | Meaning |
 |---|---|
 | `same` | same output, same end |
-| `differs` | a miscompilation, or a difference that nobody has written down yet |
+| `differs` | different output or end, including a compiled program that hangs when rustc's finishes |
 | `crashed` | the compiler failed without refusing the program |
 | `refused` | Rattle says no to a program that rustc accepts. A gap in the dialect, counted apart |
 | `slow` | a build passed `--build-timeout` or the interpreter ran out of time or steps |
@@ -130,11 +130,19 @@ faults. It says nothing about how many faults a Rattle release has.
   (with `=`: argparse takes a bare `-O3` for an option). For an interpreter difference use `--level=interp --std-mir library-mir`
   with the same package and library MIR as the run. Each candidate gets fresh program MIR and an interpreter outcome of its own.
   A refusal, build timeout, interpreter timeout or interpreter crash does not count as a difference.
-- `night.py` is one night of a few minutes with a new seed (far above the seeds of `nightly-fuzz.yml`): three levels of build, a difference
-  made small, `summary.md` and `result.json`. It tries to reduce the first three seeds with differences, one level per seed,
-  with `--reduce-minutes` minutes each. `summary.md` gives the commands to repeat the reductions (on Windows, in PowerShell). For each attempt
-  `found/seed-N/reduce.txt` holds the log and `found/seed-N/reduced/` holds `p.rs` and `p.rt` on success.
-  It is for a machine of our own; nothing public runs it.
+- `night.py` is for a machine of our own. It starts far above the seeds of `nightly-fuzz.yml`, builds every program plain,
+  every second with `-O3` and every fourth also with `-O3 --whole-program`. It checks each chunk of eight seeds against
+  `run.py`'s final table. A seed that failed on rustc's side counts as `generator` instead of its scheduled builds and
+  interpretation. That alone does not spoil a chunk with a compiled comparison.
+  A difference or crash gives status `1`, even if a later chunk fails. Otherwise incomplete or inconsistent results,
+  a chunk without a compiled comparison, a `slow` result, or a whole night with interpretation requested but no interpreter
+  comparison give `2`. Only `same` and `differs` count as comparisons. `summary.md` and `result.json` count complete
+  chunks and say what went wrong; `log.txt` keeps the command output locally.
+- The private night tries to reduce the first three seeds with differences, one level per seed, with `--reduce-minutes`
+  minutes each. `summary.md` gives the commands to repeat the attempts (on Windows, in PowerShell). In `found/seed-N/`,
+  `reduce.txt` holds the log and `reduced/` holds `p.rs` and `p.rt` on success. If `found/` already exists, the night
+  leaves it alone and uses a fresh `found-…/` directory. `result.json` names the directory in `found` and lists successful
+  reductions in `reduced`. Nothing files an issue or uploads the programs.
 - The public night is `nightly-fuzz.yml` (`tools/ci/free_night.py`): it builds every program plain, every fourth with `-O3` and every eighth
   also with `-O3 --whole-program`, on Linux and Windows. Each Linux shard makes the seven library MIR files once, within its 50 minutes,
   from `prove/source` in the same release as the compiler, not from the checkout,

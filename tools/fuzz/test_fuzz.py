@@ -6,6 +6,7 @@
 """
 import contextlib
 import io
+import json
 import os
 import re
 import shlex
@@ -378,35 +379,63 @@ class ReduceInterpreter(unittest.TestCase):
 
 
 class Night(unittest.TestCase):
-    TABLE = ("seed {a}: default same; -O3 same\nseed {b}: default same; -O3 {kind}  something\n\n  default  same 8\n  -O3      same 4\n"
-             "  -O3      {kind} {n}\n")
+    FIRST = 2000000000
 
-    def night(self, kind="same", n=0, minutes=0.02, extra=()):
-        calls = []
-        ticks = iter(range(0, 10000, 1))
+    def setUp(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.out, self.script = folder / "out", folder / "build.sh"
+        self.script.touch()
+
+    def night(self, outcomes=None, chunks=1, extra=(), last_text=None, last_status=None, reduce_status=0):
+        """Use run.py's real arguments, output and status, with outcomes by offset and level. Each chunk takes one second."""
+        calls, now = [], 0
+
+        def run_seed(seed, options, levels):
+            offset = seed - self.FIRST
+            changes = (outcomes or {}).get(offset, {})
+            if "rustc" in changes:
+                levels = ["rustc"]
+            elif options.interp_every and (seed - options.start + options.interp_offset) % options.interp_every == 0:
+                levels.append("interp")
+            results = []
+            for level in levels:
+                kind, _, detail = changes.get(level, "same").partition(" ")
+                results.append((kind, level, detail))
+            if changes:
+                run.keep(options.out, seed, "private original source", ["private report"])
+            return results, False
 
         def runner(command, **kwargs):
+            nonlocal now
             calls.append(command)
-            if "run.py" in command[2]:
-                start = int(command[command.index("--start") + 1])
-                text = self.TABLE.format(a=start, b=start + 1, kind=kind, n=n)
-                if kind != "same":
-                    folder = Path(command[command.index("--out") + 1], f"seed-{start + 1}")
-                    folder.mkdir(parents=True)
-                    (folder / "p.rs").write_text("fn main() {}\n")
-                return subprocess.CompletedProcess(command, 1 if kind != "same" else 0, text, "")
-            Path(command[command.index("--out") + 1]).mkdir(parents=True, exist_ok=True)
-            return subprocess.CompletedProcess(command, 0, "private reduced source", "")
+            if command[2].endswith("run.py"):
+                now += 1
+                with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                    status = run.main(command[3:])
+                text = stdout.getvalue()
+                if now == chunks:
+                    if last_text:
+                        text = last_text(text)
+                    if last_status is not None:
+                        status = last_status
+                return subprocess.CompletedProcess(command, status, text, "private diagnostic")
+            if not reduce_status:
+                folder = Path(command[command.index("--out") + 1])
+                folder.mkdir()
+                for name in ("p.rs", "p.rt"):
+                    (folder / name).write_text("private reduced source")
+            return subprocess.CompletedProcess(command, reduce_status, "private reduced source", "")
 
-        with tempfile.TemporaryDirectory() as folder:
-            script = Path(folder, "build.sh")
-            script.write_text("")
-            out = Path(folder, "out")
-            said = io.StringIO()
-            with contextlib.redirect_stdout(said):
-                status = night.main(["--rattle", str(script), "--out", str(out), "--first-seed", "2000000000", "--minutes", str(minutes), *extra],
-                                    runner=runner, clock=lambda: next(ticks) * 10.0)
-            return status, said.getvalue(), calls, (out / "summary.md").read_text()
+        args = ["--rattle", str(self.script), "--out", str(self.out), "--first-seed", str(self.FIRST),
+                "--minutes", str((chunks + 1) / 60), *extra]
+        with mock.patch.object(run, "run_seed", run_seed), mock.patch.object(run, "check_package"), contextlib.redirect_stdout(io.StringIO()) as said:
+            status = night.main(args, runner=runner, clock=lambda: now)
+        self.result = json.loads((self.out / "result.json").read_text(encoding="utf-8"))
+        summary = (self.out / "summary.md").read_text(encoding="utf-8")
+        self.assertEqual(status, self.result["status"])
+        for text in ("private original", "private reduced", "private report", "private diagnostic", "private default", "private same"):
+            self.assertNotIn(text, said.getvalue() + summary + json.dumps(self.result))
+        return status, said.getvalue(), calls, summary
 
     def test_the_first_seed_is_printed_and_the_new_seed_follows_from_the_date(self):
         import datetime
@@ -421,29 +450,92 @@ class Night(unittest.TestCase):
         self.assertEqual(error.exception.code, 2)
         self.assertIn("--first-seed must be nonnegative", err.getvalue())
 
+    def test_no_time_for_a_chunk_is_not_a_green_night(self):
+        status, _, calls, summary = self.night(extra=["--minutes", "0"])
+        self.assertEqual((status, calls, self.result["seeds"]), (2, [], 0))
+        self.assertIn("Nothing was compared", summary)
+
     def test_a_night_without_a_difference_is_green_and_counts(self):
-        status, _, calls, summary = self.night(minutes=2)
+        status, _, calls, summary = self.night()
         self.assertEqual(status, 0)
-        self.assertIn("builds compared", summary)
+        self.assertIn("14 builds compared", summary)
         self.assertTrue(all("reduce.py" not in " ".join(c) for c in calls))
 
+    def test_an_incomplete_chunk_after_a_good_one_is_not_counted_or_green(self):
+        def without(level):
+            return lambda t: re.sub(rf"^  {re.escape(level)} +same +\d+\n", "", t.replace(f"; {level} same", ""), flags=re.M)
+
+        for damage in (lambda t: "", lambda t: t.split("\n\n")[0], lambda t: t.rsplit("\n", 2)[0] + "\n",
+                       lambda t: t + t.splitlines()[-1] + "\n", lambda t: t + "  private same 1\n",
+                       lambda t: t.replace("2000000009:", "2000000008:"), lambda t: t.replace("2000000008..", "2000000000.."),
+                       lambda t: t.replace("default same", "default crashed", 1),
+                       lambda t: re.sub(r"default +same +8", "default same 7", t),
+                       lambda t: t.replace("; interp same", "; interp same; interp same", 1),
+                       without("-O3"), without("-O3 --whole-program"), without("interp")):
+            with self.subTest(damage=damage):
+                status, _, _, summary = self.night(chunks=2, extra=["--interp-every", "3"], last_text=damage)
+                self.assertEqual((status, self.result["seeds"], self.result["counts"]["interp same"]), (2, 8, 3))
+                self.assertIn("Missing or inconsistent results from seed 2000000008", summary)
+
+    def test_an_unexplained_command_failure_is_not_green(self):
+        for code in (1, 2, -9):
+            self.assertEqual(self.night(chunks=2, last_status=code)[0], 2)
+
+    def test_rustc_failures_skip_only_the_levels_due_on_those_seeds(self):
+        outcomes = {i: {"rustc": "generator error: private"} for i in (8, 9, 12)}
+        status, _, _, summary = self.night(outcomes, chunks=2, extra=["--interp-every", "3"])
+        self.assertEqual(status, 0)
+        self.assertEqual(self.result["counts"], {"default same": 13, "-O3 same": 6, "-O3 --whole-program same": 2,
+                                                 "interp same": 4, "rustc generator": 3})
+        self.assertIn("21 builds compared", summary)
+        self.assertIn("4 interpreter comparisons", summary)
+
+    def test_a_chunk_without_a_compiled_comparison_cannot_borrow_an_earlier_one(self):
+        for changes in ({"rustc": "generator"}, {"default": "refused", "-O3": "refused", "-O3 --whole-program": "refused"}):
+            status, _, _, summary = self.night({i: changes for i in range(8, 16)}, chunks=2, extra=["--interp-every", "3"])
+            self.assertEqual(status, 2)
+            self.assertIn("No compiled comparison in seeds 2000000008..2000000015", summary)
+
+    def test_interpreter_refusals_are_counted_but_not_comparisons(self):
+        refused = {0: {"interp": "refused private"}}
+        extra = ["--interp-every", "17"]
+        status, _, _, summary = self.night(refused, chunks=2, extra=extra)
+        self.assertEqual(status, 2)
+        self.assertIn("No interpreter comparison", summary)
+        self.assertEqual(self.night(refused, chunks=3, extra=extra)[0], 0)
+        self.assertEqual((self.result["counts"]["interp refused"], self.result["counts"]["interp same"]), (1, 1))
+
+    def test_diagnostics_cannot_supply_outcomes_or_reductions(self):
+        message = "refused error: private default crashed; interp differs\nseed 42: default differs\r  default same 77"
+        status, _, calls, _ = self.night({0: {"default": message}})
+        self.assertEqual((status, self.result["differing"], self.result["counts"]["default refused"]), (0, [], 1))
+        self.assertTrue(all(call[2].endswith("run.py") for call in calls))
+        self.assertIn("private default crashed", (self.out / "log.txt").read_text())
+
     def test_a_build_that_was_too_slow_makes_the_night_untrusted_not_green(self):
-        status, _, _, summary = self.night("slow", 1, minutes=2)
+        status, _, _, summary = self.night({0: {"-O3": "slow"}}, chunks=2)
         self.assertEqual(status, 2)
         self.assertIn("slow", summary)
 
+    def test_a_later_broken_command_does_not_hide_a_difference_or_crash(self):
+        for kind in ("differs", "crashed"):
+            status, _, _, summary = self.night({0: {"-O3 --whole-program": kind}}, chunks=2, last_text=lambda t: "", last_status=2)
+            self.assertEqual((status, self.result["differing"]), (1, [[self.FIRST, "-O3 --whole-program", kind]]))
+            self.assertIn("--whole-program-every", summary)
+            self.assertIn("Incomplete night", summary)
+
     def test_a_compiled_difference_uses_the_build_level_and_not_the_library_mir(self):
-        status, _, calls, summary = self.night("differs", 1, minutes=2, extra=["--interp-every", "3", "--std-mir", "lib"])
+        status, _, calls, summary = self.night({2: {"-O3": "differs"}}, extra=["--interp-every", "3", "--std-mir", "lib"])
         self.assertEqual(status, 1)
-        self.assertIn("2000000001 (-O3, differs)", summary)
+        self.assertIn("2000000002 (-O3, differs)", summary)
         reductions = [call for call in calls if call[2].endswith("reduce.py")]
         self.assertIn("--level=-O3", reductions[0])
         self.assertNotIn("--std-mir", reductions[0])
 
     def test_windows_replay_keeps_paths_literal(self):
         path = r"C:\library&MIR\%TEMP%\Pat's kit"
-        with mock.patch.object(sys, "platform", "win32"), mock.patch.object(self, "TABLE", self.TABLE.replace("-O3", "interp")):
-            _, said, _, summary = self.night("differs", 1, minutes=2, extra=["--interp-every", "1", "--std-mir", path])
+        with mock.patch.object(sys, "platform", "win32"):
+            _, said, _, summary = self.night({0: {"interp": "differs"}}, extra=["--interp-every", "1", "--std-mir", path])
         for text in (said, summary):
             self.assertIn("in PowerShell:", text)
             self.assertIn(r"'C:\library&MIR\%TEMP%\Pat''s kit'", text)
@@ -451,11 +543,11 @@ class Night(unittest.TestCase):
     def test_interpreter_differences_are_reduced_privately_with_replay_commands(self):
         extra = ["--interp-every", "3", "--std-mir", "library MIR", "--build-timeout", "11", "--run-timeout", "2.5",
                  "--reduce-minutes", "1.5"]
-        table = self.TABLE.replace("-O3", "interp").replace("default same; interp {kind}", "default crashed; interp {kind}")
-        with mock.patch.object(self, "TABLE", table):
-            status, said, calls, summary = self.night("differs", 1, minutes=2, extra=extra)
+        offsets = [0, 9, 18, 24]
+        outcomes = {i: {"default": "crashed", "interp": "differs"} for i in offsets}
+        status, said, calls, summary = self.night(outcomes, chunks=4, extra=extra)
         self.assertEqual(status, 1)
-        self.assertIn("2000000001 (interp, differs)", summary)
+        self.assertIn("2000000000 (interp, differs)", summary)
         self.assertIn("'--interp-every' '1' '--std-mir'" if os.name == "nt" else "--interp-every 1 --std-mir", summary)
         self.assertNotIn("private reduced source", said + summary)
         runs = [call for call in calls if call[2].endswith("run.py")]
@@ -471,7 +563,7 @@ class Night(unittest.TestCase):
                                   ("--interp-offset", str(i * night.CHUNK))):
                 self.assertEqual(call[call.index(arg) + 1], expected)
         for i, call in enumerate(reductions):
-            seed = 2000000001 + i * night.CHUNK
+            seed = self.FIRST + offsets[i]
             folder = Path(runs[i][runs[i].index("--out") + 1], f"seed-{seed}")
             self.assertEqual(Path(call[call.index("--file") + 1]), folder / "p.rs")
             self.assertEqual(Path(call[call.index("--out") + 1]), folder / "reduced")
@@ -481,11 +573,26 @@ class Night(unittest.TestCase):
             self.assertEqual([shlex.split(line) for line in re.findall(r"^- `(.+)`$", summary, re.M)], reductions)
 
     def test_interpreter_crashes_are_red_but_not_reduced(self):
-        with mock.patch.object(self, "TABLE", self.TABLE.replace("-O3", "interp")):
-            status, _, calls, summary = self.night("crashed", 1, minutes=2, extra=["--interp-every", "1"])
+        status, _, calls, summary = self.night({1: {"interp": "crashed"}}, extra=["--interp-every", "1"])
         self.assertEqual(status, 1)
         self.assertIn("2000000001 (interp, crashed)", summary)
         self.assertTrue(all(call[2].endswith("run.py") for call in calls))
+
+    def test_repeating_a_seed_cannot_report_or_replay_an_old_reduction(self):
+        outcomes = {0: {"default": "differs"}}
+        self.night(outcomes)
+        self.assertEqual(self.result["reduced"], [self.FIRST])
+        old = self.out / self.result["found"] / f"seed-{self.FIRST}"
+        status, said, calls, summary = self.night(outcomes, reduce_status=2)
+        self.assertEqual((status, self.result["reduced"]), (1, []))
+        current = self.out / self.result["found"] / f"seed-{self.FIRST}"
+        self.assertTrue((old / "reduced" / "p.rt").is_file())
+        self.assertFalse((current / "reduced").exists())
+        self.assertTrue((current / "reduce.txt").is_file())
+        self.assertIn("Reduced seeds: none", summary)
+        self.assertIn(str(current), summary)
+        self.assertNotIn(str(old), said + summary)
+        self.assertEqual(Path(calls[-1][calls[-1].index("--file") + 1]), current / "p.rs")
 
 
 # A small stand-in for the Rattle compiler: it takes the arguments that a build script takes (`p.rt OUT [flags]`), builds the program
@@ -745,6 +852,14 @@ class Run(unittest.TestCase):
         self.assertIn("refused 2 times: error: no such thing", said)
         self.assertNotIn("differs", said)
         self.assertEqual(len(kept), 6)
+
+    def test_a_build_timeout_is_slow_but_a_hung_native_program_differs(self):
+        status, said, _ = self.campaign(rattle_build=ran(None))
+        self.assertEqual(status, 2)
+        self.assertIn("default slow", said)
+        status, said, _ = self.campaign(rattle_run=ran(None))
+        self.assertEqual(status, 1)
+        self.assertIn("default differs", said)
 
     def test_a_compiler_crash(self):
         status, said, _ = self.campaign(rattle_build=ran(139, b"", b""))
