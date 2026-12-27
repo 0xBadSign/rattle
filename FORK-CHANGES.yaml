@@ -1063,7 +1063,7 @@ files:
   - {"path": "rattle/compiler/cli/src/render.rt", "change": "edited", "why": "An error that has a code is printed as `error[CODE]` (#1151)"}
   - {"path": "rattle/compiler/cli/src/render.rt", "change": "edited", "why": "`excerpt` is public, for the `lint` step (#878)"}
   - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `lint::run` may do (#878)"}
-  - {"path": "rattle/compiler/typeck/src/error.rt", "change": "edited", "why": "`Error::code` names a private field for `--explain` (#25)"}
+  - {"path": "rattle/compiler/typeck/src/error.rt", "change": "edited", "why": "`Error::code` names a private field and a missing `unsafe` for `--explain` (#25)"}
   - {"path": "rattle/compiler/driver/src/error.rt", "change": "edited", "why": "A type error keeps its code beside its words (#25)"}
   - {"path": "rattle/compiler/driver/src/passes/failures.rt", "change": "edited", "why": "A type error keeps its code beside its words (#25)"}
   - {"path": "rattle/compiler/cli/src/messages/compile.rt", "change": "edited", "why": "A type error keeps its code beside its words (#25)"}
@@ -1071,6 +1071,15 @@ files:
   - {"path": "rattle/tests/errors/foreign/uses.stderr", "change": "edited", "why": "A private field is printed with its code, as `error[CODE]` (#25)"}
   - {"path": "rattle/tests/errors/markers/shared_pins.stderr", "change": "edited", "why": "A private field is printed with its code, as `error[CODE]` (#25)"}
   - {"path": "rattle/tests/errors/operations/offsets.stderr", "change": "edited", "why": "A private field is printed with its code, as `error[CODE]` (#25)"}
+  - {"path": "rattle/tests/errors/foreign/pointers.stderr", "change": "edited", "why": "A missing `unsafe` is printed with its code, as `error[CODE]` (#25)"}
+  - {"path": "rattle/tests/errors/foreign/uses.stderr", "change": "edited", "why": "A missing `unsafe` is printed with its code, as `error[CODE]` (#25)"}
+  - {"path": "rattle/tests/errors/long_tuples.stderr", "change": "edited", "why": "A missing `unsafe` is printed with its code, as `error[CODE]` (#25)"}
+  - {"path": "rattle/tests/errors/objects/other_pointers.stderr", "change": "edited", "why": "A missing `unsafe` is printed with its code, as `error[CODE]` (#25)"}
+  - {"path": "rattle/tests/errors/operations/descriptors.stderr", "change": "edited", "why": "A missing `unsafe` is printed with its code, as `error[CODE]` (#25)"}
+  - {"path": "rattle/tests/errors/operations/forget.stderr", "change": "edited", "why": "A missing `unsafe` is printed with its code, as `error[CODE]` (#25)"}
+  - {"path": "rattle/tests/errors/operations/safe.stderr", "change": "edited", "why": "A missing `unsafe` is printed with its code, as `error[CODE]` (#25)"}
+  - {"path": "rattle/tests/errors/thread_locals/bodies.stderr", "change": "edited", "why": "A missing `unsafe` is printed with its code, as `error[CODE]` (#25)"}
+  - {"path": "rattle/tests/programs/linear/leaks.stderr", "change": "edited", "why": "A missing `unsafe` is printed with its code, as `error[CODE]` (#25)"}
   - {"path": "rattle/compiler/cli/rattle/BUILD.bazel", "change": "edited", "why": "The `lint` step reads the parsed text, so the program depends on `syntax` (#878)"}
   - {"path": "rattle/library/core/src/lang/rust/slices.rt", "change": "edited", "why": "`strip_circumfix` (#881); Contracts for the Rust dialect's methods of slices: what `strip_prefix` leaves, the bounds of `binary_search`, and that sorting and selecting keep the elements (#235); `strip_circumfix` says what it returns (#17)"}
   - {"path": "rattle/library/core/src/num.rt", "change": "edited", "why": "`bool`'s `ok_or` and `ok_or_else` (#881)"}
