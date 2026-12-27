@@ -106,6 +106,24 @@ So `Rattle.json` is the lock file as well. A new release by someone else can't c
 
 The least set of versions that meets every `requires` is unique, as in Go's [minimal version selection](https://go.dev/ref/mod#minimal-version-selection). So the later command can fill in `packages` without a solver.
 
+### What a change means for the version number
+
+When a new release is published, the smallest allowed version bump depends on how its public API, contracts, specs, and trust boundary changed compared to the previous release (an author may always choose a larger bump, never a smaller one):
+
+| Bump | Allowed changes (examples) |
+|---|---|
+| **Breaking** (`1.4.2` → `2.0.0`, or `0.1.0` → `0.2.0`) | Removing or changing a public item's signature; adding or tightening a `requires` clause; weakening or removing an `ensures` clause; editing a definition in `specs/` used by a public contract or changing a public lemma's statement (even when the contract text on the function is unchanged); dropping `#[total]` or adding `#[unconfined]`; requiring more from an externally implemented trait; or newly performing IO, calling foreign code, or assuming an axiom (including through a dependency). |
+| **Feature** (`1.4.2` → `1.5.0`, or `0.1.0` → `0.1.1`) | Adding a new public item; removing a `requires` clause; adding an `ensures` clause where there was none; marking an existing function `#[total]`; or a contract change accompanied by a checked refinement proof (below). |
+| **Patch** (`1.4.2` → `1.4.3`, or `0.1.0` → `0.1.1`) | Private code, internal proofs, and comments that leave every public signature, contract, spec definition, and trust boundary unchanged. |
+
+Five boundary cases:
+
+1. **Same promise in different words (`result ≡ n + 1` → `result ≡ 1 + n`, or renamed parameters):** breaking unless backed by a checked refinement proof. Without a proof, tooling compares text, and downstream proofs may rely on the written form.
+2. **A stronger promise (`requires { n < 9 }` → `requires { n < 10 }`, or a stronger `ensures`):** breaking by default, **feature if a checked refinement proof shows the new contract implies the old one** — specifically, every input satisfying the old `requires` satisfies the new `requires`, and for those inputs every output satisfying the new `ensures` satisfies the old `ensures` (see [`maraca diff --prove`](https://github.com/apenugon/maraca/blob/main/src/diff.rs) for a working implementation that discharges these obligations in AnTT). The same rule applies when a `specs/` definition cited by a public contract changes: it remains breaking unless the new definition is proved to refine the old one.
+3. **Contract preservation vs. downstream proof scripts:** a feature (minor) release promises that callers' code and proved *contracts* still hold semantically; it does not promise that a caller's handwritten proof script still finds its way without repair (for example, if a tactic takes a different path with a new `ensures` or unfolds a spec definition directly). A feature release may ask for a proof to be repaired, never for code to be changed.
+4. **Correcting a wrong contract:** breaking, with no exception — if the old contract was proved, it was true and callers may rely on it. If an *assumed* contract (foreign code or an axiom) turns out to be false, a new version number is not enough: the old version should be yanked, since downstream proofs may rest on something untrue.
+5. **A proof that fails under a newer Rattle compiler:** no new version number. Because the package source did not change, verification status belongs in a per-compiler record alongside the release rather than in a bumped version.
+
 ## Names
 
 A crate is known by its name alone, so two crates in one program can't share one ([`rules.bzl`](../rattle/bazel/rules.bzl) has a TODO on it). With packages this would hurt soon. Until crates have ids, a package's name has no underscore, and its crates are named after it: `http`, or `http_` and more. So the part before the first underscore says whose crate it is, and two packages with different names don't clash. A package can't take the name of a crate in our `library/`. A clash with a crate of your own program is an error, as it is today.
