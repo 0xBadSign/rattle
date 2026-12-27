@@ -1,6 +1,8 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 """bazel_select.py: a change reaches the targets it can break, they are cut into even shards, and what does not fit is said."""
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -56,6 +58,8 @@ def repo(changed):
     tmp = tempfile.TemporaryDirectory()
     root = Path(tmp.name)
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    # Exercise the quoted-name case even if the developer turned it off globally.
+    subprocess.run(["git", "config", "core.quotePath", "true"], cwd=root, check=True)
     for f, t in FILES.items():
         (root / f).parent.mkdir(parents=True, exist_ok=True)
         (root / f).write_text(t)
@@ -72,6 +76,84 @@ def selection(changed, **kw):
     tmp, root = repo(changed)
     with tmp:
         return B.select(root, "HEAD~1", "HEAD", query=fake_query, graph=fake_graph, timings={}, **kw)
+
+
+class Local(unittest.TestCase):
+    def setUp(self):
+        tmp, self.root = repo(["rattle/library/core/a.rt"])
+        self.addCleanup(tmp.cleanup)
+        self.said = io.StringIO()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(contextlib.redirect_stdout(self.said))
+
+    def test_the_base_separates_committed_changes_from_edits_and_ignored_files(self):
+        root = self.root
+        (root / "rattle/library/std/b.rt").write_text("staged")
+        subprocess.run(GIT + ["add", "rattle/library/std/b.rt"], cwd=root, check=True)
+        (root / "rattle/tests/x/t.rt").unlink()
+        package = root / "rattle/tests/é"
+        package.mkdir()
+        (package / "BUILD").touch()
+        (root / ".git/info/exclude").write_text("ignored.rt\n")
+        (root / "rattle/compiler/ignored.rt").touch()
+        here = {"library/std", "tests/x", "tests/é"}
+        self.assertEqual(B.local_plan(root, "HEAD")[0].packages["rattle"], here)
+        self.assertEqual(B.local_plan(root, "HEAD~1")[0].packages["rattle"], here | {"library/core"})
+
+    def test_a_deleted_build_file_no_longer_claims_the_package(self):
+        (self.root / "rattle/tests/x/BUILD.bazel").unlink()
+        self.assertEqual(B.local_plan(self.root, "HEAD")[0].packages["rattle"], {""})
+
+    def test_a_removed_workspace_or_an_unknown_base_is_not_an_empty_success(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(B.main(["local", "--root", str(self.root), "--base", "not-a-commit"]), 2)
+        module = self.root / "stack/sample/MODULE.bazel"
+        module.parent.mkdir(parents=True)
+        module.touch()
+        subprocess.run(GIT + ["add", "stack"], cwd=self.root, check=True)
+        subprocess.run(GIT + ["commit", "-qm", "workspace"], cwd=self.root, check=True)
+        module.unlink()
+        with self.assertRaisesRegex(RuntimeError, "removed workspace"):
+            B.local_plan(self.root, "HEAD")
+
+    def test_a_partial_query_never_runs_a_subset(self):
+        (self.root / "rattle/library/std/b.rt").write_text("change")
+        done = subprocess.CompletedProcess([], 3, "//tests/x:one_test\n", "could not load a package")
+        with mock.patch.object(subprocess, "run", return_value=done):
+            with self.assertRaisesRegex(RuntimeError, "could not load a package"):
+                B.bazel_query("tests(//...)", self.root / "rattle", local=True)
+
+    def test_list_then_run_keeps_every_target_and_the_first_failure(self):
+        (self.root / "stack/sample").mkdir(parents=True)
+        (self.root / "stack/sample/MODULE.bazel").touch()
+        tests = {f"//tests/x:test_{n}" for n in range(750)}
+        calls = []
+
+        def ask(expr, cwd, bazel, *, local):
+            if cwd.name == "sample":
+                return {"//:example"}, []
+            if "let libs" in expr:
+                return {"//library/core:standalone"}, []
+            return tests, []
+
+        def run(command, cwd):
+            path = Path(next(a.split("=", 1)[1] for a in command if a.startswith("--target_pattern_file=")))
+            calls.append((cwd.name, command[1], set(path.read_text().splitlines())))
+            return 7 if len(calls) == 1 else 0
+
+        self.assertEqual(B.local(self.root, "HEAD~1", "bazel", False, ask, run), 0)
+        self.assertIn("//library/core:standalone", self.said.getvalue())
+        self.assertEqual(calls, [])
+        self.assertEqual(B.local(self.root, "HEAD~1", "bazel", True, ask, run), 7)
+        self.assertEqual(calls, [("rattle", "test", tests), ("rattle", "build", {"//library/core:standalone"}),
+                                 ("sample", "build", {"//:example"})])
+
+    def test_docs_alone_need_no_bazel(self):
+        (self.root / "README.md").write_text("only docs")
+        self.assertEqual(B.main(["local", "--root", str(self.root), "--bazel", "no-bazel-here", "--run"]), 0)
+        self.assertIn("README.md", self.said.getvalue())
+        self.assertIn("nothing run", self.said.getvalue())
 
 
 class Selection(unittest.TestCase):

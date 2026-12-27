@@ -59,3 +59,8 @@ patterns = ["lib/{}/src/main.rs", "docs/{}/guide-07.md", "logs/{}/data/2025-12.c
 with open(os.path.join(out, "glob_match.in"), "wb") as f:
     for i in range(S(600_000)):
         f.write((r.choice(patterns).format(i) + "\n").encode("ascii"))
+
+r = random.Random(9)
+with open(os.path.join(out, "par_sort.in"), "wb") as f:
+    for _ in range(S(4_000_000)):
+        f.write(struct.pack("<Q", 1_700_000_000_000 + r.randrange(86_400_000)))
