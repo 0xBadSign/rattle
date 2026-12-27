@@ -9,7 +9,8 @@ A comparison that has never failed has not shown that it can. Run `lake build` f
 what is built. `--part 1/3` takes the first bug of each three, so that three runs can share the work. Exit
 status 0 if every bug is found in a form that it can reach and the forms with several instructions notice one
 or more, if there are at least four bugs for them in this part, 1 if not, 2 if a bug cannot be planted or the
-model already differs without one. The bugs in vectors need a processor with AVX and AVX2."""
+model already differs without one. The bugs in vectors need a processor with AVX and AVX2, and
+those that need AVX-512 too are left out without it."""
 import argparse, functools, operator, os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -88,13 +89,22 @@ VECTOR_BUGS = [
      "def is4 : DecodeM VReg := vec (do reachable ((← imm8).field 4 4))", "def is4 : DecodeM VReg := vec invalid",
      "no case: the model does not decode it"),
 ]
+# These need a processor with AVX-512 too.
+WIDE_BUGS = [
+    ("a VEX instruction clears no more than 256 bits", "Insn/Simd/VecOperand.lean",
+     "if encoding == .legacy then readVec 512 v else pure 0#512",
+     "if encoding == .legacy then readVec 512 v else pure ((← readVec 512 v) &&& Bits.allOnes 512 <<< 256)", "vex_"),
+    ("KUNPCK swaps its halves", "Insn/Simd/Opmask.lean",
+     "(← readLowMask half.size.bits high) ++ (← readLowMask half.size.bits low)",
+     "(← readLowMask half.size.bits low) ++ (← readLowMask half.size.bits high)", "mask_"),
+]
 
 
 def forms_of(vectors):
     """The forms with vectors, or those without."""
     r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "compare.py"), "--list"], capture_output=True, text=True,
                        encoding="utf-8", check=True)
-    return ["--form", *(n for n in r.stdout.split() if n.startswith(("sse_", "vex_")) == vectors)]
+    return ["--form", *(n for n in r.stdout.split() if n.startswith(("sse_", "mask_", "vex_")) == vectors)]
 
 
 def look(program, given, *options):
@@ -110,7 +120,7 @@ def refused(outcomes, processor):
     """Whether compare.py refuses what the processor gave for a dot product of 32-bit elements. Both arguments name only
     the numbers that are not 0, and the model allows each of the `outcomes`."""
     def state(numbers):
-        return [0] + [numbers.get(name, 0) for name in compare.NAMES]
+        return [0] + [numbers.get(name, 0) for name in compare.names(compare.AVX)]
     states = [state(o) for o in outcomes]
     every, some = ([functools.reduce(op, column) for column in zip(*states)] for op in (operator.and_, operator.or_))
     return bool(compare.differences(("none", state(processor)), ("none", every, some, [], (32, states)))[0])
@@ -119,10 +129,10 @@ def refused(outcomes, processor):
 def dot_products_are_checked():
     """The checks of compare.py that no bug in the model reaches. An element is one of the NaNs that the model allows, and
     not a mix of two, but the elements of a lane may have theirs from different outcomes. MXCSR is that of one outcome."""
-    low, top, a, b = "ymm3[63:0]", "ymm15[255:192]", 0x7FC00001, 0x7FC00002
-    nans, lanes, flags = [{low: a}, {low: b}], [{top: a << 32 | a}, {top: b << 32 | b}], [{"mxcsr": 0x1F81}, {"mxcsr": 0x1F82}]
+    low, top, a, b = "ymm3", "ymm15", 0x7FC00001, 0x7FC00002
+    nans, lanes, flags = [{low: a}, {low: b}], [{top: (a << 32 | a) << 192}, {top: (b << 32 | b) << 192}], [{"mxcsr": 0x1F81}, {"mxcsr": 0x1F82}]
     return (not any(refused(all_, one) for all_ in (nans, lanes, flags) for one in all_)
-            and not refused(lanes, {top: a << 32 | b})
+            and not refused(lanes, {top: (a << 32 | b) << 192})
             and refused(nans, {low: a | b}) and refused(flags, {"mxcsr": 0x1F83}) and refused(flags, {"mxcsr": 0x1F80}))
 
 
@@ -138,9 +148,10 @@ def main():
     p.add_argument("--part", type=part_of, default=(1, 1), metavar="N/M", help="only the Nth of each M bugs")
     a, given = p.parse_known_args()
     n, m = a.part
-    if n > len(BUGS + VECTOR_BUGS):
-        p.error(f"part {n} of {m} has none of the {len(BUGS + VECTOR_BUGS)} bugs")
-    bugs = [(bug, number >= len(BUGS)) for number, bug in enumerate(BUGS + VECTOR_BUGS)][n - 1::m]
+    every = BUGS + VECTOR_BUGS + WIDE_BUGS
+    if n > len(every):
+        p.error(f"part {n} of {m} has none of the {len(every)} bugs")
+    bugs = [(bug, number >= len(BUGS)) for number, bug in enumerate(every)][n - 1::m]
     # A single bug may well not show in a random row.
     rows_expected = sum(not vectors for _, vectors in bugs) >= 4
     if not dot_products_are_checked():
@@ -162,6 +173,11 @@ def main():
         if r.returncode:
             print(f"the model without a bug already differs or does not run:\n{first}\n{r.stderr[-1000:]}", file=sys.stderr)
             return 2
+        if compare.NO_AVX512 in r.stdout:
+            for bug, _ in bugs:
+                if bug in WIDE_BUGS:
+                    print(f"NOT RUN  {bug[0]}\n        the processor has no AVX-512, or the system does not enable it")
+            bugs = [b for b in bugs if b[0] not in WIDE_BUGS]
         for (name, source, old, new, forms), vectors in bugs:
             path = os.path.join(folder, "x86", "lean", "X86", *source.split("/"))
             with open(path, encoding="utf-8", newline="") as f:
