@@ -11204,17 +11204,19 @@ def _bb_holds(clause, env):
     return value if isinstance(value, bool) else None
 
 
-def _bb_claim(message, values):
+def _bb_claim(message, values, notes):
     """For a goal whose statement is only about the arguments (an overflow, a `requires` of a call): the statement in
-    the user's names, with the numbers put in, if it is false for them. {"claim", "numbers"}, or None."""
+    the user's names, with the numbers put in, if it is false for them. {"claim", "numbers"}, or None.
+    `args.i` is the path of a parameter `i` that shares its name, or the field `i` of a parameter called `args`: the
+    terms in `notes` tell which."""
+    terms = set(_BB_KNOWN.findall(" ".join(notes)))
     env, said = {}, {}
     for term, name, group, number in values:
         if group == "arg" and isinstance(number, int) and number >= 0 and "[" not in name and "(" not in name:
-            # one that shares its name is said with its path already
-            for path in ("args." + name, name):
-                if path.startswith("args."):
-                    env.setdefault(path, number)
-                    said.setdefault(path, name)
+            path = "args." + name
+            if name.startswith("args.") and path not in terms and name in terms:
+                path = name
+            env[path], said[path] = number, name
     if not env:
         return None
     try:
@@ -11419,7 +11421,7 @@ class BrokenBy:
         if ran is not None:
             entry["how"], entry["ran"] = "ran", ran
         else:
-            entry["claim"] = _bb_claim(goal["message"], values)
+            entry["claim"] = _bb_claim(goal["message"], values, goal["notes"])
         entry["values"].sort(key=rank)
         entry["text"] = self.say(entry)
         return entry

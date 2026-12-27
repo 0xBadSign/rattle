@@ -178,14 +178,26 @@ class Reading(unittest.TestCase):
         # the goal says `args.x.now`, and so does the value
         goal = dict(goals_of("checked"))["behind"]
         values, _, _ = cargo_rattle._bb_read(goal["notes"])
-        self.assertEqual(cargo_rattle._bb_claim(goal["text"], values), {
+        self.assertEqual(cargo_rattle._bb_claim(goal["text"], values, goal["notes"]), {
             "claim": "(x.now + 1) < (2 ^ 32)", "numbers": "(4294967295 + 1) < (2 ^ 32)"})
 
     def test_a_claim_about_a_parameter_that_is_said_with_its_path_is_computed(self):
-        note = "all that is known holds, and the goal fails, at args.now.i = 255, loop-i.i = 3, a = 1"
-        values, _, _ = cargo_rattle._bb_read([note, "Take `known.args.now.i` = `255`, `known.loop-i.i` = `3`, `known.args.a` = `1`"])
-        self.assertEqual(cargo_rattle._bb_claim("(args.now.i + args.a) < (2 ^ 8)", values), {
+        notes = ["all that is known holds, and the goal fails, at args.now.i = 255, loop-i.i = 3, a = 1",
+                 "Take `known.args.now.i` = `255`, `known.loop-i.i` = `3`, `known.args.a` = `1`"]
+        values, _, _ = cargo_rattle._bb_read(notes)
+        self.assertEqual(cargo_rattle._bb_claim("(args.now.i + args.a) < (2 ^ 8)", values, notes), {
             "claim": "(args.now.i + a) < (2 ^ 8)", "numbers": "(255 + 1) < (2 ^ 8)"})
+
+    def test_a_field_of_a_parameter_called_args_is_not_taken_for_another_parameter(self):
+        def claim(message, said, terms):
+            notes = ["all that is known holds, and the goal fails, at " + said, "Take " + terms]
+            return cargo_rattle._bb_claim(message, cargo_rattle._bb_read(notes)[0], notes)
+        terms = "`known.args.args.i` = `255`, `known.args.i` = `1`"
+        for said in ("args.i = 255, i = 1", "i = 1, args.i = 255"):
+            self.assertEqual(claim("(args.args.i + args.i) < (2 ^ 8)", said, terms), {
+                "claim": "(args.i + i) < (2 ^ 8)", "numbers": "(255 + 1) < (2 ^ 8)"}, said)
+        # nothing is computed for a parameter of which no value is said
+        self.assertIsNone(claim("args.i < 9", "args.i = 255", "`known.args.args.i` = `255`"))
 
     def test_the_group_of_a_value_goes_by_the_tactics_own_term(self):
         start = "all that is known holds, and the goal fails, at "
