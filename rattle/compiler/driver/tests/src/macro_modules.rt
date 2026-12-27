@@ -235,9 +235,7 @@ fn a_file_read_for_a_macro_counts_only_while_declared() {
         let read = paths(session);
         assert!(read.contains(&"src/extra.rs"));
         assert!(read.contains(&"src/os.windows.rt"));
-        if extra {
-            assert!(read.contains(&child));
-        }
+        assert!(read.contains(&child));
         for (i, module) in session.modules().iter().enumerate() {
             let path = module.path();
             let declared = extra || path == ROOT || path == "src/os.windows.rt";
@@ -254,6 +252,7 @@ fn a_file_read_for_a_macro_counts_only_while_declared() {
     check_paths(&session, false);
     files.insert(child, b"pub fn f() -> u8 { false }".to_vec());
     assert_eq!(build(&mut session, &files), Ok(inactive));
+    check_paths(&session, false);
 
     files.insert(ROOT, kept.as_bytes().to_vec());
     assert!(build(&mut session, &files).is_err());

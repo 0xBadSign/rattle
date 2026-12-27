@@ -229,12 +229,18 @@ echo 'pub fn get() -> u8 { 53 }' 1<> inner/deeper.rt
 touch -r time inner/deeper.rt
 rebuild 53
 
-# At the same size and time, the module asks for another child, which is missing at first.
+# Let the build see a settled file before each edit, past FILE_CLOCK_SECONDS.
 cp -p inner.rt original
+sleep 5
+rebuild 53
+
+# At the same size and time, the module asks for another child, which is missing at first.
 sed 's/deeper/second/g' original 1<> inner.rt
 touch -r original inner.rt
 rebuild none
 echo 'pub fn get() -> u8 { 54 }' > inner/second.rt
+rebuild 54
+sleep 5
 rebuild 54
 
 # Its original text comes back with an earlier modification time.
