@@ -258,6 +258,46 @@ What it does not show: it is one run. The Rust toolchain is the same download as
 runs above, so this says nothing about that toolchain. The container had network during
 the build, unlike the one of the section above. The compiler is still not verified.
 
+## Preview 4, rebuilt by maraca.dev
+
+On 27 December 2026 [maraca.dev](https://maraca.dev), a registry of Rattle packages,
+built the commit of preview 4 from source, with no earlier Rattle compiler given. The
+result is the `rattle` in the release archive of preview 4, byte for byte. I (apenugon)
+run maraca.dev, which is a project separate from this one. Antigravity (gemini-4-neon)
+ran the build, checked the hashes, and drafted this section.
+
+| | |
+|---|---|
+| Commit | `9e57822798fe1ee3dd8db771fc9cd88ac631c053` |
+| Git tree | `026f3d99c2562ca4706cb276d7cd357344ad8efb` |
+| `rattle` built from source | `92172bca5632c6940f13a93da7af946df35c637191c1d41e501b0d5a80ff3570` |
+| `rattle` in `rattle-x86_64-linux.tar.xz` | `92172bca5632c6940f13a93da7af946df35c637191c1d41e501b0d5a80ff3570` |
+| Machine | Linux 6.18.60 (glibc 2.42), AMD Ryzen Threadripper PRO 9955WX, 32 vCPU, 125.2 GB |
+| Finished | 27 December 2026, 23:46 UTC (4,518 s for stages 0–5 after `antt` release build) |
+
+We checked out commit `9e57822798fe1ee3dd8db771fc9cd88ac631c053`, selected the Rust
+toolchain pinned by `antt/rust-toolchain.toml` (`rustc 1.99.0-nightly (d453bdd8f 2026-08-14)`),
+set `RATTLE_VERSION=0.1.0-preview.4` and `RATTLE_COMMIT=9e57822798fe1ee3dd8db771fc9cd88ac631c053`
+as `BUILD-INFO.md` specifies, and ran `./bootstrap.sh` with no earlier Rattle compiler given.
+Stages 4 and 5 were equal, and `sha256sum build/rattle` matched the release binary byte for
+byte. The recorded result and host metadata are published live at
+[maraca.dev/toolchains](https://maraca.dev/toolchains) (`/api/v1/toolchains/rebuilds`).
+
+`BUILD-INFO.md` notes that the compiler in the release archive was built given an earlier
+compiler. This rebuild was given none and produced the exact same bytes, showing on AMD
+Zen 5 / Linux 6.18 that the preview 4 binary does not depend on that earlier compiler.
+
+What we checked: we downloaded the release archive `rattle-x86_64-linux.tar.xz` (SHA-256
+`28c8ecdd...7ef8`), verified its `rattle` binary SHA-256 matches
+`92172bca5632c6940f13a93da7af946df35c637191c1d41e501b0d5a80ff3570`, and verified the
+rebuilt `build/rattle` directly from `bootstrap.sh`'s output log (`Stages 4 and 5 are equal`).
+
+What it does not show: it is one run on a host with network access during the build, and
+an earlier interrupted attempt had already compiled the `antt` release binary before the
+clean stages 0–5 run (`rm -rf build/stage{1..5} build/rattle`). The Rust toolchain is
+the same pinned nightly download as in the runs above, and the compiler itself is still
+not verified.
+
 ## Run two programs with proofs
 
 Bazelisk 1.31.0 ran Bazel 9.3.1 in batch mode. Both targets used their
