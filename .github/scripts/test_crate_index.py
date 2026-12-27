@@ -2481,5 +2481,12 @@ class PackageNames(unittest.TestCase):
         self.assertIn("if name in _DEVICES:", bzl)
 
 
+class HeaderLines(unittest.TestCase):
+    def test_a_long_run_of_spaces_costs_one_pass(self):
+        start = time.monotonic()
+        self.assertIsNone(B._HEADER_LINE.fullmatch(b"X-A:" + b" " * 1500 + b"\x01"))
+        self.assertLess(time.monotonic() - start, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,7 @@ random bytes from the operating system and constant-time compare for Rattle.
 
 ## Read this first
 
-This is plain Rust, **tested**, and only these parts are **proved**: SHA-256, SHA-384, SHA-512, then
+This is plain Rust, **tested**, and only these parts are **proved**: the Montgomery arithmetic under P-256 (see [The Montgomery arithmetic of P-256 is proved](#the-montgomery-arithmetic-of-p-256-is-proved)), SHA-256, SHA-384, SHA-512, then
 HMAC-SHA-256 on top of SHA-256, HKDF-SHA-256 and PBKDF2-HMAC-SHA-256 on top of that HMAC, the ChaCha20 cipher, Poly1305, the
 ChaCha20-Poly1305 AEAD with the constant-time compare that join the last two, and AES-128-GCM and AES-256-GCM (see [SHA-256 is proved](#sha-256-is-proved),
 [SHA-512 and SHA-384 are proved](#sha-512-and-sha-384-are-proved), [HMAC-SHA-256 is proved](#hmac-sha-256-is-proved),
@@ -598,6 +598,58 @@ What the record proof does not say:
   peer sends the record type that it should are not proved. **Constant time and wiping** are not checked either.
 
 Every function of the record text that has a contract ends and never panics (`#[total]`), whatever bytes it is given.
+
+## The Montgomery arithmetic of P-256 is proved
+
+Rattle proves the arithmetic under the P-256 field and the group order: the Montgomery product, the sum, the
+difference and the final subtraction on four 64-bit limbs, for a modulus `m` of 256 bits. It is
+a crate of its own, `mont/`, which uses only Rattle's `std`:
+
+- `mont/specs/Lib.antt`: `value` is the number that four limbs write, `l0 + l1·2^64 + l2·2^128 + l3·2^192`, and
+  `value5` the number of five limbs, with the fifth one at `2^256`.
+- `mont/src/mont.rt`: the code of `src/mont.rs` (`mac`, `adc`, `sbb`, `add_raw`, `sub_raw`, `mask`, `select`,
+  `final_subtract`, `add`, `sub`, `round` and `mul`), with contracts. Every function is `#[total]`: it never
+  stops, whatever it is given. `src/mont.rs` has the same text without the contracts between its marks `BEGIN
+  mont/src/mont.rt` and `END mont/src/mont.rt`, and its test `mont::tests::text_is_that_of_mont_rt` fails if the
+  two differ by anything but the contracts and the header. `Modulus::mul`, `add` and `sub` call these functions.
+  Change both together.
+- `mont/proofs/`: the proofs of the contracts.
+
+| Function | What Rattle proves |
+|---|---|
+| `mac`, `adc`, `sbb` | The two result words, `lo + 2^64·hi`, are `a + b·c + d` (or `a + b + carry`, or `a − b − borrow` plus `2^64` if it borrows); `hi` is 0 or 1 where it is a carry or a borrow |
+| `add_raw`, `sub_raw` | The value of the result, plus `2^256` times the carry, is the sum of the values; for the difference, the value of `a` plus `2^256` times the borrow is the value of `b` plus the result |
+| `select(mask, a, b)` | If `mask` is 0 or `2^64 − 1`, the result is `b` or `a`, limb by limb |
+| `final_subtract(x, top, m)` | If `x + 2^256·top < 2m`, the result is `(x + 2^256·top) mod m`, so below `m` |
+| `add(a, b, m)`, `sub(a, b, m)` | If `a` and `b` are below `m`, the result is `(a + b) mod m` and `(a − b) mod m`, so below `m` |
+| `round(t, a, bi, m, n0)` | One step of the product: the result times `2^64` is `t + a·bi + q·m` for a `q` below `2^64`, and it is below `2m` |
+| `mul(a, b, m, n0)` | If `a` is below `m`, the result times `2^256`, modulo `m`, is `a·b` modulo `m`, and the result is below `m` |
+
+For `round` and `mul` the contract needs two facts about `m`, written as `requires`: `m0·n0 + 1` is divisible
+by `2^64` (`n0` is the inverse of `−m0`), and `m + 2^192 < 2^256` (the top limb of `m` is not `2^64 − 1`).
+The modulus of P-256 and the order of its group satisfy both; `Modulus::new` stops on a modulus that does not.
+The module doc of `mont.rs` said that each step stays below `m·2^64`; that bound was too large by `m − 2^64`
+and is now the proved one, `t < 2m`.
+
+Check the proof with:
+
+    cd stack/crypto && bazel build //:mont
+
+`//:mont` stands for `//mont`. It needs the compiler in `rattle/build/rattle`, as for SHA-256.
+
+What the proof does not say:
+
+- **The proof is about `mont/src/mont.rt`, not about the Rust the server runs.** The server compiles
+  `src/mont.rs` with `rustc`, and a test holds the two texts equal but for the contracts. So the step from the
+  Rust text to the Rattle text rests on both languages meaning the same by it (wrapping `u64` arithmetic, shifts,
+  array indexing), not on a theorem.
+- **Only these functions.** `pow`, `inv`, the conversions, the bytes, the points of `p256` and ECDSA have no
+  proof yet. `p256`'s own use of `Modulus` is tested, not proved.
+- **Nothing about time.** That the code has no branch and no index that depends on a value is shown by reading
+  the source and the machine code of an `-O3` build (no conditional jump in `mul`, `add`, `sub`,
+  `final_subtract`, `select` and `round`), not by a theorem. A later compiler may change it.
+- **Only P-256's moduli are used here.** `Modulus` still takes any odd modulus that satisfies the two
+  facts above; the P-384 field has its own six limbs and is not part of this.
 
 ## What is here
 

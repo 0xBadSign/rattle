@@ -6,7 +6,7 @@ A proof about a Rattle function holds on every target that its crate allows. A p
 
 ## How far a proof reaches
 
-Each target row says how far its proofs reach.
+The aim on each processor target is a proof about the machine code (A3 or A2). Each target row says the level aimed at, not what holds today: today the compiler's verdict reaches the machine code on Linux x86-64 and on no other target (`arm64-model/` has theorems about a few small ARM64 programs, which say nothing about the compiler).
 
 | Level | What is proved | Reachable for |
 |---|---|---|
@@ -41,7 +41,15 @@ Borrowed from Rust's target tiers: a tier is a promise about what CI checks.
 | Python and PyTorch: proved Rattle code in wheels and custom operators | A1 | [#43](https://github.com/rattle-foundation/rattle/issues/43) |
 | Browser: JS and DOM calls, a UI library | A1: browser and system calls are trusted | [#38](https://github.com/rattle-foundation/rattle/issues/38) |
 
-macOS, Windows, iOS and Android have no stable system-call ABI, so their models describe library calls (`libSystem`, `ntdll`, `kernel32`). That is why they stop at A2.
+macOS, Windows, iOS and Android have no stable system-call ABI, so their models describe library calls (`libSystem`, `ntdll`, `kernel32`). That is why A2 is as far as they go: the machine code is proved, and what those library calls do is assumed.
+
+## Linux distributions
+
+The x86-64 package of Preview 2 was installed and tried on 25 December 2026 in containers of Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Fedora, openSUSE Leap 15.6 and 16.1, Arch, AlmaLinux 8 and 9, Amazon Linux 2023, Alpine and NixOS. In each of them `cargo-rattle new`, `build`, `run`, `check` and `prove` worked on a new package, with no C compiler and no git.
+
+- `rattle` and `rattle_format` are static programs, so they need no particular C library.
+- `antt` and `antt-core`, in that package and in `antt-x86_64-linux.tar.gz`, need glibc 2.34 or newer. They don't start on Debian 11, Ubuntu 20.04, RHEL 8, Alpine or NixOS. `cargo-rattle prove` does not use them.
+- The installer needs `curl` or GNU Wget, `tar`, `sed`, `awk`, `grep` and Python 3.11 or newer. Some container images lack `tar` or `python3`, and on NixOS all of these have to be installed first.
 
 ## GPUs and AI chips
 

@@ -128,6 +128,14 @@ fn nothing_the_caller_gives_can_split_or_add_a_request() {
     assert!(Spec::new("", "http://h/").is_err());
     assert!(Spec::new("CONNECT", "http://h/").is_err());
     assert!(Spec::new("GET", "https://h/").is_err());
+    // The URL can be changed after `new`: what is written still can't end a line.
+    let mut changed = spec("GET", "http://h/");
+    changed.url.target = "/a HTTP/1.1\r\nX: 1\r\n\r\nGET /b".to_string();
+    changed.url.host = "h\r\nX: 2".to_string();
+    assert_eq!(
+        String::from_utf8(changed.to_bytes(true)).unwrap(),
+        "GET /a%20HTTP/1.1%0D%0AX:%201%0D%0A%0D%0AGET%20/b HTTP/1.1\r\nHost: [h%0D%0AX:%202]\r\n\r\n"
+    );
     let s = spec("GET", "http://h/");
     for name in ["Host", "host", "Content-Length", "TRANSFER-ENCODING", "Connection", "", "A B", "A:B", "A\r\nB"] {
         assert!(s.clone().header(name, "x").is_err(), "{name:?}");
@@ -522,10 +530,13 @@ fn a_server_that_resets_the_connection_is_a_reset() {
 
 #[test]
 fn a_port_with_nothing_behind_it_is_refused() {
-    // The local port of a connection held open: nothing listens there, and no other test is given it.
+    // The local port of an accepted connection whose listener is gone: nothing listens there, and neither another
+    // test nor an outgoing call is given it.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let held = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let _calling = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let held = listener.accept().unwrap().0;
     let address = held.local_addr().unwrap();
+    drop(listener);
     let mut c = config(address, "GET", "/ok", 1, requests(2));
     c.timeout = Duration::from_secs(10);
     only(&run(c).unwrap(), Failure::Refused, 2);

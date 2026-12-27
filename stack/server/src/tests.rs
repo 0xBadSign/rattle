@@ -35,6 +35,35 @@ fn own_listener() -> TcpListener {
 }
 
 #[test]
+fn a_reason_that_standard_error_does_not_take_changes_no_answer() {
+    const UNREAD: &str = "STACK_SERVER_UNREAD";
+    const NAME: &str = "tests::a_reason_that_standard_error_does_not_take_changes_no_answer";
+    if std::env::var_os(UNREAD).is_some() {
+        // Standard input ends once the reader of standard error is gone: from then on each write to it fails.
+        std::io::stdin().read_to_end(&mut Vec::new()).unwrap();
+        // After a panic, the first answer would close the connection.
+        let out = exchange(&router(Arc::new(AtomicUsize::new(0))), b"GET /fails HTTP/1.1\r\nHost: a\r\n\r\nGET /works HTTP/1.1\r\nHost: a\r\n\r\n");
+        assert_eq!((status(&out), answers(&out)), ("500", 2), "{out}");
+        assert!(out.ends_with("fine"), "{out}");
+        return;
+    }
+    use std::process::Stdio;
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", NAME, "--nocapture", "--test-threads", "1"])
+        .env(UNREAD, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stderr.take());
+    drop(child.stdin.take());
+    let run = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success() && text.contains("1 passed"), "{} {text}", run.status);
+}
+
+#[test]
 fn a_stopped_servers_port_is_given_to_no_other_test() {
     let ports: Vec<u16> = (0..50).map(|_| own_listener().local_addr().unwrap().port()).collect();
     // Dropped each time, and still never the same one, nor one that port 0 can give.
@@ -995,6 +1024,13 @@ mod shutdown {
         }
     }
 
+    /// Waits until the accept loop has ended and its listener is closed.
+    fn closed(stopper: &Stopper) {
+        let shared = &*stopper.0;
+        let (state, _) = shared.changed.wait_timeout_while(shared.state(), LONG, |state| state.accepting).unwrap();
+        assert!(!state.accepting, "the listener stayed open");
+    }
+
     /// What a client of a stopped server may see: a refused connection, or
     /// one that answers 503 or closes, but never one that hangs.
     fn refused_not_hanging(address: SocketAddr) {
@@ -1065,11 +1101,12 @@ mod shutdown {
     }
 
     /// A server whose `stop` knocks at a port where nobody listens.
-    /// The port is the local one of an open connection, which the third part holds: nobody listens there, and no
-    /// other test is given it (the port of a listener that was dropped is free for the next one that binds port 0).
-    fn start_unreachable() -> (SocketAddr, Stopper, (Served, TcpListener, TcpStream)) {
+    /// The port is the local one of an accepted connection, which the third part holds: nobody listens there, and no
+    /// other test is given it (`closed_port` in stack/postgres/src/tests.rs says why it is this end's port).
+    fn start_unreachable() -> (SocketAddr, Stopper, (Served, TcpStream, TcpStream)) {
         let quiet = TcpListener::bind("127.0.0.1:0").unwrap();
-        let held = TcpStream::connect(quiet.local_addr().unwrap()).unwrap();
+        let calling = TcpStream::connect(quiet.local_addr().unwrap()).unwrap();
+        let held = quiet.accept().unwrap().0;
         let closed = held.local_addr().unwrap();
         let listener = own_listener();
         let address = listener.local_addr().unwrap();
@@ -1078,12 +1115,12 @@ mod shutdown {
         let server = Server { listener, shared: Arc::new(Shared { wake: vec![closed], ..shared }), transport };
         let stopper = server.stopper();
         let served = std::thread::spawn(move || server.serve(router(Arc::new(AtomicUsize::new(0)))));
-        (address, stopper, (served, quiet, held))
+        (address, stopper, (served, calling, held))
     }
 
     #[test]
     fn a_client_that_comes_before_the_wake_up_ends_the_loop_as_well() {
-        let (address, stopper, (served, _quiet, _held)) = start_unreachable();
+        let (address, stopper, (served, _calling, _held)) = start_unreachable();
         let stopped = stop_in_thread(&stopper, LONG);
         begun(&stopper);
         refused_not_hanging(address);
@@ -1093,7 +1130,7 @@ mod shutdown {
 
     #[test]
     fn a_loop_that_nobody_wakes_is_told_and_ends_with_the_next_client() {
-        let (address, stopper, (served, _quiet, _held)) = start_unreachable();
+        let (address, stopper, (served, _calling, _held)) = start_unreachable();
         let began = Instant::now();
         assert_eq!(stopper.stop(LONG), Report { cut_off: 0, woken: false });
         assert!(began.elapsed() >= WAKE_TIMEOUT && began.elapsed() < LONG / 2, "{:?}", began.elapsed());
@@ -1170,18 +1207,10 @@ mod shutdown {
         busy.write_all(b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
         began.recv().unwrap();
         let stopped = stop_in_thread(&stopper, LONG);
-        begun(&stopper);
-        // `serve` returns once its listener is closed and the drain is done,
-        // so wait for the listener's end by asking until the system refuses.
-        let limit = Instant::now() + LONG;
-        loop {
-            refused_not_hanging(address);
-            if TcpStream::connect_timeout(&address, LONG).is_err() {
-                break;
-            }
-            assert!(Instant::now() < limit, "the listener stayed open");
-            std::thread::yield_now();
-        }
+        // Only now a client: one that came earlier could end the loop in place of `stop`'s own connection, which is
+        // the case of `a_client_that_comes_before_the_wake_up_ends_the_loop_as_well`.
+        closed(&stopper);
+        refused_not_hanging(address);
         release.send(()).unwrap();
         let mut out = String::new();
         busy.read_to_string(&mut out).unwrap();
@@ -1281,6 +1310,99 @@ mod shortage {
         assert_eq!(end.unwrap_err().to_string(), "too many open files");
         // three may fail, the fourth ends it
         assert_eq!(tries.load(Ordering::SeqCst), 4);
+    }
+
+    /// The system's own numbers for a lack of room, listed here apart from the server's list.
+    #[cfg(windows)]
+    const NO_ROOM: [i32; 4] = [8, 14, 10024, 10055];
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const NO_ROOM: [i32; 4] = [12, 23, 24, 105];
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+    const NO_ROOM: [i32; 4] = [12, 23, 24, 55];
+    /// A socket that is none (EBADF; WSAENOTSOCK on Windows).
+    const BROKEN: i32 = if cfg!(windows) { 10038 } else { 9 };
+
+    #[test]
+    fn an_accept_that_finds_no_room_is_tried_again_however_long_it_lasts() {
+        for code in NO_ROOM {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let server = Server::new(TcpListener::bind("127.0.0.1:0").unwrap()).unwrap();
+            let (mut client, stream) = pair(&listener, b"GET /hi HTTP/1.1\r\nHost: a\r\n\r\n");
+            // Many more than the three that may fail in a row.
+            let mut script: Vec<io::Result<TcpStream>> = (0..50).map(|_| Err(io::Error::from_raw_os_error(code))).collect();
+            script.push(Ok(stream));
+            let mut script = script.into_iter();
+            let shared = Arc::clone(&server.shared);
+            let mut accept = move || {
+                script.next().unwrap_or_else(|| {
+                    shared.stopping.store(true, Ordering::SeqCst);
+                    Err(no_descriptors())
+                })
+            };
+            let routes = Arc::new(router(Arc::new(AtomicUsize::new(0))));
+            let end = accept_connections(&mut accept, &real_spawn, patience(3), &routes, &server.shared, &server.transport);
+            assert!(end.is_ok(), "error {code}: {end:?}");
+            let out = read_answer(&mut client);
+            assert_eq!(status(&out), "200", "error {code}: {out}");
+        }
+    }
+
+    #[test]
+    fn a_listener_that_is_broken_still_ends_the_loop_with_its_error() {
+        let server = Server::new(TcpListener::bind("127.0.0.1:0").unwrap()).unwrap();
+        let shared = Arc::clone(&server.shared);
+        let mut tries = 0;
+        let mut accept = || {
+            tries += 1;
+            // (A loop that never gave up is stopped, so that this test fails and does not hang.)
+            if tries == 100 {
+                shared.stopping.store(true, Ordering::SeqCst);
+            }
+            Err(io::Error::from_raw_os_error(BROKEN))
+        };
+        let routes = Arc::new(router(Arc::new(AtomicUsize::new(0))));
+        let end = accept_connections(&mut accept, &real_spawn, patience(3), &routes, &server.shared, &server.transport);
+        assert_eq!(end.expect_err("the loop never gave up").raw_os_error(), Some(BROKEN));
+        assert_eq!(tries, 4);
+    }
+
+    #[test]
+    fn a_stop_is_not_reported_as_a_broken_listener() {
+        let server = Server::new(TcpListener::bind("127.0.0.1:0").unwrap()).unwrap();
+        let shared = Arc::clone(&server.shared);
+        let mut accept = || {
+            shared.stopping.store(true, Ordering::SeqCst);
+            Err(no_descriptors())
+        };
+        let routes = Arc::new(router(Arc::new(AtomicUsize::new(0))));
+        // No failure may be borne, and the one that comes with the stop is none.
+        let end = accept_connections(&mut accept, &real_spawn, patience(0), &routes, &server.shared, &server.transport);
+        assert!(end.is_ok(), "{end:?}");
+    }
+
+    #[test]
+    fn a_stop_during_the_wait_for_room_ends_the_loop_without_another_accept() {
+        let server = Server::new(TcpListener::bind("127.0.0.1:0").unwrap()).unwrap();
+        let tries = AtomicUsize::new(0);
+        let mut stops = Vec::new();
+        let mut accept = || {
+            if tries.fetch_add(1, Ordering::SeqCst) == 0 {
+                let shared = Arc::clone(&server.shared);
+                stops.push(std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(100));
+                    shared.stopping.store(true, Ordering::SeqCst);
+                }));
+            }
+            Err(io::Error::from_raw_os_error(NO_ROOM[2]))
+        };
+        let routes = Arc::new(router(Arc::new(AtomicUsize::new(0))));
+        let wait = Patience { wait: Duration::from_millis(600), failures: 3 };
+        accept_connections(&mut accept, &real_spawn, wait, &routes, &server.shared, &server.transport).unwrap();
+        // A second call could have waited for a client for good.
+        assert_eq!(tries.load(Ordering::SeqCst), 1);
+        for stop in stops {
+            stop.join().unwrap();
+        }
     }
 
     #[test]

@@ -114,21 +114,27 @@ def script_steps():
     add("tests-fuzz", "scripts", "unit tests of the random program fuzzer", PY + ["-m", "unittest", "discover", "-s", "tools/fuzz", "-p", "test_*.py"])
     add("tests-contracts", "scripts", "unit tests of the list of library contracts",
         PY + ["-m", "unittest", "discover", "-s", "tools/contracts", "-p", "test_*.py"])
+    add("tests-bisect", "scripts", "unit tests of the search for a faulty pass", PY + ["-m", "unittest", "discover", "-s", "tools/bisect", "-p", "test_*.py"])
     add("tests-packages", "scripts", "unit tests of the package runner and the weekly summary",
         PY + ["-m", "unittest", "discover", "-s", "tools/packages", "-p", "test_*.py"])
     add("tests-library", "scripts", "unit tests of the comparison with Rust's library", PY + ["-m", "unittest", "discover", "-s", "tools/library", "-p", "test_*.py"])
     add("tests-bazel-words", "scripts", "unit tests of the words that Starlark and Python read alike",
         PY + ["-m", "unittest", "discover", "-s", "rattle/bazel", "-p", "test_*.py"])
-    add("tests-bisect", "scripts", "unit tests of the search for a faulty pass", PY + ["-m", "unittest", "discover", "-s", "tools/bisect", "-p", "test_*.py"])
     add("tests-a64check", "scripts", "unit tests of the ARM64 branch and call comparison",
         PY + ["-m", "unittest", "discover", "-s", "arm64-model/oracle/a64check", "-t", "arm64-model/oracle"])
     add("tests-cargo-rattle", "scripts", "unit tests of cargo-rattle",
         PY + ["-m", "unittest", "discover", "-s", "stack/cargo-rattle/tests", "-p", "test_*.py"])
+    add("tests-stack", "scripts", "unit tests of stack/rattle.sh and of each crate's Rattle.json",
+        PY + ["-m", "unittest", "discover", "-s", "stack", "-p", "test_*.py"],
+        need="bash", hint="bash is not installed")
     add("tests-learn", "scripts", "ten small proofs: the pages are true (and the proofs too, with a compiler)",
         PY + ["-m", "unittest", "discover", "-s", "rattle/examples/learn", "-p", "test_*.py"])
 
     add("tests-rust-bench", "scripts", "unit tests of the comparison with Rust",
         PY + ["-m", "unittest", "discover", "-s", "rattle/benchmarks/rust", "-p", "test_*.py"])
+    linux = None if sys.platform.startswith("linux") else "needs Linux"
+    add("tests-kernel-folders", "scripts", "the kernel's harness writes only to folders of its own",
+        PY + ["rattle/examples/kernel/tools/shared_folders_test.py"], skip=linux)
     add("tests-everyday", "scripts", "ten everyday functions: the files are as the page says, and the count is right",
         PY + ["-m", "unittest", "discover", "-s", "rattle/benchmarks/everyday", "-p", "test_*.py"])
     add("tests-verus-contracts", "scripts", "twenty Verus/Rattle contract trials: files, counts, and runner checks",
@@ -138,6 +144,8 @@ def script_steps():
         PY + ["-m", "unittest", "discover", "-s", "rattle/examples/from-rust", "-p", "test_*.py"])
     add("tests-antt-bench", "scripts", "unit tests of AnTT's proof benchmark",
         PY + ["-m", "unittest", "discover", "-s", "antt/bench/proofs", "-p", "test_*.py"])
+    add("tests-mathlib-link", "scripts", "unit tests of the tool that joins translated names to the Mathlib library",
+        PY + ["-m", "unittest", "discover", "-s", "antt/mathlib/tools/port", "-p", "test_*.py"])
     add("tests-windows-std", "scripts", "unit tests of the comparison with Rust on Windows",
         PY + ["-m", "unittest", "discover", "-s", "rattle/tests/windows/std", "-p", "test_*.py"])
     add("tests-mathlib-workers", "scripts", "unit tests of the worker processes of Mathlib's scripts",
@@ -148,10 +156,25 @@ def script_steps():
         PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_winget.py"])
     add("tests-release-files", "scripts", "unit tests of the check of a published release",
         PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_release_files.py"])
+    add("tests-match-laws", "scripts", "unit tests of where the match-laws programs may write",
+        PY + ["-m", "unittest", "discover", "-s", "antt/tools/match-laws/law2", "-p", "test_*.py"])
+    linux = None if sys.platform == "linux" else "needs Linux: bash with GNU tools"
+    add("tests-windows-sh", "scripts", "unit tests of the script that builds the compiler for Windows",
+        PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_windows_sh.py"], skip=linux)
+    add("tests-image-sh", "scripts", "unit tests of the build of the compiler's image",
+        PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_image_sh.py"], skip=linux)
+    add("tests-check-image", "scripts", "unit tests of the independent reader of PE images",
+        PY + ["-m", "unittest", "discover", "-s", "rattle/compiler/backend/pe/check", "-p", "test_*.py"])
+    add("tests-tls-capture", "scripts", "unit tests of the script that records TLS handshakes",
+        PY + ["-m", "unittest", "discover", "-s", "stack/tls", "-p", "test_*.py"])
     add("tests-build-name", "scripts", "which crate name the release's build.sh gives a program",
         ["bash", "rattle/bootstrap/release/test-build-name.sh"], need="bash", hint="bash is not installed")
     add("tests-antt-measure", "scripts", "unit tests of AnTT's timing script",
         PY + ["-m", "unittest", "discover", "-s", "antt/bench", "-p", "test_measure.py"])
+    add("tests-antt-tools", "scripts", "AnTT's tools stay inside the folders they are given",
+        PY + ["-m", "unittest", "discover", "-s", "antt/tools", "-p", "test_files.py"])
+    add("tests-antt-wasm-cache", "scripts", "the default cache of AnTT's WebAssembly fixtures is the user's own",
+        ["node", "--test", "antt/tools/wasm/own_dir.test.mjs"], need="node", hint="node is not installed")
     add("tasks-controls", "scripts", "planted bugs in the task bot are caught", PY + ["tools/tasks/controls.py"])
     return s
 

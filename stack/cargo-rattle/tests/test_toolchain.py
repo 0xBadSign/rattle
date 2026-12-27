@@ -359,8 +359,45 @@ class Pin(Case):
         self.tc("install", "one", elsewhere, "--sha256", self.sha)
         self.assertEqual(self.left_over(), ["one"])
 
+    def test_the_command_that_is_shown_does_not_make_the_toolchain_the_default(self):
+        elsewhere = "https://example.org/c.tar.gz"
+        self.served[elsewhere] = self.served[self.URL]  # the same bytes: a new archive holds the time
+        self.pin(self.text.replace(self.URL, elsewhere))
+        shown = self.tc("install", code=1).split("cargo rattle toolchain install ")[1].split()
+        self.assertIn("--no-default", shown)
+        self.tc("install", *shown)
+        self.assertEqual(self.left_over(), ["one"])
+        self.assertIsNone(cargo_rattle.read_default_toolchain())
+
+    def test_a_url_that_a_shell_would_act_on_is_refused_and_not_printed(self):
+        """The url is printed inside a command to copy, also for cmd, where '...' quotes nothing."""
+        for bad in ("a&calc&", "a|calc", "a>b", "a^b", "a b", 'a\\"b', "a'b", "a`b`", "a$(calc)", "a;calc", "a%PATH%",
+                    "a!b", "a\\n    cargo rattle evil", "a\\r\\n x", "a\\u001b[2Jb", "a\\u2028 b"):
+            with self.subTest(bad=bad):
+                url = "https://x.invalid/" + bad
+                self.pin(self.text.replace('"%s"' % self.URL, '"%s"' % url))
+                err = self.tc("install", code=1)
+                self.assertIn("url may hold only", err)
+                self.assertNotIn("x.invalid", err)
+                self.assertEqual(self.left_over(), [])
+
+    def test_a_url_that_is_not_printed_stops_no_other_command(self):
+        """With the toolchain installed, the url of the pin is not used."""
+        path = self.base / "pinned.tar.gz"
+        path.write_bytes(self.served[self.URL])  # the pinned bytes: a new archive holds the time
+        self.tc("install", "one", str(path), "--sha256", self.sha)
+        self.pin(self.text.replace(self.URL, "https://x.invalid/c.tar.gz?a=1&b=2"))
+        self.assertIn("one", self.tc("show"))
+        self.assertIn("url may hold only", self.tc("install", code=1))
+
+    def test_a_url_with_a_query_is_quoted_so_that_every_shell_takes_it(self):
+        url = "https://example.org/c.tar.gz?v=1,2@x%20y"
+        self.served[url] = tar(FILES)
+        self.pin(self.text.replace(self.URL, url))
+        self.assertIn(' "%s" --sha256' % url, self.tc("install", code=1))
+
     def test_a_pin_that_leaves_our_release_page_by_dots_downloads_nothing(self):
-        for up in ("../../..", "%2e%2e/%2E%2e/..", "%252e%252e/../..", "x/../../../..", "..\\..\\.."):
+        for up in ("../../..", "%2e%2e/%2E%2e/..", "%252e%252e/../..", "x/../../../.."):
             away = "%s/%s/someone/else/releases/download/v1/c.tar.gz" % (cargo_rattle.RELEASES, up)
             self.served[away] = tar(FILES)
             with self.subTest(up):
@@ -372,6 +409,26 @@ class Pin(Case):
         self.pin(self.text)
         self.tc("install")
         self.assertEqual(self.left_over(), ["one"])
+
+    def test_a_version_number_takes_only_files_of_its_own_release(self):
+        """The files of an older release, under a newer version's name, would serve every project that pins it."""
+        download = cargo_rattle.RELEASES + "/download/"
+        for channel, url in (("0.1.0-preview.3", download + "v0.1.0-preview.1/c.tar.gz"),
+                             ("v0.1.0-preview.3", download + "v0.1.0-preview.1/c.tar.gz"),
+                             ("0.1.0", download + "v0.1.0-preview.1/c.tar.gz"),
+                             ("0.1.0-preview.3", "https://example.org/v0.1.0-preview.3/c.tar.gz")):
+            self.served[url] = tar(FILES)
+            with self.subTest(channel=channel, url=url):
+                self.pin(self.text.replace(self.URL, url).replace('"one"', '"%s"' % channel))
+                err = self.tc("install", "--force", code=1)
+                self.assertIn("a published version", err)
+                self.assertNotIn("toolchain install %s" % channel, err)  # no command to do it by hand
+                self.assertEqual(self.left_over(), [])
+        url = download + "v0.1.0-preview.3/c.tar.gz"
+        self.served[url] = self.served[self.URL]  # the same bytes: a new archive holds the time
+        self.pin(self.text.replace(self.URL, url).replace('"one"', '"0.1.0-preview.3"'))
+        self.tc("install")
+        self.assertEqual(self.left_over(), ["0.1.0-preview.3"])
 
     def test_a_toolchain_with_another_sha256_is_not_used_for_the_pin(self):
         self.install("one", [("rattle", b"other", 0o755), FILES[1]])

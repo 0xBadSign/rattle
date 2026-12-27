@@ -19,6 +19,7 @@ import rules
 
 MEMBERS = {"OWNER", "MEMBER", "COLLABORATOR"}
 STATUS_FREE = "Free. Comment `/claim` to take it."
+SETTLE = timedelta(minutes=2)  # GitHub may list a new comment a moment late
 PENDING = re.compile(r"<!-- tasks:pending by=([A-Za-z0-9-]+) cid=(\d+) sum=([0-9a-f]+) -->")
 
 
@@ -420,13 +421,28 @@ class Bot:
                 out.append(c)
         return out
 
+    def may_wait(self, candidates):
+        """The candidates that may still be waiting, oldest first. Commands are done oldest first and a run stops at the
+        first one that fails, so an unedited comment well before a done one is done too: its reactions are not read
+        again. An edited comment can have become a command late, so it is always asked about."""
+        out, done_at = [], None
+        for c in reversed(candidates):
+            made = rules.parse_time(c["created_at"])
+            if done_at and made < done_at - SETTLE and c.get("updated_at") == c["created_at"]:
+                continue
+            if self.acked(c):
+                done_at = done_at or made
+                continue
+            out.append(c)
+        return out[::-1]
+
     def process_issue(self, n):
         """Do every command on issue n that has no reaction of the bot yet, oldest comment first."""
         raw = self.issue(n)
         if "pull_request" in raw:
             return
         done = set()
-        for c in self.candidates(self.comments(n)):
+        for c in self.may_wait(self.candidates(self.comments(n))):
             if c["id"] in done or self.acked(c):
                 continue
             done.add(c["id"])
@@ -548,6 +564,8 @@ class Bot:
         if holder is None:
             if self.over_limit(author, n, pr.get("author_association") in MEMBERS):
                 return                           # the pull request covers #n all the same, so nobody else can claim it
+            if v["has_blockers"] and free.blockers(self.c, n):
+                return                           # `/claim` refuses a task that waits, so a pull request does not take it either
             try:
                 self.give(n, comments, author, self.cfg["lease_days"], pr=pr["number"], files=bool(v["files"]))
                 self._tasks = None

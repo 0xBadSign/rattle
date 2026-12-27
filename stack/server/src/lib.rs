@@ -52,11 +52,13 @@
 //! one bad request would end the server.
 //!
 //! A shortage of the system costs the connection that meets it, never the
-//! server: an `accept` that fails (no file descriptors left, no memory) is
-//! tried again after `ACCEPT_WAIT`, and a connection for which no thread can
-//! be started is answered 503 and gives its place back. Only
-//! `ACCEPT_FAILURES` failed accepts in a row, a minute, end `serve`, with the
-//! last error.
+//! server: an `accept` that fails is tried again after `ACCEPT_WAIT`, and a
+//! connection for which no thread can be started is answered 503 and gives its
+//! place back. An `accept` that fails for lack of room (no file descriptor, no
+//! buffer, no memory: `OUT_OF_ROOM`) is tried again for as long as it lasts,
+//! until connections that close have made room; a client that waits meanwhile
+//! is served then. Only `ACCEPT_FAILURES` failed accepts in a row for any
+//! other reason, a minute, end `serve`, with the last error.
 //!
 //! The same port speaks HTTP/2 with prior knowledge (RFC 9113 section 3.3),
 //! chosen by the first 24 bytes (`h2.rs` has the rules and the tests in
@@ -125,12 +127,9 @@ thread_local! {
 }
 
 /// `catch_unwind`, which also marks this thread as unfit to be used again when it catches a panic.
-pub(crate) fn caught<F: FnOnce() -> R, R>(f: AssertUnwindSafe<F>) -> std::thread::Result<R> {
-    let result = catch_unwind(f);
-    if result.is_err() {
-        TAINTED.set(true);
-    }
-    result
+pub(crate) fn caught<F: FnOnce() -> R, R>(f: AssertUnwindSafe<F>) -> Result<R, ()> {
+    // Nothing reads the panic's payload, and its type is not named here: Rattle's, where a panic aborts, is another.
+    catch_unwind(f).map_err(|_| TAINTED.set(true))
 }
 
 /// The largest body a request may carry.
@@ -144,14 +143,23 @@ pub const MAX_CONNECTIONS: usize = 256;
 pub const MAX_UPGRADED: usize = 256;
 /// How many requests one connection may carry before it is closed.
 pub const MAX_REQUESTS: usize = 100;
-/// How long the accept loop waits after an `accept` that failed (no file
-/// descriptors left, no memory) before it tries again: the connections that
-/// are open give theirs back as they end.
+/// How long the accept loop waits after an `accept` that failed before it
+/// tries again. When there was no room for the connection, those that are open
+/// give some back as they end.
 const ACCEPT_WAIT: Duration = Duration::from_millis(100);
 /// How many `accept`s in a row may fail before the loop gives up and `serve`
-/// returns the error: a minute, which no shortage of descriptors lasts, but a
-/// listener that is broken for good does.
+/// returns the error: a minute, for a listener that is broken for good. A
+/// lack of room (`OUT_OF_ROOM`) does not count: clients can make it last.
 const ACCEPT_FAILURES: u32 = 600;
+/// The system's numbers for "no room for one more connection": ENOMEM, ENFILE,
+/// EMFILE and ENOBUFS, and on Windows ERROR_NOT_ENOUGH_MEMORY,
+/// ERROR_OUTOFMEMORY, WSAEMFILE and WSAENOBUFS.
+#[cfg(windows)]
+const OUT_OF_ROOM: [i32; 4] = [8, 14, 10024, 10055];
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const OUT_OF_ROOM: [i32; 4] = [12, 23, 24, 105];
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+const OUT_OF_ROOM: [i32; 4] = [12, 23, 24, 55];
 /// How long a slow client may take to send one request or to read one
 /// response (one piece of a streamed one), each as a whole, and how long a
 /// kept connection may sit idle between requests.
@@ -280,9 +288,12 @@ struct Shared {
     threads: AtomicUsize,
     /// Connections that were turned away and are being drained: what `MAX_DRAINS` limits.
     drains: AtomicUsize,
-    /// Test seam: how many of the next accepts of the async mode fail as if no descriptor were left.
+    /// Test seam: how many of the next accepts of the async mode fail, and with which number of the system
+    /// (0: an error that has none).
     #[cfg(test)]
     fail_accepts: std::sync::atomic::AtomicU32,
+    #[cfg(test)]
+    fail_code: std::sync::atomic::AtomicI32,
     /// Test seam: no thread can be started for a switched connection of the async mode.
     #[cfg(test)]
     fail_switches: AtomicBool,
@@ -451,6 +462,8 @@ impl<T: Transport> Server<T> {
             #[cfg(test)]
             fail_accepts: std::sync::atomic::AtomicU32::new(0),
             #[cfg(test)]
+            fail_code: std::sync::atomic::AtomicI32::new(0),
+            #[cfg(test)]
             fail_switches: AtomicBool::new(false),
         };
         Ok(Server { listener, shared: Arc::new(shared), transport: Arc::new(transport) })
@@ -466,9 +479,9 @@ impl<T: Transport> Server<T> {
     }
 
     /// Serves `router` until `Stopper::stop` has finished (then `Ok`), or
-    /// until `ACCEPT_FAILURES` accepts in a row have failed (then the last
-    /// error is returned: the listener is broken, not short of descriptors).
-    /// One thread per connection.
+    /// until `ACCEPT_FAILURES` accepts in a row have failed for another reason
+    /// than a lack of room (then the last error is returned: the listener is
+    /// broken). One thread per connection.
     pub fn serve(self, router: Router<Handler>) -> io::Result<()> {
         let Server { listener, shared, transport } = self;
         let router = Arc::new(router);
@@ -562,6 +575,12 @@ impl Threads {
         self.idle().closed = true;
         self.ready.notify_all();
     }
+}
+
+/// Whether an `accept` failed because the process or the system has no room for
+/// one more connection (`OUT_OF_ROOM`). The listener is sound then.
+fn out_of_room(error: &io::Error) -> bool {
+    error.raw_os_error().is_some_and(|code| OUT_OF_ROOM.contains(&code))
 }
 
 /// How the accept loop answers an `accept` that fails.
@@ -690,12 +709,11 @@ fn accept_loop<T: Transport>(listener: &TcpListener, router: &Arc<Router<Handler
 }
 
 /// Takes connections from `accept` and gives each a thread from `spawn`, until
-/// the server stops. A shortage of the system (no descriptor for the new
-/// connection, no thread for it) costs that connection, never the server: an
+/// the server stops. A shortage of the system never ends the server: an
 /// `accept` that fails is tried again after `patience.wait`, and a connection
 /// that gets no thread is answered 503 (turned away, for a transport that is
-/// not raw). Only `patience.failures` failed `accept`s in a row end the loop,
-/// with the last error.
+/// not raw). Only `patience.failures` failed `accept`s in a row that were not
+/// for lack of room (`out_of_room`) end the loop, with the last error.
 fn accept_connections<T: Transport>(
     accept: &mut dyn FnMut() -> io::Result<TcpStream>,
     spawn: Spawn,
@@ -714,11 +732,18 @@ fn accept_connections<T: Transport>(
                 if shared.stopping() {
                     return Ok(());
                 }
-                failed += 1;
+                if !out_of_room(&e) {
+                    failed += 1;
+                }
                 if failed > patience.failures {
                     return Err(e);
                 }
                 std::thread::sleep(patience.wait);
+                // A `stop` that found no descriptor for its wake-up connection is seen here: the next `accept`
+                // may find room, and then it would wait for a client.
+                if shared.stopping() {
+                    return Ok(());
+                }
                 continue;
             }
         };

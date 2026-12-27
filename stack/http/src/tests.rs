@@ -1115,3 +1115,17 @@ fn the_two_roots_have_the_same_modules() {
     // Rattle refuses `mod head;` alone, since there is a `head.rt` too. rustc would not notice.
     assert!(code(lib).windows(2).any(|l| l == ["#[path = \"head.rs\"]", "mod head;"]), "lib.rs has to name head.rs");
 }
+
+#[test]
+fn an_origin_is_this_site_by_its_host_and_over_tls_by_its_scheme_too() {
+    use crate::origin::is_this_site;
+    assert!(is_this_site("http://a.example", "a.example", false));
+    assert!(is_this_site("https://A.example:8443", "a.example:8443", false));
+    assert!(is_this_site("https://a.example", "a.example", true));
+    assert!(!is_this_site("http://a.example", "a.example", true));
+    for over_tls in [false, true] {
+        for origin in ["null", "", "https://", "a.example", "https://b.example", "https://a.example.b", "https://a.example/x", "ws://a.example"] {
+            assert!(!is_this_site(origin, "a.example", over_tls), "{origin}");
+        }
+    }
+}

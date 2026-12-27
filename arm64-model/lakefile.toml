@@ -27,3 +27,9 @@ root = "Main"
 name = "a64-functions"
 srcDir = "oracle"
 root = "Functions"
+
+# Compares a recording by test/hardware/record.c with the model.
+[[lean_exe]]
+name = "a64-compare"
+srcDir = "test"
+root = "A64Compare"

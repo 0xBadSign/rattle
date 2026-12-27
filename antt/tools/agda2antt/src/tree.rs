@@ -12,6 +12,7 @@
 //! child from which its parent passes names on (emit/modules.rs).
 
 use crate::antt_library::Import;
+use crate::files::refuse_tree;
 use crate::residue::passed_on;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -42,35 +43,6 @@ pub fn only_mod_lines(text: &str) -> bool {
     let lines = below_the_license(text).lines();
     let mut lines = lines.filter(|l| !l.trim().is_empty()).peekable();
     lines.peek().is_some() && lines.all(|l| mod_line(l).is_some())
-}
-
-/// Refuses a tree with a symbolic link in it, or that is one: a file written or removed through
-/// one could be outside the tree. Asked before the first file of a run is written or removed, so
-/// that a link does not stop a run half way. A tree that is not there yet has none.
-pub fn refuse_links(root: &Path) -> std::io::Result<()> {
-    let mut paths = vec![root.to_path_buf()];
-    while let Some(path) = paths.pop() {
-        let kind = match std::fs::symlink_metadata(&path) {
-            Ok(m) => m.file_type(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
-        };
-        if kind.is_symlink() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!(
-                    "{} is a symbolic link: agda2antt writes and removes nothing through one",
-                    path.display()
-                ),
-            ));
-        }
-        if kind.is_dir() {
-            for entry in std::fs::read_dir(&path)? {
-                paths.push(entry?.path());
-            }
-        }
-    }
-    Ok(())
 }
 
 fn files_under(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
@@ -144,7 +116,7 @@ fn with_children(module: &str, text: &str, children: &BTreeSet<String>) -> Strin
 /// where they are missing, up to the root, and every file gets exactly the lines of the
 /// children that it has.
 pub fn lay(src: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    refuse_links(src)?;
+    refuse_tree(src)?;
     let mut files = Vec::new();
     files_under(src, &mut files)?;
     files.sort();
@@ -164,6 +136,14 @@ pub fn lay(src: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let parts: Vec<String> = (rel.components())
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .collect();
+        // the parts are joined by dots and taken apart again: one that is empty or holds a dot
+        // ('.x.antt', 'A.B.antt') would be read back as another file's place
+        if parts
+            .iter()
+            .any(|part| part.is_empty() || part.contains('.'))
+        {
+            return Err(format!("{}: not the file of a module", p.display()).into());
+        }
         modules.insert(parts.join("."), (p, text));
     }
     if modules.contains_key(ROOT) {
@@ -193,14 +173,14 @@ pub fn lay(src: &Path) -> Result<(), Box<dyn std::error::Error>> {
     for (module, (path, text)) in &modules {
         let fitted = with_children(module, text, children.get(module).unwrap_or(&none));
         if fitted != *text {
-            std::fs::write(path, fitted)?;
+            crate::files::write(src, path, fitted)?;
         }
     }
     for (parent, its) in &children {
         if !modules.contains_key(parent) {
             let path = src.join(parent.replace('.', "/")).with_extension("antt");
             let license = licenses.remove(&path).unwrap_or_default();
-            std::fs::write(path, license + &with_children(parent, "", its))?;
+            crate::files::write(src, &path, license + &with_children(parent, "", its))?;
         }
     }
     Ok(())
@@ -249,8 +229,7 @@ mod tests {
 
     #[test]
     fn the_tree_follows_the_files() {
-        let dir = std::env::temp_dir().join(format!("agda2antt-tree-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::files::fresh_dir("agda2antt-tree");
         let write = |at: &str, text: &str| {
             let p = dir.join(at);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -280,12 +259,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_name_with_a_leading_dot_overwrites_nothing() {
+        let dir = crate::files::fresh_dir("agda2antt-tree-dot");
+        let src = dir.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(dir.join("src.antt"), "mine\n").unwrap();
+        std::fs::write(src.join(".x.antt"), "pub x : T\n").unwrap();
+        assert!(lay(&src).is_err());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("src.antt")).unwrap(),
+            "mine\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_tree_is_not_left_through_a_link() {
         use std::os::unix::fs::symlink;
-        let dir = std::env::temp_dir().join(format!("agda2antt-tree-link-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::files::fresh_dir("agda2antt-tree-link");
         let (src, outside) = (dir.join("src"), dir.join("outside"));
         std::fs::create_dir_all(&src).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
