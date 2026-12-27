@@ -783,6 +783,15 @@ fn refuse_wide_nsec(b: &mut CodeBuf, at: u32, refused: usize) {
     b.bind(fine);
 }
 
+/// Branches to `refused` if the flags have a bit besides `known`, since Linux refuses a flag that it doesn't
+/// know before it acts, while Darwin's call or the translation would drop it without a word. It uses X9 and X10.
+fn refuse_unknown_flags(b: &mut CodeBuf, flags: u32, known: u64, refused: usize) {
+    b.emit(uxt(Width::B32, X9, flags));
+    b.load_imm(X10, known ^ 0xFFFF_FFFF);
+    b.emit(and_reg(X9, X9, X10));
+    b.cbnz(X9, refused);
+}
+
 /// Branches away when the descriptor is Linux's `AT_FDCWD`, which stands for the working
 /// directory and never for a file of its own.
 fn leave_if_at_fdcwd(b: &mut CodeBuf, away: usize) {
@@ -1192,6 +1201,8 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
         }
         CallKind::Unlinkat => {
             let skip = b.new_label();
+            let refused = b.new_label();
+            refuse_unknown_flags(&mut b, X2, 0x200, refused); // AT_REMOVEDIR
             b.emit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             fix_dirfd(&mut b, X0);
@@ -1205,6 +1216,9 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             b.call_import(IMP_UNLINKAT);
             check_int_error(&mut b);
             b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit(RET);
+            b.bind(refused);
+            b.emit(movn(X0, 21, 0)); // -22 (-EINVAL)
             b.emit(RET);
         }
         CallKind::Rename => {
@@ -1276,6 +1290,20 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             let after_call = b.new_label();
             let on_err = b.new_label();
             let done = b.new_label();
+            let refused = b.new_label();
+            // Linux takes AT_SYMLINK_NOFOLLOW (0x100), AT_NO_AUTOMOUNT (0x800), AT_EMPTY_PATH (0x1000) and, though
+            // only statx documents them, AT_STATX_FORCE_SYNC (0x2000) and AT_STATX_DONT_SYNC (0x4000).
+            refuse_unknown_flags(&mut b, if is_extended { X2 } else { X3 }, 0x7900, refused);
+            if is_extended {
+                b.emit(lsr_imm(X9, X2, 13));
+                b.emit(movz(X10, 3, 0));
+                b.emit(and_reg(X9, X9, X10));
+                b.emit(cmp_reg(X9, X10));
+                b.b_cond(Cond::Eq, refused); // the two contradict each other
+                b.emit(uxt(Width::B32, X9, X3));
+                b.emit(lsr_imm(X9, X9, 31));
+                b.cbnz(X9, refused); // STATX__RESERVED in the mask
+            }
             b.emit(sub_imm(SP, SP, 192));
             b.emit(stp_off(FP, LR, SP, 0));
             b.emit(stp_off(X19, X20, SP, 2));
@@ -1324,6 +1352,9 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             b.emit(ldp_off(X19, X20, SP, 2));
             b.emit(ldp_off(FP, LR, SP, 0));
             b.emit(add_imm(SP, SP, 192));
+            b.emit(RET);
+            b.bind(refused);
+            b.emit(movn(X0, 21, 0)); // -22 (-EINVAL)
             b.emit(RET);
         }
         CallKind::Getdents64 => {
@@ -1686,6 +1717,12 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             let no_clamp = b.new_label();
             let on_err = b.new_label();
             let done = b.new_label();
+            let refused = b.new_label();
+            // GRND_NONBLOCK is 1, GRND_RANDOM 2 and GRND_INSECURE 4, and Linux refuses the last two together. So
+            // 5 is the largest that it takes. None changes what getentropy has to give.
+            b.emit(uxt(Width::B32, X2, X2));
+            b.emit(cmp_imm(X2, 5));
+            b.b_cond(Cond::Hi, refused);
             b.emit(stp_pre(FP, LR, SP, -4));
             b.emit(stp_off(X19, X20, SP, 2));
             b.emit(mov_sp(FP, SP));
@@ -1706,8 +1743,17 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             b.emit(ldp_off(X19, X20, SP, 2));
             b.emit(ldp_post(FP, LR, SP, 4));
             b.emit(RET);
+            b.bind(refused);
+            b.emit(movn(X0, 21, 0)); // -22 (-EINVAL)
+            b.emit(RET);
         }
         CallKind::Pipe2 => {
+            let refused = b.new_label();
+            if name == "pipe2" {
+                // O_NONBLOCK and O_CLOEXEC. Darwin has no pipe of packets (O_DIRECT, 0x4000) and none for
+                // notifications (O_EXCL, 0x80), and a Linux without those refuses them the same way.
+                refuse_unknown_flags(&mut b, X1, 0x8_0800, refused);
+            }
             enter(&mut b);
             b.emit(mov_reg(X19, X0));
             b.emit(if name == "pipe2" { mov_reg(X20, X1) } else { movz(X20, 0, 0) });
@@ -1715,6 +1761,11 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             check_int_error(&mut b);
             apply_pair_flags(&mut b);
             leave(&mut b);
+            if name == "pipe2" {
+                b.bind(refused);
+                b.emit(movn(X0, 21, 0)); // -22 (-EINVAL)
+                b.emit(RET);
+            }
         }
         CallKind::Socketpair => {
             enter(&mut b);
@@ -1729,9 +1780,13 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
         }
         CallKind::Dup3 => {
             let differ = b.new_label();
+            let refused = b.new_label();
             let failed = b.new_label();
+            // Linux takes only O_CLOEXEC here, and O_NONBLOCK would be the open file's.
+            refuse_unknown_flags(&mut b, X2, 0x8_0000, refused);
             b.emit(cmp_reg(X0, X1));
             b.b_cond(Cond::Ne, differ);
+            b.bind(refused);
             b.emit(movn(X0, 21, 0)); // -22 (-EINVAL)
             b.emit(RET);
             b.bind(differ);
@@ -1742,9 +1797,6 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             b.emit(cmp_imm(X0, 0));
             b.b_cond(Cond::Lt, failed);
             b.emit(mov_reg(X21, X0));
-            // Linux takes only O_CLOEXEC here, and O_NONBLOCK would be the open file's.
-            b.emit(movz(X9, 8, 1));
-            b.emit(and_reg(X20, X20, X9));
             apply_descriptor_flags(&mut b, X21, X20, false);
             b.emit(mov_reg(X0, X21));
             b.bind(failed);
@@ -1827,7 +1879,10 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             b.emit(RET);
         }
         CallKind::Linkat => {
-            // AT_SYMLINK_FOLLOW is 0x400 on Linux and 0x40 on Darwin.
+            // AT_SYMLINK_FOLLOW is 0x400 on Linux and 0x40 on Darwin. Darwin has no AT_EMPTY_PATH (0x1000), and
+            // an empty name answers ENOENT with it too.
+            let refused = b.new_label();
+            refuse_unknown_flags(&mut b, X4, 0x1400, refused);
             b.emit(stp_pre(FP, LR, SP, -2));
             b.emit(mov_sp(FP, SP));
             fix_dirfd(&mut b, X0);
@@ -1839,6 +1894,9 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             b.call_import(IMP_LINKAT);
             check_int_error(&mut b);
             b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit(RET);
+            b.bind(refused);
+            b.emit(movn(X0, 21, 0)); // -22 (-EINVAL)
             b.emit(RET);
         }
         CallKind::Renameat2 => {
