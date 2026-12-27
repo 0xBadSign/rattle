@@ -1,0 +1,95 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- 'by_bits (reify atom) refl' proves equations of AND, OR and XOR
+-- over at most two distinct words. The same LRAT proof serves every bit.
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ
+from native.Bits use
+    eq_of_test_bit-eq, test_bit, test_bit-bit_and, test_bit-bit_or, test_bit-bit_xor, zero-test_bit
+from std.Bool use Bool, and-eq-true_iff, beq, false, false≢true, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Lrat.Decide use Function, agrees, decide
+from std.Path use ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub data Expr : Type 0 where
+  atom : ℕ → Expr
+  band bor bxor : Expr → Expr → Expr
+
+abbrev word : List ℕ → ℕ → ℕ
+word [] i = zero
+word (a ∷ rest) zero = a
+word (a ∷ rest) (suc i) = word rest i
+
+abbrev pub run : List ℕ → Expr → ℕ
+run env (atom i) = word env i
+run env (band p q) = bit_and (run env p) (run env q)
+run env (bor p q) = bit_or (run env p) (run env q)
+run env (bxor p q) = bit_xor (run env p) (run env q)
+
+abbrev input : ℕ → Function
+input zero x y = x
+input (suc zero) x y = y
+input (suc (suc i)) x y = false
+
+abbrev digit : Expr → Function
+digit (atom i) x y = input i x y
+digit (band p q) x y = digit p x y && digit q x y
+digit (bor p q) x y = digit p x y || digit q x y
+digit (bxor p q) x y = not (beq (digit p x y) (digit q x y))
+
+abbrev small : List ℕ → Bool
+small [] = true
+small [ a ] = true
+small [ a, b ] = true
+small (a ∷ b ∷ c ∷ xs) = false
+
+mod _ (env : List ℕ) (i : ℕ) where
+  abbrev bit : ℕ → Bool
+  bit j = test_bit (word env j) i
+
+  high : (xs : List ℕ) → small xs ≡ true → (j : ℕ) → test_bit (word xs (suc (suc j))) i ≡ false
+  high [] h j = zero-test_bit i
+  high [ a ] h j = zero-test_bit i
+  high [ a, b ] h j = zero-test_bit i
+  high (a ∷ b ∷ c ∷ xs) h j = absurd (false≢true h)
+
+  read : (j : ℕ) → small env ≡ true → bit j ≡ input j (bit 0) (bit 1)
+  read zero h = refl
+  read (suc zero) h = refl
+  read (suc (suc j)) h = high env h j
+
+  correct : (e : Expr) → small env ≡ true → test_bit (run env e) i ≡ digit e (bit 0) (bit 1)
+  correct (atom j) h = read j h
+  correct (band p q) h =
+      test_bit-bit_and (run env p) (run env q) i ∙ ap₂ ◌&&◌ (correct p h) (correct q h)
+  correct (bor p q) h =
+      test_bit-bit_or (run env p) (run env q) i ∙ ap₂ ◌||◌ (correct p h) (correct q h)
+  correct (bxor p q) h =
+      test_bit-bit_xor (run env p) (run env q) i
+      ∙ ap₂ (λ a b. not (beq a b)) (correct p h) (correct q h)
+
+abbrev pub Equation : ℕ → ℕ → Type 0
+Equation a b = (env : List ℕ) × (p q : Expr) × (run env p ≡ a) × (run env q ≡ b)
+
+abbrev pub check : {a b : ℕ} → Equation a b → Bool
+check e = small e.0 && agrees (digit e.1) (digit e.2)
+
+pub by_bits : {a b : ℕ} (e : Equation a b) → check e ≡ true → a ≡ b
+by_bits e h =
+    let ok = (and-eq-true_iff (small e.0) (agrees (digit e.1) (digit e.2))).0 h in
+    sym e.3
+    ∙ (eq_of_test_bit-eq _ _ λ i.
+        correct e.0 i e.1 ok.0
+        ∙ decide (digit e.1) (digit e.2) ok.1 (bit e.0 i 0) (bit e.0 i 1)
+        ∙ sym (correct e.0 i e.2 ok.0))
+    ∙ e.4
+
+absorb : (a b : ℕ) → bit_or a (bit_and a b) ≡ a
+absorb a b = by_bits (reify atom) refl
+
+-- A third atom must never be silently treated as zero.
+too_many : (a b c : ℕ)
+    → check {a = bit_xor (bit_xor a b) c} {b = bit_xor a b}
+        ([ a, b, c ], bxor (bxor (atom 0) (atom 1)) (atom 2), bxor (atom 0) (atom 1), refl, refl)
+      ≡ false
+too_many a b c = refl
