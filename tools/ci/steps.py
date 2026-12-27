@@ -138,6 +138,8 @@ def script_steps():
         PY + ["-m", "unittest", "discover", "-s", "rattle/examples/from-rust", "-p", "test_*.py"])
     add("tests-antt-bench", "scripts", "unit tests of AnTT's proof benchmark",
         PY + ["-m", "unittest", "discover", "-s", "antt/bench/proofs", "-p", "test_*.py"])
+    add("tests-antt-lrat", "scripts", "unit tests of AnTT's LRAT benchmark",
+        PY + ["-m", "unittest", "discover", "-s", "antt/bench/lrat", "-p", "test_*.py"])
     add("tests-windows-std", "scripts", "unit tests of the comparison with Rust on Windows",
         PY + ["-m", "unittest", "discover", "-s", "rattle/tests/windows/std", "-p", "test_*.py"])
     add("tests-mathlib-workers", "scripts", "unit tests of the worker processes of Mathlib's scripts",
