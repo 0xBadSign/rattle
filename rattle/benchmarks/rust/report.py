@@ -119,6 +119,20 @@ def facts(r):
     return f
 
 
+def pinning_note(r, progs):
+    if "par_sort" not in progs:
+        return ""
+    if not r["args"].get("pin", True):
+        return "CPU affinity was left unchanged for all program runs."
+    cpus = r["environment"].get("program_cpus", {}).get("par_sort")
+    if not cpus:
+        return "CPU affinity for par_sort was not recorded."
+    note = f"par_sort was pinned to {count(len(cpus), 'CPU')}."
+    if len(progs) > 1:
+        note += " Each other program was pinned to one CPU."
+    return note
+
+
 def text_tables(r):
     f = facts(r)
     out = []
@@ -128,6 +142,8 @@ def text_tables(r):
         out.append(f"{p:13s} {x[RUST_DEFAULT]:.4f} {x[RUST_SAME]:.4f} {x[RUST_FAT]:.4f} {x['rattle-O3']:.4f}  {x['ratio']:.2f}  {x['ratio_best']:.2f} ({RUST_BUILDS[x['best_name']]})"
                    f"  (spread rattle ±{x['spread_rattle']*100:.1f}% rust ±{x['spread_rust']*100:.1f}%)")
     out.append(f"win {f['win']} level {f['level']} lose {f['lose']}  gmean {f['ratio_gmean']:.2f}  (no difference within {NO_DIFFERENCE:.0%} or the spread)")
+    if note := pinning_note(r, f["progs"]):
+        out.append(note)
     if f["build"]:
         out.append("BUILD (median over programs, wall s / cpu s)")
         for t, x in f["build"].items():
@@ -228,6 +244,15 @@ def render(r, label, raw=None, quiet=QUIET):
     best_names = ", ".join(RUST_BUILDS[v] for v in f["rust_builds"])
     runs, warm = r["args"]["runs"], r["args"]["warmup"]
     programs = count(n, "program")
+    threaded = "par_sort" in f["progs"]
+    note = pinning_note(r, f["progs"])
+    if threaded:
+        pinning = "<code>par_sort</code> starts four worker threads."
+    elif r["args"].get("pin", True):
+        pinning = "Programs are pinned to one processor."
+    else:
+        pinning = "The runner left processor affinity unchanged."
+    omitted = "Other processors and other operating systems" if threaded else "Other processors, other operating systems, and more than one thread"
 
     def side(label, win, lose, level, key):
         """One comparison as a sentence part: the counts, and the worst loss only among the programs that lose by the rule."""
@@ -296,6 +321,7 @@ def render(r, label, raw=None, quiet=QUIET):
 {rows}</tbody>
 </table>
 </div>
+{f"<p>{note}</p>" if note else ""}
 <p>In every row the middle half of the runs lies within ±{max(x["spread_rattle"] for x in run.values())*100:.0f}% of the median for Rattle and within ±{max(x["spread_rust"] for x in run.values())*100:.0f}% for Rust (the larger of the two distances from the median, the widest row). I call a ratio a difference only when it is more than {NO_DIFFERENCE:.0%} away from 1 and also farther than the spread of both numbers in its row; the counts above use the same rule. Rust, default is <code>cargo build --release</code> with nothing set. Same work adds <code>-C target-cpu=x86-64-v3 -C overflow-checks=on -C panic=abort</code>. The LTO column adds <code>lto="fat"</code> and <code>codegen-units=1</code>. Rattle’s ratio against the fastest Rust build of each row is {ratios_text}.</p>
 </div>
 </div>''')
@@ -412,7 +438,7 @@ def render(r, label, raw=None, quiet=QUIET):
 <div class="body">
 <ul>
 <li>One source file per program, the same file for <code>rustc</code> and for <code>rattle build</code> (Rust syntax, in a <code>.rs</code> file). Inputs come from files made with fixed seeds. Before the builds are timed, all {WORDS[len(b)] if len(b) < len(WORDS) else len(b)} of them (the plain <code>rustc</code> ones too) run on a small input, and before each run stage is timed the builds of that stage run on its input; the script stops if two outputs differ.</li>
-<li>{warm} warm-up run{"s" if warm > 1 else ""} that {"are" if warm > 1 else "is"} not counted, then {runs} runs of each program and build. In every round the order of all programs and compilers is shuffled. Programs are pinned to one processor.</li>
+<li>{warm} warm-up run{"s" if warm > 1 else ""} that {"are" if warm > 1 else "is"} not counted, then {runs} runs of each program and build. In every round the order of all programs and compilers is shuffled. {pinning}</li>
 <li>Wall clock, and CPU time (user plus system) of the child, from <code>wait4</code>. Median, and the middle half of the runs as the spread. I do not record memory: Linux gives a child the peak of the process that started it, so a small program would show the script’s.{raw_text}</li>
 <li>Rust {html.escape(e["rustc"].replace("rustc ", ""))}, stable. “Rust, default” is <code>cargo build --release</code>: <code>opt-level=3</code>, <code>codegen-units=16</code>, no LTO, no overflow checks, unwinding panics, the processor <code>x86-64</code>. The other columns add what they say, through <code>RUSTFLAGS</code> and <code>CARGO_PROFILE_RELEASE_*</code>. Rattle has no flag for the processor and no <code>lto</code>: its package needs AVX2 and <code>-O3</code> optimizes the program with the library.</li>
 <li>Rattle {html.escape(e["rattle_package_VERSION"].splitlines()[0].replace("version ", ""))}, the downloadable package, <code>rattle build --unproved</code> and with <code>-O3</code>. Timed builds use no proofs.</li>
@@ -429,7 +455,7 @@ def render(r, label, raw=None, quiet=QUIET):
 <li>Large programs. {small_programs} not a compiler’s test suite, and a build of a big crate may not behave like these.</li>
 <li>Rust’s incremental builds, and Rattle’s. All builds here are cold.</li>
 <li>Memory use.</li>
-<li>Other processors, other operating systems, and more than one thread. Rattle’s package needs AVX2.</li>
+<li>{omitted}. Rattle’s package needs AVX2.</li>
 <li>Proofs of larger programs. The programs above have {line_range}.</li>
 <li>Programs written for speed in either language, or with inline assembly, and the ray tracer and zlib examples of the repository, which have their own benchmarks.</li>
 </ul>
@@ -442,7 +468,7 @@ def render(r, label, raw=None, quiet=QUIET):
 <p>One script, one container file. Unpack the Rattle package, then:</p>
 <pre><code>tar -xf rattle-x86_64-linux.tar.xz
 bash run.sh rattle-x86_64-linux out --runs 20</code></pre>
-<p>It needs Docker and four processors that nothing else uses, and takes about half an hour. It writes <code>out/results.json</code> with every sample, <code>out/tables.txt</code>, and the tables of this page. The script, the programs and the container file are in <a href="{{{{repo}}}}/tree/main/rattle/benchmarks/rust">the repository</a>{raw_repeat}.</p>
+<p>It needs Docker and four processors that nothing else uses, and writes <code>out/results.json</code> with every sample, <code>out/tables.txt</code>, and the tables of this page. The script, the programs and the container file are in <a href="{{{{repo}}}}/tree/main/rattle/benchmarks/rust">the repository</a>{raw_repeat}.</p>
 </div>
 </div>''')
     body = "\n\n".join(parts)
