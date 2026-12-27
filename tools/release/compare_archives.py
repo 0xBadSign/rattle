@@ -5,6 +5,7 @@
 """Compare two release archives and say whether they hold the same members."""
 
 import argparse
+import hashlib
 import lzma
 import stat
 import sys
@@ -17,13 +18,15 @@ from compare_compiler import CHUNK, describe, difference
 
 class Member:
     """The comparable properties of one archive member: its kind, its executable bits, its link
-    target, and the raw TarInfo or ZipInfo used to open its content."""
+    target, the raw TarInfo or ZipInfo used to open its content, and for a tar file the SHA-256 of
+    that content."""
 
-    def __init__(self, kind, raw, executable=0, target=None):
+    def __init__(self, kind, raw, executable=0, target=None, digest=None):
         self.kind = kind
         self.raw = raw
         self.executable = executable
         self.target = target
+        self.digest = digest
 
 
 def tar_kind(member):
@@ -68,10 +71,14 @@ def zip_kind(member):
     return f"unknown mode {mode:o}"
 
 
-def tar_member(member):
+def tar_member(tar, member):
     kind = tar_kind(member)
     if kind == "file":
-        return Member(kind, member, executable=member.mode & 0o111)
+        content = hashlib.sha256()
+        with tar.extractfile(member) as stream:
+            while chunk := stream.read(CHUNK):
+                content.update(chunk)
+        return Member(kind, member, executable=member.mode & 0o111, digest=content.digest())
     if kind in ("symlink", "hardlink"):
         return Member(kind, member, target=member.linkname)
     return Member(kind, member)
@@ -100,12 +107,13 @@ def zip_member(package, member):
 
 
 def index_tar(tar, archive):
-    """Index a tar archive's members by name."""
+    """Index a tar archive's members by name, in one pass from its start to its end: going back in a
+    compressed tar means decompressing it from the start again."""
     members = {}
-    for member in tar.getmembers():
+    for member in tar:
         if member.name in members:
             raise ValueError(f"{archive}: {member.name} appears more than once")
-        members[member.name] = tar_member(member)
+        members[member.name] = tar_member(tar, member)
     if not members:
         raise ValueError(f"{archive}: archive has no members")
     return members
@@ -151,7 +159,8 @@ def first_difference(members_a, members_b, compare_content):
             if left.executable != right.executable:
                 return (f"{name}: executable bits differ: A has 0o{left.executable:03o}, "
                         f"B has 0o{right.executable:03o}")
-            mismatch = compare_content(left, right)
+            same = left.digest is not None and left.digest == right.digest
+            mismatch = None if same else compare_content(left, right)
             if mismatch is not None:
                 return describe_content(name, mismatch)
         elif left.kind in ("symlink", "hardlink") and left.target != right.target:
