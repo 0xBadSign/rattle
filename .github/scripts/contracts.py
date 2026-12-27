@@ -555,6 +555,13 @@ def diff_fns(old, new, path_old, path_new, rows):
         if mark in WEAK_MARKS:
             rows.append(Row(WEAKER, "mark added #[%s]" % mark, line=new.marks[mark], after="#[%s]" % mark, **where))
     for mark in sorted(set(old.marks) - set(new.marks)):
+        # An explicit #[total] on this function also promises not to panic. Don't infer
+        # this from a surrounding default: #[partial] can opt out of #![total].
+        if (mark == "never_panics" and "total" in new.marks and not new.key.startswith("scope ")
+                and not any(m.startswith("cfg") for m in old.marks.keys() ^ new.marks.keys())):
+            rows.append(Row(NOTE, "no panic kept by #[total]", line=new.marks["total"],
+                            before="#[never_panics]", after="#[total]", **where))
+            continue
         if mark in STRONG_MARKS:
             rows.append(Row(WEAKER, "mark dropped #[%s]" % mark, line=new.line, before="#[%s]" % mark, **where))
     if old.clauses or new.clauses or old.key.startswith("scope "):
