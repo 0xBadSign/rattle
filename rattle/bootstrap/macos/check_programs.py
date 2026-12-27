@@ -436,6 +436,50 @@ def level_words(given):
     return ["--fuel", str(given["fuel"])] if given.get("fuel", -1) != -1 else []
 
 
+def run_in_sandbox(program, arguments, folder, sources, scratch):
+    """Printing tests may read their sources and write only to their temporary directory."""
+    words = ["/usr/bin/sandbox-exec", "-D", f"PROGRAM={program}", "-D", f"SOURCES={sources}",
+             "-D", f"SCRATCH={scratch}", "-f", str(MACOS / "printing.sb"), str(program), *arguments]
+    environment = {"PATH": "/usr/bin:/bin", "TEST_TMPDIR": str(scratch), "HOME": str(scratch), "LC_ALL": "C"}
+    try:
+        run = run_limited(words, PRINTING_SECONDS, cwd=folder, env=environment)
+    except OSError as error:
+        raise Failure(f"could not run {program.name} in the sandbox: {error}") from error
+    if run.returncode:
+        raise Failure(f"exited with {run.returncode}: {shown(run.stderr, 600)}")
+    return run.stdout
+
+
+def check_printing(builder, test, scratch):
+    """The stdout check in compiler/test-harness/compare.sh. Some programs also make Linux executables."""
+    given = test.attributes
+    package = path_of(test.label).parent
+    in_source = given.get("in_source", False)
+    if in_source and any(package.glob("runs/*.stdout")):
+        raise Unsupported("runs/ needs the x86-64 Linux executables that the test generates")
+    try:
+        expected = (package / "stdout").read_bytes()
+    except OSError as error:
+        raise Failure(f"cannot read the expected stdout: {error}") from error
+    try:
+        built = builder.crate(test.label)
+    except MissingSource as error:
+        raise Failure(f"{error}. Run generate_sources.py before the printing tests.") from error
+    program = builder.program(built, level_words(given))
+    arguments = given.get("arguments", [])
+    if in_source:
+        output = run_in_sandbox(program, [str(scratch), *arguments], package, RATTLE, scratch)
+    else:
+        here = scratch / "runfiles"
+        place = here / package.relative_to(RATTLE)
+        place.mkdir(parents=True)
+        shutil.copy(program, place / given["name"])
+        (place / "stdout").write_bytes(expected)
+        output = run_in_sandbox(place / given["name"], arguments, here, here, scratch)
+    if output != expected:
+        raise Failure(first_difference(output, expected))
+
+
 def run_program(executable, test, scratch):
     """The script of _run_test in tests/defs.bzl. The program gets the path and the folder that it has under Bazel."""
     given, package = test.attributes, test.label[2:].partition(":")[0]
@@ -480,50 +524,6 @@ wait $!"""
     expected = find(given["output"]).read_bytes() if given.get("output") else b""
     if output != expected:
         raise Failure(f"{first_difference(output, expected)}; wrote {shown(output, 600)!r}, not {shown(expected, 600)!r}")
-
-
-def run_in_sandbox(program, arguments, folder, sources, scratch):
-    """Printing tests may read their sources and write only to their temporary directory."""
-    words = ["/usr/bin/sandbox-exec", "-D", f"PROGRAM={program}", "-D", f"SOURCES={sources}",
-             "-D", f"SCRATCH={scratch}", "-f", str(MACOS / "printing.sb"), str(program), *arguments]
-    environment = {"PATH": "/usr/bin:/bin", "TEST_TMPDIR": str(scratch), "HOME": str(scratch), "LC_ALL": "C"}
-    try:
-        run = run_limited(words, PRINTING_SECONDS, cwd=folder, env=environment)
-    except OSError as error:
-        raise Failure(f"could not run {program.name} in the sandbox: {error}") from error
-    if run.returncode:
-        raise Failure(f"exited with {run.returncode}: {shown(run.stderr, 600)}")
-    return run.stdout
-
-
-def check_printing(builder, test, scratch):
-    """The stdout check in compiler/test-harness/compare.sh. Some programs also make Linux executables."""
-    given = test.attributes
-    package = path_of(test.label).parent
-    in_source = given.get("in_source", False)
-    if in_source and any(package.glob("runs/*.stdout")):
-        raise Unsupported("runs/ needs the x86-64 Linux executables that the test generates")
-    try:
-        expected = (package / "stdout").read_bytes()
-    except OSError as error:
-        raise Failure(f"cannot read the expected stdout: {error}") from error
-    try:
-        built = builder.crate(test.label)
-    except MissingSource as error:
-        raise Failure(f"{error}. Run generate_sources.py before the printing tests.") from error
-    program = builder.program(built, level_words(given))
-    arguments = given.get("arguments", [])
-    if in_source:
-        output = run_in_sandbox(program, [str(scratch), *arguments], package, RATTLE, scratch)
-    else:
-        here = scratch / "runfiles"
-        place = here / package.relative_to(RATTLE)
-        place.mkdir(parents=True)
-        shutil.copy(program, place / given["name"])
-        (place / "stdout").write_bytes(expected)
-        output = run_in_sandbox(place / given["name"], arguments, here, here, scratch)
-    if output != expected:
-        raise Failure(first_difference(output, expected))
 
 
 def check_interpreter(builder, built, test, scratch):
