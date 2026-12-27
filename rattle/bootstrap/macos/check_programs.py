@@ -162,7 +162,9 @@ class _Scope(dict):
     def load(self, file, *names, **renamed):
         """Binds the constants that a .bzl file gives. Its functions are the rules below, or none that this script has."""
         for name, original in {**{it: it for it in names}, **renamed}.items():
-            if original.isupper():
+            if original == "runfile" and file == "//bazel:runfiles.bzl":
+                self[name] = lambda path: path
+            elif original.isupper():
                 self[name] = _constant(path_of(absolute(file, self.package)), original)
 
     def glob(self, include, exclude=(), **_):
@@ -206,7 +208,8 @@ class _Scope(dict):
         self.crate("src/main", attributes)
 
     def program_test(self, **attributes):
-        self.crate("src/main", attributes)
+        if "program" not in attributes:
+            self.crate("src/main", attributes)
         self.test("program_test", attributes)
 
     def printing_test(self, **attributes):
@@ -436,18 +439,59 @@ def level_words(given):
     return ["--fuel", str(given["fuel"])] if given.get("fuel", -1) != -1 else []
 
 
-def run_in_sandbox(program, arguments, folder, sources, scratch):
-    """Printing tests may read their sources and write only to their temporary directory."""
+def run_in_sandbox(program, arguments, folder, sources, scratch, seconds=PRINTING_SECONDS):
+    """Compiler tests may read their sources and write only to their temporary directory."""
     words = ["/usr/bin/sandbox-exec", "-D", f"PROGRAM={program}", "-D", f"SOURCES={sources}",
              "-D", f"SCRATCH={scratch}", "-f", str(MACOS / "printing.sb"), str(program), *arguments]
     environment = {"PATH": "/usr/bin:/bin", "TEST_TMPDIR": str(scratch), "HOME": str(scratch), "LC_ALL": "C"}
     try:
-        run = run_limited(words, PRINTING_SECONDS, cwd=folder, env=environment)
+        run = run_limited(words, seconds, cwd=folder, env=environment)
     except OSError as error:
         raise Failure(f"could not run {program.name} in the sandbox: {error}") from error
     if run.returncode:
         raise Failure(f"exited with {run.returncode}: {shown(run.stderr, 600)}")
     return run.stdout
+
+
+def case_files(label):
+    """The files of one data label, including NAME_files from _export_files in bazel/rules.bzl."""
+    path = path_of(label)
+    if ".." in path.parts or not path.resolve().is_relative_to(RATTLE.resolve()):
+        raise Failure(f"test data outside the workspace: {label}")
+    if path.is_file():
+        return [path]
+    package, _, name = label[2:].partition(":")
+    if name.endswith("_files") and package == "library/" + name.removesuffix("_files"):
+        build = path.parent / "BUILD.bazel"
+        if not build.is_file():
+            raise Failure(f"missing {build} for {label}")
+        files = [build]
+        for folder in ("src", "specs", "lemmas", "proofs"):
+            files += [item for item in (path.parent / folder).rglob("*") if item.is_file()]
+        return files
+    raise Failure(f"missing test data {label}")
+
+
+def check_cases(builder, test, scratch, level):
+    """The program_test in compiler/typeck/tests/defs.bzl runs an existing binary with data and arguments."""
+    given, package = test.attributes, test.label[2:].partition(":")[0]
+    here, temporary = scratch / "runfiles", scratch / "tmp"
+    here.mkdir()
+    temporary.mkdir()
+    for item in given.get("data", []):
+        for file in case_files(absolute(item, package)):
+            if not file.resolve().is_relative_to(RATTLE.resolve()):
+                raise Failure(f"test data outside the workspace: {file}")
+            place = here / file.relative_to(RATTLE)
+            place.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, place)
+    built = builder.crate(absolute(given["program"], package))
+    program = builder.program(built, level)
+    return shown(run_in_sandbox(program, given.get("args", []), here, here, temporary, BUILD_SECONDS), 300)
+
+
+def no_case_interpreter(scratch):
+    raise Unsupported("the interpreter cannot supply the program's runfile arguments")
 
 
 def check_printing(builder, test, scratch):
@@ -661,6 +705,13 @@ def checks_of(builder, test):
         return {label: lambda scratch: check_unit_tests(builder, test, scratch)}
     if test.kind != "program_test":
         return {label: None}
+
+    if "program" in given:
+        return {
+            label + "_test": lambda scratch: check_cases(builder, test, scratch, []),
+            label + ".baseline_test": lambda scratch: check_cases(builder, test, scratch, ["--baseline"]),
+            label + "_interpreter_test": no_case_interpreter,
+        }
 
     levels = {"": level_words(given)}
     if not given.get("o3") and not given.get("baseline"):
