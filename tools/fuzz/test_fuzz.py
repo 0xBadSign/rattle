@@ -19,6 +19,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import generate  # noqa: E402
+import mir  # noqa: E402
 import night  # noqa: E402
 import plant  # noqa: E402
 import reduce  # noqa: E402
@@ -185,44 +186,51 @@ class Planted(unittest.TestCase):
     """A fault that only one group of forms can find (plant.py): the group's programs differ from the faulty build's, and
     no other group, and not the base, writes the text that the fault looks for."""
 
-    def applicable(self, name, group, count):
-        fault = plant.PLANTS[name][1]
-        found = []
-        for seed in range(1000):
-            if group in generate.Generator(seed, [group]).features:
-                text = generate.generate(seed, [group])
-                if fault(text) != text:
-                    found.append(seed)
-                    if len(found) == count:
-                        break
-        return found
-
     def test_no_other_group_writes_what_a_fault_looks_for(self):
-        for name, (group, fault) in plant.PLANTS.items():
-            for other in [[]] + [[g] for g in generate.FEATURES if g != group]:
-                for seed in range(25):
-                    text = generate.generate(seed, other)
-                    self.assertEqual(fault(text), text, f"{name} {other} seed {seed}")
+        self.assertEqual(len(plant.PLANTS), 20)
+        for other in [[]] + [[g] for g in generate.FEATURES]:
+            for seed in range(25):
+                text = generate.generate(seed, other)
+                for name, (group, fault) in plant.PLANTS.items():
+                    if group not in other:
+                        self.assertEqual(fault(text), text, f"{name} {other} seed {seed}")
 
     @unittest.skipUnless(shutil.which("rustc"), "rustc is needed")
     def test_each_fault_is_found_by_the_group_it_belongs_to(self):
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
-            for name, (group, fault) in plant.PLANTS.items():
-                seeds = self.applicable(name, group, 40)
-                self.assertTrue(seeds, name)
-                found = False
-                for seed in seeds:
-                    text = generate.generate(seed, [group])
-                    runs = []
-                    for label, body in (("good", text), ("bad", fault(text))):
-                        Path(work, "p.rs").write_text("\n" + body, encoding="utf-8", newline="\n")
-                        built = run.limited(["rustc", *run.RUSTC_FLAGS, "p.rs", "-o", label + run.EXE], work, 300)
-                        self.assertEqual(built.status, 0, f"{name} seed {seed}: " + built.err.decode()[-600:])
-                        runs.append(run.limited([str(Path(work, label + run.EXE))], work, 30))
-                    if run.difference(runs[0], runs[1]) is not None:
-                        found = True
-                        break
-                self.assertTrue(found, f"{name}: none of seeds {seeds} shows the fault")
+        for name, (group, fault) in plant.PLANTS.items():
+            with self.subTest(name=name):
+                caught = plant.measure(range(1000), plants={name: (group, fault)}, features=[group])
+                self.assertIn(name, caught)
+
+    def test_a_match_in_the_source_is_not_a_catch(self):
+        panic = ran(101, err=RUSTC_PANIC)
+        changed = ran(101, err=RUSTC_PANIC.replace(b"add", b"subtract"))
+        plants = {"message": ("exits", lambda text: text + " ")}
+        with mock.patch.object(plant, "rustc_run", side_effect=[panic, panic, panic, changed]):
+            self.assertEqual(plant.measure(range(9, 12), plants=plants), {"message": 10})
+        with mock.patch.object(plant, "rustc_run", return_value=panic):
+            self.assertEqual(plant.measure(range(9, 10), plants=plants), {})
+
+    def test_backtraces_do_not_count_as_a_catch(self):
+        report = RUSTC_PANIC.partition(b"note:")[0] + b"stack backtrace:\n"
+        clean = ran(101, err=report + b"   0: main::h1234\n")
+        changed = ran(101, err=report + b"   0: main::h5678\n")
+        plants = {"trace": ("exits", lambda text: text + " ")}
+        with mock.patch.object(plant, "rustc_run", side_effect=[clean, changed]):
+            self.assertEqual(plant.measure([9], plants=plants), {})
+
+    def test_panic_lines_must_agree_when_both_are_known(self):
+        clean = plant.observed(ran(101, err=RUSTC_PANIC))
+        missing = plant.observed(ran(101, err=b"panicked: attempt to add with overflow\n"))
+        moved = plant.observed(ran(101, err=RUSTC_PANIC.replace(b":3:", b":4:")))
+        self.assertFalse(plant.differs(clean, missing))
+        self.assertTrue(plant.differs(clean, moved))
+
+    def test_a_failed_build_or_timeout_cannot_catch_a_fault(self):
+        for results in ([ran(1)], [ran(), ran(None)], [ran(), ran(-1)]):
+            with mock.patch.object(run, "limited", side_effect=results), self.assertRaises(RuntimeError):
+                with tempfile.TemporaryDirectory() as work:
+                    plant.rustc_run(work, "fn main() {}", "rustc")
 
 
 class Reduce(unittest.TestCase):
@@ -267,7 +275,7 @@ class Night(unittest.TestCase):
     TABLE = ("seed {a}: default same; -O3 same\nseed {b}: default same; -O3 {kind}  something\n\n  default  same 8\n  -O3      same 4\n"
              "  -O3      {kind} {n}\n")
 
-    def night(self, kind="same", n=0, minutes=0.02):
+    def night(self, kind="same", n=0, minutes=0.02, extra=()):
         calls = []
         ticks = iter(range(0, 10000, 1))
 
@@ -288,7 +296,7 @@ class Night(unittest.TestCase):
             Path(out, "found", "seed-2000000001", "p.rs").write_text("fn main() {}\n")
             said = io.StringIO()
             with contextlib.redirect_stdout(said):
-                status = night.main(["--rattle", str(script), "--out", str(out), "--first-seed", "2000000000", "--minutes", str(minutes)],
+                status = night.main(["--rattle", str(script), "--out", str(out), "--first-seed", "2000000000", "--minutes", str(minutes), *extra],
                                     runner=runner, clock=lambda: next(ticks) * 10.0)
             return status, said.getvalue(), calls, (out / "summary.md").read_text()
 
@@ -298,6 +306,12 @@ class Night(unittest.TestCase):
         self.assertIn("seeds from 2000000000 on", said)
         self.assertEqual(night.first_seed(datetime.date(2026, 1, 2)) - night.first_seed(datetime.date(2026, 1, 1)), night.DAY)
         self.assertGreater(night.first_seed(datetime.date(2026, 1, 1)), 100_000 * 15 * 366 * 10)
+
+    def test_negative_first_seed_is_rejected(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as error:
+            self.night(extra=["--first-seed", "-1"])
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("--first-seed must be nonnegative", err.getvalue())
 
     def test_a_night_without_a_difference_is_green_and_counts(self):
         status, _, calls, summary = self.night(minutes=2)
@@ -315,6 +329,18 @@ class Night(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("A difference", summary)
         self.assertTrue(any("reduce.py" in c[2] for c in calls))
+
+    def test_interpreter_differences_are_kept_and_not_sent_to_the_build_reducer(self):
+        with mock.patch.object(self, "TABLE", self.TABLE.replace("-O3", "interp")):
+            status, _, calls, summary = self.night("differs", 1, minutes=2, extra=["--interp-every", "3", "--std-mir", "lib"])
+        self.assertEqual(status, 1)
+        self.assertIn("2000000001 (interp, differs)", summary)
+        self.assertIn("--interp-every 1 --std-mir DIR", summary)
+        self.assertGreater(len(calls), 1)
+        for i, call in enumerate(calls):
+            self.assertTrue(call[2].endswith("run.py"))
+            for arg, expected in (("--interp-every", "3"), ("--std-mir", "lib"), ("--interp-offset", str(i * night.CHUNK))):
+                self.assertEqual(call[call.index(arg) + 1], expected)
 
     def test_the_night_keeps_its_programs_on_the_machine_and_the_levels_are_three(self):
         source = (HERE / "night.py").read_text(encoding="utf-8")
@@ -442,6 +468,57 @@ class Difference(unittest.TestCase):
         self.assertFalse(run.refusal(ran(0xC000001D, b"", b"error")))
 
 
+class Interpreter(unittest.TestCase):
+    def check(self, outcome, expected, reference=ran(), interpreted=ran(), lowered=ran()):
+        with tempfile.TemporaryDirectory() as work:
+            options = mock.Mock(rattle=Path(work, "build.sh"), std_mir=Path(work), build_timeout=60, run_timeout=5)
+            Path(work, "p.rtm").write_bytes(b"")
+            if outcome is not None:
+                Path(work, "outcome").write_text(outcome, encoding="utf-8")
+            with mock.patch.object(run, "limited", side_effect=[lowered, interpreted]) as limited:
+                kind, detail = run.interpret(work, options, reference, [])
+            self.assertEqual(kind, expected, detail)
+            command, _, timeout = limited.call_args_list[0].args
+            self.assertEqual((command[1], command[-1], timeout), ("mir", "p.rt", 60))
+            self.assertIn("--checks", command)
+            self.assertIn("--lossy-casts", command)
+            if lowered.status == 0:
+                command, _, timeout = limited.call_args_list[1].args
+                self.assertEqual((command[1], command[-1], timeout), ("interpret", "p.rtm", 5))
+                for name in mir.LIBRARIES:
+                    self.assertIn(str(Path(work, f"{name}.rtm")), command)
+
+    def test_program_status_comes_from_the_file(self):
+        self.check("returned 0\n", "same")
+        self.check("exited with status 37\n", "same", ran(37))
+        self.check("exited with status 1\n", "differs")
+        self.check("returned 0\n", "differs", interpreted=ran(out=b"2\n"))
+
+    def test_only_a_matching_panic_agrees(self):
+        reference = ran(101, err=RUSTC_PANIC)
+        self.check("aborted: UserAbort\n  thread 1, in main", "same", reference, ran(err=RATTLE_PANIC))
+        self.check("aborted: UserAbort", "differs", reference, ran(err=RATTLE_PANIC.replace(b":3:", b":4:")))
+        self.check("aborted: UserAbort", "differs", reference)
+        self.check("exited with status 132", "differs", reference, ran(err=RATTLE_PANIC))
+        self.check("aborted: StackOverflow", "crashed", reference, ran(err=RATTLE_PANIC))
+
+    def test_refusals_failures_and_limits(self):
+        self.check(None, "refused", lowered=ran(1, err=b"error: not supported"))
+        self.check(None, "crashed", lowered=ran(1, err=b"internal compiler error"))
+        self.check("returned 0", "crashed", interpreted=ran(1, err=b"error: incompatible MIR"))
+        self.check(None, "slow", lowered=ran(None))
+        self.check(None, "slow", interpreted=ran(None))
+        self.check("ran out of steps", "slow")
+        self.check("needs a system call that the interpreter doesn't have", "refused")
+        for outcome in (None, "", "returned 256", "returned 0 garbage", "deadlocked", "faulted: Overflow"):
+            self.check(outcome, "crashed")
+
+    def test_a_missing_library_cannot_silently_disable_comparisons(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+            run.parse(["--rattle", str(Path(__file__)), "--interp-every", "1"])
+        self.assertEqual(error.exception.code, 2)
+
+
 class Run(unittest.TestCase):
     """main(), with a fake in place of both compilers and of the programs."""
 
@@ -459,11 +536,28 @@ class Run(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(run, "limited", limited):
             script = Path(folder, "build.sh")
             script.write_text("")
+            if "--interp-every" in extra:
+                mir.compiler(script).touch()
+                std = Path(folder, "std")
+                std.mkdir()
+                for name in mir.LIBRARIES:
+                    for suffix in ("rtm", "rti", "rtc"):
+                        (std / f"{name}.{suffix}").touch()
             out, said = Path(folder, "out"), io.StringIO()
             with contextlib.redirect_stdout(said):
                 status = run.main(["--rattle", str(script), "--seeds", "2", "--out", str(out), *extra])
             kept = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
             return status, said.getvalue(), kept
+
+    @mock.patch.dict(os.environ, RATTLE_STD="")
+    def test_interpretation_follows_the_cadence_and_keeps_a_difference(self):
+        with mock.patch.object(
+                run, "interpret", return_value=("differs", "output")) as interpret:
+            status, said, kept = self.campaign(extra=["--start", "17", "--interp-every", "3", "--interp-offset", "8"])
+        self.assertEqual(status, 1)
+        interpret.assert_called_once()
+        self.assertIn("seed 18: default same; interp differs", said)
+        self.assertIn("seed-18/report.txt", kept)
 
     def test_no_difference(self):
         status, said, kept = self.campaign(extra=["--o3-every", "2", "--baseline-every", "2", "--whole-program-every", "1"])

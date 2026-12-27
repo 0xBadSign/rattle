@@ -11,6 +11,7 @@ Run: python3 -m unittest discover -s tests -v
 """
 
 import argparse
+import errno
 import io
 import json
 import os
@@ -48,6 +49,20 @@ def warning(line, name="x", what="warning"):
             "  |         ^\n\n" % (what, name, line, line, name))
 
 
+def lint_inputs(command):
+    """The inputs of a `lint` command: the words that are no option and no option's value. The first is the
+    crate's own root; each `NAME=ROOT` after it is another crate whose source the step reads."""
+    inputs, skip = [], False
+    for word in command[2:]:
+        if skip:
+            skip = False
+        elif word.startswith("--"):
+            skip = True
+        else:
+            inputs.append(word)
+    return inputs
+
+
 class Lints(Typo):
     """Its `lint` finds a warning on each line that says UNUSED, and an error on each that says DENIED. Like the real
     step, it writes to its output what it prints, and nothing when it fails."""
@@ -60,7 +75,7 @@ class Lints(Typo):
         self.calls.append((list(command), Path(cwd)))
         if self.refuses:
             return 1, "", self.refuses
-        lines = (Path(cwd) / command[-1]).read_text(encoding="utf-8").splitlines()
+        lines = (Path(cwd) / lint_inputs(command)[0]).read_text(encoding="utf-8").splitlines()
         said = "".join(warning(n, what="error" if "DENIED" in l else "warning")
                        for n, l in enumerate(lines, 1) if "UNUSED" in l or "DENIED" in l)
         if "DENIED" in "".join(lines):
@@ -266,6 +281,43 @@ class WarningTests(Case):
             self.assertEqual(code, 0, err)
             self.assertEqual([c[c.index("--crate-name") + 1] for c in self.fake.commands("lint")], looked_at)
 
+    def with_extra(self):
+        """A project whose crate `hello` uses the crate `extra` of a package beside it, with features of its own."""
+        extra = self.work / "extra"
+        write(extra / "Rattle.json", json.dumps({
+            "name": "extra", "version": "1.2.3",
+            "crates": {"extra": {"path": ".", "deps": ["std"]}},
+            "features": {"default": ["fast"], "fast": []}}))
+        write(extra / "src/lib.rt", "pub fn e() {}\n")
+        manifest = json.loads((self.folder / "Rattle.json").read_text(encoding="utf-8"))
+        manifest["packages"] = {"extra": {"version": "1.2.3", "path": "../extra"}}
+        manifest["crates"]["hello"]["deps"] = ["std", "extra"]
+        write(self.folder / "Rattle.json", json.dumps(manifest))
+        return extra
+
+    def test_a_dependency_crate_gets_its_root_after_the_own_and_its_features(self):
+        extra = self.with_extra()
+        code, _, err = self.check()
+        self.assertEqual(code, 0, err)
+        command, = [c for c in self.fake.commands("lint") if c[c.index("--crate-name") + 1] == "hello"]
+        self.assertEqual(lint_inputs(command),
+                         ["src/main.rt", "extra=" + str(extra / "src/lib.rt")])
+        self.assertEqual([command[i + 1] for i, w in enumerate(command) if w == "--feature"],
+                         ["extra/default", "extra/fast"])
+
+    def test_a_change_in_a_dependency_runs_lint_again_and_nothing_changed_runs_no_lint(self):
+        extra = self.with_extra()
+        code, _, err = self.check()
+        self.assertEqual(code, 0, err)
+        ran = len(self.fake.commands("lint"))
+        self.assertEqual(ran, 2)  # `extra` and `hello`
+        self.check()  # nothing changed: both are fresh, and no lint runs
+        self.assertEqual(len(self.fake.commands("lint")), ran)
+        write(extra / "src/lib.rt", "pub fn e() { }\n")  # the dependency's source changes
+        code, _, err = self.check()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.fake.commands("lint")), ran + 2)  # both run again
+
     def test_json_has_a_line_for_each_with_the_name_of_the_lint(self):
         code, out, _ = self.check("--message-format", "json")
         self.assertEqual(code, 0)
@@ -372,6 +424,15 @@ class WatchTests(Case):
             self.assertIn("another `cargo rattle watch` is running in this package", str(caught.exception))
             first.close()
             cargo_rattle.watch_lock(self.ns()).close()  # the lock went with the file; nothing was removed by hand
+
+    @unittest.skipIf(os.name == "nt", "flock is not on Windows")
+    def test_a_file_system_without_locks_is_not_said_to_have_another_watch(self):
+        import fcntl
+        with _cwd(self.folder), self.assertRaises(SystemExit) as caught, \
+             mock.patch.object(fcntl, "flock", side_effect=OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))):
+            cargo_rattle.watch_lock(self.ns())
+        self.assertIn("watch.lock cannot be locked: " + os.strerror(errno.ENOLCK), str(caught.exception))
+        self.assertNotIn("is running", str(caught.exception))
 
     def test_a_link_or_a_pipe_in_the_place_of_the_lock_is_told(self):
         lock, elsewhere = self.folder / "target/watch.lock", self.tmp / "elsewhere"

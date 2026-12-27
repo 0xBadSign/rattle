@@ -1,3 +1,6 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
 //! Pins this thread to its first allowed processor, and reads the setting back.
 
 #![dialect(Rust)]
@@ -37,6 +40,9 @@ fn main() -> u8 {
         index += 1;
     }
     println!("{}", equal);
+
+    // Another process is refused: only `pid` 0, the calling thread, may pass.
+    println!("{}", linux::sched_setaffinity(1, 1024, Some(&only)));
 
     match thread::available_parallelism() {
         Ok(count) => println!("{}", count.get()),

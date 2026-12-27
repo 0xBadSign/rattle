@@ -214,6 +214,8 @@ vetted = [
   ("sched_getscheduler", Sysno.sched_getscheduler, any_arguments),
   ("sched_getattr", Sysno.sched_getattr, any_arguments),
   -- It changes only which processors the calling thread runs on, never memory the program sees.
+  -- The calling thread only (`pid` 0, tested). It cannot starve the others: with an ordinary
+  -- scheduling policy, threads that share a processor still take turns, as on one processor.
   ("sched_setaffinity", Sysno.sched_setaffinity, tested),
   ("sched_getaffinity", Sysno.sched_getaffinity, any_arguments),
   ("sched_rr_get_interval", Sysno.sched_rr_get_interval, any_arguments),

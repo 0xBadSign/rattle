@@ -35,6 +35,10 @@ ORDER_BAD = "      - id: ask\n        env:\n          GH_TOKEN: ${{ github.token
 
 
 CONTROLS = [
+    (CI + "proof_reuse.py", "plan.affected_crates(dirty, graph)", "dirty",
+     "test_proof_reuse", "test_transitive_package_reaches_suite_and_other_workspace"),
+    (CI + "proof_reuse.py", "2 * option(\"optimize_too\")", "option(\"optimize_too\")",
+     "test_proof_reuse", "test_bazel_variants_and_globs"),
     # --- plan.py: the mounts' source must select the AnTT proofs job
     (CI + "plan.py", '"lib": bool(self.antt_lib or self.mounts or self.postgres or self.spec_checks or self.full),', '"lib": bool(self.antt_lib or self.postgres or self.spec_checks or self.full),',
      "test_plan", "test_the_reference_mounts_and_their_source_select_the_library_check_only"),
@@ -125,6 +129,9 @@ CONTROLS = [
      "test_steps", ("test_a_folder_of_tests_that_nobody_runs_is_found", "test_a_workflow_that_only_names_the_folder_does_not_run_its_tests")),
     (CI + "steps.py", 'r"test_[\\w-]*\\.py", workflows)', 'r"", workflows)',
      "test_steps", "test_a_workflow_that_only_names_the_folder_does_not_run_its_tests"),
+    # --- a step that needs GNU's tools is passed over elsewhere, never on Linux, where CI runs it
+    (CI + "steps.py", '    if sys.platform == "linux":\n        return None\n    others', '    others', "test_steps",
+     "test_a_step_for_gnu_tools_names_the_ones_that_another_system_lacks"),
     # --- gate.py: the one required check
     # A required job that was skipped passes.
     (CI + "gate.py", "        elif job in required and result != PASSED:", "        elif job in required and result == \"failure\":",
@@ -850,6 +857,66 @@ CONTROLS = [
      "test_bootstrap_crates", "test_a_small_graph_with_a_cycle_a_named_target_and_shared_crates"),
     ("rattle/bootstrap/steps.sh", "count = split(line, words)", "count = 1; words[1] = line",
      "test_bootstrap_crates", "test_a_small_graph_with_a_cycle_a_named_target_and_shared_crates"),
+    # --- proof_controls.py: an answer in the report is used although what it rests on has changed since, or during the run
+    ("stack/proof_controls.py", 'if row.get("state") != state:', "if False:",
+     "test_proof_controls", "test_an_old_answer_is_used_only_if_nothing_under_it_has_changed"),
+    ("stack/proof_controls.py", "            if prover.state(args.look_again) != state:", "            if False:",
+     "test_proof_controls", "test_a_crate_that_changes_during_the_run_gets_no_answer"),
+    # what the second look may not say: an open change counts as caught, or isn't counted
+    ("stack/proof_controls.py", '    return "open", reasons[0]', '    return "forbidden", reasons[0]',
+     "test_proof_controls.JudgingGoals", ("test_the_recorded_refusals_of_cargo_rattle", "test_only_values_that_the_kernel_checked_count",
+                                          "test_what_a_hand_proof_said_before_it_went_is_heard", "test_only_an_ensures_is_the_contract",
+                                          "test_a_function_that_knows_more_than_code_and_contracts_is_open",
+                                          "test_a_function_of_which_the_proofs_say_more_than_answers_is_open",
+                                          "test_another_error_in_the_same_refusal_leaves_it_open")),
+    ("stack/proof_controls.py", 'sum(r["look"] == "open" for r in looked)', 'sum(r["look"] == "forbidden" for r in looked)',
+     "test_proof_controls.Judging", "test_the_table_counts_each_verdict"),
+    # a goal counts as false although the kernel checked no values, or although it rests on more than the contract
+    ("stack/proof_controls.py", 'the goal does not follow\\. ((?:Take `.*?: t|T)he hypotheses hold, and the goal fails\\b.*)")', '.*?(the goal fails\\b.*)")',
+     "test_proof_controls.JudgingGoals", "test_only_values_that_the_kernel_checked_count"),
+    ("stack/proof_controls.py", "ENSURES.fullmatch(goal) and not", "not",
+     "test_proof_controls", ("test_only_an_ensures_is_the_contract", "test_the_recorded_refusals_of_cargo_rattle")),
+    ("stack/proof_controls.py", "|smaller|init|preserved|by_hand)(?:-clause-|$)", "|init)(?:-clause-|$)",
+     "test_proof_controls", "test_only_an_ensures_is_the_contract"),
+    ("stack/proof_controls.py", "(?:ends|effects|always|finite|settled|bounded)(?:-|$)", "(?:ends)(?:-|$)",
+     "test_proof_controls", "test_only_an_ensures_is_the_contract"),
+    ("stack/proof_controls.py", "all(PLAIN.fullmatch(x.strip()) and", "all(True and",
+     "test_proof_controls", ("test_the_recorded_refusals_of_cargo_rattle", "test_a_function_that_knows_more_than_code_and_contracts_is_open")),
+    ("stack/proof_controls.py", " and not by_hand(proofs, m.group(1)):", ":",
+     "test_proof_controls.JudgingGoals", "test_a_function_of_which_the_proofs_say_more_than_answers_is_open"),
+    ("stack/proof_controls.py", 'not (has_operators and " ensures : " in x)', "True",
+     "test_proof_controls", "test_no_call_counts_where_a_crate_has_operators_of_its_own"),
+    ("stack/proof_controls.py", "judge_goals(step.text, told, before, has_operators)", "judge_goals(step.text, told, {}, has_operators)",
+     "test_proof_controls", "test_what_the_proofs_state_by_hand_leaves_it_open"),
+    ("stack/proof_controls.py", "if forbidden and all(FUNCTION_GOALS.match(p) for p in parts):", "if forbidden:",
+     "test_proof_controls", "test_another_error_in_the_same_refusal_leaves_it_open"),
+    ("stack/proof_controls.py", "return word if word and is_one and", "return word if word and",
+     "test_proof_controls", "test_only_a_whole_answer_speaks_of_its_goal"),
+    # a proof that only holds over a cache, without the check of its types, or that never ended, is an answer
+    ("stack/proof_controls.py", 'failed = prover.from_nothing(root, folder / "clean", threads, proofs)', "failed = None",
+     "test_proof_controls", "test_only_a_proof_from_nothing_with_every_step_is_allowed"),
+    ("stack/proof_controls.py", '("typing", lambda: self.typing(clean, threads))', '("typing", lambda: Step(0, "", 0))',
+     "test_proof_controls", ("test_only_a_proof_from_nothing_with_every_step_is_allowed", "test_each_change_that_is_noticed_gets_an_answer")),
+    ("stack/proof_controls.py", "10 * self.first, contracts, proofs=proofs)", "10 * self.first, None, proofs=proofs)",
+     "test_proof_controls", "test_only_a_proof_from_nothing_with_every_step_is_allowed"),
+    ("stack/proof_controls.py", "            if prover.crate.unproved:", "            if False:",
+     "test_proof_controls", "test_a_crate_with_an_unproved_module_allows_nothing"),
+    ("stack/proof_controls.py", "        if step.status != 1:\n            return answer", "        if False:\n            return answer",
+     "test_proof_controls", "test_a_proof_that_stops_says_nothing"),
+    # an invariant is taken away with the proofs, or the crate's own proofs are changed and not a copy
+    ("stack/proof_controls.py", "if name is None or KEPT.match(name):", "if name is None:",
+     "test_proof_controls", "test_an_error_takes_only_from_the_proofs"),
+    ("stack/proof_controls.py", "take_away(step.text, own, proofs, prover.crate.name)", "take_away(step.text, own, own, prover.crate.name)",
+     "test_proof_controls", ("test_the_contract_decides", "test_what_proves_an_allowed_change_is_kept",
+                             "test_only_a_proof_from_nothing_with_every_step_is_allowed", "test_a_proof_that_stops_says_nothing",
+                             "test_a_crate_with_an_unproved_module_allows_nothing", "test_contracts_that_the_change_reaches_are_made_again",
+                             "test_what_the_proofs_state_by_hand_leaves_it_open",
+                             "test_no_call_counts_where_a_crate_has_operators_of_its_own")),
+    # what is kept lacks the proofs that show it, and --only counts the changes that were asked for
+    ("stack/proof_controls.py", 'if p.suffix in (".rt", ".antt"))', 'if p.suffix == ".rt")',
+     "test_proof_controls", "test_what_proves_an_allowed_change_is_kept"),
+    ("stack/proof_controls.py", "        for c in changes:\n            number += 1", "        for c in changes:\n            number += c.kind in kinds",
+     "test_proof_controls", ("test_one_change_can_be_asked_for", "test_what_proves_an_allowed_change_is_kept")),
     # --- a proof file whose name the compiler can't take, and a word for it with a second equals sign
     ("stack/cargo-rattle/cargo-rattle", '    if any("=" in part for part in below):', "    if False:",
      "test_proof_file_names", ("test_the_rule", "test_prove_refuses_it_in_a_library_below_the_program_before_any_step", "test_check_and_watch_refuse_it_and_build_does_not_read_it",
@@ -962,7 +1029,7 @@ CONTROLS = [
     ('stack/cargo-rattle/cargo-rattle', 'self.color = want == "always" or (want == "auto" and self.clear and "NO_COLOR" not in os.environ)', 'self.color = want == "always" or (want == "auto" and "NO_COLOR" not in os.environ)',
      'test_check_watch', ('test_without_a_terminal_there_are_no_colors_and_no_clearing', 'test_a_dumb_terminal_gets_no_escape_sequences_even_if_it_is_a_terminal')),
     ('stack/cargo-rattle/cargo-rattle', '            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)', '            pass',
-     'test_check_watch', 'test_a_second_watch_in_the_same_package_is_refused_and_a_first_that_ended_leaves_no_lock'),
+     'test_check_watch', ('test_a_second_watch_in_the_same_package_is_refused_and_a_first_that_ended_leaves_no_lock', 'test_a_file_system_without_locks_is_not_said_to_have_another_watch')),
     ('stack/cargo-rattle/cargo-rattle', 'room = max(0, self.height() - 1 - len(head) - len(foot) - 2)', 'room = 10 ** 6',
      'test_check_watch', 'test_the_screen_is_never_higher_than_the_terminal'),
     ('stack/cargo-rattle/cargo-rattle', 'self.out.write("\\x1b[H" + "".join(l + "\\x1b[K\\n" for l in lines) + "\\x1b[J")', 'self.out.write("\\x1b[H\\x1b[2J" + "\\n".join(lines) + "\\n")',
@@ -1493,9 +1560,14 @@ CONTROLS = [
     # the rows of the twenty parts land on one file, and one part is all that the week reads
     (".github/workflows/nightly-packages.yml", 'path: ${{ runner.temp }}/rows-${{ matrix.index }}.jsonl\n', 'path: ${{ runner.temp }}/rows.jsonl\n',
      "test_free_packages", "test_the_rows_of_every_part_reach_the_report_under_a_name_of_their_own"),
-    # a part with no package asks tar for an empty archive, which it refuses
+    # a part with no package starts Docker for nothing
     ("tools/packages/crater.py", "    if not entries:", "    if False:",
      "test_crater", "test_a_part_with_no_package_starts_no_container_and_leaves_an_empty_file"),
+    # --- the stream into a volume is the same on every system, and an unpacking that failed is no volume
+    ("tools/packages/crater.py", "format=tarfile.GNU_FORMAT", "format=tarfile.PAX_FORMAT", "test_crater",
+     "test_the_package_goes_in_through_a_pipe_and_no_host_path_is_mounted"),
+    ("tools/packages/crater.py", "    if unpack.returncode != 0:\n", "    if False:\n", "test_crater",
+     "test_an_unpacking_that_fails_is_told"),
     # --- the launcher makes everything below it ignore Ctrl+C, as a null handler does
     ("stack/cargo-rattle/windows/launcher.rs", "SetConsoleCtrlHandler(Some(stay), 1);", "SetConsoleCtrlHandler(None, 1);",
      "test_windows_ctrl_c", "test_the_launcher_never_asks_windows_to_ignore_ctrl_c"),
@@ -1587,6 +1659,11 @@ CONTROLS = [
     ("stack/cargo-rattle/cargo-rattle", "                if not _lock_alone(self.outer_lock):\n                    raise BlockingIOError\n", "                if False:\n                    raise BlockingIOError\n",
      "test_prove_two_runs", ("test_a_home_whose_file_system_has_no_locks_keeps_nobody_from_proving", "test_a_second_run_is_refused_also_once_the_lock_file_is_gone",
       "test_clean_takes_no_folder_from_a_proof")),
+    # --- only a lock that somebody else holds is told as one: any other error of the lock is told as what it is
+    ("stack/cargo-rattle/cargo-rattle", "            except BlockingIOError:\n                self.lock.close()\n", "            except OSError:\n                self.lock.close()\n",
+     "test_prove_two_runs", "test_a_target_folder_that_cannot_be_locked_is_not_said_to_be_in_use"),
+    ("stack/cargo-rattle/cargo-rattle", "        if not isinstance(e, PermissionError if os.name == \"nt\" else BlockingIOError):", "        if False:",
+     "test_check_watch", "test_a_file_system_without_locks_is_not_said_to_have_another_watch"),
     # --- where the numbers of a file name are not those of the open file, the run rests on the second lock, and without one it says how to go on
     ("stack/cargo-rattle/cargo-rattle", "                self.names_unreliable = True\n                return\n", "                return\n",
      "test_prove_two_runs", ("test_a_file_system_with_other_numbers_for_the_name_rests_on_the_second_lock", "test_a_run_that_rests_on_the_second_lock_keeps_another_run_out")),
@@ -1724,12 +1801,51 @@ CONTROLS = [
      "test_source_check", "test_the_generated_crates_are_crates_of_the_build"),
     ("rattle/reference/stage0/stage0.sh", '{ echo "$refused" >&2; exit 1; }', '{ echo "$refused" >&2; }',
      "test_source_check", "test_the_check_fails_on_an_unlisted_refusal"),
+    # --- nightly-bench.yml: baseline upload guard, fail-closed restore, pin/report guards, bash pipefail default
+    (".github/workflows/nightly-bench.yml",
+     "      - if: ${{ steps.run.outputs.status == '0' && github.ref == 'refs/heads/main' }}\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          name: bench-baseline\n",
+     "      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          name: bench-baseline\n",
+     "test_nightly_bench_workflow", "test_baseline_is_uploaded_only_when_benchmarks_pass_on_main"),
+    (".github/workflows/nightly-bench.yml",
+     '          if [ "$state" = red ]; then exit 1; fi\n',
+     "",
+     "test_nightly_bench_workflow", "test_a_red_bench_night_makes_the_run_red_too"),
+    (".github/workflows/nightly-bench.yml",
+     "defaults:\n  run:\n    shell: bash\n",
+     "",
+     "test_nightly_bench_workflow", "test_defaults_sets_bash_shell_for_pipefail"),
+    (".github/workflows/nightly-bench.yml",
+     '          if [ "$PINNED" = true ]; then case " $RESULTS " in *" skipped "*) state=red;; esac; fi\n',
+     "",
+     "test_nightly_bench_workflow", "test_a_bench_night_with_a_skipped_job_is_red_when_a_compiler_is_pinned"),
+    (".github/workflows/nightly-bench.yml",
+     "              --jq '(.artifacts | length | tostring), (.artifacts[] | select((.expired | not) and .workflow_run.head_branch == \"main\" and .workflow_run.head_repository_id == .workflow_run.repository_id) | .workflow_run.id | tostring)')\n",
+     "              --jq '(.artifacts | length | tostring), (.artifacts[] | select((.expired | not) and .workflow_run.head_branch == \"main\" and .workflow_run.head_repository_id == .workflow_run.repository_id) | .workflow_run.id | tostring)' || echo 0)\n",
+     "test_nightly_bench_workflow", "test_baseline_download_fails_on_api_or_download_error"),
+    (".github/workflows/nightly-bench.yml",
+     '                gh run download "$id" --repo "$REPO" --name bench-baseline --dir "$RUNNER_TEMP/results"\n                test -f "$RUNNER_TEMP/results/baseline.json"\n                echo "Restored baseline from run $id." >> "$GITHUB_STEP_SUMMARY"\n                found="$id"\n                break\n',
+     '                if gh run download "$id" --repo "$REPO" --name bench-baseline --dir "$RUNNER_TEMP/results" 2>/dev/null; then\n                  echo "Restored baseline from run $id." >> "$GITHUB_STEP_SUMMARY"\n                  found="$id"\n                  break\n                fi\n',
+     "test_nightly_bench_workflow", "test_baseline_download_fails_on_api_or_download_error"),
+    (".github/workflows/nightly-bench.yml",
+     '            if [ "$count" -lt 100 ]; then\n',
+     '            if true; then\n',
+     "test_nightly_bench_workflow", "test_baseline_download_paginates_and_filters_to_main_nightly_bench"),
+    (".github/workflows/nightly-bench.yml",
+     '          elif [ "$rc" -eq 1 ] && [ ! -s "$err_file" ] && printf \'not pinned\\n\' | cmp -s - "$out_file"; then\n',
+     '          elif [ "$rc" -ne 0 ]; then\n',
+     "test_nightly_bench_workflow", ("test_broken_compiler_config_fails_pin_step_red",
+                                     "test_exit_1_with_traceback_or_unexpected_output_fails_pin_step_red")),
+    (".github/workflows/nightly-bench.yml",
+     '          if [ "$state" = green ] && [ "$PINNED" != true ]; then\n            echo "no compiler pinned: nothing ran, leaving any open issue untouched"\n            exit 0\n          fi\n',
+     "",
+     "test_nightly_bench_workflow", "test_unpinned_run_skips_without_closing_open_issue"),
 ]
 
 COPY = [CI.rstrip("/"), "rattle/reference/stage0/stage0.sh", "rattle/reference/antt-project.json", "rattle/reference/stage0/antt-project.json", "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", ".github/rulesets", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/bazel/step_cache.sh", "rattle/bazel/step_cache_test.sh", "rattle/bazel/test_step_cache.py", "rattle/tests/windows/build", "rattle/compiler/syntax/tests/roundtrip/BUILD.bazel",
         "rattle/compiler/backend/abi/tables/listings/BUILD.bazel", "rattle/compiler/cli/source-hash/BUILD.bazel"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]
 
 
+COPY.append("stack/proof_controls.py")
 
 
 def apply(base, rel, old, new):
@@ -1741,7 +1857,7 @@ def apply(base, rel, old, new):
 
 
 RESULT = re.compile(r"^(FAIL|ERROR): (\w+) \(", re.M)
-SKIPPED = re.compile(r"^(\w+) \(.*\) \.\.\. skipped (.*)$", re.M)
+SKIPPED = re.compile(r"^(\w+) \(.*\)(?:\n[^\n]*)? \.\.\. skipped (.*)$", re.M)
 
 
 def run(control):
@@ -1760,7 +1876,8 @@ def run(control):
                 shutil.copy2(src, dst)
         (base / "docs" / "project").mkdir(parents=True, exist_ok=True)
         apply(base, rel, old, new)
-        where = next((base / d for d in (".github/scripts", "tools/packages", "rattle/bazel") if (base / d / f"{module}.py").is_file()), base / "tools" / "ci")
+        head = module.split()[0].split(".")[0]
+        where = next((base / d for d in (".github/scripts", "tools/packages", "rattle/bazel") if (base / d / f"{head}.py").is_file()), base / "tools" / "ci")
         if rel.startswith("stack/cargo-rattle/"):
             where = base / "stack" / "cargo-rattle" / "tests"
         out = subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", *module.split()], cwd=where,

@@ -36,6 +36,7 @@ WRITES = {
     "dependency-review.yml": set(),
     # the lanes that run by themselves open or update one issue when they are red (tools/ci/lanes.py)
     "nightly.yml": {"issues"},
+    "nightly-bench.yml": {"issues"},
     "platforms.yml": {"issues"},
     "stack-cloud.yml": {"issues"},
     "tasks.yml": {"issues"},

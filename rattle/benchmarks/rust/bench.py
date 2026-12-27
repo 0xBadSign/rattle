@@ -10,9 +10,11 @@ Everything is measured one command at a time; the order inside every round is sh
 Each sample is the wall clock and the CPU time of the child (user + system, from wait4).
 """
 import argparse, json, os, platform, random, re, shutil, statistics, subprocess, sys, time
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PROGRAMS = ["sha256", "sieve", "matmul", "nbody", "sort", "wordcount", "binary_trees", "numbers"]
+PROGRAMS = ["sha256", "sieve", "matmul", "nbody", "sort", "wordcount", "binary_trees", "numbers",
+            "csv_sales"]
 LIBS = "core,os,access,heap,global,alloc,std"
 V3 = "-C target-cpu=x86-64-v3"
 CHECKED = " -C overflow-checks=on -C panic=abort"
@@ -122,7 +124,7 @@ class Bench:
         self.perf = shutil.which("perf") is not None and all(env_info["perf_counters_usable"].values())
         self.res = {"environment": env_info, "args": vars(a), "build": {}, "run": {}, "run_debug": {}, "run_diag": {},
                     "size": {}, "proof": {}, "outputs": {},
-                    "program_lines": {p: len(open(os.path.join(HERE, "programs", p + ".rs")).read().splitlines()) for p in self.programs}}
+                    "program_lines": {p: len(Path(HERE, "programs", p + ".rs").read_text(encoding="utf-8").splitlines()) for p in self.programs}}
 
     def log(self, *x):
         print(time.strftime("%H:%M:%S"), *x, file=sys.stderr, flush=True)
@@ -244,12 +246,12 @@ class Bench:
             outs = {}
             for v in variants:
                 path = self.build_cmd(v, p)[2]
-                o = subprocess.run([path] + self.run_args(scale, p), capture_output=True, text=True)
+                o = subprocess.run([path] + self.run_args(scale, p), capture_output=True)
                 outs[v] = (o.returncode, o.stdout)
             first = next(iter(outs.values()))
             if first[0] != 0 or any(x != first for x in outs.values()):
                 raise SystemExit(f"outputs differ or fail for {p}: { {v: (c, o[:80]) for v, (c, o) in outs.items()} }")
-            self.res["outputs"][f"{key}/{p}"] = first[1]
+            self.res["outputs"][f"{key}/{p}"] = first[1].decode("utf-8")
 
     def run_stage(self, key, variants, scale, programs=None):
         progs = programs or self.programs

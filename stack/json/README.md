@@ -42,6 +42,7 @@ let back: Pin = json::from_str(&text)?;
 | A missing key is refused unless the field is an `Option<T>`; an explicit `null` is read normally | Optional fields stay optional, required ones stay required |
 | An integer must be whole and fit its type, within ±2^53 | A number is never silently rounded or wrapped |
 | An enum is its variant's name, spelled exactly | `"park"` is not `Park` |
+| A `Mismatch` names the innermost field it is about, and never anything from the text | You can tell which field to fix, and may show the error to whoever sent the text |
 
 For a type declared somewhere else, `json::wire_struct!(Ty { fields })` and `json::wire_enum!(Ty { variants })` add the same JSON form to it.
 
@@ -71,6 +72,24 @@ let patched = json::patch::apply(&doc, &patch)?;
 | `apply` refuses a patch at the operation that passes `json::patch::MAX_WORK` (16,000,000 units: a value measured or copied, 64 bytes of strings, or 16 entries searched or shifted) | The limits on size do not bound time: a copy onto a member that is there leaves the document as large as it was, and a megabyte holds thousands of them |
 | `add`, `replace`, `move` and `copy` check the limits on the value where it lies, and copy it only if the result fits | A value that would not fit is refused without ever being cloned; what an operation removes or replaces is given back, so a patch may move large values around as long as the document stays within the limits |
 | `test` compares objects without regard to key order | RFC 6902 equality |
+
+## Merge patch
+
+`json::merge` implements JSON Merge Patch (RFC 7396), the body of a `PATCH` request of the type `application/merge-patch+json`. The patch looks like the part of the document that changes.
+
+```rust
+let doc = json::decode(r#"{"title": "Hello", "author": {"name": "Ann", "email": "ann@example.com"}}"#)?;
+let patch = json::decode(r#"{"author": {"email": null}, "tags": ["news"]}"#)?;
+let changed = json::merge::apply(&doc, &patch)?;
+// {"title":"Hello","author":{"name":"Ann"},"tags":["news"]}
+```
+
+| Rule | Why |
+|---|---|
+| `null` removes a member; so a merge patch can't set a member to `null` | RFC 7396. Use `json::patch` for that |
+| Objects are merged; any other value, an array too, replaces what is there | RFC 7396 |
+| Members that stay keep their order, and new ones follow in the order of the patch | The same as `encode(decode(t))`, which does not reorder keys |
+| The document, the patch and the result must be within `json::patch::MAX_SIZE`, `MAX_BYTES` and `MAX_DEPTH` | The same bounds as `json::patch::apply` |
 
 ## JSON Schema
 

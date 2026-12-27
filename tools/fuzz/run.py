@@ -23,6 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import generate  # noqa: E402
+import mir  # noqa: E402
 
 EXE = ".exe" if os.name == "nt" else ""
 DIALECT = "#![dialect(Rust)]\n"
@@ -73,20 +74,20 @@ def panic_of(err):
     """(line, message) of a panic's report, or None. The column is left out: the two compilers may count it differently.
     Rattle's report of a panic in 128-bit arithmetic has no place (`panicked: MESSAGE`): its line is None."""
     text = err.decode("utf-8", "replace")
-    found = re.search(r"panicked at [^\n]*?:(\d+):\d+:\r?\n(.*?)(?:\r?\nnote: |\Z)", text, re.S)
+    found = re.search(r"panicked at [^\n]*?:(\d+):\d+:\r?\n(.*?)(?:\r?\n(?:note: |stack backtrace:)|\Z)", text, re.S)
     if found:
         return int(found.group(1)), found.group(2).strip()
     found = re.search(r"^panicked: (.*?)\r?$", text, re.M)
     return (None, found.group(1).strip()) if found else None
 
 
-def difference(reference, got):
+def difference(reference, got, panic_statuses=RATTLE_PANIC):
     """What differs between rustc's run and Rattle's, beyond what is documented; None if nothing does."""
     if got.status is None:
         return "Rattle's program did not end in time"
     panicked = reference.status == 101 and panic_of(reference.err) is not None
     if panicked:
-        if got.status not in RATTLE_PANIC:
+        if got.status not in panic_statuses:
             return f"exit status: rustc's program panicked, Rattle's ended with {got.status}"
         theirs, ours = panic_of(reference.err), panic_of(got.err)
         if ours is None or (ours[1] != theirs[1] and theirs[1] not in MERGED.get(ours[1], ())
@@ -122,6 +123,52 @@ def keep(out, seed, source, notes):
     (folder / "report.txt").write_text("\n".join(notes) + "\n", encoding="utf-8")
 
 
+def compare(reference, got, panic_statuses=RATTLE_PANIC):
+    found = difference(reference, got, panic_statuses)
+    if found:
+        return "differs", found
+    panic = panic_of(got.err) if reference.status == 101 else None
+    return "same", NO_PLACE if panic and panic[0] is None else ""
+
+
+def interpret(work, options, reference, notes):
+    """The CLI status belongs to the tool. The first line of its outcome file belongs to the program."""
+    built = limited(mir.command(options.rattle, "p", "p.rt", "p.rtm"), work, options.build_timeout)
+    if built.status is None:
+        return "slow", "MIR generation timed out"
+    if built.status != 0 or not Path(work, "p.rtm").is_file():
+        notes.append((built.out + built.err).decode("utf-8", "replace"))
+        return "refused" if refusal(built) else "crashed", first_error(built)
+    command = [str(mir.compiler(options.rattle)), "interpret", "--crate-name", "p", "--output", "outcome"]
+    got = limited(command + [str(options.std_mir / f"{name}.rtm") for name in mir.LIBRARIES] + ["p.rtm"], work, options.run_timeout)
+    if got.status is None:
+        return "slow", "interpreter timed out"
+    notes.append("--- interpret\n" + (got.out + got.err).decode("utf-8", "replace"))
+    if got.status != 0:
+        # At this step only MIR is read. Even an ordinary error (e.g. incompatible library MIR) breaks the run.
+        return "crashed", first_error(got)
+    path = Path(work, "outcome")
+    outcome = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+    notes.append(outcome)
+    first = outcome.partition("\n")[0]
+    status = re.fullmatch(r"(?:returned|exited with status) ([0-9]{1,3})", first)
+    if status and int(status[1]) <= 255:
+        got = got._replace(status=int(status[1]))
+    elif first == "aborted: UserAbort":
+        got = got._replace(status=RATTLE_PANIC[0])
+    elif first == "ran out of steps":
+        return "slow", first
+    elif first == "needs a system call that the interpreter doesn't have":
+        return "refused", first
+    else:
+        return "crashed", first or "missing interpreter outcome"
+    # An explicit exit (even 132 on Linux) is distinct from UserAbort.
+    kind, detail = compare(reference, got, () if status else RATTLE_PANIC)
+    if kind == "differs":
+        notes.append(f"--- rustc: status {reference.status}\n" + (reference.out + reference.err).decode("utf-8", "replace"))
+    return kind, detail
+
+
 def run_seed(seed, options, levels):
     """[(kind, level, detail)] for one seed. `kind`: same, differs, crashed, refused, slow, or generator."""
     source = generate.generate(seed, options.features)
@@ -151,12 +198,14 @@ def run_seed(seed, options, levels):
                 notes.append((built.out + built.err).decode("utf-8", "replace"))
             else:
                 got = limited([str(Path(work, program))], work, options.run_timeout)
-                found = difference(reference, got)
-                where = "" if found or reference.status != 101 or panic_of(got.err)[0] is not None else NO_PLACE
-                results.append(("differs" if found else "same", level, found or where))
-                if found:
+                kind, detail = compare(reference, got)
+                results.append((kind, level, detail))
+                if kind == "differs":
                     for who, ran in (("rustc", reference), ("rattle " + level, got)):
                         notes.append(f"--- {who}: status {ran.status}\n" + (ran.out + ran.err).decode("utf-8", "replace"))
+        if options.interp_every and (seed - options.start + options.interp_offset) % options.interp_every == 0:
+            kind, detail = interpret(work, options, reference, notes)
+            results.append((kind, "interp", detail))
     if any(kind != "same" for kind, _, _ in results):
         keep(options.out, seed, source, [f"{kind} {level}: {detail}" for kind, level, detail in results] + notes)
     return results, reference.status == 101
@@ -172,6 +221,9 @@ def parse(argv):
     parser.add_argument("--baseline-every", type=int, default=0, metavar="N", help="also build every Nth seed with --baseline (default: none)")
     parser.add_argument("--whole-program-every", type=int, default=0, metavar="N",
                         help="also build every Nth seed with -O3 --whole-program (default: none)")
+    parser.add_argument("--interp-every", type=int, default=0, metavar="N", help="also interpret every Nth seed (default: none)")
+    parser.add_argument("--std-mir", type=Path, help="library .rtm files made by mir.py (default: package std folder)")
+    parser.add_argument("--interp-offset", type=int, default=0, help="seeds already run by night.py before this chunk")
     parser.add_argument("--features", metavar="LIST", help="only these groups of constructs, as in FEATURES of generate.py, "
                         "separated by commas; `none` for the plain programs (default: every group, taken by chance)")
     parser.add_argument("--out", type=Path, default=Path("fuzz-out"), help="where programs are kept (default fuzz-out)")
@@ -181,6 +233,16 @@ def parse(argv):
     if not options.rattle.is_file():
         parser.error(f"--rattle: no file {options.rattle}")
     options.rattle = options.rattle.resolve()
+    if options.interp_every < 0:
+        parser.error("--interp-every must be nonnegative")
+    if options.interp_every:
+        std = mir.standard_library(options.rattle)
+        options.std_mir = options.std_mir.resolve() if options.std_mir else std
+        needed = [mir.compiler(options.rattle)] + [options.std_mir / f"{name}.rtm" for name in mir.LIBRARIES]
+        needed += [std / f"{name}.{ext}" for name in ("core", "std") for ext in ("rti", "rtc")]
+        for path in needed:
+            if not path.is_file():
+                parser.error(f"--interp-every: missing {path} (see mir.py and --std-mir)")
     if options.features is not None:
         options.features = [name for name in options.features.split(",") if name and name != "none"]
         unknown = sorted(set(options.features) - set(generate.FEATURES))

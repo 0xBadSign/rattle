@@ -90,7 +90,7 @@ that somebody built before. There are three sources, and each trusts something d
 |---|---|---|
 | the seed: one release asset, named with its sha256 in `tools/ci/compiler.json` | whoever can publish a release of this repository and whoever reviewed the pull request that wrote the sum | the first build, and the fallback |
 | the cache that only `main` writes: the compiler that `compiler.yml` (every push to `main`) built from the trees of that commit (`actions/cache`, key `rattle-compiler-SEED-STAMP`) | that workflow on `main`, which only a merged change can alter. A pull request run reads this cache, and an entry of it is used only if main published its sum (below) | tests of a change that does not touch the compiler |
-| built in the run: `bootstrap.sh` given the cache's compiler (or the seed), stages 4 and 5 compared byte for byte | the given compiler, and the tree under test | a change to `rattle/compiler`, `rattle/bootstrap` or `rattle/reference` (job `rattle-compiler`) |
+| built in the run: `bootstrap.sh` given the cache's compiler (or the seed), stages 4 and 5 compared byte for byte | the given compiler, and the tree under test | a change to an input of the compiler, listed below (job `rattle-compiler`) |
 
 **Who can write what the cache holds.** A pull request cannot write main's entries: what a pull request run stores is scoped to its own merge
 ref. But that ref is searched first when a later run of the same pull request restores, so an earlier push could have stored a compiler under
@@ -434,6 +434,8 @@ checks at run time and once with `--unchecked` (`rattle/tests/unproved/both_mode
 with them, and has to end the same. What it can't build that way (foreign code, generated sources) is counted in the summary with the reason.
 By hand it takes a compiler and the folder that `rattle/bootstrap/release/make-std.sh` fills.
 
+`nightly-bench.yml` runs once a night on `main` (04:47 UTC, staggered after `nightly.yml`, and by hand) through four jobs (`changed`, `compiler`, `bench`, `report`). `changed` checks whether `main` changed since the last green run and checks `tools/ci/compiler.py status`: a broken pin (exit 2) fails the lane red, while an unpinned release (exit 1) skips `compiler` and `bench` and leaves any open issue untouched. When pinned and changed, `compiler` reuses the cached compiler of `main` when `actions/cache/restore` finds it (or builds and stores it via `.github/actions/compiler` on a miss), and `bench` pre-builds the standard library code output group and `//bazel:checked_linux_logic`, paginates `bench-baseline` artifacts on `main` (failing on any API or download error rather than silently overwriting the baseline), and runs `tools/bench/nightly.py` against `tools/bench/suite.json` (six `-O3` builds, six runs, and eight Bazel proof targets in dependency order: `core`, `std`, O3 `matmul`, and the five dev-mode `first_programs` proof targets). When `perf stat -x , -e instructions:u -- true` reports a numeric count it runs with `--counter perf --limit 2.0 --proof-limit none` (enforcing the 2% instruction limit on builds and programs while showing hosted-runner proof times without gating on wall-clock jitter); on hosted runners without working PMU counting (including VMs where `perf stat` exits 0 with `<not supported>`) it logs the fallback in the step summary and runs with `--counter wall --limit none --proof-limit none`, showing build, program, and proof times while failing only on failed entries, missing entries, or new O3 fallbacks. Every run uploads `bench-results` (90 days); only a passing run on `main` uploads `bench-baseline` (90 days). A red night opens or updates `CI lane red: nightly-bench` through `tools/ci/lanes.py` and exits 1 so the commit is not counted as checked. `tools/ci/test_nightly_bench_workflow.py` and `tools/ci/controls.py` guard this shape.
+
 What the nightly run does not check (and where it is checked) is in the summary of each run, never silently left out.
 
 ## `cargo-rattle prove` from the download
@@ -472,8 +474,10 @@ by tools without everything that was merged since (pull request 191 ran with the
 `rattle-*` jobs were skipped, though it changed 66 files of the compiler). The changed files are the diff to the first parent
 of the merge commit that GitHub checks out.
 
-`rattle/MODULE.bazel`, its lock file, `.bazelrc`, `.bazelversion` and `rattle/third_party/` select every test and proof, but they
-use the compiler that `main` built: `bootstrap.sh` does not call Bazel, so they cannot change the compiler.
+`rattle/MODULE.bazel`, its lock file, `.bazelrc` and `.bazelversion` select every test and proof, but they use the compiler
+that `main` built: `bootstrap.sh` does not call Bazel, so they cannot change the compiler. A change to `rattle/third_party/`
+selects every test and proof too, and it builds its own compiler, because that folder is an input of the compiler (see "The
+compiler").
 
 The plan job resolves that tip once and gives it out as `tools_sha`. Every later job that needs the tools, and the gate, check out
 exactly that commit, so a merge into `main` during a run cannot give the plan and the gate two different versions of the rules.
@@ -487,7 +491,7 @@ required, its count of left-out targets (`not_run`) must be a number; a missing 
 Tests and proofs are two jobs that always start, each with at least one shard. A change that reaches only proofs gets an empty
 test shard that passes by saying so; a change that reaches only tests the same for the proofs. A skipped one is red in `ci-ok`.
 
-A change under `rattle/compiler`, `rattle/library`, `rattle/bazel`, `rattle/bootstrap`, `rattle/reference` or `rattle/bootstrap.sh`
+A change to an input of the compiler (`is_input` in `tools/ci/compiler.py`, see "The compiler")
 requires the job `rattle-compiler`: the compiler is built from the change, and the tests and proofs use that one. `ci-ok` is red
 when that job was skipped, and red when targets that the change reaches did not fit the shards (`rattle-select` says how many):
 it never says yes to a check that did not run. With the measured times the shards of a pull request (45 minutes, 16 of each

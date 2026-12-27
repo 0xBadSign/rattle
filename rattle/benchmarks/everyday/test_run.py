@@ -123,13 +123,23 @@ class Files(unittest.TestCase):
 
     def test_the_readme_lists_each_function_and_its_block_is_what_run_py_prints_for_that_table(self):
         text = read(HERE / "README.md")
-        rows = re.findall(r"^\| \[`(\w+)`\]\(functions/(\w+)/lib\.rt\) \|[^|]*\| (yes|no) \| [^|]* \|$", text, re.M)
+        rows = re.findall(
+            r"^\| \[`(\w+)`\]\(functions/(\w+)/lib\.rt\) \| [^|\n]+ \| \d+ \| ([^|\n]+) \| ([^|\n]+) \| [^|\n]+ \|$",
+            text, re.M)
         self.assertEqual([r[0] for r in rows], R.names())
         self.assertEqual([r[0] for r in rows], [r[1] for r in rows])
         read_as = lambda name, plan: R.open_goals(name, plan["status"], "\n".join(map(json.dumps, plan["lines"])).replace("NAME", name), "found 1 error\n")  # noqa: E731
         results = {}
-        for name, _, proved in rows:
-            right, wrong = (YES, SUGGESTED) if proved == "yes" else (WHILE, WHILE) if name == "merge" else (LOOP, LOOP)
+        # A refusal need not suggest values, and a missing invariant is only one reason a proof can fail.
+        plans = {
+            ("proved", "with values"): (YES, SUGGESTED),
+            ("proved", "without values"): (YES, NO),
+            ("no invariant", "both unproved"): (LOOP, LOOP),
+            ("no measure", "both unproved"): (WHILE, WHILE),
+        }
+        for name, _, outcome, mistake in rows:
+            self.assertIn((outcome, mistake), plans, name)
+            right, wrong = plans[outcome, mistake]
             results[name] = {"right": read_as(name, right), "wrong": read_as(name, wrong)}
         self.assertIn("\n" + R.summary(results) + "\n```\n", text)
 

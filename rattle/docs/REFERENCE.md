@@ -438,6 +438,12 @@ count_above = record {
 
 This loop needs no measure. One that does has a second field, such as `loop-index-measure = λ now. length now.bytes - now.index`.
 
+In a `#[total]` function you can give just the measure of a loop whose invariant would be `⊤`.
+Write the field directly in the record. If no other field states a proposition, the record type
+takes just `{𝓁}`, not `{𝓁, _}`. For example, [each_index](../compiler/proving/proof-terms/tests/examples/scalars/ranges/proofs/Invariants.antt)
+needs `loop-index-smaller` but no `loop-index-init` or `loop-index-preserved`. The measure must still
+decrease on every step back to the head, and the body must be safe without assuming any extra facts.
+
 ### Axioms
 
 By default a proof can use no axiom. To allow excluded middle or choice, list it in the crate's rule:
@@ -598,7 +604,7 @@ The READMEs of [`core`](../library/core/README.md) and [`std`](../library/std/RE
 - `deprecated`: a use or an import of something `#[deprecated]`, with the note of its author. What `since` says changes nothing. Something deprecated may use itself. It is silent about a field, and about a method unless `self` or its type is before it.
 - `unfulfilled_lint_expectations`: an `#[expect(..)]` of one of these lints that surely nothing fulfills. The lints miss some of what rustc's find, so this one is silent where rustc might find something.
 
-No other step warns, and `cargo rattle check` runs this one for your own crates. It only parses the crate, so it needs no `--interface`. It knows of other crates what their source says: each `NAME=ROOT` is the root file of a crate that this one uses, such as `std=library/std/src/lib.rt`. About any other crate's items it is silent. `cargo rattle check` gives it no such source yet.
+No other step warns, and `cargo rattle check` runs this one for your own crates. It only parses the crate, so it needs no `--interface`. It knows of other crates what their source says: each `NAME=ROOT` is the root file of a crate that this one uses, such as `std=library/std/src/lib.rt`. About any other crate's items it is silent. `cargo rattle check` gives it the roots of the crates that the crate depends on, not yet the standard library.
 
 A name counts as used if its word is anywhere else in the function, or in the crate for an item, even in a string, a contract or a macro's arguments. So it misses some unused things, such as a variable that another one with its name hides. A use in a `proofs/` file doesn't count.
 

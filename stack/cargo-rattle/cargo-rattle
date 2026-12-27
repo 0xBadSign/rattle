@@ -7519,8 +7519,9 @@ class Build:
             crate = self.project.crates[name]
             if crate.package.source != "path":
                 continue
+            deps = self.own_deps(crate)
             file = self.out / (name + ".lints")
-            key = self.key([name], ["lint"])
+            key = self.key([name] + deps, ["lint"])
             kept = read_regular(file, _LINTS_MOST) if self.is_fresh(file.name, key, [file]) else None
             denied = False
             if kept is not None:
@@ -7528,7 +7529,8 @@ class Build:
             else:
                 status, _, said = self.run(
                     [str(self.compiler.exe), "lint", "--crate-name", name] + self.target_flags()
-                    + self.project.feature_flags([name]) + ["--output", self.path(file), self.path(crate.root)])
+                    + self.project.feature_flags([name] + deps) + ["--output", self.path(file), self.path(crate.root)]
+                    + ["%s=%s" % (dep, self.path(self.project.crates[dep].root)) for dep in deps])
                 denied = any(m.group(1) == "error" for m in _LINT.finditer(said))
                 if status == 0:
                     self.remember(file.name, key, [file])
@@ -10435,10 +10437,14 @@ class Prove:
                 fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 if not _lock_alone(self.outer_lock):
                     raise BlockingIOError
-            except OSError:
+            except BlockingIOError:
                 self.lock.close()
                 die("another `cargo rattle prove` is running with %s as its target folder: wait for it, or "
                     "name another folder with --target-dir" % self.target)
+            except OSError as e:
+                self.lock.close()
+                die("%s cannot be locked: %s: name a folder on a local disk with --target-dir"
+                    % (self.target / "prove.lock", e.strerror or e))
             if self.holds_lock():
                 return
             if self.outer_lock is not None and tries == _LOCK_TRIES:
@@ -12751,8 +12757,10 @@ def watch_lock(args):
         else:
             import fcntl
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    except OSError as e:
         file.close()
+        if not isinstance(e, PermissionError if os.name == "nt" else BlockingIOError):  # what each says of a lock that is held
+            die("%s cannot be locked: %s: name a folder on a local disk with --target-dir" % (path, e.strerror or e))
         die("another `cargo rattle watch` is running in this package: stop it first (Ctrl+C), or give this one "
             "its own folder with --target-dir")
     return file

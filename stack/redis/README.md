@@ -1,6 +1,6 @@
 # redis
 
-A blocking Redis client for the Rattle back end, on `std::net`. It connects over plain TCP, optionally signs in with `AUTH` and picks a database with `SELECT`, sends commands as arrays of bulk strings, and reads the replies with an incremental parser for RESP2 and RESP3 (after `HELLO 3`). Typed helpers cover `GET`, `SET` with expiry, `DEL`, `INCR` and `EXPIRE`; `pipe` sends several commands in one write and reads all the replies. Every decision lives in pure modules with no I/O (`resp`), so it can be proved; what remains in `lib.rs` is a small amount of trusted I/O (the socket and the deadlines).
+A blocking Redis client for the Rattle back end, on `std::net`. It connects over plain TCP, optionally signs in with `AUTH` and picks a database with `SELECT`, sends commands as arrays of bulk strings, and reads the replies with an incremental parser for RESP2 and RESP3 (after `HELLO 3`). Typed helpers cover `GET`, `SET` with expiry, `DEL`, `INCR`, `EXPIRE`, `EXISTS`, `PTTL`, hashes, lists and sets; `pipe` sends several commands in one write and reads all the replies. Every decision lives in pure modules with no I/O (`resp`), so it can be proved; what remains in `lib.rs` is a small amount of trusted I/O (the socket and the deadlines).
 
 **There is no TLS.** Everything crosses the network readable, so use it on a private network, never across the internet.
 
@@ -30,6 +30,10 @@ db.expire("visits", 3600)?;
 | `del` | `DEL key ...`: how many keys were removed |
 | `incr` | `INCR key`: the value after the increment |
 | `expire` | `EXPIRE key seconds`: whether the expiry was set (the key exists) |
+| `exists`, `ttl` | `EXISTS key`, and `PTTL key` as a `Ttl`: `Missing`, `Persistent` or `Expires(Duration)` |
+| `hset`, `hget`, `hdel`, `hgetall` | One field of a hash set, read or several removed; `hgetall` gives every field with its value |
+| `lpush`, `rpush`, `lpop`, `rpop`, `lrange` | Values put at or taken from either end of a list, and a range of it |
+| `sadd`, `srem`, `sismember`, `smembers` | Members of a set added, removed, tested and listed |
 | `resp::Parser` | The incremental parser for every RESP2 and RESP3 reply type, with limits on depth, element count, bulk size, line length and reply size |
 | `resp::command` | Writes a command as an array of bulk strings; no argument is ever concatenated into another |
 | `Error` | `Connect`, `Timeout`, `Io`, `Protocol`, `TooLarge`, `Server` (the server's error text), `BadRequest`, `Unusable` |
@@ -63,7 +67,7 @@ Commands are written as an array of bulk strings, each argument with its own len
 ## After an error
 
 - A server error reply (`Error::Server`, from a simple error or a blob error) is a whole reply, so the connection is in a known state and can carry on. The next command can be sent on this connection.
-- A reply of a type a typed helper (`get`, `set`, `del`, `incr`, `expire`) does not expect is a protocol error and makes the connection unusable, like any other protocol error.
+- A reply of a type a typed helper (such as `get` or `hgetall`) does not expect is a protocol error and makes the connection unusable, like any other protocol error.
 - A timeout, a protocol error, a reply over a limit, or an I/O error (including the server closing the connection) makes the connection **unusable**: every later call says `Error::Unusable` and sends nothing, and the socket is shut down. A late answer to a command that timed out can never be taken for the answer to the next.
 - A call that our own checks refuse (`BadRequest`) sends nothing and changes nothing.
 
@@ -75,7 +79,7 @@ Looking up a host name counts toward `connect_timeout` too. `std` cannot give th
 
 ## Not here yet
 
-TLS, Unix domain sockets, the other start-up options of `HELLO` (such as `SETNAME`), push message delivery to a callback (a push message is read and dropped while the client waits for a reply; it is never taken for the reply), so **subscribing is not supported** (in RESP3, `SUBSCRIBE` answers only with a push and times out), `SCAN` and the typed collections, connection pooling (see `postgres` for a pool), certificates and any encryption.
+TLS, Unix domain sockets, the other start-up options of `HELLO` (such as `SETNAME`), push message delivery to a callback (a push message is read and dropped while the client waits for a reply; it is never taken for the reply), so **subscribing is not supported** (in RESP3, `SUBSCRIBE` answers only with a push and times out), `SCAN`, typed helpers for sorted sets and streams, connection pooling (see `postgres` for a pool), certificates and any encryption.
 
 ```sh
 stack/test.sh redis

@@ -11,7 +11,11 @@ allocator, a hash function, machine code) is written by hand next to the numbers
 """
 import argparse, html, json, math, re, statistics, sys
 
-PROGRAMS = ["sha256", "sieve", "matmul", "nbody", "sort", "wordcount", "binary_trees", "numbers"]
+if __package__:
+    from .bench import PROGRAMS
+else:
+    from bench import PROGRAMS
+
 NO_DIFFERENCE = 0.10   # a ratio within 10 percent of 1 is not a difference: the one limit, for the counts and for every sentence
 RUST_DEFAULT, RUST_SAME, RUST_FAT = "rust-release", "rust-release-v3-checked", "rust-release-fat-checked"
 # every Rust build whose run time is measured; "the fastest Rust" is the fastest of all of them
@@ -105,6 +109,8 @@ def facts(r):
         f["size_ratio_raw"] = gmean([r["size"][p]["rust-release"]["bytes"] / r["size"][p]["rattle-O3"]["bytes"] for p in progs])
     # proofs
     for k, v in r.get("proof", {}).items():
+        if not v["samples"]:
+            raise SystemExit(f"results.json has no proof samples for {k}")
         f["proof"][k] = {"wall": v["summary"]["wall"]["median"], "min": v["summary"]["wall"]["min"], "max": v["summary"]["wall"]["max"],
                          "n": v["summary"]["wall"]["n"], "ok": all(s["proved"] for s in v["samples"])}
     # diagnostics
@@ -378,14 +384,14 @@ def render(r, label, raw=None, quiet=QUIET):
         counts_text = " and ".join(str(c) for c in counts)
         pheads = "".join(f'<th scope="col">{c} processor{"s" if c > 1 else ""}</th>' for c in counts)
         proved = [p for p in f["progs"] if f"{p}@{counts[0]}cpu" in f["proof"]]
-        prows = prow("<code>hello</code>", "hello", "prints one line") + prow("<code>count_above</code> and <code>midpoint</code>", "spikes", "two functions with a contract, one with a loop invariant") \
+        prows = prow("<code>hello</code>", "hello", "prints one line") + prow("<code>count_above</code> and <code>midpoint</code>", "spikes", "two functions proved against their contracts, one with a loop invariant") \
             + "".join(prow(f"<code>{p}</code>", p, "the program from above") for p in proved)
         skipped = [p for p in f["progs"] if p not in proved]
         not_tried = (f" I did not try the proof of {', '.join(f'<code>{p}</code>' for p in skipped)}." if skipped else "")
         A(f'''<div class="part">
 <h2>How long the proof takes</h2>
 <div class="body">
-<p>Rust has no proof step, so there is nothing to put beside these. <code>cargo-rattle prove</code> on a new package, nothing built before, median of {r["args"]["proof_runs"]} runs, on {counts_text} processor{plural}. A refused proof stops the measurement, so every time here is the time of a proof that went through. A program in Rust’s syntax gets a verdict that it is safe, which says it has no undefined behavior and nothing about what it computes. The two functions with contracts are proved to do what the contract says.{not_tried}</p>
+<p>Rust has no proof step, so there is nothing to put beside these. <code>cargo-rattle prove</code> on a new package, nothing built before, median of {r["args"]["proof_runs"]} runs, on {counts_text} processor{plural}. A refused proof stops the measurement, so every time here is the time of a proof that went through. Proof results apply only to the packages listed in this table. For a Rust program listed here, a proof rules out undefined behavior but says nothing about what the program computes.{not_tried}</p>
 <div class="scroll" tabindex="0">
 <table>
 <thead><tr><th scope="col">Package</th>{pheads}<th scope="col">What it is</th></tr></thead>
@@ -396,7 +402,7 @@ def render(r, label, raw=None, quiet=QUIET):
 </div>
 </div>''')
     else:
-        A('<div class="part">\n<h2>How long the proof takes</h2>\n<div class="body">\n<p>The proofs were not timed in this run (no <code>proof</code> stage).</p>\n</div>\n</div>')
+        A('<div class="part">\n<h2>How long the proof takes</h2>\n<div class="body">\n<p>This run recorded no proofs.</p>\n</div>\n</div>')
 
     # --- how
     raw_text = (f' The raw samples of every run are in <a href="{{{{repo}}}}/tree/main/rattle/benchmarks/rust/{raw}">the results file</a>.' if raw else "")
@@ -409,7 +415,7 @@ def render(r, label, raw=None, quiet=QUIET):
 <li>{warm} warm-up run{"s" if warm > 1 else ""} that {"are" if warm > 1 else "is"} not counted, then {runs} runs of each program and build. In every round the order of all programs and compilers is shuffled. Programs are pinned to one processor.</li>
 <li>Wall clock, and CPU time (user plus system) of the child, from <code>wait4</code>. Median, and the middle half of the runs as the spread. I do not record memory: Linux gives a child the peak of the process that started it, so a small program would show the script’s.{raw_text}</li>
 <li>Rust {html.escape(e["rustc"].replace("rustc ", ""))}, stable. “Rust, default” is <code>cargo build --release</code>: <code>opt-level=3</code>, <code>codegen-units=16</code>, no LTO, no overflow checks, unwinding panics, the processor <code>x86-64</code>. The other columns add what they say, through <code>RUSTFLAGS</code> and <code>CARGO_PROFILE_RELEASE_*</code>. Rattle has no flag for the processor and no <code>lto</code>: its package needs AVX2 and <code>-O3</code> optimizes the program with the library.</li>
-<li>Rattle {html.escape(e["rattle_package_VERSION"].splitlines()[0].replace("version ", ""))}, the downloadable package, <code>rattle build --unproved</code> and with <code>-O3</code>. Nothing is proved in a timed build; the proof is timed on its own.</li>
+<li>Rattle {html.escape(e["rattle_package_VERSION"].splitlines()[0].replace("version ", ""))}, the downloadable package, <code>rattle build --unproved</code> and with <code>-O3</code>. Timed builds use no proofs.</li>
 <li>{html.escape(e["cpu"])}, a virtual machine of a cloud server, in a container that could use {cpus_text}, Linux {html.escape(e["kernel"].split("-")[0])}. {quiet}</li>
 </ul>
 <p>{INSTR}</p>
@@ -424,7 +430,7 @@ def render(r, label, raw=None, quiet=QUIET):
 <li>Rust’s incremental builds, and Rattle’s. All builds here are cold.</li>
 <li>Memory use.</li>
 <li>Other processors, other operating systems, and more than one thread. Rattle’s package needs AVX2.</li>
-<li>Proofs of larger programs. The programs above have {line_range}, and the verdict on them says only that they are safe. The two functions with contracts are small.</li>
+<li>Proofs of larger programs. The programs above have {line_range}.</li>
 <li>Programs written for speed in either language, or with inline assembly, and the ray tracer and zlib examples of the repository, which have their own benchmarks.</li>
 </ul>
 </div>
@@ -440,8 +446,9 @@ bash run.sh rattle-x86_64-linux out --runs 20</code></pre>
 </div>
 </div>''')
     body = "\n\n".join(parts)
+    proof_description = ", plus proof times where measured" if f["proof"] else ""
     return ("title: How fast is Rattle compared to Rust?\n"
-            f"description: Rattle against Rust on {programs}: how long a build takes, how fast the program runs, how big it is and how long the proof takes, with the cases Rattle loses.\n\n" + body + "\n")
+            f"description: Rattle against Rust on {programs}: how long a build takes, how fast the program runs and how big it is{proof_description}, with the cases Rattle loses.\n\n" + body + "\n")
 
 
 def chart(f):
