@@ -1,7 +1,8 @@
 //! What a program's own types become as JSON values, and back.
 //!
 //! Owns: the `Wire` trait, its impls for the standard types, the
-//! `wire_struct!` and `wire_enum!` macros for a type declared elsewhere,
+//! `wire_struct!` and `wire_enum!` macros for a type declared elsewhere
+//! (renamed keys and enums with data included),
 //! and `record!`, which declares a type and its JSON form in one place.
 //! Never absorbs: text, which is `decode.rs` and `encode.rs`.
 //! A number is an `f64`, so an integer travels exactly only within
@@ -177,86 +178,167 @@ tuple!(3; A 0, B 1, C 2);
 tuple!(4; A 0, B 1, C 2, D 3);
 
 /// Implements [`Wire`] for a struct with named fields, as an object with
-/// one key per field. Reading refuses a key the struct does not have; a
-/// missing key is refused unless the field is an `Option`. An explicit
-/// `null` is still read by the field's `from_value` implementation. A
-/// [`Mismatch`] in a field names that field.
+/// one key per field. The key is the field's name, or the text after `as`.
+/// Give each field its own key: this is not checked. Reading refuses a key
+/// the struct does not have; a missing key is refused unless the field is an
+/// `Option`. An explicit `null` is still read by the field's `from_value`
+/// implementation. A [`Mismatch`] in a field names that field, as the type
+/// names it.
 ///
 /// ```ignore
 /// struct Point { x: f64, y: f64 }
-/// json::wire_struct!(Point { x, y });
+/// json::wire_struct!(Point { x, y as "Y" });
 /// ```
 #[macro_export]
 macro_rules! wire_struct {
-    ($ty:ident { $($field:ident),* $(,)? }) => {
+    // The key of a field.
+    (@key $field:ident) => {
+        stringify!($field)
+    };
+    (@key $field:ident $key:literal) => {
+        $key
+    };
+    // Reads the object `$value` as `$make { fields }`, for a struct or for a
+    // variant with named fields. `$name` is what an error calls it.
+    (@read $value:ident, [$($make:tt)+], [$($name:tt)+], { $($field:ident $(as $key:literal)?),* }) => {{
+        const FIELDS: &[&str] = &[$($crate::wire_struct!(@key $field $($key)?)),*];
+        let $crate::Value::Object(entries) = $value else {
+            return Err($crate::Mismatch::new(concat!("expected an object for ", $($name)+)));
+        };
+        if entries.iter().any(|(key, _)| !FIELDS.contains(&key.as_str())) {
+            return Err($crate::Mismatch::new(concat!("a key that ", $($name)+, " does not have")));
+        }
+        Ok($($make)+ { $($field: match $value.get($crate::wire_struct!(@key $field $($key)?)) {
+            Some(present) => $crate::Wire::from_value(present),
+            None => $crate::Wire::from_missing(),
+        }.map_err(|m: $crate::Mismatch| m.in_field(stringify!($field)))?,)* })
+    }};
+    ($ty:ident { $($field:ident $(as $key:literal)?),* $(,)? }) => {
         impl $crate::Wire for $ty {
             fn to_value(&self) -> $crate::Value {
-                $crate::Value::Object(vec![$((stringify!($field).to_string(), $crate::Wire::to_value(&self.$field))),*])
+                $crate::Value::Object(vec![$((
+                    $crate::wire_struct!(@key $field $($key)?).to_string(),
+                    $crate::Wire::to_value(&self.$field),
+                )),*])
             }
             fn from_value(value: &$crate::Value) -> Result<Self, $crate::Mismatch> {
-                const FIELDS: &[&str] = &[$(stringify!($field)),*];
-                let $crate::Value::Object(entries) = value else {
-                    return Err($crate::Mismatch::new(concat!("expected an object for ", stringify!($ty))));
-                };
-                if entries.iter().any(|(key, _)| !FIELDS.contains(&key.as_str())) {
-                    return Err($crate::Mismatch::new(concat!("a key that ", stringify!($ty), " does not have")));
-                }
-                Ok($ty { $($field: match value.get(stringify!($field)) {
-                    Some(present) => $crate::Wire::from_value(present),
-                    None => $crate::Wire::from_missing(),
-                }.map_err(|m: $crate::Mismatch| m.in_field(stringify!($field)))?,)* })
+                $crate::wire_struct!(@read value, [$ty], [stringify!($ty)], { $($field $(as $key)?),* })
             }
         }
     };
 }
 
-/// Implements [`Wire`] for an enum whose variants carry nothing, as the
-/// variant's name.
+/// Implements [`Wire`] for an enum. A variant that carries nothing is its
+/// name, `"Dot"`. A variant with one value is `{"Circle": value}`, and one
+/// with named fields is `{"Rect": {"w": 1, "h": 2}}`, whose fields follow
+/// the rules of [`wire_struct!`](crate::wire_struct), `as` too. A variant
+/// with more than one unnamed value is not supported: give it one tuple.
 ///
 /// ```ignore
-/// enum Overflow { TooLarge, NotANumber }
-/// json::wire_enum!(Overflow { TooLarge, NotANumber });
+/// enum Shape { Dot, Circle(f64), Line((f64, f64)), Rect { w: f64, h: f64 } }
+/// json::wire_enum!(Shape { Dot, Circle(f64), Line((f64, f64)), Rect { w, h as "height" } });
 /// ```
 #[macro_export]
 macro_rules! wire_enum {
-    ($ty:ident { $($variant:ident),* $(,)? }) => {
+    // Sorts the variants by their shape, one at a time, into three lists.
+    (@sort $ty:ident [$($unit:tt)*] [$($one:tt)*] [$($named:tt)*] $variant:ident; $($rest:tt)*) => {
+        $crate::wire_enum!(@sort $ty [$($unit)* $variant] [$($one)*] [$($named)*] $($rest)*);
+    };
+    (@sort $ty:ident [$($unit:tt)*] [$($one:tt)*] [$($named:tt)*] $variant:ident ($vty:ty); $($rest:tt)*) => {
+        $crate::wire_enum!(@sort $ty [$($unit)*] [$($one)* $variant($vty)] [$($named)*] $($rest)*);
+    };
+    (@sort $ty:ident [$($unit:tt)*] [$($one:tt)*] [$($named:tt)*] $variant:ident { $($fields:tt)* }; $($rest:tt)*) => {
+        $crate::wire_enum!(@sort $ty [$($unit)*] [$($one)*] [$($named)* $variant { $($fields)* }] $($rest)*);
+    };
+    (@sort $ty:ident
+        [$($unit:ident)*]
+        [$($one:ident($vty:ty))*]
+        [$($named:ident { $($field:ident $(as $key:literal)?),+ })*]
+    ) => {
         impl $crate::Wire for $ty {
             fn to_value(&self) -> $crate::Value {
-                let name = match self { $($ty::$variant => stringify!($variant)),* };
-                $crate::Value::String(name.to_string())
+                match self {
+                    $($ty::$unit => $crate::Value::String(stringify!($unit).to_string()),)*
+                    $($ty::$one(value) => $crate::Value::Object(vec![(
+                        stringify!($one).to_string(),
+                        $crate::Wire::to_value(value),
+                    )]),)*
+                    $($ty::$named { $($field),+ } => $crate::Value::Object(vec![(
+                        stringify!($named).to_string(),
+                        $crate::Value::Object(vec![$((
+                            $crate::wire_struct!(@key $field $($key)?).to_string(),
+                            $crate::Wire::to_value($field),
+                        )),+]),
+                    )]),)*
+                }
             }
             fn from_value(value: &$crate::Value) -> Result<Self, $crate::Mismatch> {
-                match value.as_str() {
-                    $(Some(stringify!($variant)) => Ok($ty::$variant),)*
-                    _ => Err($crate::Mismatch::new(concat!("not a variant of ", stringify!($ty)))),
+                let unknown = $crate::Mismatch::new(concat!("not a variant of ", stringify!($ty)));
+                match value {
+                    $crate::Value::String(name) => match name.as_str() {
+                        $(stringify!($unit) => Ok($ty::$unit),)*
+                        _ => Err(unknown),
+                    },
+                    // Exactly one key, which names the variant.
+                    $crate::Value::Object(entries) => match entries.as_slice() {
+                        [(name, _inner)] => match name.as_str() {
+                            $(stringify!($one) => Ok($ty::$one(<$vty as $crate::Wire>::from_value(_inner)?)),)*
+                            $(stringify!($named) => $crate::wire_struct!(
+                                @read _inner,
+                                [$ty::$named],
+                                [stringify!($ty), "::", stringify!($named)],
+                                { $($field $(as $key)?),+ }
+                            ),)*
+                            _ => Err(unknown),
+                        },
+                        _ => Err(unknown),
+                    },
+                    _ => Err(unknown),
                 }
             }
         }
     };
+    ($ty:ident {
+        $($variant:ident $(($vty:ty))? $({ $($field:ident $(as $key:literal)?),+ $(,)? })?),* $(,)?
+    }) => {
+        $crate::wire_enum!(@sort $ty [] [] [] $($variant $(($vty))? $({ $($field $(as $key)?),+ })?;)*);
+    };
 }
 
-/// Declares a struct with named fields, or an enum whose variants carry
-/// nothing, and implements [`Wire`] for it, so the type and its JSON form
-/// cannot drift apart. Attributes and visibility pass through unchanged.
+/// Declares a struct with named fields, or an enum, and implements [`Wire`]
+/// for it, so the type and its JSON form cannot drift apart. Attributes and
+/// visibility pass through unchanged. `as` after a field's type gives its key
+/// in JSON. The forms are those of [`wire_struct!`](crate::wire_struct) and
+/// [`wire_enum!`](crate::wire_enum).
 ///
 /// ```ignore
 /// json::record! {
 ///     #[derive(Debug, PartialEq)]
-///     pub struct Point { pub x: f64, pub y: f64, label: Option<String> }
+///     pub struct Point { pub x: f64, pub y: f64, label: Option<String> as "Label" }
 /// }
 /// json::record! {
-///     pub enum Shape { Dot, Line }
+///     pub enum Shape { Dot, Circle(f64), Rect { w: f64, h: f64 as "height" } }
 /// }
 /// ```
 #[macro_export]
 macro_rules! record {
-    ($(#[$meta:meta])* $vis:vis struct $ty:ident { $($(#[$fmeta:meta])* $fvis:vis $field:ident : $fty:ty),* $(,)? }) => {
+    ($(#[$meta:meta])* $vis:vis struct $ty:ident {
+        $($(#[$fmeta:meta])* $fvis:vis $field:ident : $fty:ty $(as $key:literal)?),* $(,)?
+    }) => {
         $(#[$meta])* $vis struct $ty { $($(#[$fmeta])* $fvis $field: $fty),* }
-        $crate::wire_struct!($ty { $($field),* });
+        $crate::wire_struct!($ty { $($field $(as $key)?),* });
     };
-    ($(#[$meta:meta])* $vis:vis enum $ty:ident { $($(#[$vmeta:meta])* $variant:ident),* $(,)? }) => {
-        $(#[$meta])* $vis enum $ty { $($(#[$vmeta])* $variant),* }
-        $crate::wire_enum!($ty { $($variant),* });
+    ($(#[$meta:meta])* $vis:vis enum $ty:ident {
+        $(
+            $(#[$vmeta:meta])* $variant:ident
+            $(($vty:ty))?
+            $({ $($(#[$fmeta:meta])* $field:ident : $fty:ty $(as $key:literal)?),+ $(,)? })?
+        ),* $(,)?
+    }) => {
+        $(#[$meta])* $vis enum $ty {
+            $($(#[$vmeta])* $variant $(($vty))? $({ $($(#[$fmeta])* $field: $fty),+ })?),*
+        }
+        $crate::wire_enum!($ty { $($variant $(($vty))? $({ $($field $(as $key)?),+ })?),* });
     };
 }
 

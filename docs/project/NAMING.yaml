@@ -20,6 +20,7 @@ rust_names:
 words:
   - {"word": "antt", "meaning": "AnTT, the upstream checker of Rattle proofs"}
   - {"word": "app", "meaning": "An application"}
+  - {"word": "args", "meaning": "Command-line arguments, as in Rust's std::env::args"}
   - {"word": "assets", "meaning": "Static files an app serves"}
   - {"word": "auth", "meaning": "Authentication"}
   - {"word": "aws", "meaning": "Amazon Web Services, a cloud"}

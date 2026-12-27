@@ -59,6 +59,7 @@ CRATES=(
   "json:json:"
   "csv:csv:"
   "toml:toml:"
+  "args:args:"
   "ui-web:ui_web:ui,ui_state,json"
   "ui-desktop:ui_desktop:foreign,ui,ui_state,json,ui_web"
   "crypto:crypto:foreign"

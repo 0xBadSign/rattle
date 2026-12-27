@@ -1623,8 +1623,8 @@ rows:
     rust: "std::env, clap"
     rattle: "Yes"
     origin: upstream
-    evidence: [rattle/library/std/src/env.rt, rattle/library/std/src/env]
-    reason: "std::env reads variables and arguments; there is no argument-parser library yet."
+    evidence: [rattle/library/std/src/env.rt, rattle/library/std/src/env, stack/args]
+    reason: "std::env reads variables and arguments; stack/args parses the arguments."
   - id: backend-jobs
     area: backend
     feature: "Background jobs and scheduled tasks"

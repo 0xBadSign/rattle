@@ -16,9 +16,9 @@
 //! whole document. What all operations together may cost is bounded too, by
 //! `MAX_WORK`: a short operation can move a large value again and again.
 
-use crate::decode::MAX_DEPTH;
 use crate::pointer;
 use crate::Value;
+use crate::MAX_DEPTH;
 use std::collections::BTreeMap;
 
 /// The most nodes `apply` will build in one document.

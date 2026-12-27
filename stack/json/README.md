@@ -21,7 +21,7 @@ let text = json::encode(&value); // {"name":"rattle","stars":5}
 
 ## Your own types
 
-`json::record!` declares a struct or a plain enum and its JSON form in one place, so the two cannot drift apart. `to_string` and `from_str` then write and read it.
+`json::record!` declares a struct or an enum and its JSON form in one place, so the two cannot drift apart. `to_string` and `from_str` then write and read it.
 
 ```rust
 json::record! {
@@ -41,10 +41,39 @@ let back: Pin = json::from_str(&text)?;
 | A key the type does not have is refused | A typo in a field name fails loudly instead of being dropped |
 | A missing key is refused unless the field is an `Option<T>`; an explicit `null` is read normally | Optional fields stay optional, required ones stay required |
 | An integer must be whole and fit its type, within ±2^53 | A number is never silently rounded or wrapped |
-| An enum is its variant's name, spelled exactly | `"park"` is not `Park` |
-| A `Mismatch` names the innermost field it is about, and never anything from the text | You can tell which field to fix, and may show the error to whoever sent the text |
+| A variant that carries nothing is its name, spelled exactly | `"park"` is not `Park` |
+| A variant with data is an object with one key, the variant's name | The common form, `{"Variant": value}` |
+| A `Mismatch` names the innermost field it is about, by its name in the type, and never anything from the text | You can tell which field to fix, and may show the error to whoever sent the text |
 
 For a type declared somewhere else, `json::wire_struct!(Ty { fields })` and `json::wire_enum!(Ty { variants })` add the same JSON form to it.
+
+### Another name in JSON
+
+Write `as "key"` after a field to use that key in JSON, both ways. The name in the type is then not accepted. Give each field its own key: the macro does not check this.
+
+```rust
+json::record! {
+    pub struct Account { pub user_id: u32 as "userId", pub active: bool }
+}
+// {"userId":7,"active":true}
+
+json::wire_struct!(Token { kind as "type" }); // for a type declared somewhere else
+```
+
+### Enums with data
+
+```rust
+json::record! {
+    pub enum Shape {
+        Dot,                                      // "Dot"
+        Circle(f64),                              // {"Circle":1.5}
+        Line((f64, f64)),                         // {"Line":[1,2]}
+        Rect { width: f64, height: f64 as "h" },  // {"Rect":{"width":1,"h":2}}
+    }
+}
+```
+
+The fields of a variant follow the same rules as the fields of a struct. A variant with two or more unnamed values, such as `Line(f64, f64)`, is not supported: give it one tuple, as above. `wire_enum!` takes the type of a single value and the names of named fields: `json::wire_enum!(Shape { Dot, Circle(f64), Line((f64, f64)), Rect { width, height as "h" } })`.
 
 ## Finding and changing a value
 

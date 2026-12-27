@@ -12,11 +12,13 @@ The libraries for building apps in Rattle: front end, back end and cloud side. E
 | A page in a browser, a terminal or a desktop window (macOS only for now) | `ui` and `ui-state`, then one renderer: `ui-web`, `ui-terminal` or `ui-desktop` |
 | Storage | `db` (one file), `postgres`, `redis`, `migrate`; `json`, `csv`, `toml` for formats |
 | Cryptography | `crypto`, `tls`, `x509`. Read what `crypto` says about its proofs first |
-| Command-line tools | `cargo-rattle` (packages), `app`, `docs`, `lsp`, `bindgen`, `cbindgen` |
+| Command-line tools | `args` (command-line arguments), `cargo-rattle` (packages), `app`, `docs`, `lsp`, `bindgen`, `cbindgen` |
 
 Every crate below has a README. The table lists each one with the crates it uses.
 
 **New here? Start with [`GUIDE.md`](GUIDE.md):** it builds a small app with a page, a JSON API, a form, a login and PostgreSQL, and runs it with `rustc` and with Rattle in under an hour.
+
+**Putting a server online?** [`PRODUCTION.md`](PRODUCTION.md) covers the build, HTTPS, logs and metrics, stopping, data and deploy files, and says what is not tested.
 
 | Crate | What it is | Uses |
 |---|---|---|
@@ -32,6 +34,7 @@ Every crate below has a README. The table lists each one with the crates it uses
 | [`csv`](csv/README.md) | CSV (RFC 4180) reading and writing in plain Rust, pure with no I/O: a reader over bytes that may arrive in any split, quoted fields with commas, quotes and line breaks, CRLF and LF, a configurable delimiter, an optional header row with lookup by name, limits on the field size, the fields per record and the records, and a writer whose formula guard neutralises spreadsheet formula injection | |
 | [`toml`](toml/README.md) | TOML 1.0 reader for configuration files: tables, arrays of tables, inline tables, arrays, all four string forms, integers in four bases with underscores, floats with inf and nan, booleans, and offset and local date-times kept as their text after validation | |
 | [`ui-terminal`](ui-terminal/README.md) | Terminal renderer for `ui-state` apps: layout, form controls, keyboard and mouse | `ui`, `ui-state` |
+| [`args`](args/README.md) | Command-line arguments: flags, options with values, grouped short flags, positionals, `--`, subcommands, required and repeated arguments, a `--help` text and errors that name the bad argument | |
 | [`ui-web`](ui-web/README.md) | Browser renderer for WebAssembly apps, with a counter and a size check | `ui`, `ui-state`, `json` |
 | [`server`](server/README.md) | The socket: many requests per connection, through `http`, handed over after a `101`, and a `Transport` seam for carrying a connection another way than plain TCP, and HTTP/2, with prior knowledge on the same port or on a connection that a transport says speaks it (ALPN `h2` over TLS); `serve_async` keeps thousands of connections on a few threads with `runtime`, HTTP/1.1 only | `http`, `http2`, `runtime` |
 | [`https`](https/README.md) | HTTPS for `server`: a certificate chain and a P-256 key from PEM files, served with TLS 1.3 by `https::serve` (X25519MLKEM768 where the client has it), HTTP/2 or HTTP/1.1 by ALPN; tested against `openssl s_client` and `curl`, not proved | `http`, `crypto`, `tls`, `server` |

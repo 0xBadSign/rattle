@@ -45,6 +45,109 @@ crate::record! {
     pub struct Site { pub latitude: f64, pub panels: Vec<Panel>, pub spare: Option<Panel>, pub albedo: Option<f64> }
 }
 
+crate::record! {
+    #[derive(Debug, PartialEq)]
+    pub struct Account {
+        pub user_id: u32 as "userId",
+        pub nick_name: Option<String> as "nickName",
+        pub active: bool,
+    }
+}
+
+crate::record! {
+    #[derive(Debug, PartialEq)]
+    pub enum Shape {
+        Dot,
+        /// One value.
+        Circle(f64),
+        Line((f64, f64)),
+        Rect { width: f64, height: Option<f64> as "Height" },
+        Group(Vec<Shape>),
+    }
+}
+
+/// Declared without `record!`.
+#[derive(Debug, PartialEq)]
+enum Reply {
+    Empty,
+    Count(u8),
+    Named { first_name: String },
+}
+crate::wire_enum!(Reply { Empty, Count(u8), Named { first_name as "firstName", }, });
+
+#[derive(Debug, PartialEq)]
+struct Token {
+    kind: String,
+}
+crate::wire_struct!(Token { kind as "type" });
+
+#[test]
+fn a_renamed_field_uses_its_key_both_ways() {
+    let account = Account { user_id: 7, nick_name: Some("Bo".into()), active: true };
+    let text = r#"{"userId":7,"nickName":"Bo","active":true}"#;
+    assert_eq!(to_string(&account), text);
+    assert_eq!(from_str::<Account>(text), Ok(account));
+    assert_eq!(
+        from_str::<Account>(r#"{"userId":7,"active":true}"#),
+        Ok(Account { user_id: 7, nick_name: None, active: true }),
+    );
+    // The name in the type is not a key.
+    assert_eq!(
+        from_str::<Account>(r#"{"user_id":7,"active":true}"#),
+        Err(Unreadable::Shape(Mismatch::new("a key that Account does not have"))),
+    );
+    // A mismatch names the field as the type does.
+    assert_eq!(
+        from_str::<Account>(r#"{"active":true}"#),
+        Err(Unreadable::Shape(Mismatch::new("missing field").in_field("user_id"))),
+    );
+    let token = Token { kind: "a".into() };
+    assert_eq!(to_string(&token), r#"{"type":"a"}"#);
+    assert_eq!(from_str::<Token>(r#"{"type":"a"}"#), Ok(token));
+}
+
+#[test]
+fn an_enum_with_data_is_written_and_read_back() {
+    for (shape, text) in [
+        (Shape::Dot, r#""Dot""#),
+        (Shape::Circle(1.5), r#"{"Circle":1.5}"#),
+        (Shape::Line((1.0, 2.0)), r#"{"Line":[1,2]}"#),
+        (Shape::Rect { width: 1.0, height: Some(2.0) }, r#"{"Rect":{"width":1,"Height":2}}"#),
+        (Shape::Group(vec![Shape::Dot, Shape::Circle(2.0)]), r#"{"Group":["Dot",{"Circle":2}]}"#),
+    ] {
+        assert_eq!(to_string(&shape), text);
+        assert_eq!(from_str::<Shape>(text), Ok(shape), "{text}");
+    }
+    assert_eq!(from_str::<Shape>(r#"{"Rect":{"width":1}}"#), Ok(Shape::Rect { width: 1.0, height: None }));
+    for (reply, text) in [
+        (Reply::Empty, r#""Empty""#),
+        (Reply::Count(3), r#"{"Count":3}"#),
+        (Reply::Named { first_name: "Al".into() }, r#"{"Named":{"firstName":"Al"}}"#),
+    ] {
+        assert_eq!(to_string(&reply), text);
+        assert_eq!(from_str::<Reply>(text), Ok(reply), "{text}");
+    }
+}
+
+#[test]
+fn an_enum_refuses_other_shapes() {
+    for (text, why, field) in [
+        ("1", "not a variant of Shape", None),
+        ("{}", "not a variant of Shape", None),
+        (r#""Circle""#, "not a variant of Shape", None),
+        (r#"{"Dot":null}"#, "not a variant of Shape", None),
+        (r#"{"secret":1}"#, "not a variant of Shape", None),
+        (r#"{"Circle":1,"Line":[1,2]}"#, "not a variant of Shape", None),
+        (r#"{"Circle":"1"}"#, "expected a number", None),
+        (r#"{"Rect":1}"#, "expected an object for Shape::Rect", None),
+        (r#"{"Rect":{"width":1,"secret":2}}"#, "a key that Shape::Rect does not have", None),
+        (r#"{"Rect":{}}"#, "missing field", Some("width")),
+        (r#"{"Rect":{"width":1,"Height":"2"}}"#, "expected a number", Some("height")),
+    ] {
+        assert_eq!(from_str::<Shape>(text), Err(Unreadable::Shape(Mismatch { why, field })), "{text}");
+    }
+}
+
 fn pin() -> Pin {
     Pin { label: "Elm".into(), at: (1.5, -2.0), count: 3, note: None, kind: Kind::Park }
 }

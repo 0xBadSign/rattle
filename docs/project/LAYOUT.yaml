@@ -42,6 +42,7 @@ root:
 # Non-crate folders (stack/cargo-rattle/, stack/cloud/) are not listed here.
 stack_crates:
   - app
+  - args
   - assets
   - auth
   - aws
