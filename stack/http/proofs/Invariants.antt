@@ -8,7 +8,9 @@ from Rattle.head.specs.Host use is_address_byte, is_name_byte
 from Rattle.head.specs.Scan use Scanned
 from Rattle.head.specs.Trim use Backed
 from Rattle.head.specs.Boundary use Searched
-from RattleGenerated.Prelude use length, ◌-◌
+from RattleGenerated.Prelude use List, length, ℕ, ◌-◌
+from RattleOwnership.References use MutValue, RefValue
+from Rattle.head.types use Line
 -- the imports above
 
 abbrev pub tchar_end {𝓁} : tchar_end-given {𝓁, _}
@@ -56,11 +58,13 @@ digits_end = record {
 abbrev pub number_from {𝓁} : number_from-given {𝓁, _}
 number_from = record {
   loop-i = λ now. Carried now.text.now now.at now.end now.acc now.i now.n;
+  loop-i-measure = λ now. now.end - now.i;
 }
 
 abbrev pub blank_start {𝓁} : blank_start-given {𝓁, _}
 blank_start = record {
   loop-end = λ now. Backed is_blank now.text.now now.end;
+  loop-end-measure = λ now. now.end;
 }
 
 abbrev pub find_end {𝓁} : find_end-given {𝓁, _}
@@ -70,3 +74,22 @@ find_end = record {
   loop-rest-2 = λ now. Searched now.text.now now.from now.rest.now (length now.text.now - length now.rest.now);
   loop-rest-2-measure = λ now. length now.rest;
 }
+
+-- What gets smaller in each call that a function makes to itself.
+abbrev pub field_lines-size {𝓁} : RefValue (List ℕ) → ℕ → ℕ → ℕ → MutValue (List Line) → ℕ
+field_lines-size text at most limit fields = most
+
+abbrev pub no_host-size {𝓁} : RefValue (List ℕ) → RefValue (List Line) → ℕ
+no_host-size text fields = length fields.now
+
+abbrev pub host_rule-size {𝓁} : RefValue (List ℕ) → ℕ → ℕ → RefValue (List Line) → ℕ
+host_rule-size text major minor fields = length fields.now
+
+abbrev pub ci_eq-size {𝓁} : RefValue (List ℕ) → ℕ → ℕ → RefValue (List ℕ) → ℕ → ℕ
+ci_eq-size text at end lit k = end - at
+
+abbrev pub content_length-size {𝓁} : RefValue (List ℕ) → RefValue (List Line) → ℕ
+content_length-size text fields = length fields.now
+
+abbrev pub coding_state-size {𝓁} : RefValue (List ℕ) → RefValue (List Line) → ℕ
+coding_state-size text fields = length fields.now
