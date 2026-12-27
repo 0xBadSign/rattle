@@ -270,6 +270,51 @@ fn keeps_apart_what_shares_a_location() {
     assert_eq!(values(&errors), [Some("a = 4"), None, Some("b = 9")], "{errors:#?}");
 }
 
+/// The second run repeats the errors in an author's files. None may take another's place.
+#[test]
+fn keeps_the_errors_of_a_file_apart() {
+    let proofs = "from Host.names use ℕ, true, ◌≤◌
+wrong : ℕ
+wrong = true
+
+short : (a : ℕ) → a ≤ 4 → a ≤ 3
+short a small = grind_qf
+";
+    let mut project = Project::default();
+    add_logic(&mut project);
+    let mut files = Files::default();
+    files.add("Lib.antt", proofs, 5);
+    project.add_files(&path(&["Host", "proofs"]), files);
+    let claim = goal("a : ℕ", "; small : args.a ≤ shut 4", "known.args.a ≤ 3");
+    add_calls(&mut project, &[&claim], true);
+
+    let errors = errors_of(project, "written");
+    assert_eq!(values(&errors), [Some("a = 4"), None, Some("a = 4")], "{errors:#?}");
+    assert!(errors[1].message().contains("true"), "{errors:#?}");
+}
+
+/// With `shut` unfolded, the first of these goals is proved. The values of the second are not for the first.
+#[test]
+fn keeps_two_errors_of_one_definition() {
+    let claim = goal("a : ℕ", "; small : args.a ≤ shut 4", "(known.args.a ≤ 4) × (known.args.a ≤ 3)");
+    let call = || Term::tactic("grind_qf", Fields::default());
+    let mut project = Project::default();
+    add_logic(&mut project);
+    let names = path(&["Host", "names"]);
+    let mut calls = Module::default();
+    calls.open(names.clone());
+    calls.unfold_for_values(names, "shut");
+    let ty = Term::snippet(&claim, 0, NO_LOCATION, "");
+    calls.define("both", ty, Term::lambda("known", Term::pair(call(), call())), true, 0);
+    project.add_module(&path(&["Host", "calls"]), calls);
+
+    let errors = errors_of(project, "both");
+    assert_eq!(values(&errors), [None, None], "{errors:#?}");
+    for (error, goal) in errors.iter().zip(["known.args.a ≤ 4", "known.args.a ≤ 3"]) {
+        assert!(error.message().contains(goal), "{errors:#?}");
+    }
+}
+
 /// antt computes nothing with `shut` until it unfolds.
 #[test]
 fn unfolds_only_to_look_for_values() {

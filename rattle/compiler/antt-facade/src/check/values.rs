@@ -72,12 +72,23 @@ pub(super) fn find(
         return;
     }
 
-    // Definitions may share a location, but no handle.
-    let found = attempt.errors(&project).into_iter().filter(Error::has_values);
-    let mut found = HashMap::<_, _>::from_iter(found.map(|it| (it.handle(), it)));
+    // Several errors of one place can't be told apart: more unfolded may prove one of them and leave the rest.
+    let mut told_first = HashMap::<_, usize>::new();
+    errors.iter().filter_map(Error::place).for_each(|it| *told_first.entry(it).or_default() += 1);
+    let mut found = HashMap::<_, Vec<_>>::new();
+    for error in attempt.errors(&project) {
+        if let Some(place) = error.place() {
+            found.entry(place).or_default().push(error);
+        }
+    }
     for error in errors.iter_mut().filter(|it| is_without_values(it)) {
-        if let Some(it) = found.remove(&error.handle()) {
-            *error = it;
+        let Some(place) = error.place().filter(|it| told_first[it] == 1) else {
+            continue;
+        };
+        if let Some([it]) = found.get(&place).map(Vec::as_slice)
+            && it.has_values()
+        {
+            *error = it.clone();
         }
     }
 }

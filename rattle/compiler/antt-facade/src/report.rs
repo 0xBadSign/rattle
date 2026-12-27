@@ -119,8 +119,9 @@ impl Error {
         &self.message
     }
 
-    pub(crate) fn handle(&self) -> Option<u32> {
-        self.handle
+    /// Where it is in what the host generated. Definitions may share a location, but no place.
+    pub(crate) fn place(&self) -> Option<(u32, Option<Range<u32>>)> {
+        Some((self.handle?, self.range.clone()))
     }
 
     /// The same for errors that tell an author the same.
