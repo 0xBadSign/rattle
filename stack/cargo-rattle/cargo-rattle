@@ -13284,14 +13284,15 @@ class JsonReport:
 # A tactic that gives up says nothing here, and neither does a goal with no values.
 
 _BB_CHECKED = "all that is known holds, and the goal fails, at "  # antt-facade/src/values.rs prints it
-_BB_CHECKED_NAME = re.compile(r"usize::BITS|[^\W\d][\w'-]*(?:\.[^\W\d][\w'-]*|\.\d+|\[\d+\])*(?:\.len\(\))?")
-_BB_KNOWN = re.compile(r"(?<![\w.])known\.([\w'-]+(?:\.[\w'-]+)+)")
+# A name that a macro gives has a `!` at its end, or `!2` if it is the second (proving/derivation/README.md).
+_BB_CHECKED_NAME = re.compile(r"usize::BITS|[^\W\d][\w'!-]*(?:\.[^\W\d][\w'!-]*|\.\d+|\[\d+\])*(?:\.len\(\))?")
+_BB_KNOWN = re.compile(r"(?<![\w.])known\.([\w'!-]+(?:\.[\w'!-]+)+)")
 _BB_PART = re.compile(r"\.len\(\)$|\[\d+\]$")  # what is told of a list
 _BB_MARKS = ("The hypotheses hold, and the goal fails", "All of that holds, and the goal fails",
              "All of that holds, and it fails", "All of that holds, and the part fails")
 _BB_PAIR = re.compile(r"`([^`]+)` = (`[^`]+`|-?\d+)")
 _BB_TAKE = re.compile(r"^Take `")
-_BB_LENGTH = re.compile(r"^length(?:_in)? (?:\{[^}]*\} ℕ )?known\.args\.(\w+)\.now$")
+_BB_LENGTH = re.compile(r"^length(?:_in)? (?:\{[^}]*\} ℕ )?known\.args\.([\w!]+)\.now$")
 _BB_NEGSUC = re.compile(r"^(?:\w+\.)*(?:Integer\.)?negsuc (\d+)$")
 _BB_POS = re.compile(r"^(?:\w+\.)*(?:Integer\.)?pos (\d+)$")
 _BB_CAVEAT = (("It left out", "the tactic left out facts that these values may break"),
@@ -13327,7 +13328,7 @@ def _bb_name(term):
     if not term.startswith("known."):
         return None
     path = term[len("known."):]
-    if not re.fullmatch(r"[\w.'-]+", path):
+    if not re.fullmatch(r"[\w.'!-]+", path):
         return None
     parts = path.split(".")
     if parts[0] == "args" and len(parts) in (2, 3):
@@ -13446,7 +13447,7 @@ class _BBUnknown(Exception):
     pass
 
 
-_BB_TOKEN = re.compile(r"\s*(\d+|[^\W\d]\w*(?:\.[^\W\d]\w*)*|≡|≢|≤|≥|<|>|\+|-|\*|/|%|\^|×|⊎|→|\(|\))")
+_BB_TOKEN = re.compile(r"\s*(\d+|[^\W\d][\w!]*(?:\.[^\W\d][\w!]*)*|≡|≢|≤|≥|<|>|\+|-|\*|/|%|\^|×|⊎|→|\(|\))")
 
 
 def _bb_tokens(text):
@@ -13607,7 +13608,7 @@ def _bb_claim(message, values, notes):
             return None
     except (_BBUnknown, RecursionError, OverflowError):
         return None
-    put = lambda what: re.sub(r"args\.[^\W\d]\w*(?:\.[^\W\d]\w*)*", lambda m: str(what[m.group(0)]), message)
+    put = lambda what: re.sub(r"args\.[^\W\d][\w!]*(?:\.[^\W\d][\w!]*)*", lambda m: str(what[m.group(0)]), message)
     return {"claim": put(said), "numbers": put(env)}
 
 
@@ -13820,6 +13821,8 @@ class BrokenBy:
             sig = _bb_signature(self.lines_from(file, declaration_at["line"]))
         if sig is None or sig[0] != function or crate is None:
             return None
+        if any(g == "arg" and "!" in n for _, n, g, _ in values):
+            return None  # a parameter that a macro names is not the one of that name in the source
         name, params, result = sig
         known = {}
         for _, n, g, v in values:

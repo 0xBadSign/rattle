@@ -1196,7 +1196,7 @@ CONTROLS = [
     ('stack/cargo-rattle/cargo-rattle', '_BB_RUNS_MOST = 4 ', '_BB_RUNS_MOST = 400 ',
      'test_broken_by', 'test_only_a_few_different_calls_are_built'),
     ('stack/cargo-rattle/cargo-rattle', '        if _BBParser(message, env).top() is not False:\n            return None', '        if _BBParser(message, env).top() is not True:\n            return None',
-     'test_broken_by', ('test_a_claim_about_a_parameter_that_is_said_with_its_path_is_computed', 'test_a_field_of_a_parameter_called_args_is_not_taken_for_another_parameter', 'test_a_goal_about_a_parameter_behind_a_reference_is_computed', 'test_a_goal_has_its_values_by_name_and_the_line_that_human_prints', 'test_the_values_are_the_users_names_in_the_order_of_the_parameters')),
+     'test_broken_by', ('test_a_claim_about_a_parameter_that_is_said_with_its_path_is_computed', 'test_a_field_of_a_parameter_called_args_is_not_taken_for_another_parameter', 'test_a_goal_about_a_parameter_behind_a_reference_is_computed', 'test_a_goal_has_its_values_by_name_and_the_line_that_human_prints', 'test_a_name_that_a_macro_gives_is_kept_with_its_mark', 'test_the_values_are_the_users_names_in_the_order_of_the_parameters')),
     ('stack/cargo-rattle/cargo-rattle', '            where = a + 1\n            if _BLOCK_PLACE.match', '            where = a + 1\n            if False and _BLOCK_PLACE.match',
      'test_broken_by', 'test_a_line_stands_under_the_place_of_the_function_and_the_compilers_text_is_kept'),
     ('stack/cargo-rattle/cargo-rattle', '        if entry["caveat"]:\n            text += " (%s)" % entry["caveat"]', '        if False:\n            pass',
@@ -1215,6 +1215,8 @@ CONTROLS = [
      'test_broken_by', 'test_the_group_of_a_value_goes_by_the_tactics_own_term'),
     ('stack/cargo-rattle/cargo-rattle', '                path = name\n', '                pass\n',
      'test_broken_by', 'test_a_claim_about_a_parameter_that_is_said_with_its_path_is_computed'),
+    ('stack/cargo-rattle/cargo-rattle', '        if any(g == "arg" and "!" in n for _, n, g, _ in values):\n            return None', '        if False:\n            return None',
+     'test_broken_by', 'test_nothing_is_run_on_the_value_of_a_parameter_that_a_macro_names'),
     ('stack/cargo-rattle/cargo-rattle', ' and path not in terms and name in terms:', ':',
      'test_broken_by', 'test_a_field_of_a_parameter_called_args_is_not_taken_for_another_parameter'),
 

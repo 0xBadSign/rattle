@@ -355,12 +355,12 @@ error: `position` has goals that its tactic doesn't prove
       position-returns known = grind_qf
 
 error: `unknown` has goals that its tactic doesn't prove
-  --> src/lib.rt:28:1
+  --> src/lib.rt:30:1
    |
-28 | fn unknown() ensures { (i : ℕ) → i * i ≡ 2 → ⊥ } {}
+30 | fn unknown() ensures { (i : ℕ) → i * i ≡ 2 → ⊥ } {}
    | ^
       this-call : ThisCall
-    goal returns, line 28 : ⟦(i : ℕ) → i * i ≡ 2 → ⊥⟧ where result = { }
+    goal returns, line 30 : ⟦(i : ℕ) → i * i ≡ 2 → ⊥⟧ where result = { }
     if a goal is false, fix the code, its contract or an invariant
     otherwise answer each goal in proofs/, like this:
       from RattleGenerated.Prelude use ThisTarget
@@ -370,4 +370,25 @@ error: `unknown` has goals that its tactic doesn't prove
       -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
       unknown-returns known = grind_qf
 
-found 14 errors
+error: `declared` has goals that its tactic doesn't prove
+  --> src/lib.rt:29:1
+   |
+29 | declare!();
+   | ^^^^^^^^^^^
+      this-call : ThisCall
+      args : { count! : ℕ; }
+      ranges : { count! : args.count! < (2 ^ 8); }
+    goal overflow_add-result, line 29 : (args.count! + 1) < (2 ^ 8)
+      -- all that is known holds, and the goal fails, at count! = 255
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- Take `known.args.count!` = `255`: the hypotheses hold, and the goal fails, since `Prim.Native.Nat.◌<◌ (Prim.Native.Nat.◌+◌ known.args.count! 1) (Prim.Native.Nat.◌^◌ 2 8)` does not hold
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.app.crate.needs use declared-overflow_add-result-goal
+      pub declared-overflow_add-result {𝓁} : declared-overflow_add-result-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      declared-overflow_add-result known = grind_qf
+
+found 15 errors
