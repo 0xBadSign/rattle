@@ -715,7 +715,7 @@ fn emit_program(
             } else if key.id == RT_LOCALS_KEY {
                 bss_items.push((key, runtime::bytes_of_keys(is_linux), 8));
             } else if key.id == RT_LIMIT {
-                code_items.push((key, runtime::emit_limit(imports.len() as u32)));
+                code_items.push((key, runtime::emit_limit(base::checked::to_u32(imports.len()))));
                 for symbol in LIMIT_IMPORTS {
                     imports.push(DylibImport { symbol: String::from(symbol), ordinal: 1 });
                 }

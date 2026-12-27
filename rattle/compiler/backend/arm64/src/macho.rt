@@ -141,6 +141,10 @@ pub(crate) fn build_fixups(imports: &[DylibImport], data_seg_off: u64) -> Vec<u8
     //   seg_info_offset[4] = [0, 0, 20, 0]
     //   starts_in_segment (at offset 20; 22 bytes and 2 for each page): size, page_size=16384, ptr_format=6, seg_offset=data_seg_off, max_valid=0, page_count, page_start[..]=0
     let page_count = import_bytes(imports.len()) / PAGE_SIZE;
+    // The table of pages counts them in 16 bits.
+    if page_count > u16::MAX as u64 {
+        base::table_is_full();
+    }
     let mut starts = Vec::new();
     push_u32(&mut starts, 4);
     push_u32(&mut starts, 0);

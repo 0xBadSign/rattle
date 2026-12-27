@@ -1891,7 +1891,7 @@ impl Arm64Incremental {
                         bss_items.push((target, runtime::bytes_of_keys(is_linux), 8));
                     } else if rt_id == RT_LIMIT {
                         let eidx = ephemeral_code.len();
-                        ephemeral_code.push(encode_plain_stub(&runtime::emit_limit(imports.len() as u32))?);
+                        ephemeral_code.push(encode_plain_stub(&runtime::emit_limit(base::checked::to_u32(imports.len())))?);
                         code_items.push((target, CodeSource::Ephemeral(eidx)));
                         for symbol in LIMIT_IMPORTS {
                             imports.push(DylibImport { symbol: String::from(symbol), ordinal: 1 });

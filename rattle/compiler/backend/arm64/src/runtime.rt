@@ -3471,8 +3471,10 @@ pub fn emit_limit(first_import: u32) -> CodeBuf {
     b.cbnz(X0, known);
 
     b.bind(look_up);
-    for (i, (first, second)) in MOVED.into_iter().enumerate() {
-        b.emit(ldp_off(first, second, SP, 2 * i as i64));
+    let mut offset: i64 = 0;
+    for (first, second) in MOVED {
+        b.emit(ldp_off(first, second, SP, offset));
+        offset = offset.wrapping_add(2);
     }
     b.emit(add_imm(SP, SP, MOVED_BYTES));
     b.call_import(first_import);
@@ -3481,8 +3483,10 @@ pub fn emit_limit(first_import: u32) -> CodeBuf {
     b.call_import(first_import);
     b.call_import(first_import.wrapping_add(2));
     b.emit(sub_imm(SP, SP, MOVED_BYTES));
-    for (i, (first, second)) in MOVED.into_iter().enumerate() {
-        b.emit(stp_off(first, second, SP, 2 * i as i64));
+    let mut offset: i64 = 0;
+    for (first, second) in MOVED {
+        b.emit(stp_off(first, second, SP, offset));
+        offset = offset.wrapping_add(2);
     }
     b.emit(mov_reg(X20, LIMIT_REG));
     b.emit(mov_reg(X21, X0));
