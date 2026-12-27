@@ -40,8 +40,8 @@ and a fault, deadlock, missing or unknown outcome, or failed interpreter command
 | `differs` | different output or end, including a compiled program that hangs when rustc's finishes |
 | `crashed` | the compiler failed without refusing the program |
 | `refused` | Rattle says no to a program that rustc accepts. A gap in the dialect, counted apart |
-| `slow` | a build passed `--build-timeout` or the interpreter ran out of time or steps |
-| `generator` | rustc refused the program: a fault of `generate.py` |
+| `slow` | either build timed out, the reference program timed out, or the interpreter ran out of time or steps |
+| `generator` | rustc refused the program or the reference program ended abnormally |
 
 A seed that is not `same` is kept in `fuzz-out/seed-N/`: `p.rt`, `p.rs` and `report.txt`. The same seed gives the same program
 as long as `generate.py` is unchanged, so keep the files, not only the number.
@@ -132,12 +132,13 @@ faults. It says nothing about how many faults a Rattle release has.
   A refusal, build timeout, interpreter timeout or interpreter crash does not count as a difference.
 - `night.py` is for a machine of our own. It starts far above the seeds of `nightly-fuzz.yml`, builds every program plain,
   every second with `-O3` and every fourth also with `-O3 --whole-program`. It checks each chunk of eight seeds against
-  `run.py`'s final table. A seed that failed on rustc's side counts as `generator` instead of its scheduled builds and
-  interpretation. That alone does not spoil a chunk with a compiled comparison.
+  `run.py`'s final table. A seed without a reference result skips its scheduled builds and interpretation.
+  A `generator` result alone does not spoil a chunk with a compiled comparison. A timeout on rustc's side (`rustc slow`) does.
   A difference or crash gives status `1`, even if a later chunk fails. Otherwise incomplete or inconsistent results,
   a chunk without a compiled comparison, a `slow` result, or a whole night with interpretation requested but no interpreter
   comparison give `2`. Only `same` and `differs` count as comparisons. `summary.md` and `result.json` count complete
-  chunks and say what went wrong; `log.txt` keeps the command output locally.
+  chunks and say what went wrong. A new run replaces those two summaries but appends its output to `log.txt`,
+  starting with the date, first seed and directory for that run.
 - The private night tries to reduce the first three seeds with differences, one level per seed, with `--reduce-minutes`
   minutes each. `summary.md` gives the commands to repeat the attempts (on Windows, in PowerShell). In `found/seed-N/`,
   `reduce.txt` holds the log and `reduced/` holds `p.rs` and `p.rt` on success. If `found/` already exists, the night

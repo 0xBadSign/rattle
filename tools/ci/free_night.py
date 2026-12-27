@@ -282,13 +282,13 @@ def run_chunks(args, runner, clock, queue, std_mir):
         elif any(kind == "slow" for _, kind in got):
             status = worse(status, 2)
         worst_status = worse(worst_status, status)
-        refused = re.findall(r"^seed (\d+): rustc generator\b", done.stdout, re.M)
-        generator.extend(refused)
+        skipped = re.findall(r"^seed (\d+): rustc (generator|slow)\b", done.stdout, re.M)
+        generator.extend(seed for seed, kind in skipped if kind == "generator")
         result["generator_seeds"] = generator[:20]
         if std_mir:
-            # A seed which rustc refused never got as far as the interpreter.
+            # No interpreter run is possible without a reference result.
             due = range((-offset) % INTERP_EVERY, args.chunk, INTERP_EVERY)
-            expected = len(due) - sum(int(seed) - first in due for seed in refused)
+            expected = len(due) - sum(int(seed) - first in due for seed, _ in skipped)
             if sum(n for (level, _), n in got.items() if level == "interp") != expected:
                 result["stopped"] = "incomplete interpreter results"
                 worst_status = worse(worst_status, 2)

@@ -10,7 +10,8 @@ gets `-O3`, every fourth gets `-O3 --whole-program`. Optionally interpret every 
 DIR keeps the sources and report for each difference. The first three seeds with differences go to reduce.py.
 DIR/summary.md says what the night did.
 Exit status: 0 nothing differed, 1 a difference or a crash, 2 the night cannot be trusted (incomplete results, a chunk without a
-compiled comparison, no requested interpreter comparison, or a timeout building or interpreting). DIR stays on the machine.
+compiled comparison, no requested interpreter comparison, or a timeout building, interpreting or running the reference).
+DIR stays on the machine.
 """
 import argparse
 import collections
@@ -52,8 +53,8 @@ def read_chunk(stdout, first, offset, interp_every, found):
         if not line.startswith(prefix):
             return None
         fields = line[len(prefix):].split("; ")
-        if len(fields) == 1 and re.fullmatch(r"rustc generator(?: .*)?", fields[0]):
-            count["generator", "rustc"] += 1
+        if len(fields) == 1 and (failure := re.fullmatch(r"rustc (generator|slow)(?: .*)?", fields[0])):
+            count[failure[1], "rustc"] += 1
             continue  # rustc failed before any of this seed's builds or interpretation
         levels = ["default"]
         if i % O3_EVERY == 0:
@@ -82,7 +83,8 @@ def read_chunk(stdout, first, offset, interp_every, found):
 
     heading, _, table = footer.partition("\n")
     match = re.fullmatch(rf"seeds {first}\.\.{first + CHUNK - 1}; ([0-9]+) of the programs panic under rustc", heading)
-    if not match or match[1] not in map(str, range(CHUNK - count["generator", "rustc"] + 1)):
+    references = CHUNK - count["generator", "rustc"] - count["slow", "rustc"]
+    if not match or match[1] not in map(str, range(references + 1)):
         return None
     expected, status = run.report(count, errors, found)
     if table != expected + "\n":
@@ -141,7 +143,8 @@ def main(argv=None, runner=subprocess.run, clock=time.monotonic):
     total, differing, problems = collections.Counter(), [], []
     # On Windows the pipe otherwise uses the local code page, including for the folder in the table.
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
-    with open(options.out / "log.txt", "w", encoding="utf-8", newline="\n") as log:
+    with open(options.out / "log.txt", "a", encoding="utf-8", newline="\n") as log:
+        log.write(f"\n{date}: first seed {start}, output {found.name}/\n")
         while clock() - began + 1.5 * longest < options.minutes * 60:
             t0 = clock()
             first = start + seeds
@@ -167,7 +170,7 @@ def main(argv=None, runner=subprocess.run, clock=time.monotonic):
     if not seeds and not problems:
         problems.append("Nothing was compared.")
     if any(kind == "slow" for kind, _ in total):
-        problems.append("A build or interpretation took too long.")
+        problems.append("A build, interpreter or reference run took too long.")
     interpreted = total["same", "interp"] + total["differs", "interp"]
     if options.interp_every and not interpreted:
         problems.append("No interpreter comparison.")
