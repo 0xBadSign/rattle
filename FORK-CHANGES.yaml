@@ -1927,6 +1927,8 @@ files:
   - {"path": "antt/tools/agda2antt/src/sample.rs", "change": "edited", "why": "sample copies the libraries into a new directory of its own; sample copies libraries into a new private directory; Writes stay inside the output, work and copy directories"}
   - {"path": "antt/mathlib/DETAILS.md", "change": "edited", "why": "Record a held run after #618 on CPython 3.14.2 with the fork server, and the failing one before it (#616)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`cargo rattle check` gives `rattle lint` the crates that a crate depends on (#215); what `repr(C)` and `repr(packed)` accept (#229); `read_volatile` is supported (#886)"}
+  - {"path": "rattle/compiler/interpreter/src/machine/statics.rt", "change": "edited", "why": "A static that is an array of bytes from a file or a byte string is filled from the packed bytes, without a value per byte (#451)"}
+  - {"path": "rattle/compiler/interpreter/tests/src/computed.rt", "change": "edited", "why": "Tests of the values and the limit of a packed byte array (#451)"}
   - {"path": "antt/crates/antt-core/src/lib.rs", "change": "edited", "why": "Refuse a leading plus in a size, as `antt check` does"}
   - {"path": "antt/crates/antt-core/tests/core/honest.rs", "change": "edited", "why": "Test that the three size options refuse a leading plus and still take plain sizes"}
   - {"path": "antt/lib/README.md", "change": "edited", "why": "Document std.Lrat, std.Lrat.Decide, and native.BitEq (#132)"}
