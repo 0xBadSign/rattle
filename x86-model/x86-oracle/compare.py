@@ -7,7 +7,7 @@
                [--list] [--unreached]
 
 For each form (a mnemonic with an operand shape, say `add_rr`) it makes N random cases from the seed,
-runs them on both, and compares the exception, the six status flags, the registers, 32 bytes of memory and RIP.
+runs them on both, and compares the exception, the six status flags, the registers, 80 bytes of memory and RIP.
 A form with vectors (`sse_0f`) is all instructions of an opcode map, with fewer cases for each, and compares
 MXCSR and the vector registers too.
 It asks the model twice:
@@ -768,10 +768,12 @@ def gathered(e, regs, vectors, w, mask):
 
 def candidate(e, count):
     """A case with `count` numbers of vectors for the encoding `e`, perhaps one that is no instruction or reaches other
-    memory, and whether it is known to stay in the window, as an operand at its start does. The code ends with four bytes
-    that may be too many, since only the model knows here whether the instruction has a constant, or two as EXTRQ does."""
+    memory, and whether it is known to stay in the window: a whole vector would fit there, whatever the operand is. The
+    code ends with four bytes that may be too many, since only the model knows here whether the instruction has a
+    constant, or two as EXTRQ does."""
     wide = count == AVX512
-    regs, vectors = registers(), [control()] + [vector(512 if wide else 256) for _ in range(32 if wide else 16)]
+    regs, size = registers(), 512 if wide else 256
+    vectors = [control()] + [rnd.getrandbits(size) for _ in range(32 if wide else 16)]
     vectors += [number(64) for _ in range(count - len(vectors))]
     opcode = bytes([(e.first + rnd.randrange(e.count)) & 0xFF])
     gather = e.kind == "vex" and 0xF3890 <= e.first <= 0xF3893
@@ -784,7 +786,7 @@ def candidate(e, count):
         rm = Mem(regs, rnd.choice([8, 32, 64, 128, 256, 256, 256]))
         while rm.kind == "rip":  # that counts from the end of the instruction, which is not known yet
             rm = Mem(regs, rm.size)
-        inside = rm.at == 0
+        inside = rm.at + (16 << e.long) <= 8 * WORDS
         if rnd.random() < .7:
             fill(regs, 0, 64 * WORDS, vector(64 * WORDS))
     else:
@@ -795,6 +797,11 @@ def candidate(e, count):
         reg = e.modrm >> 3 & 7
     if not gather:
         extended = rm.rex()
+    # The operands have lanes near an edge, and register 0, which some instructions take without a field for it. Those of
+    # a gather are made already, but for the vector that it changes. The others hold any bits, which is much faster.
+    for n in {reg} if gather else {0, reg, third} if in_memory else {0, reg, third, rm.number}:
+        if not gather or n not in (address[1] >> 3 & 7 | extended >> 1 << 3, third):
+            vectors[1 + n] = vector(size)
     if e.kind == "sse":
         rex = w << 3 | reg >> 3 << 2 | extended
         start = {"66": b"\x66", "F3": b"\xF3", "F2": b"\xF2"}.get(e.prefix, b"")
@@ -1093,7 +1100,10 @@ def main():
         processor, cpuid = about(program)
         held = held_to(oracle, processor, a.chip)
         each = max(8, a.count // 50)
-        vectors = {"16": AVX, "32": AVX512}.get(run([program, "vectors"], []).stdout.strip(), 0)
+        r = run([program, "vectors"], [])
+        if r.returncode or r.stdout.strip() not in ("0", "16", "32"):
+            raise HarnessError(f"cpu.c does not say which vector registers there are: status {r.returncode}\n{r.stderr[-500:]}")
+        vectors = {"0": 0, "16": AVX, "32": AVX512}[r.stdout.strip()]
         if not vectors:
             print("no vectors are compared, since the processor has no AVX or the system does not enable it")
         elif vectors == AVX:

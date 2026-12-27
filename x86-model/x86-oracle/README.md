@@ -137,10 +137,11 @@ infinities, NaNs, or numbers near 1 that round. MXCSR has any rounding, DAZ, FTZ
 times an exception unmasked, which then raises #XM. A misaligned operand of an SSE instruction raises #GP.
 
 The model says how long an instruction is and whether it stays in the registers and the 80 bytes, and only then it runs.
-A case that is left out for that could hide a bug, so an operand that has to stay inside, at the start of the window or
-of a gather, is compared even if the model says that it does not. The report ends with the encodings that have too few
-cases, and why. One without any case counts as a difference, unless it is among those that `NO_CASES` in `compare.py`
-expects or `LEFT_OUT` does not try. A line that is not in the opcode maps at all is not noticed.
+A case that is left out for that could hide a bug, so an operand that has to stay inside is compared even if the model
+says that it does not. That is one of a gather, or one where a whole vector would fit in the window. The report ends
+with the encodings that have too few cases, and why. One without any case counts as a difference, unless it is among
+those that `NO_CASES` in `compare.py` expects or `LEFT_OUT` does not try. A line that is not in the opcode maps at all
+is not noticed.
 
 Only two kinds of instructions may leave a part of a vector open (`open: registers or memory`). A dot product may give
 any NaN among its inputs, and each element of the result has to be one that the model allows, not a mix of two. After
