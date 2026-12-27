@@ -314,10 +314,22 @@ fn unfolds_over_an_interface() {
 #[test]
 fn leaves_the_cache_alone() {
     let claim = goal("a : ℕ", "; small : args.a ≤ shut 4", "known.args.a ≤ 3");
-    let claims = [claim.as_str(), "0 ≤ 1"];
-    let files_after = |unfolds| {
-        let test = format!("cache-{unfolds}");
-        refusals(&test, &claims, unfolds);
+    let files_after = |looks: bool| {
+        let test = format!("cache-{looks}");
+        let mut project = Project::default();
+        add_logic(&mut project);
+        let mut files = Files::default();
+        files.add("Lib.antt", "from Host.names use ℕ, true\nwrong : ℕ\nwrong = true\n", 5);
+        project.add_files(&path(&["Host", "proofs"]), files);
+        add_calls(&mut project, &[&claim, "0 ≤ 1"], true);
+        // Then the refused call isn't reported, so nothing looks for its values. antt checks the same either way.
+        if !looks {
+            project.report_alone(&path(&["Host", "proofs"]));
+        }
+        let errors = errors_of(project, &test);
+        let expected = if looks { vec![Some("a = 4"), None] } else { vec![None] };
+        assert_eq!(values(&errors), expected, "{errors:#?}");
+
         let (root, mut files) = (cache(&test), BTreeMap::new());
         let mut open = vec![root.clone()];
         while let Some(folder) = open.pop() {
@@ -333,13 +345,9 @@ fn leaves_the_cache_alone() {
         }
         files
     };
-    let (mut looked, mut plain) = (files_after(true), files_after(false));
-    // These name the calls' text, in which the two differ. The run keeps only the refused call, so what it wrote
-    // would be shorter.
-    for file in ["Host-calls.oantt", "judged"].map(std::path::Path::new) {
-        let [after, without] = [&mut looked, &mut plain].map(|it| it.remove(file).unwrap().len());
-        assert_eq!(after, without, "{file:?}");
-    }
+    let (looked, plain) = (files_after(true), files_after(false));
     assert_eq!(looked.keys().collect::<Vec<_>>(), plain.keys().collect::<Vec<_>>());
-    assert!(looked == plain);
+    let changed = Vec::from_iter(looked.keys().filter(|it| looked[*it] != plain[*it]));
+    assert!(changed.is_empty(), "{changed:?}");
+    assert!(looked.contains_key(std::path::Path::new("judged")));
 }
