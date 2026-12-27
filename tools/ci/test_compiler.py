@@ -11,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -357,6 +358,61 @@ class Published(unittest.TestCase):
                 self.assertEqual(C.main(["verify", "--stamp", STAMP, "--repo", REPO, "--file", str(good)]), 2, "a question that cannot be asked is a no")
         finally:
             C.main_sums = orig
+
+
+class FetchMain(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name) / "build/rattle"
+        self.digest = hashlib.sha256(b"the compiler").hexdigest()
+        self.said = {"name": f"main-compiler-sha-{STAMP}-{self.digest}"}
+        self.binary = {"name": "rattle-compiler", "id": 42}
+        self.listed = [self.said, self.binary]
+
+    def download(self, repo, artifact, dest):
+        self.assertEqual((repo, artifact), (REPO, 42))
+        with zipfile.ZipFile(dest, "w") as archive:
+            archive.writestr("rattle", b"the compiler")
+
+    def fetch(self, download=None):
+        return C.fetch_main(STAMP, self.out, api({7: (RUN, self.listed)}, [of_main()]), download or self.download)
+
+    def test_verifies_before_installing_and_reuses_even_after_the_binary_expires(self):
+        self.assertEqual(self.fetch(), (7, self.digest))
+        self.assertTrue(os.access(self.out, os.X_OK))
+        self.assertEqual(self.out.read_bytes(), b"the compiler")
+        self.listed.pop()
+        self.assertEqual(self.fetch(self.fail), (7, self.digest))
+
+    def test_a_pull_request_an_expired_binary_and_a_sum_from_another_run_do_not_count(self):
+        runs = {7: (dict(RUN, event="pull_request"), self.listed), 8: (RUN, [self.said, dict(self.binary, expired=True)]),
+                9: (RUN, [self.binary])}
+        with self.assertRaisesRegex(ValueError, "no downloadable compiler"):
+            C.fetch_main(STAMP, self.out, api(runs, [of_main(i) for i in runs]), self.fail)
+        self.assertFalse(self.out.exists())
+
+    def test_a_sum_for_other_bytes_and_a_wrong_archive_leave_no_executable(self):
+        def wrong_member(repo, artifact, dest):
+            with zipfile.ZipFile(dest, "w") as archive:
+                archive.writestr("elsewhere/rattle", b"the compiler")
+        with self.assertRaisesRegex(ValueError, "unexpected compiler archive"):
+            self.fetch(wrong_member)
+        self.listed = LISTED + [self.binary]
+        with self.assertRaisesRegex(ValueError, "sha256"):
+            self.fetch()
+        self.assertEqual(list(self.out.parent.iterdir()), [])
+
+    def test_a_local_build_landing_during_the_download_is_not_replaced(self):
+        def competing_build(*args):
+            self.download(*args)
+            self.out.write_bytes(b"local build")
+            self.out.chmod(0o755)
+        with self.assertRaises(FileExistsError):
+            self.fetch(competing_build)
+        with self.assertRaisesRegex(ValueError, "leaving it alone"):
+            self.fetch(self.fail)
+        self.assertEqual(self.out.read_bytes(), b"local build")
 
 
 class Stamp(unittest.TestCase):
