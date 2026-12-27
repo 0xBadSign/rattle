@@ -310,7 +310,7 @@ class Levels(unittest.TestCase):
         return module
 
     def test_every_level_that_run_py_can_name_is_read_and_counted(self):
-        levels = list(self.run_py().LEVELS)
+        levels = [*self.run_py().LEVELS, "interp"]
         self.assertIn("-O3 --whole-program", levels)
         for level in levels:
             text = f"\nseeds 0..7; 0 of the programs panic under rustc\n  {level:8} {'differs':9} 1\n  {level:8} {'same':9} 3\n"
