@@ -242,6 +242,9 @@ The [server tests](src/tests.rs) use an in-memory pipe (a byte at a time and all
 ```sh
 stack/test.sh server
 python3 -B stack/server/h2-curl.py PROGRAM  # against curl --http2-prior-knowledge, if curl has HTTP/2
+python3 -B stack/server/clients/test.py
 ```
+
+`clients/test.py` builds [a small server](clients/routes.rs) with `rustc` and sends the same nine requests from curl and headless Chrome or Chromium (`CHROME` picks the executable). It uses plain HTTP on loopback, first directly and then through a temporary nginx if `nginx` is on `PATH`. The proxy check needs nginx 1.19.5 or newer for `-e stderr`. It also runs the cases directly over HTTP/2 if curl supports it. This check is separate from `test.sh`.
 
 The HTTP/2 cases (`src/tests/h2.rs`; the last four use a transport that says `speaks_http2`, with and without HTTP/2, an HTTP/1.1 request sent to the one that does, and a client that still sends when that one gives its connection up) send raw bytes (preface, SETTINGS, HEADERS, DATA) and read the frames that come back with a client's HPACK decoder: a GET, a body in two frames, two streams on one connection in both orders, each malformed request above, a body over the limit, the errors, streamed bodies, a stop, the timeouts, a response that waits for the client's window over a real socket, and an HTTP/1.1 client and an HTTP/2 client on one port. `h2-curl.py` starts a program built with `serve` (the `notes` example) and asks it for `/health` and a page over HTTP/2 with curl; it is not part of `test.sh`, and says so when curl has no HTTP/2.

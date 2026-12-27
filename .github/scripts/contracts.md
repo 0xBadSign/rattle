@@ -35,7 +35,7 @@ definition that now shadows an imported name, is a row.
 |---|---|---|
 | weaker | an `ensures` removed or shortened, a premise added to one, made trivial; a `requires` added; a mark gained (`partial`, `unconfined`, `ignore`) or lost (`total`, `never_panics`); `proved = False`; `unproved`, `axioms` grew; a new axiom | yes |
 | unknown | a clause changed in a way it cannot order; a spec definition that a contract cites, or in `specs/Allows.antt` and `specs/Impls.antt`, which the compiler reads; a clause other than `requires`, `ensures` and `always`; the invariant of a type; a clause of more than 300 conjuncts; a link; a function, test, macro, file or target removed; a file too large or too odd to read | yes |
-| note | stronger (a premise dropped, a `requires` removed); a spec nobody cites; an axiom in a test folder or removed | no |
+| note | stronger (a premise dropped, a `requires` removed, `#[never_panics]` replaced by `#[total]` on the same function); a spec nobody cites; an axiom in a test folder or removed | no |
 | added | an `ensures` or a function with contracts added | no |
 
 A row is named when the `## Contracts` section of the pull request text says its function or

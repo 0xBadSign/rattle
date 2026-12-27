@@ -18,7 +18,7 @@ server::serve(listener, router)?;
 
 **Order.** The first layer added is the outermost: `new().layer(a).layer(b)` runs `a`, then `b`, then the handler, then the rest of `b`, then the rest of `a`. A request meets the layers in the order you wrote them, and the response goes back the other way. Put the layer that must see everything (logging, metrics) first.
 
-**A whole router.** `Stack::router(router)` returns a router with one `fallback` handler: the layers around a dispatcher that does what the server does with a router (404, 405 with `Allow`, `HEAD` as `GET`). So a layer also sees the requests that no route takes, and CORS can answer a preflight, which is an `OPTIONS` request that no route has. The answers are the bare router's, byte for byte (tested). One difference: a request with a body that no route takes now has its body read before the 404, since the layers have to run.
+**A whole router.** `Stack::router(router)` returns a router with one `fallback` handler: the layers around a dispatcher that does what the server does with a router (404, 405 with `Allow`, `HEAD` takes the first matching `HEAD` or `GET` route). So a layer also sees the requests that no route takes, and CORS can answer a preflight, which is an `OPTIONS` request that no route has. The answers are the bare router's, byte for byte (tested). One difference: a request with a body that no route takes now has its body read before the 404, since the layers have to run.
 
 `http` got one new function for this, `Router::fallback(handler)`: the handler for every request that no route takes. A route pattern cannot match every method and path, so there was no other way for a layer to see a 404. `server` is not changed.
 

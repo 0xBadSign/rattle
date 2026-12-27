@@ -4985,7 +4985,7 @@ CONTROLS = [
      "layers_run_in_the_order_added_the_first_outermost"),
     ("middleware", "middleware/src/lib.rs",
      "router.find_request(request)", "router.find(&request.method, &request.path)",
-     "a_wrapped_router_answers_as_the_bare_router_does"),
+     ("a_wrapped_router_answers_as_the_bare_router_does", "a_file_keeps_its_length_when_cors_replaces_its_headers")),
     ("middleware", "middleware/src/lib.rs",
      "\"Allow\", &methods.join(\", \"))", "\"Allow\", &methods.join(\" \"))",
      "a_wrapped_router_answers_as_the_bare_router_does"),

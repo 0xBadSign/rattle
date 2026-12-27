@@ -17,7 +17,6 @@ import contracts as c
 LIB = """\
 use x::specs;
 
-#[total]
 #[never_panics]
 pub fn get(v: &Vec<u8>, i: usize) -> u8
     requires { i < length v.now }
@@ -226,8 +225,7 @@ HARMLESS = {
                                  (SPECP, "max = 100", "max   =   100")],
     "BUILD comment and attribute order": [(BUILDP, '    srcs = glob(["src/**/*.rt"]),\n    deps = ["//y"],', '    # what it needs\n    deps = ["//y"],\n    srcs = glob(["src/**/*.rt"]),')],
     "file outside every contract": [("README.md", "x\n", "y\n")],
-    "function moved to another file": [(LIBP, """#[total]
-#[never_panics]
+    "function moved to another file": [(LIBP, """#[never_panics]
 pub fn get(v: &Vec<u8>, i: usize) -> u8
     requires { i < length v.now }
     ensures { result ≡ at v.now i }
@@ -237,7 +235,6 @@ pub fn get(v: &Vec<u8>, i: usize) -> u8
 
 """, ""), ("stack/x/src/other.rt", "pub fn nothing() {}\n", """pub fn nothing() {}
 
-#[total]
 #[never_panics]
 pub fn get(v: &Vec<u8>, i: usize) -> u8
     requires { i < length v.now }
@@ -276,6 +273,23 @@ class Reading(unittest.TestCase):
         rows = run(head)
         self.assertEqual(kinds(rows), [(c.ADDED, "ensures added")])
         self.assertEqual(c.unnamed(rows, ""), [])
+
+    def test_total_keeps_the_no_panic_promise_but_not_the_other_way_round(self):
+        before = {LIBP: "#[never_panics] fn read() {}"}
+        after = {LIBP: "#[total] fn read() {}"}
+        self.assertEqual([r.tier for r in run(after, before)], [c.NOTE])
+        self.assertEqual(kinds(run(before, after)), [(c.WEAKER, "mark dropped #[total]")])
+        both = {LIBP: "#[total] #[never_panics] fn read() {}"}
+        self.assertFalse(any(r.risky for r in run(after, both)))
+
+    def test_total_cannot_cover_a_changed_condition_a_lost_clause_or_an_inherited_default(self):
+        for old, new in (
+                ("#[never_panics] fn f() {}", "#[cfg(any())] #[total] fn f() {}"),
+                ("#[never_panics] fn f() ensures { x } {}", "#[total] fn f() {}"),
+                ("#![never_panics]\n#[partial] fn f() {}", "#![total]\n#[partial] fn f() {}"),
+                ("#[never_panics] fn f() {}", "#![total(derives)]\nfn f() {}"),
+                ("#[never_panics] fn f() {}", "#[cfg_attr(flag, total)] fn f() {}")):
+            self.assertTrue(any(r.risky for r in run({LIBP: new}, {LIBP: old})), new)
 
     def test_a_stronger_ensures_is_a_note(self):
         head = edit((LIBP, "{ result ≡ at v.now i }", "{ result ≡ at v.now i × result ≤ 255 }"))
