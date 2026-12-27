@@ -165,6 +165,15 @@ def check_syscall_verify(compiler, folder, args):
     print(f'syscall_verify {args[0]} OK', flush=True)
 
 
+def check_record_locks(compiler, folder, args):
+    """The locks of `fcntl` by Linux's numbers, between two open files and between two processes."""
+    binary = build_with_library(compiler, folder, args, 'record_locks')
+    run = sp.run([binary], cwd=folder, stdin=sp.DEVNULL, capture_output=True, timeout=30)
+    if run.returncode != 42:
+        raise SystemExit(f'record_locks {args}: exit={run.returncode}, {run.stderr!r}')
+    print(f'record_locks {args[0]} OK', flush=True)
+
+
 def check_time_verify(compiler, folder, args):
     """The time group: time, gettimeofday, settimeofday, clock_settime, times, utime, utimes, futimesat."""
     lib = TESTS.parents[2] / 'library'
@@ -513,6 +522,7 @@ def main():
             check_sockets(compiler, Path(temp), args)
             check_syscall_verify(compiler, Path(temp), args)
             check_time_verify(compiler, Path(temp), args)
+            check_record_locks(compiler, Path(temp), args)
             check_thread_stack(compiler, Path(temp), args)
             check_thread_leak(compiler, Path(temp), args)
             check_callbacks(compiler, Path(temp), args)

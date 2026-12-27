@@ -315,6 +315,17 @@ fn a_signal_mask_is_translated_on_the_way_in_and_on_the_way_out() {
 }
 
 #[test]
+fn each_record_lock_has_darwins_command() {
+    for (name, command) in [("fcntl_getlk", 7), ("fcntl_setlk", 8), ("fcntl_setlkw", 9), ("fcntl_ofd_setlk", 90),
+        ("fcntl_ofd_setlkw", 91), ("fcntl_ofd_getlk", 92)] {
+        let b = emit_syscall(name);
+        assert!(b.failure().is_none());
+        assert!(has_word(&b, movz(X1, command, 0)));
+        assert!(has_word(&b, sxt(Width::B32, X0, X0)));
+    }
+}
+
+#[test]
 fn the_clock_that_linux_names_is_the_one_that_darwin_reads() {
     assert_eq!(darwin_value(Translated::Clock, 0), 0); // REALTIME
     assert_eq!(darwin_value(Translated::Clock, 1), 6); // MONOTONIC
