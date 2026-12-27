@@ -122,7 +122,7 @@ class Local(unittest.TestCase):
         done = subprocess.CompletedProcess([], 3, "//tests/x:one_test\n", "could not load a package")
         with mock.patch.object(subprocess, "run", return_value=done):
             with self.assertRaisesRegex(RuntimeError, "could not load a package"):
-                B.bazel_query("tests(//...)", self.root / "rattle", local=True)
+                B.bazel_query("tests(//...)", self.root / "rattle", local_lockfile="--lockfile_mode=off")
 
     def test_list_then_run_keeps_every_target_and_the_first_failure(self):
         (self.root / "stack/sample").mkdir(parents=True)
@@ -130,7 +130,7 @@ class Local(unittest.TestCase):
         tests = {f"//tests/x:test_{n}" for n in range(750)}
         calls = []
 
-        def ask(expr, cwd, bazel, *, local):
+        def ask(expr, cwd, bazel, *, local_lockfile):
             if cwd.name == "sample":
                 return {"//:example"}, []
             if "let libs" in expr:
@@ -148,6 +148,36 @@ class Local(unittest.TestCase):
         self.assertEqual(B.local(self.root, "HEAD~1", "bazel", True, ask, run), 7)
         self.assertEqual(calls, [("rattle", "test", tests), ("rattle", "build", {"//library/core:standalone"}),
                                  ("sample", "build", {"//:example"})])
+
+    def test_local_uses_the_developers_resources_and_only_versioned_locks(self):
+        lock = "MODULE.bazel.lock"
+        (self.root / "rattle" / lock).touch()
+        subprocess.run(GIT + ["add", "rattle/" + lock], cwd=self.root, check=True)
+        stack = self.root / "stack/sample"
+        stack.mkdir(parents=True)
+        (stack / "MODULE.bazel").touch()
+        (stack / ".gitignore").write_text("/" + lock + "\n")
+        (stack / lock).write_text("left by an earlier build")
+        seen = set()
+
+        modes = {"rattle": "--lockfile_mode=error", "sample": "--lockfile_mode=off"}
+
+        def ask(expr, cwd, bazel, *, local_lockfile):
+            self.assertEqual(local_lockfile, modes[cwd.name])
+            return {"//:one"}, []
+
+        def run(command, cwd):
+            seen.add((cwd.name, command[1]))
+            self.assertIn(modes[cwd.name], command)
+            self.assertIn("checked=off", command)
+            self.assertIn("--keep_going", command)
+            for flag in command:
+                self.assertFalse(flag.startswith(("--jobs", "--local_resources", "--flaky_test_attempts")), flag)
+                self.assertNotIn("step_caches=", flag)
+            return 0
+
+        self.assertEqual(B.local(self.root, "HEAD", "bazel", True, ask, run), 0)
+        self.assertEqual(seen, {("rattle", "test"), ("rattle", "build"), ("sample", "build")})
 
     def test_docs_alone_need_no_bazel(self):
         (self.root / "README.md").write_text("only docs")
