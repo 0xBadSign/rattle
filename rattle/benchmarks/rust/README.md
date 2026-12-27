@@ -19,13 +19,16 @@ bash run.sh rattle-x86_64-linux out --runs 20
 | `proofs/spikes/` | A package with two functions that have contracts, one with a loop invariant |
 
 The original eight are `sha256`, `sieve`, `matmul`, `nbody`, `sort`, `wordcount`, `binary_trees` and `numbers`.
-The default run also includes these programs. To run a subset, pass `--only csv_sales` (comma separated for several) and `--stages builds,sizes,run,debug` to skip diagnostics and proofs.
+The default run also includes these programs. To run a subset, pass `--only csv_sales,lz77,glob_match,par_sort` and `--stages builds,sizes,run,debug` to skip diagnostics and proofs.
 
 | Program | Input at the default scale | What it checks or prints |
 |---|---|---|
 | `csv_sales` | 1 million orders with quoted commas, quotes and newlines in notes | Total cents for each of eight regions |
 | `lz77` | 400,000 HTTP log records | LZ77 round trip, original and compressed sizes and a rolling checksum |
 | `glob_match` | 600,000 ASCII paths | Count and sum of line numbers selected by four wildcard rules (`*` can cross directories) |
+| `par_sort` | 4 million millisecond timestamps | Four worker threads sort chunks, then the main thread merges, checks order and prints the count and a position-weighted checksum |
+
+For warm-ups and timed runs, every build of `par_sort` uses the first four CPUs in the sorted list of allowed CPUs, or all of them if fewer are available. Each other program uses just the first CPU. The run table reports the CPU count for `par_sort`. In `results.json`, `environment.program_cpus` lists the CPU IDs for each program. With `--no-pin` the runner leaves affinity unchanged and records `null` for each program.
 
 What it records: wall clock and CPU time (user plus system) of every run, from `wait4`. It does not record memory: Linux gives a child the peak of the process that started it, so a small program would show the script's. `perf stat` counts instructions and cycles too where the machine lets a program read the processor's counters; virtual machines often don't, and then only time is recorded, and the results file says so. Rust is built the way a user would (`cargo build`, `cargo build --release`) and with the flags the page names. Rattle is built with `rattle build --unproved` and with `-O3`; the proof is timed on its own, with `cargo-rattle prove`. A refused proof stops the script, like a failed build or run.
 
@@ -37,7 +40,7 @@ What is compared, and when:
 - A ratio counts as a difference only when it is more than 10 percent away from 1 and also farther than the spread of both numbers in its row (`NO_DIFFERENCE` in `report.py`). The spread is the larger distance of the middle half of the runs from the median.
 - By default the proof is timed for `hello`, `spikes`, `sha256`, `nbody` and `wordcount`; the page names the programs that were not tried (`--proof-subjects ""` times all of them).
 
-`report.py` writes tables and the facts that follow from the numbers by a rule. It does not explain them: a reason (the allocator, a hash function, machine code) is written by hand next to the numbers that carry it, for the run that is published. `test_report.py` checks that on made-up results, with the standard library only: `python3 -m unittest discover -s rattle/benchmarks/rust -p 'test_report.py'`. CI runs it on every pull request.
+`report.py` writes tables and the facts that follow from the numbers by a rule. It does not explain them: a reason (the allocator, a hash function, machine code) is written by hand next to the numbers that carry it, for the run that is published. `test_report.py` checks that on made-up results, with the standard library only: `python3 -m unittest discover -s rattle/benchmarks/rust -p 'test_*.py'`. CI runs it on every pull request.
 
 `results/` holds one run of the original eight: `results.json` with every sample, and `tables.txt`. It is the Rattle preview 3 package (commit
 `5e4eded2ac55`) on an AMD EPYC 9B45 virtual machine, processors 60 to 63, 20 runs and 5 proofs of each package; the file

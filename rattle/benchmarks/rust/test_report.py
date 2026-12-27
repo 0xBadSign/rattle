@@ -78,7 +78,7 @@ class CommandLine(unittest.TestCase):
 
 class Page(unittest.TestCase):
     def test_added_programs_in_both_tables_and_alone(self):
-        added = ["csv_sales", "lz77", "glob_match"]
+        added = ["csv_sales", "lz77", "glob_match", "par_sort"]
         self.assertEqual(report.PROGRAMS, PROGS + added)
         for progs in [report.PROGRAMS, added, PROGS]:
             r = make(progs)
@@ -86,6 +86,16 @@ class Page(unittest.TestCase):
             for p in added:
                 self.assertEqual(f"<code>{p}</code>" in page(r), p in progs)
                 self.assertEqual(p in report.text_tables(r), p in progs)
+
+    def test_threads_and_affinity_describe_the_measured_subset(self):
+        self.assertIn("more than one thread", page(make()))
+        r = make(["par_sort"])
+        self.assertIn("four worker threads", page(r))
+        self.assertIn("CPU affinity for par_sort was not recorded", page(r))
+        self.assertNotIn("more than one thread", page(r))
+        r["args"]["pin"] = False
+        self.assertIn("affinity was left unchanged", page(r))
+        self.assertNotIn("was pinned", page(r))
 
     def test_made_up_results_make_a_page(self):
         text = page(make())
