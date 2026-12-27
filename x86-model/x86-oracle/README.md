@@ -11,12 +11,14 @@ after them. Anyone can run it, and the report names the processor. Issue [#137](
     python3 plant.py --part 1/3                         # the first of each three
 
 It needs Lean (through elan), Python 3.10 or later and a C compiler that takes GNU assembly (`gcc` or `clang`),
-on Linux or Windows. On Windows, git must check out symbolic links, since parts of the model are links.
+on Linux or Windows. `plant.py` also needs a processor with AVX and AVX2. On Windows, git must check out symbolic
+links, since parts of the model are links.
 
 | File | Contents |
 |---|---|
 | `cpu.c` | Sets the flags, registers and memory, runs the instructions of a case, and prints them after it |
 | `Main.lean` | Decodes the same bytes with the model, runs them in 64-bit user mode, and prints what it allows |
+| `Checks.lean` | Checks `Main.lean` itself where no case can show a mistake, each time it is built |
 | `compare.py` | Makes the cases, runs both, compares, and reports by form |
 | `plant.py` | Checks that a wrong model is noticed, and that the forms with several instructions notice some too |
 
@@ -135,7 +137,7 @@ The model says how long an instruction is and whether it stays in the registers 
 A case that is left out for that could hide a bug, so an operand that has to stay inside, at the start of the window or
 of a gather, is compared even if the model says that it does not. The report ends with the encodings that have too few
 cases, and why. One without any case counts as a difference, unless it is among those that `NO_CASES` in `compare.py`
-expects. A line that is not in the opcode maps at all is not noticed.
+expects or `LEFT_OUT` does not try. A line that is not in the opcode maps at all is not noticed.
 
 Only two kinds of instructions may leave a part of a vector open (`open: registers or memory`). A dot product may give
 any NaN among its inputs, and each element of the result has to be one that the model allows, not a mix of two. After
@@ -144,7 +146,7 @@ that the model leaves open is a difference, but for PCMPESTRM and PCMPESTRI with
 from 32 or 64 bits there, so only cases where that comes to the same are kept.
 
 AMD's manual lets some instructions do a part, such as setting flags, and then start again. The model does, and the
-comparison follows it to the end. If one of these faults with #XM (HADDPS, HSUBPD and the like, DPPS, DPPD), it may
+comparison follows it to the end. If one of these faults with #XM on AMD (HADDPS, HSUBPD and the like, DPPS, DPPD), it may
 have flagged more in MXCSR than what it faults for, and so may VCVTPS2PH. The flags of MXCSR may then be any that the
 model allows.
 

@@ -1,0 +1,85 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+import Main
+
+/-! Checks of `Main.lean` itself, for what no case can show while the model and the processor agree. `lake build` runs
+them, and one that fails stops the build. -/
+
+open X86
+
+namespace Checks
+
+/-- A processor with every feature. -/
+def cpu (vendor : Vendor) : CpuModel :=
+  { processor [] vendor fun _ n _ => 0#n with features := fun _ => true }
+
+def start : Regs := registers (.replicate 16 0#64) 2#64 []
+
+def memory : Contents := filled (.replicate 4 0#64)
+
+/-! After #XM the flags of MXCSR may differ, but not its masks or its rounding. -/
+
+def afterXM (mxcsr : Nat) : Path :=
+  .of (some 19) { start with mxcsr := .ofBits (Bits.ofNat 32 mxcsr) } memory [] true
+
+#guard (afterXM 0x1F80).agrees true (afterXM 0x1FBF)
+#guard !(afterXM 0x1F80).agrees false (afterXM 0x1FBF)
+#guard !(afterXM 0x1F80).agrees true (afterXM 0x1F00)
+#guard !(afterXM 0x1F80).agrees true (afterXM 0x3F80)
+#guard !(afterXM 0x1F80).agrees true (afterXM 0x1FC0)
+
+/-! Only AMD's SSE instructions may flag more, and VCVTPS2PH. -/
+
+/-- `mayFlagMore`, or `none` if the model does not decode the instruction. -/
+def flagsMore (vendor : Vendor) (code : List Byte) : Option Bool :=
+  let d := dialect start (cpu vendor)
+  (ruleOf d code).map (mayFlagMore d · code)
+
+/-- HADDPD xmm0, xmm1. -/
+def haddpd : List Byte := [0x66#8, 0x0F#8, 0x7C#8, 0xC1#8]
+
+/-- VHADDPD xmm0, xmm0, [rax]. -/
+def vhaddpd : List Byte := [0xC5#8, 0xF9#8, 0x7C#8, 0x00#8]
+
+/-- VCVTPS2PH [rax], xmm0, 0. -/
+def vcvtps2ph : List Byte := [0xC4#8, 0xE3#8, 0x79#8, 0x1D#8, 0x00#8, 0x00#8]
+
+#guard flagsMore .amd haddpd == some true
+#guard flagsMore .intel haddpd == some false
+#guard flagsMore .amd vhaddpd == some false
+#guard flagsMore .amd (0x67#8 :: vhaddpd) == some false
+#guard [Vendor.amd, .intel].all fun v => flagsMore v vcvtps2ph == some true
+#guard [Vendor.amd, .intel].all fun v => flagsMore v (0x67#8 :: vcvtps2ph) == some true
+
+/-! An instruction may start again, if it can also end. -/
+
+/-- How many endings an instruction has that takes RAX from `n` to one of `next n`, and ends where that is `none`. -/
+def endings (next : Nat → List (Option Nat)) : Except String Nat := do
+  let once (r : Regs) (m : Contents) : Except String (List Ending) :=
+    .ok ((next (r.gpr.get (.ofNumber 0)).toNat).map fun
+      | some n => (none, { r with gpr := r.gpr.set (.ofNumber 0) (Bits.ofNat 64 n) }, m)
+      | none => (none, { r with rip := r.rip + 1#64 }, m))
+  return (← untilDone once start memory).length
+
+def fails (e : Except String Nat) : Bool := e matches .error _
+
+#guard endings (fun _ => [none]) matches .ok 1
+#guard fails (endings fun _ => [some 0])
+#guard fails (endings fun n => [some (1 - n)])
+-- From 1 it only goes back to 0, where it can end.
+#guard endings (fun n => if n == 0 then [none, some 1] else [some 0]) matches .ok 1
+#guard endings (fun n => if n == 0 then [some 1] else [none, some 0]) matches .ok 1
+#guard fails (endings fun n => [some (n + 1)])
+
+/-! A dot product gives each of its outcomes, but only if the case has vectors. -/
+
+/-- How many numbers the answer has for DPPS xmm0, xmm1, 0xFF. -/
+def dotProductNumbers (vectors : List String) : Except String Nat := do
+  let held : Held := { cpus := [cpu .amd], profile := Vendor.amd.profile }
+  let state := "2" :: List.replicate 20 "0" ++ vectors
+  return ((← answer held (" ".intercalate ("660f3a40c1ff" :: "0" :: state))).splitOn " ").length - 2
+
+#guard dotProductNumbers [] matches .ok 44
+#guard dotProductNumbers ("1f80" :: List.replicate 64 "0") matches .ok 262
+
+end Checks
