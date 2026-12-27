@@ -292,9 +292,11 @@ files:
   - {"path": "antt/crates/antt/tests/descent_second_reading/main.rs", "change": "edited", "why": "Trees and texts are named with `/` on Windows too, so the floors of `DESCEND_AT_LEAST` apply there"}
   - {"path": "antt/crates/antt/tests/formers.rs", "change": "edited", "why": "Windows: write the project file's paths with `/` (#289)"}
   - {"path": "antt/crates/antt/tests/m_types.rs", "change": "edited", "why": "Windows: write the project file's paths with `/` (#289)"}
-  - {"path": "antt/crates/antt/tests/omega.rs", "change": "edited", "why": "Windows: write the project file's paths with `/` (#289); test that `omega` reads again a lemma that a spent clock left out (anthropics/rattle#1458)"}
+  - {"path": "antt/crates/antt/tests/omega.rs", "change": "edited", "why": "Windows: write the project file's paths with `/` (#289); test that `omega` reads again a lemma that a spent clock left out (anthropics/rattle#1458); test that `omega` works out a numeral divided by 0 (anthropics/rattle#1756)"}
   - {"path": "antt/crates/antt-tactics/src/matcher/marks.rs", "change": "edited", "why": "Count how often a clock refuses its means (anthropics/rattle#1458)"}
   - {"path": "antt/crates/antt-tactics/src/omega/lemmas.rs", "change": "edited", "why": "Keep no lemma match that a spent clock cut short (anthropics/rattle#1458)"}
+  - {"path": "antt/crates/antt-tactics/src/omega/read.rs", "change": "edited", "why": "`omega` works out a numeral divided by 0 (anthropics/rattle#1756)"}
+  - {"path": "antt/crates/antt-tactics/src/omega/solve.rs", "change": "edited", "why": "`omega` works out a numeral divided by 0 (anthropics/rattle#1756)"}
   - {"path": "antt/crates/antt/tests/report.rs", "change": "edited", "why": "Windows: compare paths with `/` (#289)"}
   - {"path": "antt/crates/antt/tests/search_omega.rs", "change": "edited", "why": "Windows: write the project file's paths with `/`; leave out the test that needs a shell (#289)"}
   - {"path": "antt/crates/antt/tests/small_texts/declarations.txt", "change": "edited", "why": "Forms over a call's result are admitted; a project of such forms, with ill-typed ones refused (#31)"}
@@ -584,6 +586,15 @@ files:
   - {"path": "rattle/compiler/backend/codegen/optimizing/passes/simplify/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/elaborate/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/proving/proof-terms/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
+  - {"path": "rattle/compiler/proving/proof-terms/README.md", "change": "edited", "why": "Describe giving a loop just its measure (#443)"}
+  - {"path": "rattle/compiler/proving/proof-terms/src/flow/loops.rt", "change": "edited", "why": "Use the trivial invariant at the head and both incoming edges when only the measure is given (#443)"}
+  - {"path": "rattle/compiler/proving/proof-terms/src/flow/loops/invariants.rt", "change": "edited", "why": "Recognize an explicit measure without a matching invariant in a total function (#443)"}
+  - {"path": "rattle/compiler/proving/proof-terms/src/terms/text.rt", "change": "edited", "why": "Tell the author how to add a fact to a loop with only a measure (#443)"}
+  - {"path": "rattle/compiler/proving/proof-terms/tests/examples/scalars/ranges/proofs/Invariants.antt", "change": "edited", "why": "Give each_index only its measure (#443)"}
+  - {"path": "rattle/compiler/proving/proof-terms/tests/examples/scalars/ranges/proofs/Lib.antt", "change": "edited", "why": "Check that each_index still owes a smaller measure but no invariant goals (#443)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "Show when a total loop needs only a measure and which level arguments to use (#443)"}
+  - {"path": "rattle/tests/prover/advice.sh", "change": "edited", "why": "Exercise loop measures alone, a missing fact, mixed fields and a typo (#443)"}
+  - {"path": "rattle/compiler/proving/proof-terms/src/builder.rt", "change": "edited", "why": "Share the test for the claim level with the loop hint (#443)"}
   - {"path": "rattle/compiler/backend/codegen/common/graph/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/codegen/optimizing/passes/columns/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/codegen/quick/ir/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
@@ -660,6 +671,7 @@ files:
   - {"path": "rattle/library/third_party/rust/core/src/macros.rt", "change": "edited", "why": "Declare the built-in `include_bytes!` (#231)"}
   - {"path": "rattle/tests/dialect/scopes/src/literals.rs", "change": "edited", "why": "Test `include_bytes!` on bytes that are not text (#231)"}
   - {"path": "rattle/tests/unproved/sessions.sh", "change": "edited", "why": "Test an incremental rebuild after an included byte file changes (#231)"}
+  - {"path": "rattle/tests/unproved/sessions.sh", "change": "edited", "why": "Retry interrupted builds and edits that preserve or roll back a module's modification time (#721)"}
   - {"path": "rattle/compiler/syntax/src/parser/item_text.rt", "change": "edited", "why": "Treat `ghost` items as semicolon-terminated, so an item scanner does not cut them at their first brace group (#116)"}
   - {"path": "rattle/compiler/syntax/specs/ItemText.antt", "change": "edited", "why": "The spec of the same change: `ends_in_semicolon` includes `ghost` (#116)"}
   - {"path": "antt/crates/antt/tests/unifier_rules/SitesMatch.antt", "change": "edited", "why": "Two functions with an `unfold … in` over a recursive call's result are admitted (#31)"}
@@ -755,6 +767,10 @@ files:
   - {"path": "rattle/library/core/src/tuple.rt", "change": "edited", "why": "A tuple of more than twelve fields no longer has `Default`, as in Rust, so a lookup can't take that impl in place of a later method"}
   - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Take out the front-end bug about `Default` for tuples of 13 or more fields, which is fixed"}
   - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "A tuple of 13 or more fields no longer has `Default`; the other traits stay in the gotcha"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about two routes to an impl to its new test (#22)"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about a `where` clause that hides an impl to its new test (#22)"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about an impl that compares two types to its new test (#22)"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the sentence about `==` and a bound to its new test (#22)"}
   - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Take out the front-end bug about `needs_drop` of a `?Sized` parameter, which the checker refuses at any depth (test added)"}
   - {"path": "rattle/compiler/resolve/src/resolver.rt", "change": "edited", "why": "Refuse a `DerefMove` impl outside the library for any self type, so also for a `&dyn` of the crate's own trait"}
   - {"path": "rattle/compiler/resolve/src/resolver/stages.rt", "change": "edited", "why": "Add `implements_lang`, the lang item of an impl's trait whatever its self type is"}
@@ -1011,6 +1027,7 @@ files:
   - {"path": "rattle/compiler/cli/rattle/src/build.rt", "change": "edited", "why": "`rattle build` notes a `.rs` crate that names no edition"}
   - {"path": "rattle/compiler/cli/rattle/src/build/incremental.rt", "change": "edited", "why": "The same note in a kept session"}
   - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Say where the edition note is printed"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about `self: Pin<&mut Self>` to its new test (#22)"}
   - {"path": "rattle/tests/unproved/BUILD.bazel", "change": "edited", "why": "The test of the edition note"}
   - {"path": "rattle/compiler/cli/rattle/proofs/Invariants.antt", "change": "edited", "why": "The loop over the crates with no edition"}
   - {"path": "rattle/compiler/cli/rattle/proofs/Invariants/Build.antt", "change": "edited", "why": "The loop over the crates with no edition"}
@@ -1192,9 +1209,9 @@ files:
   - {"path": "rattle/compiler/driver/src/outputs.rt", "change": "edited", "why": "A crate's `#![targets]` is checked against the session's target, not always Linux (#294); the bodies of a crate with a failed constant are checked and its errors put in source order (#11)"}
   - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "Run the tests of the twin rule (#294), of a source's byte order mark (#291), of the Windows spelling of source roots (#291) and of `build` refusing the Windows target and of `link` taking it (#294); the tests of a failed constant that hides no body error (#11)"}
   - {"path": "rattle/compiler/driver/tests/src/edits.rt", "change": "edited", "why": "`build_from` takes the path of the root, for the tests of a `.rs` root (#1710)"}
-  - {"path": "rattle/compiler/driver/tests/proofs/ForTests/Edits.antt", "change": "edited", "why": "The loops are in `build_from` now, so their two proofs have its name"}
-  - {"path": "rattle/compiler/driver/tests/proofs/Invariants/ForTests/Edits.antt", "change": "edited", "why": "The loops are in `build_from` now, so their invariants have its name"}
-  - {"path": "rattle/compiler/driver/tests/proofs/Invariants/ForTests.antt", "change": "edited", "why": "The name of those invariants is `edits-build_from`"}
+  - {"path": "rattle/compiler/driver/tests/proofs/ForTests/Edits.antt", "change": "edited", "why": "The loops are in `checked` now, so their two proofs have its name (#721)"}
+  - {"path": "rattle/compiler/driver/tests/proofs/Invariants/ForTests/Edits.antt", "change": "edited", "why": "The loops are in `checked` now, so their invariants have its name (#721)"}
+  - {"path": "rattle/compiler/driver/tests/proofs/Invariants/ForTests.antt", "change": "edited", "why": "Import the loop invariants as `edits-checked` (#721)"}
   - {"path": "rattle/compiler/driver/src/constants.rt", "change": "edited", "why": "A failed constant no longer ends the resolution: the crate's bodies are checked too, and a constant or body that only fails because of another failed constant is not told again (#11)"}
   - {"path": "rattle/compiler/driver/src/scope.rt", "change": "edited", "why": "When constants failed, the errors of the bodies are added in source order, and the crate stays unresolved so that nothing is made from it (#11)"}
   - {"path": "rattle/compiler/driver/src/error.rt", "change": "edited", "why": "An error can say that it only follows from a failed constant (#11)"}
@@ -1485,6 +1502,9 @@ files:
   - {"path": "rattle/bazel/rules.bzl", "change": "edited", "why": "A word for the compiler goes through the check for an equals sign"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "A NAME=PATH word with a second equals sign is refused"}
   - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "A test module for NAME=PATH words"}
+  - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "Run the target selection histories (#721)"}
+  - {"path": "rattle/compiler/driver/tests/src/edits.rt", "change": "edited", "why": "Compare checked MIR without reloading the files after an incremental edit (#721)"}
+  - {"path": "rattle/compiler/driver/tests/src/macro_modules.rt", "change": "edited", "why": "Distinguish a speculative read from a declared module across edits (#721)"}
   - {"path": "rattle/library/core/src/result.rt", "change": "edited", "why": "`mod defaulting` for `Result::map_or_default` (#881); `ensures` for `or_else` and `map_or_else` (#357, #358); `inspect` and `inspect_err` say what they return and which call they made (#17)"}
   - {"path": "rattle/library/third_party/rust/core/src/option.rt", "change": "edited", "why": "`mod defaulting` for `Option::map_or_default` (#881); `inspect` says what it returns and which call it made (#17)"}
   - {"path": "rattle/library/std/README.md", "change": "edited", "why": "What `Command` does now, and what has no proof (#12); `extend` takes items whose type is still open (#17); contracts for small answers: `to_owned`, an exit status, `Bound::map`, error kinds, clones of `split` (#17)"}
@@ -1657,3 +1677,6 @@ files:
   - {"path": "antt/mathlib/DETAILS.md", "change": "edited", "why": "Record a held run after #618 on CPython 3.14.2 with the fork server, and the failing one before it (#616)"}
   - {"path": "rattle/compiler/interpreter/src/machine/statics.rt", "change": "edited", "why": "A static that is an array of bytes from a file or a byte string is filled from the packed bytes, without a value per byte (#451)"}
   - {"path": "rattle/compiler/interpreter/tests/src/computed.rt", "change": "edited", "why": "Tests of the values and the limit of a packed byte array (#451)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`cargo rattle check` gives `rattle lint` the crates that a crate depends on (#215)"}
+  - {"path": "antt/crates/antt-core/src/lib.rs", "change": "edited", "why": "Refuse a leading plus in a size, as `antt check` does"}
+  - {"path": "antt/crates/antt-core/tests/core/honest.rs", "change": "edited", "why": "Test that the three size options refuse a leading plus and still take plain sizes"}

@@ -5,10 +5,10 @@
 
     python3 tools/fuzz/night.py --rattle PACKAGE/build.sh [--minutes 12] [--date YYYY-MM-DD | --first-seed N] --out DIR
 
-It prints the first seed at once, so that anybody can repeat the night: `run.py --start SEED --seeds N`. Every seed is built three
-ways (the plain build, `-O3`, and `-O3 --whole-program`; every second seed with `-O3`, every fourth with the whole program, as
-compilation time allows) and compared with rustc's. A seed that differs is made small with reduce.py (a few minutes each, at most
-three seeds), and DIR keeps for each: `p.rs`, `p.rt`, `report.txt` and `reduced/p.rt`. DIR/summary.md says what the night did.
+It prints the first seed at once, so that anybody can repeat the night. Every seed gets a plain build, every second seed
+gets `-O3`, every fourth gets `-O3 --whole-program`. Optionally interpret every Nth seed. Compare each with rustc.
+DIR keeps the sources and report for each difference. Only compiled differences go to reduce.py (at most three seeds).
+DIR/summary.md says what the night did.
 Exit status: 0 nothing differed, 1 a difference or a crash, 2 the night cannot be trusted (nothing was compared, rustc refused
 programs only, builds were too slow). It opens and uploads nothing: DIR stays on the machine.
 """
@@ -35,7 +35,7 @@ def first_seed(date):
 
 def levels_of(line):
     """[(level, kind)] from the text of a `seed N:` line of run.py."""
-    found = re.findall(r"(default|--baseline|-O3 --whole-program|-O3) (same|differs|crashed|refused|slow|generator)", line)
+    found = re.findall(r"(default|--baseline|-O3 --whole-program|-O3|interp) (same|differs|crashed|refused|slow|generator)", line)
     return [(level, kind) for level, kind in found]
 
 
@@ -48,19 +48,36 @@ def main(argv=None, runner=subprocess.run, clock=time.monotonic):
     parser.add_argument("--date")
     parser.add_argument("--first-seed", type=int)
     parser.add_argument("--build-timeout", type=int, default=240)
+    parser.add_argument("--interp-every", type=int, default=0, metavar="N", help="also interpret every Nth seed")
+    parser.add_argument("--std-mir", type=Path, help="library .rtm files made by mir.py")
     options = parser.parse_args(argv)
+    if options.interp_every < 0:
+        parser.error("--interp-every must be nonnegative")
+
+    def repeat(every):
+        if not options.interp_every:
+            return ""
+        return f" --interp-every {every}" + (" --std-mir DIR" if options.std_mir else "")
+
     date = datetime.date.fromisoformat(options.date) if options.date else datetime.datetime.now(datetime.timezone.utc).date()
     start = options.first_seed if options.first_seed is not None else first_seed(date)
+    if start < 0:
+        parser.error("--first-seed must be nonnegative")
     options.out.mkdir(parents=True, exist_ok=True)
     print(f"seeds from {start} on. To repeat: python3 tools/fuzz/run.py --rattle BUILD --start {start} --seeds N "
-          f"--o3-every 2 --whole-program-every 4 --out OUT", flush=True)
+          f"--o3-every 2 --whole-program-every 4 --out OUT{repeat(options.interp_every)}", flush=True)
     began, longest, seeds = clock(), 0.0, 0
     counts, differing, status, log = {}, [], 0, open(options.out / "log.txt", "a", encoding="utf-8", newline="\n")
     while clock() - began + 1.5 * longest < options.minutes * 60:
         t0 = clock()
+        extra = []
+        if options.interp_every:
+            extra = ["--interp-every", str(options.interp_every), "--interp-offset", str(seeds)]
+            if options.std_mir:
+                extra.extend(["--std-mir", str(options.std_mir)])
         done = runner([sys.executable, "-B", str(HERE / "run.py"), "--rattle", str(options.rattle), "--start", str(start + seeds),
                        "--seeds", str(CHUNK), "--o3-every", "2", "--whole-program-every", "4", "--out", str(options.out / "found"),
-                       "--build-timeout", str(options.build_timeout)], capture_output=True, text=True)
+                       "--build-timeout", str(options.build_timeout), *extra], capture_output=True, encoding="utf-8", errors="replace")
         longest = max(longest, clock() - t0)
         log.write(done.stdout + done.stderr)
         log.flush()
@@ -77,7 +94,7 @@ def main(argv=None, runner=subprocess.run, clock=time.monotonic):
         seeds += CHUNK
     log.close()
     compared = sum(n for key, n in counts.items() if key.rsplit(" ", 1)[1] in ("same", "differs"))
-    for seed, level, kind in differing[:3]:
+    for seed, level, kind in [item for item in differing if item[1] != "interp"][:3]:
         folder = options.out / "found" / f"seed-{seed}"
         if kind == "differs" and (folder / "p.rs").exists():
             small = options.out / "found" / f"seed-{seed}" / "reduced"
@@ -96,7 +113,7 @@ def main(argv=None, runner=subprocess.run, clock=time.monotonic):
         summary += ["", "**A difference.** Seeds: " + ", ".join(f"{s} ({level}, {kind})" for s, level, kind in differing) +
                     ". The folder holds each program, its report, and the reduced program where reduce.py got that far.",
                     f"To repeat one: `python3 tools/fuzz/run.py --rattle BUILD --start {differing[0][0]} --seeds 1 "
-                    "--o3-every 1 --whole-program-every 1`."]
+                    f"--o3-every 1 --whole-program-every 1{repeat(1)}`."]
     (options.out / "summary.md").write_text("\n".join(summary) + "\n", encoding="utf-8", newline="\n")
     (options.out / "result.json").write_text(json.dumps({"first_seed": start, "seeds": seeds, "counts": counts, "differing": differing,
                                                          "status": status}, indent=1), encoding="utf-8", newline="\n")
