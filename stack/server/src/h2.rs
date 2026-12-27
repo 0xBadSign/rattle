@@ -362,10 +362,9 @@ impl<S: Read + Write> Session<'_, S> {
     }
 
     /// The router and the handler, as `answer` in `lib.rs` has them:
-    /// `HEAD` is a `GET` whose body is not sent.
+    /// `respond` leaves the body out for HEAD whichever handler ran.
     fn call(&self, request: &Request, body: &[u8]) -> Response {
-        let method = if request.method == "HEAD" { "GET" } else { request.method.as_str() };
-        let (found, params) = match self.router.find(method, &request.path) {
+        let (found, params) = match self.router.find_request(request) {
             Found::Route(handler, params) => (handler, params),
             Found::NotFound => return Response::text(404, "not found"),
             Found::NotAllowed(methods) => {

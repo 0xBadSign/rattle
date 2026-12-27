@@ -29,10 +29,9 @@
 //! folder must not be writable by the people it is served to. No `O_NOFOLLOW`
 //! walk is done: std has none, and a swap needs write access anyway.
 //!
-//! Only `GET` is routed here (`HEAD` is `GET` without the body, which `server`
-//! does); so for any other method on a path, `server` answers 405 with `Allow:
-//! GET`. `Files::respond` itself answers 405 with `Allow: GET, HEAD`, for
-//! a caller that routes every method to it. `mount` takes a path of any depth;
+//! The `GET` route also takes `HEAD`, without the body. For any other method
+//! both `server` and `Files::respond` answer 405 with `Allow: GET, HEAD`.
+//! `mount` takes a path of any depth;
 //! `path::resolve` bounds its length.
 //!
 //! With `redirect(true)`, a request for `/folder` (no trailing slash) that

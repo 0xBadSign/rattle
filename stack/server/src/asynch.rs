@@ -786,8 +786,7 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
     if length > MAX_BODY {
         return Ok(Some(Answer { response: Response::text(413, "body too large"), head, keep: false }));
     }
-    let method = if head { "GET" } else { request.method.as_str() };
-    match io.ctx.router.find(method, &request.path) {
+    match io.ctx.router.find_request(&request) {
         Found::Route(..) => {}
         Found::NotFound => return answer(Response::text(404, "not found")),
         Found::NotAllowed(methods) => {
@@ -821,8 +820,7 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
     let router = Arc::clone(&io.ctx.router);
     let called = io
         .worker(move || {
-            let method = if request.method == "HEAD" { "GET" } else { request.method.as_str() };
-            match router.find(method, &request.path) {
+            match router.find_request(&request) {
                 Found::Route(handler, params) => Some(handler(&Call { request: &request, params, body: &body, peer })),
                 _ => None,
             }
