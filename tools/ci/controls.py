@@ -1398,6 +1398,11 @@ CONTROLS = [
     # the name of a requirement is used as a path and as an address without a look at it
     ("tools/packages/crater.py", "            if not isinstance(dep, str) or not NAME.fullmatch(dep):", "            if False:", "test_crater",
      "test_a_requirement_that_is_not_a_name_is_unmet_and_nothing_is_asked_or_written_for_it"),
+    # --- model_declaration.py: a model with no version passes only as a listed pair
+    (".github/scripts/model_declaration.py", "    if (harness, model) in UNVERSIONED:\n", "    if model in [m for _, m in UNVERSIONED]:\n",
+     "test_model_declaration", "test_no_other_name_passes_for_it"),
+    (".github/scripts/model_declaration.py", "    if (harness, model) in UNVERSIONED:\n", "    if False:\n",
+     "test_model_declaration", "test_the_listed_pairs_pass_in_a_trailer_and_in_the_field"),
     # --- model_declaration.py: the label of the field and the line that a refusal shows
     # only the label `Model(s):` is read, so a box with `Model:` is taken for one that is not ticked
     (".github/scripts/model_declaration.py", 'Models?(?:\\(s\\))?\\s*\\**\\s*:', 'Model\\(s\\)\\s*\\**\\s*:',
@@ -1433,7 +1438,7 @@ CONTROLS = [
                                          "test_a_vague_model_is_refused_for_a_tool_in_lower_case_and_beside_a_valid_one",
                                          "test_the_placeholder_of_the_template_is_no_declaration_and_no_problem",
                                          "test_ticked_needs_every_declaration_exact",
-                                         "test_what_is_refused_stays_refused")),
+                                         "test_what_is_refused_stays_refused", "test_no_other_name_passes_for_it")),
     # a vague model for a tool is not refused (`opencode (auto)`)
     ('.github/scripts/model_declaration.py', '            elif known and part.lower() in FAMILY:', '            elif False:',
      "test_model_declaration", ("test_a_vague_model_is_refused_for_a_tool_in_lower_case_and_beside_a_valid_one",
