@@ -104,6 +104,23 @@ class Release(unittest.TestCase):
         self.assertIn("AnTT's development image", done.stderr)
         self.assertEqual(list(self.out.glob("*")), [])
 
+    def test_the_image_cache_switch_is_refused(self):
+        done = self.release(self.commit, RATTLE_IMAGE_CACHE="1")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("RATTLE_IMAGE_CACHE", done.stderr)
+        self.assertEqual(list(self.out.glob("*")), [])
+
+    def test_a_kept_image_trace_is_refused_even_without_the_switch(self):
+        # bootstrap.sh leaves build/rattle.kept-image when RATTLE_IMAGE_CACHE was set; release.sh refuses
+        # while it is there, whatever this shell's environment says — a release never carries a kept image.
+        trace = self.root / "rattle" / "build" / "rattle.kept-image"
+        trace.parent.mkdir(parents=True, exist_ok=True)
+        trace.write_text("")
+        done = self.release(self.commit)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("build/rattle.kept-image", done.stderr)
+        self.assertEqual(list(self.out.glob("*")), [])
+
     def test_a_commit_that_was_only_named_is_not_said_to_have_no_patch(self):
         with (self.root / "NOTICE").open("a") as file:
             file.write("a change that is not committed\n")

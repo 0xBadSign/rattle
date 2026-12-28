@@ -1295,6 +1295,8 @@ files:
   - {"path": "rattle/bootstrap/README.md", "change": "edited", "why": "The development image (#456)"}
   - {"path": "rattle/bootstrap/image/Cargo.toml", "change": "edited", "why": "The profile `dev-image`, and `dev_image` as a known condition (#456)"}
   - {"path": "rattle/bootstrap/image/main.rs", "change": "edited", "why": "A text that marks the development image (#456)"}
+  - {"path": "rattle/bootstrap/steps.sh", "change": "edited", "why": "`build_image` can keep an image made from exactly these bytes under a key of all that it is made of, off by default behind RATTLE_IMAGE_CACHE, and checks the kept file against the sha256 beside it (#456)"}
+  - {"path": "rattle/bootstrap/README.md", "change": "edited", "why": "When the image is kept, the switch that turns it on, and the line that says so (#456)"}
   - {"path": "rattle/compiler/cli/rattle/src/config.rt", "change": "edited", "why": "`object -O3 --target x86_64-windows` makes its workers for Windows (#294); on Windows, the error that says O3 has no room for its tables says what to do there (#313)"}
   - {"path": "rattle/tools/format/src/lib.rt", "change": "edited", "why": "The formatter is built for Windows too, so the Windows package can hold rattle_format.exe"}
   - {"path": "rattle/tools/format/cli/src/main.rt", "change": "edited", "why": "The formatter is built for Windows too, so the Windows package can hold rattle_format.exe"}

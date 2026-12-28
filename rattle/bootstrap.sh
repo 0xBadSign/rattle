@@ -44,6 +44,14 @@ fi
 echo "Stage 2"
 compile_with_prover build/stage1/bootstrap build/stage2
 build_image
+# The image may be a kept one, and every compiler below is linked with it. Leave a trace beside build/rattle
+# that release.sh refuses while it is there, and remove it when this build is made fresh: a release never
+# takes a verdict from a cache, whatever the order of the commands.
+if [ -n "${RATTLE_IMAGE_CACHE:-}" ]; then
+  : > build/rattle.kept-image
+else
+  rm -f build/rattle.kept-image
+fi
 link build/stage1/bootstrap build/stage2 rattle --image $image
 
 echo "Stage 3"
