@@ -12,6 +12,7 @@ import Darwin.FileSum
 import Darwin.Interrupted
 import Darwin.EntryPath
 import Darwin.EntryLayout
+import Darwin.EntryStores
 import Darwin.StartupSearch
 import Darwin.ReadSearch
 import Darwin.WriteSearch
