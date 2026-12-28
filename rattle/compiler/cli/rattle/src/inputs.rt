@@ -10,7 +10,7 @@ use base::{IdVec, Name};
 use cli::arguments::Arguments;
 use cli::disk::Summed;
 use cli::{disk, paths, steps};
-use driver::Session;
+use driver::{Session, Tests};
 use encoding::stored_checksum;
 use files::{Disk, Files};
 use pool::Pool;
@@ -23,7 +23,7 @@ type Pair = (Checksums, Checksums);
 
 type Names = IdVec<(), Name>;
 
-pub type StoredInputs = ((Pair, Pair), (Pair, ((Names, Names), Names)));
+pub type StoredInputs = (((Pair, bool), Pair), (Pair, ((Names, Names), Names)));
 
 /// A step that is `--untracked` records nothing of its own.
 #[derive(Drop)]
@@ -43,6 +43,8 @@ pub struct Inputs {
     written_at: Names,
     /// This and the next two are by crate.
     options: Checksums,
+    /// The source mode of this crate, even when the verdict also reads ordinary dependencies.
+    kept_tests: bool,
     read_interfaces: Checksums,
     /// What the crate's source gives. Only a theorem has them.
     own_interfaces: Checksums,
@@ -68,6 +70,7 @@ impl Inputs {
             misnamed: IdVec::new(),
             written_at: IdVec::new(),
             options: Checksums::new(),
+            kept_tests: !arguments.is_untracked && arguments.tests == Tests::Kept,
             read_interfaces: Checksums::new(),
             own_interfaces: Checksums::new(),
             by_path: HashMap::new(),
@@ -317,6 +320,11 @@ impl Inputs {
         Some(self.options.as_slice().first()?.0.as_str())
     }
 
+    #[never_panics]
+    pub fn tests(&self) -> Tests {
+        if self.kept_tests { Tests::Kept } else { Tests::Erased }
+    }
+
     /// The path of the crate's root file, unless the step was `--untracked`.
     #[never_panics]
     pub fn root(&self) -> Option<&str> {
@@ -376,20 +384,21 @@ impl Inputs {
             misnamed,
             written_at,
             options,
+            kept_tests,
             read_interfaces,
             own_interfaces,
             ..
         } = self;
         let by_crate = (read_interfaces, own_interfaces);
         (
-            ((files, options), by_crate),
+            (((files, options), kept_tests), by_crate),
             ((antt_files, beside), ((missing, misnamed), written_at)),
         )
     }
 
     #[never_panics]
     pub fn from_stored(stored: StoredInputs) -> Self {
-        let (((files, options), by_crate), ((antt_files, beside), at)) = stored;
+        let ((((files, options), kept_tests), by_crate), ((antt_files, beside), at)) = stored;
         let ((missing, misnamed), written_at) = at;
         let (read_interfaces, own_interfaces) = by_crate;
         Inputs {
@@ -400,6 +409,7 @@ impl Inputs {
             misnamed,
             written_at,
             options,
+            kept_tests,
             read_interfaces,
             own_interfaces,
             by_path: HashMap::new(),
