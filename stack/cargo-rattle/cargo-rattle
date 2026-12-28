@@ -8022,6 +8022,8 @@ _MOST_DIALECT_FILES = 400
 _MOST_DIALECT_BYTES = 1 << 20
 # The compiler prints its own note about this on every build; ours says it once, so that one goes.
 _COMPILER_NOTE = re.compile(r"^note: this build checks no proof\b")
+_CONTRACT_LINT_NOTE = re.compile(r"^note: --lint-contracts found nothing to warn of", re.M)
+_CONTRACT_LINT_SUMMARY = re.compile(r"^\s*warning:\s+\d+\s+contract warnings?\.")
 # What `rattle lint` says of a warning, and of one that a `#[deny(..)]` makes an error: its name is at the end.
 _LINT = re.compile(r"^(warning|error): .* \[([a-z_]+)\]$", re.M)
 _LINTS_MOST = 8 << 20  # the most bytes of one crate's warnings that are read back
@@ -12610,6 +12612,11 @@ class Prove:
         self.tests_not_run = None  # `#[test]` functions of the package, none of which a proof runs
         self.tests_may_be_more = False  # a macro call, or a file that was not read, may hold more of them
         self.tests_left = []  # [{"package": .., "tests": ..}]: other packages whose `#[test]` functions are not proved
+        self.warnings = getattr(args, "warnings", "warn")
+        self.contract_warnings = 0
+        self.unconfined = 0
+        self.without_contract = 0
+        self._no_lint_contracts = False
         self.step_failed = False  # a step ran and said no: the message above it is the compiler's
         self.reporter = JsonReport(self.source_line, self.shown)
         if getattr(args, "message_format", "human") == "json":
@@ -12636,26 +12643,74 @@ class Prove:
         Nothing of the caller's is passed on, so no variable of theirs can change what is checked."""
         return {"GLIBC_TUNABLES": _PROVE_TUNING}
 
-    def run_step(self, argv, cwd, what, outputs):
-        """Run one step. It has to end with status 0 and leave each of `outputs`, or this stops."""
-        command, argv, kept = self.start_step(argv, cwd)
+    def contract_lint_flags(self, crate):
+        """`["--lint-contracts"]` (plus "--lint-contracts-more" if asked) when this crate should be linted:
+        only for your own crates, not when `--warnings allow`, and not once an older compiler proved it doesn't
+        know the flag. Empty list otherwise."""
+        if self.warnings == "allow":
+            return []
+        if self._no_lint_contracts:
+            return []
+        if crate.package is not self.project.package:
+            return []
+        flags = ["--lint-contracts"]
+        if getattr(self.args, "lint_contracts_more", False):
+            flags.append("--lint-contracts-more")
+        return flags
+
+    def _with_lint_flags(self, argv, lint_flags):
+        """Insert contract-lint flags before the trailing positional source path (and `--untracked`)."""
+        if not lint_flags:
+            return argv
+        at = argv.index("--untracked") if "--untracked" in argv else len(argv) - 1
+        return argv[:at] + list(lint_flags) + argv[at:]
+
+    def _retry_without_lint(self, base_argv, cwd, what, outputs, ended, lint_flags):
+        """If an older compiler does not know `--lint-contracts`, drop it and retry the step."""
+        if ended[0] == 0 or not lint_flags:
+            return base_argv, ended, None, lint_flags
+        unknown = _UNKNOWN_OPTION.search("\n".join(ended[1:]))
+        if not unknown or unknown.group(1) not in ("--lint-contracts", "--lint-contracts-more"):
+            return base_argv, ended, None, lint_flags
+        self._no_lint_contracts = True
+        if self.json is None:
+            print("note: the compiler does not know `%s`; contract warnings are off" % unknown.group(1),
+                  file=sys.stderr)
+        command, retry_argv, retry_kept = self.start_step(base_argv, cwd, count_planned=False)
+        retry_ended = _prove_exec(command, cwd, self.env(), what)
+        self.note_made(outputs)
+        return retry_argv, retry_ended, retry_kept, None
+
+    def run_step(self, argv, cwd, what, outputs, lint_flags=None):
+        """Run one step. It has to end with status 0 and leave each of `outputs`, or this stops.
+        `lint_flags` are the contract-lint flags to pass; if the compiler doesn't know them and the step
+        fails with an unknown option, they are dropped and the step is retried."""
+        base_argv = argv
+        command, run_argv, kept = self.start_step(self._with_lint_flags(base_argv, lint_flags), cwd)
         ended = _prove_exec(command, cwd, self.env(), what)
         self.note_made(outputs)
+        retry_argv, ended, retry_kept, active_lint = self._retry_without_lint(
+            base_argv, cwd, what, outputs, ended, lint_flags)
+        if retry_kept is not None or active_lint != lint_flags:
+            run_argv, kept = retry_argv, retry_kept
         self.keep_cache(kept, ended[0])
-        self.end_step(argv, cwd, what, outputs, ended)
+        self.end_step(run_argv, cwd, what, outputs, ended, lint_flags=active_lint)
 
-    def run_two(self, first, second):
+    def run_two(self, first, second, lint=None):
         """Run two steps of which neither reads what the other writes, each as (argv, cwd, what, outputs), at the
         same time where there are two processors and the memory for it, else one after the other. Only the two
         compilers overlap: all that comes before and after them is done here, for `first` and then for `second`,
         so a refusal of `first` is told as before and nothing that `second` made counts. What a step made is noted
         as soon as its compiler has ended (`note_made`), not when the other one has: in between it could be
-        written over, and `check_own` would take that for the step's own."""
+        written over, and `check_own` would take that for the step's own. `lint` are contract-lint flags for the
+        second step (the theorem step), passed as `lint_flags` to `run_step`."""
         if not _room_for_two():
             self.run_step(*first)
-            self.run_step(*second)
+            self.run_step(second[0], second[1], second[2], second[3], lint_flags=lint)
             return
         import threading
+        second_base_argv = second[0]
+        second_linted = (self._with_lint_flags(second_base_argv, lint), second[1], second[2], second[3])
         command, argv, kept = self.start_step(first[0], first[1])
         env, started, result = self.env(), threading.Event(), []
 
@@ -12672,23 +12727,29 @@ class Prove:
         thread.start()
         try:
             started.wait()
-            other_command, other_argv, other_kept = self.start_step(second[0], second[1])
-            other = _prove_exec(other_command, second[1], self.env(), second[2])
-            self.note_made(second[3])
+            other_command, other_argv, other_kept = self.start_step(second_linted[0], second_linted[1])
+            other = _prove_exec(other_command, second_linted[1], self.env(), second_linted[2])
+            self.note_made(second_linted[3])
         finally:
             thread.join()
         ended, error = result[0]
         if error is not None:
             raise error
+        retry_argv, other, retry_kept, active_lint = self._retry_without_lint(
+            second_base_argv, second[1], second[2], second[3], other, lint)
+        if retry_kept is not None or active_lint != lint:
+            other_argv, other_kept = retry_argv, retry_kept
         # both caches first: a refusal of `first` must not lose what `second` has left behind
         self.keep_cache(kept, ended[0])
         self.keep_cache(other_kept, other[0])
         self.end_step(argv, first[1], first[2], first[3], ended)
-        self.end_step(other_argv, second[1], second[2], second[3], other)
+        self.end_step(other_argv, second[1], second[2], second[3], other,
+                      lint_flags=active_lint)
 
-    def start_step(self, argv, cwd):
+    def start_step(self, argv, cwd, count_planned=True):
         """(command, argv, what `cache_before` returns) of a step that is about to run."""
-        self.planned += 1
+        if count_planned:
+            self.planned += 1
         self.check_lock()
         step_limit = getattr(self.args, "step_limit", None)
         if step_limit is not None and argv[0] in ("logic", "contracts", "theorem", "typing", "verdict"):
@@ -12708,10 +12769,12 @@ class Prove:
         else:
             self.cache.keep(*kept)  # a step that ended, well or refused, has left a cache that is whole
 
-    def end_step(self, argv, cwd, what, outputs, ended):
+    def end_step(self, argv, cwd, what, outputs, ended, lint_flags=None):
         """What follows a step that has ended with `ended`, as `_prove_exec` gives it."""
         status, out_text, err_text = ended
         text = out_text, err_text
+        if lint_flags and status == 0:
+            text = self._parse_contract_warnings(text)
         if status != 0:
             self.print_text(text)
             if status == _STEP_LIMIT:
@@ -12735,6 +12798,22 @@ class Prove:
             if not Path(path).exists():
                 raise Refused("the %s ended with status 0 and made no %s" % (what, Path(path).name))
         self.ran += 1
+
+    def _parse_contract_warnings(self, text):
+        """Strip the 'nothing to warn of' note and count contract warnings in a passing theorem step.
+        Returns (out_text, err_text) with the note stripped from err_text."""
+        out_text, err_text = text
+        if _CONTRACT_LINT_NOTE.search(err_text):
+            err_text = "\n".join(ln for ln in err_text.splitlines() if not _CONTRACT_LINT_NOTE.match(ln))
+            if err_text and not err_text.endswith("\n"):
+                err_text += "\n"
+        # Count warning blocks that are contract lint warnings (exclude the summary line)
+        for line in err_text.splitlines():
+            if _CONTRACT_LINT_SUMMARY.match(line):
+                continue
+            if re.match(r"^warning: ", line):
+                self.contract_warnings += 1
+        return out_text, err_text
 
     def cache_before(self, argv, cwd):
         """For a step that antt keeps a cache for: puts the kept cache beside its output, if there is one
@@ -13280,10 +13359,11 @@ class Prove:
         tests = (["theorem", "--crate-name", name, "--tests", "--output", pc.tests]
                  + feats + self.common(item) + iface + contract_words + alone + ["--untracked", root],
                  self.project.folder, "proof of `%s` with its tests" % name, [pc.tests])
+        lint = self.contract_lint_flags(item["own"])
         if crate.kind == "bin":
             self.run_two(tests, (["theorem", "--crate-name", name, "--output", pc.theorem]
                                  + feats + self.common(item) + iface + contract_words + alone + ["--untracked", root],
-                                 self.project.folder, "proof of `%s`" % name, [pc.theorem]))
+                                 self.project.folder, "proof of `%s`" % name, [pc.theorem]), lint)
             return
         lib_words = (["--library-crates", ",".join(library)] if library else [])
         contracts = (["contracts", "--crate-name", name] + feats + lib_words + ["--output", pc.contracts]
@@ -13299,7 +13379,7 @@ class Prove:
         own = contract_words + ["--contracts", pc.contracts]
         self.run_step(["theorem", "--crate-name", name, "--then-typing", "--output", pc.theorem]
                       + feats + self.common(item) + iface + own + proof_words + ["--untracked", root],
-                      self.project.folder, "proof of `%s`" % name, [pc.theorem])
+                      self.project.folder, "proof of `%s`" % name, [pc.theorem], lint_flags=lint)
         below = []
         for d in item["deps"]:
             for c in self.postorder_contracts(d):
@@ -13625,6 +13705,8 @@ class Prove:
                 except OSError:
                     pass
             raise Refused("the proof kit or the compiler changed while the proof ran", _EXIT_EDITED)
+        if self.warnings == "deny" and self.contract_warnings > 0:
+            raise Refused("contract warnings were found, and `--warnings deny` makes a warning an error", FAILED)
         self.write_record(programs, results)
         self.kept.keep()
         return order, results
@@ -13748,6 +13830,19 @@ class Prove:
         if self.axioms:
             print("note: proved up to axioms: %s \u2014 these axioms of the logic were accepted; "
                   "`cargo rattle status` lists them" % ", ".join(sorted(self.axioms)), file=sys.stderr)
+        # unconfined and without-contract summary (counts set in cmd_prove before finish)
+        if self.unconfined or self.without_contract:
+            parts = []
+            if self.unconfined:
+                parts.append("%d `#[unconfined]` function%s" % (self.unconfined, "" if self.unconfined == 1 else "s"))
+            if self.without_contract:
+                parts.append("%d function%s without a contract" % (self.without_contract,
+                                                                    "" if self.without_contract == 1 else "s"))
+            total = self.unconfined + self.without_contract
+            print("note: %s (no contract speaks for %s); `cargo rattle status` lists %s"
+                  % (" and ".join(parts), "them" if total != 1 else "it",
+                     "them" if total != 1 else "it"),
+                  file=sys.stderr)
 
 
 # What a step of the compiler ends with: 1 is a refusal, 3 a limit that it met, 4 a file that changed while it
@@ -13908,6 +14003,9 @@ class JsonReport:
             self.errors_listed += cut[1]
         for lines in blocks:
             block = _parse_block(lines)
+            # Skip the contract lint summary line (it is not a real warning, just a count)
+            if _CONTRACT_LINT_SUMMARY.match(lines[0]):
+                continue
             heading = _GOALS_HEAD.match(block["message"])
             goals = _parse_goals(block["body"], heading.group(1)) if heading else []
             if goals:
@@ -13970,7 +14068,8 @@ class JsonReport:
         self.errors += 1
 
     def finish(self, verdict, exit_status, message=None, assumed=None, may_lack=False, alone=None, tests_not_run=None,
-               tests_not_proved=None, tests_may_be_more=False, taken=None, axioms=None):
+               tests_not_proved=None, tests_may_be_more=False, taken=None, axioms=None,
+               contract_warnings=None, unconfined=None, without_contract=None):
         line = {"reason": "prove-finished", "verdict": verdict, "exit_status": exit_status,
                 "goals": self.goals, "errors": self.errors, "message": message}
         if axioms:  # the logic axioms that the proof accepted (see `status`)
@@ -13989,6 +14088,12 @@ class JsonReport:
             line["tests_not_run_may_be_more"] = True
         if tests_not_proved:  # of other packages
             line["tests_not_proved"] = tests_not_proved
+        if contract_warnings:  # contract warnings the compiler emitted (--lint-contracts)
+            line["contract_warnings"] = contract_warnings
+        if unconfined:  # functions marked #[unconfined]
+            line["unconfined"] = unconfined
+        if without_contract:  # functions with no contract at all
+            line["without_contract"] = without_contract
         if self.errors_found:  # the compiler printed only some: the lines above are not all there is
             line["errors_found"], line["errors_listed"] = self.errors_found, self.errors_listed
         if self.left_out:  # files that no step read: the `left-out` line names them
@@ -15064,9 +15169,29 @@ def _tests_not_run(project):
                                for name, file in files])
 
 
+def _unconfined_and_no_contract(project):
+    """(how many `#[unconfined]` functions and how many functions without a contract) in the package's own
+    crates, as the source scan shows them. Functions that are tests or foreign are skipped."""
+    own = [c for c in project.crates.values() if c.package is project.package]
+    unconfined = without_contract = 0
+    for crate in own:
+        try:
+            scan = _scan_crate(crate, crate.folder if _under(crate.root, crate.folder) else crate.root.parent)
+        except (OSError, ValueError, KeyError, IndexError, SystemExit):
+            continue
+        for fn in scan.functions:
+            if fn.kind in ("test", "foreign"):
+                continue
+            if "unconfined" in fn.notes:
+                unconfined += 1
+            elif not fn.contract:
+                without_contract += 1
+    return unconfined, without_contract
+
+
 def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed=None, may_lack=False,
                     alone=None, tests_not_run=None, tests_not_proved=None, tests_may_be_more=False,
-                    axioms=None):
+                    axioms=None, contract_warnings=None, unconfined=None, without_contract=None):
     """The last line of `--message-format json`, whatever way `prove` ended. A command that stopped before
     its steps (no proof kit, a bad setting) has no job to count with, and still says how it ended."""
     if not wants_json:
@@ -15074,7 +15199,8 @@ def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed
     report = job.json if job is not None and job.json is not None else JsonReport(None, str)
     report.finish(verdict, exit_status, message, assumed=assumed, may_lack=may_lack, alone=alone,
                   tests_not_run=tests_not_run, tests_not_proved=tests_not_proved, tests_may_be_more=tests_may_be_more,
-                  taken=sorted(job.kept.taken) if job is not None else None, axioms=axioms)
+                  taken=sorted(job.kept.taken) if job is not None else None, axioms=axioms,
+                  contract_warnings=contract_warnings, unconfined=unconfined, without_contract=without_contract)
 
 
 def _prove_fill(args, job):
@@ -15299,7 +15425,8 @@ def cmd_prove(args):
         if job is not None and job.step_failed and job.json is None and not job.older_compiler:
             print("help: change the code, its contract or proofs/, then run `cargo rattle prove` again",
                   file=sys.stderr)
-        _prove_json_end(job, wants_json, "refused", why.code)
+        _prove_json_end(job, wants_json, "refused", why.code,
+                        contract_warnings=(job.contract_warnings or None) if job is not None else None)
         sys.exit(why.code)
     except StepTimedOut as why:
         _prove_json_end(job, wants_json, "timed_out", 1, str(why))
@@ -15312,10 +15439,14 @@ def cmd_prove(args):
         for lock in (job.lock, job.outer_lock) if job is not None else ():
             if lock is not None:
                 lock.close()  # the locks are only for the steps
+    # Scan for unconfined and without-contract counts before finish() so they reach JSON
+    job.unconfined, job.without_contract = _unconfined_and_no_contract(job.project)
     job.finish(order, results)  # first: it finds out what the proof takes on trust
     _prove_json_end(job, wants_json, "proved", 0, assumed=job.assumed, may_lack=bool(job.assumed_may_lack),
                     alone=job.alone, tests_not_run=job.tests_not_run, tests_not_proved=job.tests_left,
-                    tests_may_be_more=job.tests_may_be_more, axioms=job.axioms)
+                    tests_may_be_more=job.tests_may_be_more, axioms=job.axioms,
+                    contract_warnings=job.contract_warnings or None,
+                    unconfined=job.unconfined or None, without_contract=job.without_contract or None)
 
 
 def exit_text(code):
@@ -22869,6 +23000,10 @@ def main():
                    "are never changed. It costs several runs of the prover")
     p.add_argument("--fill-seconds", type=int, metavar="SECONDS",
                    help="how long --fill may search before it gives up (default: 300)")
+    p.add_argument("--warnings", choices=("allow", "warn", "deny"), default="warn",
+                   help="warn: show contract warnings (default); allow: turn them off; deny: fail on them")
+    p.add_argument("--lint-contracts-more", action="store_true",
+                   help="show contract warnings from --lint-contracts-more (more lint checks)")
     p.add_argument("--run-values", action="store_true", help="also build the function and run it on the values "
                    "of a refused goal, to say what it returns. This starts the package's own code: use it on "
                    "a package that you wrote or have read")
