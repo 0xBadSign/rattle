@@ -65,6 +65,11 @@ class Setting:
             self.around = 1, AROUND[1] + self.around[0] - 1
 
 
+def size_of(form):
+    """The size of the code that a form is for."""
+    return 32 if form.endswith("_32") else 16 if form.endswith("_16") else 64
+
+
 NOT_RUN = "no {}-bit code is compared, since this system does not run it"
 SETTINGS = {64: Setting(64, 0, 0), 32: Setting(32, CODE_BASE, DATA_BASE), 16: Setting(16, CODE_BASE, DATA_BASE)}
 now = SETTINGS[64]  # the one of the case that is being made
@@ -189,7 +194,8 @@ class Mem:
             rm = {(3, 6): 0, (3, 7): 1, (5, 6): 2, (5, 7): 3, (None, 6): 4, (None, 7): 5, (5, None): 6, (None, None): 6,
                   (3, None): 7}[self.base, self.index]
             mod = 0 if self.kind in ("rip", "constant") else 2 if self.wide else 1 if self.disp or rm == 6 else 0
-            return bytes([mod << 6 | reg | rm]) + (little(self.disp, 16) if self.wide else little(self.disp, 8) if mod else b"")
+            disp = little(self.disp, 16) if self.wide else little(self.disp // self.step, 8) if mod else b""
+            return bytes([mod << 6 | reg | rm]) + disp
         if self.kind == "rip" and now.bits < 64:  # there this is a constant too
             return bytes([reg | 5]) + little(self.disp, 32)
         if self.kind == "rip":
@@ -231,11 +237,15 @@ class Case:
         self.estimate, self.given = None, ""  # the vector register for one, and what it had after the processor ran
         self.form, self.code, self.text, self.regs, self.flags, self.land = form, code, text, regs, flags, land
 
+    def size(self):
+        """What is in front of code that is not 64-bit code."""
+        return "" if self.bits == 64 else f"{self.bits}:"
+
     def line(self):
         ends = [*self.starts[1:], len(self.code)]
         code = ".".join(self.code[a:b].hex() for a, b in zip(self.starts, ends, strict=True))
-        size_of_code = "" if self.bits == 64 else f"{self.bits}:"
-        return f"{size_of_code}{code} {self.land:x} {self.flags:x} " + " ".join(f"{r:x}" for r in self.regs + self.vectors) + self.given
+        numbers = " ".join(f"{r:x}" for r in self.regs + self.vectors)
+        return f"{self.size()}{code} {self.land:x} {self.flags:x} {numbers}{self.given}"
 
 
 def number(size):
@@ -845,6 +855,7 @@ class Encoding:
 
     def __init__(self, line):
         rule, first, count, self.kind, self.prefix, self.w, long, digit, modrm, self.place, step, element = line.split()
+        self.bits = now.bits  # of the code
         self.rule, self.first, self.count, self.long = int(rule), int(first, 16), int(count), int(long)
         self.digit = None if digit == "-" else int(digit)
         self.modrm = None if modrm == "-" else int(modrm, 16)
@@ -854,11 +865,13 @@ class Encoding:
         self.escape = {0xF: b"\x0F", 0xF38: b"\x0F\x38", 0xF3A: b"\x0F\x3A"}.get(self.first >> 8)
 
     def form(self):
-        return self.kind + "_" + (self.escape.hex() if self.escape else f"map{self.first >> 8}")
+        name = self.kind + "_" + (self.escape.hex() if self.escape else f"map{self.first >> 8}")
+        return name if self.bits == 64 else f"{name}_{self.bits}"
 
     def __str__(self):
         written = {"mmx": "MMX", "sse": "SSE"}.get(self.kind) or f"{'EVEX' if self.kind == 'evex' else 'VEX'}.{128 << self.long}"
         parts = [f"{self.first:X}", written, self.prefix.upper()]
+        parts += [f"in {self.bits}-bit code"] * (self.bits < 64)
         parts += [f"W{self.w}"] * (self.w != "-") + [f"/{self.digit}"] * (self.digit is not None)
         return " ".join(parts + [{"r": "register", "m": "memory", "-": ""}[self.place]]).strip()
 
@@ -871,11 +884,13 @@ SCATTERS = range(0xF38A0, 0xF38A4)
 # These read a general register. With EVEX some of AMD's processors may misread RSP (erratum 1513), so it is none there.
 FROM_GENERAL = (0xF2A, 0xF6E, 0xF7B, 0xFC4, 0xF387A, 0xF387B, 0xF387C, 0xF3A20, 0xF3A22, 0x52A, 0x56E, 0x57B)
 # What may have no cases, by the reason. Intel's manual lets a scalar instruction with VEX.L set do anything, and AMD's has
-# VPERMQ and VPERMPD only with W set, so the model does not decode these.
+# VPERMQ and VPERMPD only with W set, so the model does not decode these. AMD's also lets a processor refuse VPEXTRD and
+# VPINSRD with W set in 32- and 16-bit code.
 SCALAR = (0xF10, 0xF11, 0xF2A, 0xF2C, 0xF2D, 0xF51, 0xF58, 0xF59, 0xF5A, 0xF5C, 0xF5D, 0xF5E, 0xF5F, 0xFC2)
 NO_CASES = {
     "the model does not decode it": lambda e: e.kind == "vex" and e.long and (
-        e.first in SCALAR and e.prefix in ("F3", "F2") or e.first in (0xF2E, 0xF2F) or e.first in (0xF3A00, 0xF3A01) and e.w == "0"),
+        e.first in SCALAR and e.prefix in ("F3", "F2") or e.first in (0xF2E, 0xF2F) or e.first in (0xF3A00, 0xF3A01) and e.w == "0")
+        or e.kind == "vex" and e.bits < 64 and e.first in (0xF3A16, 0xF3A22) and e.w == "1",
     "it asks for more than registers and memory": lambda e: e.first in (0x7F6, 0x7F8)}  # other registers of the system
 # PCMPESTRM and PCMPESTRI with VEX: AMD's processors may take the lengths from 32 bits although W is set.
 LENGTH_OPEN = (0xF3A60, 0xF3A61)
@@ -886,6 +901,7 @@ OTHER_STATE, MORE_OPEN = "it asks for more than registers and memory", "one inst
 VECTOR_FORMS = ["mmx_0f", "mmx_0f38", "mmx_0f3a", "sse_0f", "sse_0f38", "sse_0f3a", "mask_0f", "mask_0f3a",
                 "vex_0f", "vex_0f38", "vex_0f3a", "vex_map5", "vex_map6", "vex_map7",
                 "evex_0f", "evex_0f38", "evex_0f3a", "evex_map5", "evex_map6"]
+VECTOR_FORMS += [name + size for size in ("_32", "_16") for name in VECTOR_FORMS]
 
 
 def float_number(size):
@@ -935,12 +951,17 @@ def x87_state():
     return [control << 32 | in_use << 16 | status] + [rnd.getrandbits(16) << 64 | vector(64) for _ in range(8)], waits
 
 
+def registers_of(e):
+    """How many vector registers an instruction can name."""
+    return 8 if e.bits < 64 else 32 if e.kind == "evex" else 16
+
+
 def gathered(e, regs, vectors, w, mask, apart):
     """ModRM without the register field and SIB for a gather or scatter, the numbers of the base and the index, and whether
     each lane has an address in the window. With VEX it has unless the index register is also `mask`, which picks lanes by
     their highest bits. `apart`: no two lanes overlap."""
-    base, shift = rnd.choice([n for n in NUMBERS if n & 7 != 5]), rnd.randrange(4)
-    index, bits = rnd.randrange(32 if e.kind == "evex" else 16), 128 << e.long if e.kind == "evex" else 256
+    base, shift = rnd.choice([n for n in now.numbers if n & 7 != 5]), rnd.randrange(4)
+    index, bits = rnd.randrange(registers_of(e)), 128 << e.long if e.kind == "evex" else 256
     size, wide = 64 if e.first & 1 else 32, 64 if w else 32  # of an index and of a lane
     at = rnd.randint(0, 8 * WORDS - wide // 8)
     lanes = [rnd.randint(-(at >> shift), 8 * WORDS - wide // 8 - at >> shift) % (1 << size) for _ in range(bits // size)]
@@ -950,11 +971,18 @@ def gathered(e, regs, vectors, w, mask, apart):
         at = rnd.randrange(8 * WORDS // (wide // 8)) * wide // 8
         lanes[:used] = [(place * wide // 8 - at >> shift) % (1 << size) for place in places]
         at += rnd.randint(0, 8 * WORDS - (max(places) + 1) * wide // 8)
-    regs[base] = WINDOW + at
+    regs[base] = now.window + at
     picked = [rnd.getrandbits(1) << wide - 1 | rnd.getrandbits(wide - 1) for _ in range(256 // wide)]
     for n, values, lane in [(index, lanes, size)] + [(mask, picked, wide)] * (e.kind == "vex"):
         vectors[1 + n] = vectors[1 + n] >> bits << bits | sum(v << lane * i for i, v in enumerate(values))
     return bytes([4, shift << 6 | (index & 7) << 3 | base & 7]), base, index, e.kind == "evex" or index != mask
+
+
+def ignored(start):
+    """VEX or EVEX with one of the bits changed that 32- and 16-bit code has no use for: B, the highest of vvvv, or with
+    EVEX R'."""
+    at, bit = rnd.choice({0xC4: [(1, 5), (2, 6)], 0x62: [(1, 5), (1, 4), (2, 6)]}.get(start[0], [(0, None)]))
+    return start if bit is None else start[:at] + bytes([start[at] ^ 1 << bit]) + start[at + 1:]
 
 
 def candidate(e, count, amd=False):
@@ -975,7 +1003,7 @@ def candidate(e, count, amd=False):
             vectors[0] = 0x1F80  # Windows does not say whether an exception is from x87 or SSE
     vectors += [number(64) for _ in range(count - len(vectors))]
     opcode = bytes([(e.first + rnd.randrange(e.count)) & 0xFF])
-    evex, some = e.kind == "evex", 32 if e.kind == "evex" else 16  # how many registers it can name
+    evex, some = e.kind == "evex", registers_of(e)
     in_memory = not e.gathers and e.modrm is None and (e.place == "m" or e.place == "-" and rnd.random() < .5)
     plain = rnd.random() < .2  # an operand less, and nothing else that some encodings refuse
     third = 0 if plain and not e.gathers else rnd.choice([0, rnd.randrange(some)])  # vvvv; two operands need 0
@@ -996,7 +1024,7 @@ def candidate(e, count, amd=False):
     elif in_memory:
         step = e.element if special else e.step
         rm = Mem(regs, 8 * step if evex else rnd.choice([8, 32, 64, 128, 256, 256, 256]), step=step)
-        while rm.kind == "rip":  # that counts from the end of the instruction, which is not known yet
+        while rm.kind == "rip" and now.bits == 64:  # that counts from the end of the instruction, which is not known yet
             rm = Mem(regs, rm.size, step=step)
         inside, extended = rm.at + (16 << e.long) <= 8 * WORDS, rm.rex()
         if rnd.random() < .7:
@@ -1007,7 +1035,7 @@ def candidate(e, count, amd=False):
             number_of_rm += 1
         extended = (number_of_rm >> 4) << 1 | number_of_rm >> 3 & 1
         if e.first == AT_RDI:
-            regs[NAMES.index("rdi")] = WINDOW + rnd.randint(0, 8 * WORDS - 16)
+            regs[NAMES.index("rdi")] = now.window + rnd.randint(0, 8 * WORDS - 16)
     reg = rnd.randrange(some) if e.digit is None else e.digit
     if e.modrm is not None:
         reg = e.modrm >> 3 & 7
@@ -1020,7 +1048,7 @@ def candidate(e, count, amd=False):
     if e.kind in ("mmx", "sse"):
         rex = w << 3 | reg >> 3 << 2 | extended
         start = {"66": b"\x66", "F3": b"\xF3", "F2": b"\xF2"}.get(e.prefix, b"")
-        start += (bytes([0x40 | rex]) if rex or rnd.random() < .1 else b"") + e.escape
+        start += (bytes([0x40 | rex]) if now.bits == 64 and (rex or rnd.random() < .1) else b"") + e.escape
     else:
         number_of_map = {b"\x0F": 1, b"\x0F\x38": 2, b"\x0F\x3A": 3}.get(e.escape, e.first >> 8)
         high, low = (reg >> 3 & 1 ^ 1) << 7 | (extended ^ 3) << 5, (third & 15 ^ 15) << 3 | prefix
@@ -1031,7 +1059,10 @@ def candidate(e, count, amd=False):
             start = bytes([0xC5, high & 0x80 | low | e.long << 2])
         else:
             start = bytes([0xC4, high | number_of_map, w << 7 | low | e.long << 2])
-    start = b"\x67" * (in_memory and rm.narrow) + start + opcode
+        if now.bits < 64 and rnd.random() < .3:  # these are more bits of register numbers, but there are no more registers
+            start = ignored(start)
+    # A gather needs an SIB byte, which 16-bit addresses have not.
+    start = b"\x67" * (in_memory and rm.narrow or e.gathers and now.bits == 16) + start + opcode
     if e.gathers:
         code = start + bytes([address[0] | (reg & 7) << 3, address[1]])
     elif in_memory:
@@ -1040,7 +1071,7 @@ def candidate(e, count, amd=False):
         code = start + bytes([0xC0 | (reg & 7) << 3 | number_of_rm & 7 if e.modrm is None else e.modrm])
     # A register 4 may be RSP, which cpu.c only leaves alone if it is not 0.
     if 4 in (reg & 15, third & 15) or not in_memory and not e.gathers and number_of_rm & 15 == 4:
-        regs[4] = number(64) or 1
+        regs[4] = number(max(now.bits, 32)) or 1
     other = f"gather, index {index}" if e.gathers else rm if in_memory else number_of_rm
     text = f"{e}, opcode {opcode.hex()}, reg {reg}, rm {other}, vvvv {third}, W{w}"
     if evex:
@@ -1052,26 +1083,36 @@ def candidate(e, count, amd=False):
     return case, inside
 
 
-def vector_cases(oracle, name, cpuid, forms, count, seed, vectors):
-    """`count` cases, with `vectors` numbers of vectors, for each encoding of these forms that the processor has. The model
+def vector_cases(oracle, name, cpuid, form, count, seed, vectors):
+    """`cases_of`, for code of the size that the form is for."""
+    global now
+    now = SETTINGS[size_of(form)]
+    try:
+        return cases_of(oracle, name, cpuid, form, count, seed, vectors)
+    finally:
+        now = SETTINGS[64]
+
+
+def cases_of(oracle, name, cpuid, form, count, seed, vectors):
+    """`count` cases, with `vectors` numbers of vectors, for each encoding of this form that the processor has. The model
     says which candidates are instructions that stay in registers and the window; no others can run. The cases, and for
     each encoding with fewer than `count` how many it has and why candidates were left out."""
-    r = run([oracle, "encodings", name, cpuid], [])
+    r = run([oracle, "encodings", name, cpuid] + ["short"] * (now.bits < 64), [])
     if r.returncode:
         raise HarnessError(f"the model does not list its encodings: status {r.returncode}\n{r.stderr[-500:]}")
     every = [Encoding(line) for line in r.stdout.splitlines()]
     if unknown := {e.form() for e in every} - set(VECTOR_FORMS):
         raise HarnessError(f"no form has the encodings of {', '.join(sorted(unknown))}")
     left = [e for e in every
-            if e.form() in forms and (e.kind not in ("mask", "evex") or vectors == AVX512)]
+            if e.form() == form and (e.kind not in ("mask", "evex") or vectors == AVX512)]
     missing = []
-    rnd.seed(f"{seed}/vectors/" + "/".join(forms))
+    rnd.seed(f"{seed}/vectors/{form}")
     got, why = {e: [] for e in left}, {e: {} for e in left}  # the reasons, the last one last
     for turn in range(40):
         tried = [(e, *candidate(e, vectors, name == "amd")) for e in left for _ in range(2 * (count - len(got[e])) + 4)]
         if not tried:
             break
-        lengths = run([oracle, "length", name, cpuid], [], "".join(c.code.hex() + "\n" for _, c, _ in tried)).stdout.split()
+        lengths = run([oracle, "length", name, cpuid], [], "".join(c.size() + c.code.hex() + "\n" for _, c, _ in tried)).stdout.split()
         if len(lengths) != len(tried):
             raise HarnessError(f"the model gave {len(lengths)} lengths for {len(tried)} candidates")
         for (_, c, _), length in zip(tried, lengths, strict=True):
@@ -1297,7 +1338,7 @@ def report_missing(missing, count):
             if not n and not any(reason in why and may(e) for reason, may in NO_CASES.items())]
     for e, why in lost:
         print(f"DIFFERENCE in {e.form()}: {e} has no case\n  no case: {why}")
-    print(f"{len(missing)} encodings of vector instructions have fewer than {count} cases:")
+    print(f"{len(missing)} encodings of vector instructions have fewer cases than the {count} for each, or half of that in 32- and 16-bit code:")
     for e, n, why in missing:
         print(f"  {str(e):40} {n:4} cases: {why}")
     return len(lost)
@@ -1352,11 +1393,11 @@ def main():
         for bits in (32, 16):
             if bits not in runs:
                 print(NOT_RUN.format(bits))
-                chosen = [n for n in chosen if not n.endswith(f"_{bits}")]
+                chosen = [n for n in chosen if size_of(n) != bits]
         for n in chosen:
             if n in FORMS:
                 rnd.seed(f"{a.seed}/{n}")  # so the cases of a form do not depend on which others run
-                cases += [FORMS[n]() for _ in range(-(-a.count // 2) if n.endswith(("_32", "_16")) else a.count)]
+                cases += [FORMS[n]() for _ in range(a.count if size_of(n) == 64 else -(-a.count // 2))]
         processor, cpuid = about(program)
         held = held_to(oracle, processor, a.chip)
         each = max(8, a.count // 50)
@@ -1367,7 +1408,7 @@ def main():
             print(NO_AVX512)
         for n in chosen:
             if vectors and n in VECTOR_FORMS:
-                more, few = vector_cases(oracle, held[0], cpuid, [n], each, a.seed, vectors)
+                more, few = vector_cases(oracle, held[0], cpuid, n, each if size_of(n) == 64 else -(-each // 2), a.seed, vectors)
                 cases += more
                 missing += few
         real = on_processor(program, cases)
