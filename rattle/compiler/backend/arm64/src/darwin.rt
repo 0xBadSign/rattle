@@ -235,6 +235,7 @@ pub const LIMIT_IMPORTS: [&str; 3] = ["_pthread_self", "_pthread_get_stackaddr_n
 
 pub const F_GETFL: u32 = 3;
 pub const F_GETLK: u32 = 7;
+pub const F_FULLFSYNC: u32 = 51;
 pub const F_OFD_GETLK: u32 = 92;
 
 /// The most bytes that one call moves, as on Linux (`MAX_RW_COUNT`), where a call that asks for more moves up to this
@@ -384,6 +385,8 @@ pub enum CallKind {
     Recvmsg,
     Dup3,
     Fcntl(u32),
+    /// `fsync`, and then the disk's own cache.
+    Flush,
     /// Darwin's command that takes a `struct flock`, and whether the lock is of the open file and not of the process.
     RecordLock(u32, bool),
     Ioctl(u64),
@@ -420,7 +423,7 @@ pub fn lookup_syscall(name: &str) -> CallKind {
         "geteuid" => CallKind::DirectWord(IMP_GETEUID),
         "getgid" => CallKind::DirectWord(IMP_GETGID),
         "getegid" => CallKind::DirectWord(IMP_GETEGID),
-        "fsync" | "fdatasync" => CallKind::DirectInt(IMP_FSYNC),
+        "fsync" | "fdatasync" => CallKind::Flush,
         "ftruncate" => CallKind::DirectInt(IMP_FTRUNCATE),
         "fstat" => CallKind::Stat(IMP_FSTAT),
         "stat" => CallKind::Stat(IMP_STAT),

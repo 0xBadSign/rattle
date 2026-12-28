@@ -2503,6 +2503,7 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             b.emit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
+        CallKind::Flush => emit_flush(&mut b),
         CallKind::RecordLock(command, of_file) => emit_record_lock(&mut b, command, of_file),
         CallKind::Enosys => {
             answer_enosys(&mut b);
@@ -2510,6 +2511,53 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
     }
     b.resolve_labels();
     b
+}
+
+/// Linux's `fsync` returns when the disk has the data for good. Darwin's leaves it in the disk's cache, and `F_FULLFSYNC`
+/// asks the disk to write that too. `fsync` goes first, since it refuses a closed descriptor, a pipe and a socket with
+/// Linux's numbers, which `F_FULLFSYNC` doesn't.
+#[partial]
+fn emit_flush(b: &mut CodeBuf) {
+    let is_flushed = b.new_label();
+    let is_device = b.new_label();
+    let done = b.new_label();
+    // The variadic argument at SP, which this command doesn't read, the descriptor at 8 and the frame at 16.
+    b.emit(sub_imm(SP, SP, 32));
+    b.emit(stp_off(FP, LR, SP, 2));
+    b.emit(str_uoff(Width::B64, X0, SP, 1));
+    b.call_import(IMP_FSYNC);
+    check_int_error(b);
+    b.cbnz(X0, done);
+
+    b.emit(ldr_uoff(Width::B64, X0, SP, 1));
+    b.emit(movz(X1, F_FULLFSYNC, 0));
+    b.emit(str_uoff(Width::B64, XZR, SP, 0));
+    b.call_import(IMP_FCNTL);
+    b.emit(sxt(Width::B32, X0, X0));
+    b.emit(cmn_imm(X0, 1));
+    b.b_cond(Cond::Ne, is_flushed);
+    b.call_import(IMP_ERROR);
+    b.emit(ldr_uoff(Width::B32, X9, X0, 0));
+    // ENOTTY, ENOTSUP and EOPNOTSUPP: a file system without the command, such as a network's. `fsync` did all it can.
+    for number in [25, 45, 102] {
+        b.emit(cmp_imm(X9, number));
+        b.b_cond(Cond::Eq, is_flushed);
+    }
+    b.emit(cmp_imm(X9, 19)); // ENODEV
+    b.b_cond(Cond::Eq, is_device);
+    b.emit(movn(X0, 0, 0));
+    check_posix_error(b);
+    b.b(done);
+
+    b.bind(is_device);
+    b.emit(movn(X0, 21, 0)); // -22 (-EINVAL), as Linux answers for `/dev/null`
+    b.b(done);
+    b.bind(is_flushed);
+    b.emit(movz(X0, 0, 0));
+    b.bind(done);
+    b.emit(ldp_off(FP, LR, SP, 2));
+    b.emit(add_imm(SP, SP, 32));
+    b.emit(RET);
 }
 
 /// `fcntl` with a `struct flock`. Linux's has the kind (16 bits), whence (16), start at 8, length at 16 and process at

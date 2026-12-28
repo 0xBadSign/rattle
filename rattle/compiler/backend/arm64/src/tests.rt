@@ -19,9 +19,10 @@ use crate::buf::{
     MARKER_IMPORTS_START, MAX_FRAME, RT_ENTER, RT_LOCALS_KEY, RT_OVERFLOW, RT_PANIC, RT_THREAD_END,
 };
 use crate::darwin::{
-    darwin_value, lookup_syscall, CallKind, DylibImport, Translated, IMP_CLOCK_SETTIME, IMP_EXIT, IMP_EXIT_AT_ONCE,
-    IMP_GETTIMEOFDAY, IMP_PTHREAD_GETSPECIFIC, IMP_PTHREAD_KEY_CREATE, IMP_PTHREAD_SETSPECIFIC, IMP_SETTIMEOFDAY,
-    IMP_TIME, IMP_TIMES, IMP_UTIME, LIBSYSTEM_IMPORTS, MOST_BUFFERS, MOST_BYTES, NO_SUCH_NUMBER,
+    darwin_value, lookup_syscall, CallKind, DylibImport, Translated, IMP_CLOCK_SETTIME, IMP_ERROR, IMP_EXIT,
+    IMP_EXIT_AT_ONCE, IMP_FCNTL, IMP_FSYNC, IMP_GETTIMEOFDAY, IMP_PTHREAD_GETSPECIFIC, IMP_PTHREAD_KEY_CREATE,
+    IMP_PTHREAD_SETSPECIFIC, IMP_SETTIMEOFDAY, IMP_TIME, IMP_TIMES, IMP_UTIME, LIBSYSTEM_IMPORTS, MOST_BUFFERS,
+    MOST_BYTES, NO_SUCH_NUMBER,
 };
 use crate::linux_runtime::emit_spawn_dynamic;
 use crate::runtime::{
@@ -384,6 +385,30 @@ fn a_call_that_returns_an_int_is_tested_by_its_low_half() {
         let b = emit_syscall(name);
         assert!(b.failure().is_none());
         assert!(has_word(&b, sxt(Width::B32, X0, X0)));
+    }
+}
+
+/// The imports that a routine calls, in the order of the code.
+fn called_imports(b: &CodeBuf) -> Vec<u32> {
+    let mut slots = Vec::new();
+    for fixup in &b.fixups {
+        if let FixupKind::U32Offset { addend, .. } = fixup.kind {
+            if fixup.target.id == MARKER_IMPORTS_START { slots.push((addend / 8) as u32); }
+        }
+    }
+    slots
+}
+
+/// Darwin's `fsync` leaves the data in the disk's cache, and `F_FULLFSYNC` asks the disk to write it. `fsync` has to go
+/// first, for its error numbers, and `fdatasync` needs both calls too.
+#[test]
+fn a_flush_goes_on_to_the_disk_itself() {
+    for name in ["fsync", "fdatasync"] {
+        let b = emit_syscall(name);
+        assert!(b.failure().is_none());
+        assert_eq!(called_imports(&b), [IMP_FSYNC, IMP_ERROR, IMP_FCNTL, IMP_ERROR, IMP_ERROR]);
+        assert!(has_word(&b, movz(X1, 51, 0)));
+        assert_eq!(b.words.iter().filter(|&&word| word == sxt(Width::B32, X0, X0)).count(), 2);
     }
 }
 
