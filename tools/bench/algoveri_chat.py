@@ -8,9 +8,10 @@ import subprocess
 import sys
 
 SYSTEM = 'Answer the Rattle verification task in the requested fenced format. Use no tools, files or search.'
+MODEL_TIMEOUT = 570
 
 
-def complete(client, model):
+def complete(client, model, timeout=MODEL_TIMEOUT):
     env = os.environ.copy()
     for key in ('OPENAI_API_KEY', 'CODEX_API_KEY'):
         env.pop(key, None)
@@ -26,7 +27,7 @@ def complete(client, model):
                '--model', model, '-']
     else:
         raise ValueError('unknown transport')
-    raw = subprocess.check_output(cmd, env=env, stdin=sys.stdin, timeout=570)
+    raw = subprocess.check_output(cmd, env=env, stdin=sys.stdin, timeout=timeout, stderr=subprocess.DEVNULL)
     events = [json.loads(line) for line in raw.splitlines() if line.strip()]
     if client == 'omp':
         message, = [e['message'] for e in events if e['type'] == 'message_end' and e['message']['role'] == 'assistant']
@@ -48,4 +49,18 @@ def complete(client, model):
 
 
 if __name__ == '__main__':
-    print(json.dumps(complete(*sys.argv[1:])))
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('client', choices=('omp', 'codex'))
+    parser.add_argument('model')
+    parser.add_argument('timeout', nargs='?', type=int, default=MODEL_TIMEOUT)
+    args = parser.parse_args()
+    if args.timeout < 1:
+        parser.error('timeout must be positive')
+    try:
+        print(json.dumps(complete(args.client, args.model, args.timeout)))
+    except subprocess.TimeoutExpired:
+        parser.exit(124, 'model timeout\n')
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        parser.exit(1, 'transport failed\n')

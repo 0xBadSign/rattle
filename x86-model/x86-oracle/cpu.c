@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Runs x86-64 instructions, one or a few in a row, on this processor, for compare.py. An input line is `CODE LAND
-// FLAGS R0 .. R15 M0 .. M3` in hexadecimal: the bytes of the instructions, with a dot between two that is only for the
-// model, the address that the last may jump to or 0, RFLAGS, the registers in the order of their numbers, and the 32
-// bytes of memory at WINDOW as four little-endian numbers. MXCSR and the lower 256 bits of the 16 vector registers may
-// follow, as `X V0 .. V63`. The output line is `EXCEPTION FLAGS R0 .. M3 RIP` after it, where EXCEPTION is `none` or the
-// vector in decimal, with X V0 .. V63 at the end if the input has them. The first line of output names the processor.
+// FLAGS R0 .. R15 M0 .. M9` in hexadecimal: the bytes of the instructions, with a dot between two that is only for the
+// model, the address that the last may jump to or 0, RFLAGS, the registers in the order of their numbers, and the 80
+// bytes of memory at WINDOW as ten little-endian numbers. MXCSR and the lower 256 bits of 16 vector registers may follow,
+// as `X V0 .. V15`, or MXCSR, all 32 vector registers of 512 bits and the 8 masks, as `X V0 .. V31 K0 .. K7`. For MMX the
+// x87 state follows V15, as `S P0 .. P7`: S has the status word, above it 16 bits with one for each register in use, and
+// above them the control word, and P0 is all 80 bits of the register that has MM0, wherever the top is. The output
+// line is `EXCEPTION FLAGS R0 .. M9 RIP` after it, where EXCEPTION is `none` or the vector in decimal, with X V0 .. at the
+// end if the input has them. The first line of output names the processor.
 // `cpu cpuid` instead prints what CPUID reports, as `LEAF.SUBLEAF.EAX.EBX.ECX.EDX` with commas between.
 //
 // If RSP (R4) is 0, the instructions get a stack of the program's own, and RSP is printed as how far it moved.
@@ -30,11 +33,11 @@
 
 enum { STATUS = 0x8D5 };  // CF, PF, AF, ZF, SF and OF
 
-// The same addresses as in Main.lean and compare.py. The window is 16 bytes at the end of one page and 16 at the
+// The same addresses as in Main.lean and compare.py. The window is 16 bytes at the end of one page and 64 at the
 // start of the next, and nothing else in the two pages may change. A jump may land in the AROUND_SIZE bytes from
 // AROUND on, which have CODE in the middle, in the page FAR_PAGE, which only an offset of 32 bits reaches, or in
 // HIGH_PAGE, which only a full address does. Windows gives out addresses in steps of 0x10000.
-enum { CODE = 0x20000000, DATA = 0x20010000, PAGE = 4096, WINDOW = PAGE - 16, WORDS = 4, NUMBERS = 17 + WORDS };
+enum { CODE = 0x20000000, DATA = 0x20010000, PAGE = 4096, WINDOW = PAGE - 16, WORDS = 10, NUMBERS = 17 + WORDS };
 enum { AROUND = CODE - 0x10000, AROUND_SIZE = 0x20000 };
 #define FAR_PAGE 0x90000000u
 #define HIGH_PAGE 0x345678900000u
@@ -49,12 +52,26 @@ struct state {
   uint64_t flags;   // at 128
   uint64_t rsp;     // at 136: the stack pointer of `enter`
   uint8_t *target;  // at 144
-  uint64_t vectors;  // at 152: whether the case has vectors
-  uint32_t mxcsr, unused;  // at 160
-  uint64_t v[64];    // at 168
-  uint32_t own_mxcsr, unused2;  // at 680
-  uint64_t own[20];  // at 688: XMM6 to XMM15, which a function on Windows has to keep
+  uint64_t vectors;  // at 152: how many vector registers the case has: 0, AVX or AVX512
+  uint32_t mxcsr, own_mxcsr;  // at 160 and 164
+  uint64_t own[20];  // at 168: XMM6 to XMM15, which a function on Windows has to keep
+  uint64_t v[32 * 8 + 8];  // at 328: the registers, with 4 or 8 words each, and after 32 of them the masks
+  uint64_t mmx;  // at 2440: whether the case has x87 state, which is then the second of `images`
 } state __asm__("oracle_state");
+enum { AVX = 16, AVX512 = 32, MMX = AVX + 9 };
+// The program's own x87 state and that of the case, as FXSAVE stores it.
+struct image {
+  uint16_t control, status;
+  uint8_t in_use, unused;
+  uint16_t opcode;
+  uint64_t ip, data;
+  uint32_t mxcsr, mxcsr_mask;
+  uint64_t stack[8][2];  // from the top on, with 80 bits each
+  uint64_t others[44];
+};
+_Alignas(16) struct image images[2] __asm__("oracle_images");
+_Static_assert(offsetof(struct state, own) == 168 && offsetof(struct state, v) == 328
+               && offsetof(struct state, mmx) == 2440 && sizeof(struct image) == 512, "as in the assembly below");
 
 void enter(void) __asm__("oracle_enter");
 extern char leave[] __asm__("oracle_leave");
@@ -65,15 +82,15 @@ extern char leave[] __asm__("oracle_leave");
 #define LOAD(at, reg) "movq oracle_state+" #at "(%rip), %" #reg "\n"
 #define SAVE(at, reg) "movq %" #reg ", oracle_state+" #at "(%rip)\n"
 
-#define EACH_VECTOR(DO) \
-  DO(168, 0) DO(200, 1) DO(232, 2) DO(264, 3) DO(296, 4) DO(328, 5) DO(360, 6) DO(392, 7) DO(424, 8) DO(456, 9) \
-  DO(488, 10) DO(520, 11) DO(552, 12) DO(584, 13) DO(616, 14) DO(648, 15)
-#define KEPT_VECTORS(DO) \
-  DO(688, 6) DO(704, 7) DO(720, 8) DO(736, 9) DO(752, 10) DO(768, 11) DO(784, 12) DO(800, 13) DO(816, 14) DO(832, 15)
-#define LOAD_YMM(at, n) "vmovups oracle_state+" #at "(%rip), %ymm" #n "\n"
-#define SAVE_YMM(at, n) "vmovups %ymm" #n ", oracle_state+" #at "(%rip)\n"
-#define LOAD_XMM(at, n) "vmovups oracle_state+" #at "(%rip), %xmm" #n "\n"
-#define SAVE_XMM(at, n) "vmovups %xmm" #n ", oracle_state+" #at "(%rip)\n"
+// `line` for each number N of a vector register, which it writes as \\n.
+#define FOR(numbers, line) ".irp n," numbers "\n" line "\n.endr\n"
+#define TO_15 "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15"
+#define TO_31 TO_15 ",16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31"
+#define KEPT "6,7,8,9,10,11,12,13,14,15"
+#define OWN "oracle_state+168+16*(\\n-6)(%rip)"
+#define V256 "oracle_state+328+32*\\n(%rip)"
+#define V512 "oracle_state+328+64*\\n(%rip)"
+#define MASK "oracle_state+328+2048+8*\\n(%rip)"
 
 // MOV, PUSH and JMP change no flags, so between POPFQ and PUSHFQ only the instruction does. RSP comes last, and
 // `leave` uses no stack until it has its own again.
@@ -83,8 +100,14 @@ __asm__(
   "pushq %rbx\npushq %rbp\npushq %rsi\npushq %rdi\npushq %r12\npushq %r13\npushq %r14\npushq %r15\n"
   "movq %rsp, oracle_state+136(%rip)\n"
   "cmpq $0, oracle_state+152(%rip)\nje 1f\n"
-  "stmxcsr oracle_state+680(%rip)\n" KEPT_VECTORS(SAVE_XMM)
-  EACH_VECTOR(LOAD_YMM) "ldmxcsr oracle_state+160(%rip)\n"
+  "stmxcsr oracle_state+164(%rip)\n" FOR(KEPT, "vmovups %xmm\\n, " OWN)
+  // These have MXCSR and XMM registers too, so the case's own come after.
+  "cmpq $0, oracle_state+2440(%rip)\nje 4f\n"
+  "fxsave64 oracle_images(%rip)\nfxrstor64 oracle_images+512(%rip)\n"
+  "4:\nldmxcsr oracle_state+160(%rip)\n"
+  "cmpq $16, oracle_state+152(%rip)\njne 2f\n"
+  FOR(TO_15, "vmovups " V256 ", %ymm\\n") "jmp 1f\n"
+  "2:\n" FOR(TO_31, "vmovups " V512 ", %zmm\\n") FOR("0,1,2,3,4,5,6,7", "kmovq " MASK ", %k\\n")
   "1:\npushq oracle_state+128(%rip)\npopfq\n"
   EACH(LOAD) LOAD(32, rsp)
   "jmpq *oracle_state+144(%rip)\n"
@@ -93,8 +116,13 @@ __asm__(
   "movq oracle_state+136(%rip), %rsp\n"
   "pushfq\npopq oracle_state+128(%rip)\n"
   "cmpq $0, oracle_state+152(%rip)\nje 1f\n"
-  "stmxcsr oracle_state+160(%rip)\n" EACH_VECTOR(SAVE_YMM)
-  "ldmxcsr oracle_state+680(%rip)\nvzeroupper\n" KEPT_VECTORS(LOAD_XMM)
+  "stmxcsr oracle_state+160(%rip)\nldmxcsr oracle_state+164(%rip)\n"
+  "cmpq $16, oracle_state+152(%rip)\njne 2f\n"
+  FOR(TO_15, "vmovups %ymm\\n, " V256)
+  "cmpq $0, oracle_state+2440(%rip)\nje 3f\n"
+  "fxsave64 oracle_images+512(%rip)\nfxrstor64 oracle_images(%rip)\njmp 3f\n"
+  "2:\n" FOR(TO_31, "vmovups %zmm\\n, " V512) FOR("0,1,2,3,4,5,6,7", "kmovq %k\\n, " MASK)
+  "3:\nvzeroupper\n" FOR(KEPT, "vmovups " OWN ", %xmm\\n")
   "1:\n"
   "popq %r15\npopq %r14\npopq %r13\npopq %r12\npopq %rdi\npopq %rsi\npopq %rbp\npopq %rbx\n"
   "ret\n");
@@ -104,6 +132,9 @@ static volatile int exception;
 static volatile uint64_t fault_at;
 // The end of the case's code.
 static volatile uint64_t code_end;
+
+// Whether the case began with an x87 exception that is unmasked. The next instruction that waits for it raises #MF.
+static int waits;
 
 // The system gives a handler the registers as they were at the fault. The program goes on from them at `leave`,
 // which saves them like those after any other instruction. A fault of anything else ends the program.
@@ -116,10 +147,12 @@ static LONG CALLBACK on_fault(EXCEPTION_POINTERS *e) {
     case EXCEPTION_ILLEGAL_INSTRUCTION: vector = 6; break;
     // The address is -1 for #GP. No case has an address there.
     case EXCEPTION_ACCESS_VIOLATION: vector = r->ExceptionInformation[1] == ~(ULONG_PTR)0 ? 13 : 14; break;
-    // STATUS_FLOAT_MULTIPLE_FAULTS and _TRAPS, or one for each exception, which x87 has too, but no case uses that.
+    // STATUS_FLOAT_MULTIPLE_FAULTS and _TRAPS, or one for each exception, which x87 has too. A case has an x87 exception
+    // that waits only if all of MXCSR are masked.
     case 0xC00002B4: case 0xC00002B5:
     case EXCEPTION_FLT_DENORMAL_OPERAND: case EXCEPTION_FLT_DIVIDE_BY_ZERO: case EXCEPTION_FLT_INEXACT_RESULT:
-    case EXCEPTION_FLT_INVALID_OPERATION: case EXCEPTION_FLT_OVERFLOW: case EXCEPTION_FLT_UNDERFLOW: vector = 19; break;
+    case EXCEPTION_FLT_INVALID_OPERATION: case EXCEPTION_FLT_OVERFLOW: case EXCEPTION_FLT_UNDERFLOW:
+    case EXCEPTION_FLT_STACK_CHECK: vector = waits ? 16 : 19; break;
     default: return EXCEPTION_CONTINUE_SEARCH;
   }
   fault_at = e->ContextRecord->Rip;
@@ -159,13 +192,17 @@ static void print_cpuid(void) {
   printf("\n");
 }
 
-// Whether the processor has AVX and the system lets programs use it.
-static int has_avx(void) {
+// How many vector registers a case can have: AVX512 or AVX, if the processor has it and the system lets programs use
+// it, or 0. The masks have 64 bits only with AVX512BW, which all processors have that the model describes.
+static int most_vectors(void) {
   uint32_t a, b, c, d, low, high;
   __cpuid(1, a, b, c, d);
   if (!(c >> 27 & 1) || !(c >> 28 & 1)) return 0;
   __asm__("xgetbv" : "=a"(low), "=d"(high) : "c"(0));
-  return (low & 6) == 6;
+  if ((low & 6) != 6) return 0;
+  if (__get_cpuid_max(0, 0) < 7 || (low & 0xE0) != 0xE0) return AVX;
+  __cpuid_count(7, 0, a, b, c, d);
+  return b >> 16 & b >> 30 & 1 ? AVX512 : AVX;
 }
 
 static void name_processor(void) {
@@ -212,8 +249,48 @@ static int can_land(uint64_t at) {
       || (at >= HIGH_PAGE && at <= HIGH_PAGE + PAGE - PAD);
 }
 
+// Reads a hexadecimal number into `words` words, the lowest first. It cuts off the text.
+static void get_number(char *text, uint64_t *to, int words) {
+  size_t left = strlen(text);
+  for (int i = 0; i < words; i++) {
+    const size_t digits = left < 16 ? left : 16;
+    left -= digits;
+    to[i] = digits ? strtoull(text + left, 0, 16) : 0;
+    text[left] = 0;
+  }
+}
+
+static void put_number(const uint64_t *from, int words) {
+  while (words > 1 && !from[words - 1]) words--;
+  printf(" %llx", (unsigned long long)from[words - 1]);
+  while (--words) printf("%016llx", (unsigned long long)from[words - 1]);
+}
+
+// The x87 state of the case. FXRSTOR takes the registers from the top on.
+static void put_x87(char **given) {
+  const uint64_t words = strtoull(given[0], 0, 16);
+  struct image *x = &images[1];
+  memset(x, 0, sizeof *x);
+  x->status = words;
+  x->in_use = words >> 16;
+  x->control = words >> 32;
+  x->mxcsr = 0x1F80;
+  waits = (x->status & ~x->control & 0x3F) != 0;
+  for (int i = 0; i < 8; i++) get_number(given[1 + i], x->stack[(i - (x->status >> 11)) & 7], 2);
+}
+
+static void print_x87(void) {
+  const struct image *x = &images[1];
+  printf(" %llx", (unsigned long long)x->control << 32 | (unsigned long long)x->in_use << 16 | x->status);
+  for (int i = 0; i < 8; i++) {
+    const uint64_t *from = x->stack[(i - (x->status >> 11)) & 7], number[2] = {from[0], from[1] & 0xFFFF};
+    put_number(number, 2);
+  }
+}
+
 int main(int count, char **arguments) {
   if (count > 1 && !strcmp(arguments[1], "cpuid")) { print_cpuid(); return 0; }
+  if (count > 1 && !strcmp(arguments[1], "vectors")) { printf("%d\n", most_vectors()); return 0; }
   // INT3 wherever no case has put code, so that a jump to a wrong place stops the program.
   memset(pages(AROUND, AROUND_SIZE, 1), 0xCC, AROUND_SIZE);
   memset(pages(FAR_PAGE, PAGE, 1), 0xCC, PAGE);
@@ -228,7 +305,8 @@ int main(int count, char **arguments) {
   static uint8_t before[2 * PAGE];
   name_processor();
   catch_faults();
-  char line[4096];
+  const int most = most_vectors();
+  static char line[1 << 13];
   while (fgets(line, sizeof line, stdin)) {
     char *code = strtok(line, " \r\n");
     size_t digits = 0;
@@ -256,14 +334,26 @@ int main(int count, char **arguments) {
       number[i] = strtoull(t, 0, 16);
     }
     char *x = strtok(0, " \r\n");
-    state.vectors = x != 0;
+    state.vectors = state.mmx = 0;
+    waits = 0;
     if (x) {
-      if (!has_avx()) { fprintf(stderr, "a case with vectors needs AVX\n"); return 1; }
       state.mxcsr = strtoull(x, 0, 16);
-      for (int i = 0; i < 64; i++) {
-        if (!(x = strtok(0, " \r\n"))) { fprintf(stderr, "not 64 numbers of vectors\n"); return 1; }
-        state.v[i] = strtoull(x, 0, 16);
+      char *given[AVX512 + 8];
+      int count = 0;
+      while ((x = strtok(0, " \r\n")) && count < AVX512 + 8) given[count++] = x;
+      if (x || (count != AVX && count != MMX && count != AVX512 + 8)) {
+        fprintf(stderr, "not the vectors of AVX, with MMX or not, or of AVX-512\n");
+        return 1;
       }
+      state.mmx = count == MMX;
+      if (state.mmx) count = AVX;
+      state.vectors = count == AVX ? AVX : AVX512;
+      if (state.mmx) put_x87(given + AVX);
+      for (int i = 0; i < count; i++) {
+        const int words = count == AVX ? 4 : i < AVX512 ? 8 : 1;
+        get_number(given[i], state.v + (i < AVX512 ? i * words : AVX512 * 8 + i - AVX512), words);
+      }
+      if ((int)state.vectors > most) { fprintf(stderr, "this processor or system has not these vectors\n"); return 1; }
     }
     memcpy(state.r, number + 1, sizeof state.r);
     const int own_stack = !state.r[4];
@@ -293,7 +383,10 @@ int main(int count, char **arguments) {
     printf(" %llx", (unsigned long long)(exception >= 0 ? fault_at : notes->landed == 1 ? next : land));
     if (state.vectors) {
       printf(" %x", state.mxcsr);
-      for (int i = 0; i < 64; i++) printf(" %llx", (unsigned long long)state.v[i]);
+      const int words = state.vectors == AVX ? 4 : 8;
+      for (uint64_t i = 0; i < state.vectors; i++) put_number(state.v + i * words, words);
+      if (state.mmx) print_x87();
+      if (state.vectors == AVX512) for (int i = 0; i < 8; i++) put_number(state.v + AVX512 * 8 + i, 1);
     }
     printf("\n");
   }

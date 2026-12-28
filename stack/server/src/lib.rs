@@ -33,7 +33,8 @@
 //! and then a clean end: the write side is shut down, and what comes is read
 //! and dropped for at most `DRAIN_TIME` and `MAX_DRAIN` bytes (`Drain`,
 //! the tests in `tests/drain.rs`);
-//! `HEAD` is answered as `GET` without the body. An HTTP/1.1 request with
+//! `HEAD` takes the first matching `HEAD` or `GET` route. The server
+//! sends the headers but not the body. An HTTP/1.1 request with
 //! `Expect: 100-continue` gets `100 Continue` before its body is read, unless
 //! it is answered at once with its final status (413, 404, 405) or some of
 //! its body has come already, so a client that waits for the 100 never
@@ -1262,8 +1263,7 @@ fn answer(stream: &mut (impl Read + Write), router: &Router<Handler>, buffer: &m
     if length > MAX_BODY {
         return Ok(Some(Answer { response: Response::text(413, "body too large"), head, keep: false }));
     }
-    let method = if head { "GET" } else { request.method.as_str() };
-    let (found, params) = match router.find(method, &request.path) {
+    let (found, params) = match router.find_request(&request) {
         Found::Route(handler, params) => (handler, params),
         Found::NotFound => return answer(Response::text(404, "not found")),
         Found::NotAllowed(methods) => {

@@ -294,6 +294,7 @@ fn refused_requests_never_reach_a_handler() {
         assert_eq!(status(&out), want, "{}", lossy(request));
     }
     assert!(ask(server.address, b"GET /echo/x HTTP/1.1\r\nHost: a\r\n\r\n").contains("Allow: POST\r\n"));
+    assert!(ask(server.address, b"POST /hi HTTP/1.1\r\nHost: a\r\n\r\n").contains("Allow: GET, HEAD\r\n"));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 

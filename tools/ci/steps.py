@@ -42,12 +42,23 @@ class Step:
         return " ".join(c if re.fullmatch(r"[\w./:=@+,-]+", c) else repr(c) for c in self.cmd)
 
 
+def has_gnu_version(tool):
+    path = shutil.which(tool)
+    if not path:
+        return False
+    try:
+        result = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    return result.returncode == 0 and b"GNU" in result.stdout
+
+
 def not_gnu(*tools):
     """Says which of TOOLS are not GNU's on this system, or None. On Linux they are taken to be: there the step runs, whatever it says."""
     if sys.platform == "linux":
         return None
-    others = [t for t in tools if not shutil.which(t) or b"GNU" not in subprocess.run(
-        [t, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout]
+    others = [t for t in tools if not has_gnu_version(t)]
     return f"needs GNU's {', '.join(others)} (coreutils and findutils) first in PATH" if others else None
 
 
@@ -104,7 +115,7 @@ def script_steps():
     add("tests-release", "scripts", "unit tests of the release scoreboard", PY + ["-m", "unittest", "discover", "-s", "tools/release", "-p", "test_*.py"])
     add("tests-release-sh", "scripts", "unit tests of the script that packs a release",
         PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_release_sh.py"],
-        skip=not_gnu("find", "sha256sum", "sort", "xargs"))
+        skip=not_gnu("find", "seq", "sha256sum", "sort", "xargs"))
     add("tests-package-scripts", "scripts", "the scripts of the Linux package need no GNU tool",
         PY + ["-m", "unittest", "discover", "-s", "rattle/bootstrap/release", "-p", "test_package_scripts.py"])
     add("tests-notices-sh", "scripts", "unit tests of the script that collects the notices",
@@ -146,6 +157,8 @@ def script_steps():
         PY + ["-m", "unittest", "discover", "-s", "antt/bench/proofs", "-p", "test_*.py"])
     add("tests-mathlib-link", "scripts", "unit tests of the tool that joins translated names to the Mathlib library",
         PY + ["-m", "unittest", "discover", "-s", "antt/mathlib/tools/port", "-p", "test_*.py"])
+    add("tests-antt-lrat", "scripts", "unit tests of AnTT's LRAT benchmark",
+        PY + ["-m", "unittest", "discover", "-s", "antt/bench/lrat", "-p", "test_*.py"])
     add("tests-windows-std", "scripts", "unit tests of the comparison with Rust on Windows",
         PY + ["-m", "unittest", "discover", "-s", "rattle/tests/windows/std", "-p", "test_*.py"])
     add("tests-mathlib-workers", "scripts", "unit tests of the worker processes of Mathlib's scripts",

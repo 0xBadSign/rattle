@@ -668,19 +668,33 @@ def write_program_entry(name, entry):
     old = packages.get(name)
     packages[name] = entry
     write_plain(prog, json.dumps(prog_manifest, indent=2) + "\n")
-    return old
+    return old, prog_manifest["packages"]
 
 
 def add_from_index(args):
     """`add NAME` and `add NAME@VERSION`: the entry is the index's record of the version,
     the newest one that is not yanked when none is named. The url and sha256 are the
     record's, so nothing is downloaded; `vendor` and the build check the archive against
-    that sha256."""
+    that sha256.
+
+    An argument that is neither a name nor a URL, but has a `/`, is a package ADDRESS
+    (rfcs/0000-package-index.md, line 70): the index is searched for the package that keeps
+    that address, and `add` then runs for its short name. search.json for a remote index is
+    not trusted, so the record itself is checked to carry that `from` before anything is
+    written."""
     name, at, wanted = args.url.partition("@")
-    if not _INDEX_NAME.fullmatch(name) or (at and not _VERS.fullmatch(wanted)):
-        die("add takes the archive's URL (https:// or file:///), or a package name from "
-            "the index, like `tiny` or `tiny@0.1.0`, not %r" % args.url)
-    file = read_package(IndexSource(args.index), name)
+    here = Path.cwd().resolve()
+    index = IndexSource(args.index)
+    if _INDEX_NAME.fullmatch(name) and (not at or _VERS.fullmatch(wanted)):
+        address = None
+    elif (not at or _VERS.fullmatch(wanted)) and address_problem(name) is None:
+        address = name
+        name = _address_name(index, address, wanted)
+    else:
+        die("add takes the archive's URL (https:// or file:///), a package name from "
+            "the index, like `tiny` or `tiny@0.1.0`, or an address like "
+            "`github.com/someone/tiny`, not %r" % args.url)
+    file = read_package(index, name)
     if file is None:
         raise Refusal("add-unknown", "the index has no package %s (`cargo rattle search` "
                       "looks for one)" % q(name))
@@ -700,10 +714,18 @@ def add_from_index(args):
             raise Refusal("add-yanked", "every version of %s is yanked or unreadable; name "
                           "one with %s@VERSION if you must" % (name, name))
         record = _release(file, max(usable, key=_number))
+    # The record that is added has to carry the address that found it, when there is one.
+    if address is not None:
+        if type(record) is not dict or record.get("from") != address:
+            vers = record.get("vers") if type(record) is dict else None
+            raise Refusal("add-unknown", "the index lists no package whose %s %s record is at "
+                          "the address %s, though the index points there"
+                          % (name, q(vers), q(address, 100)))
     entry = _record_entry(record, name)
     requires = _record_requires(record, name)
-    old = write_program_entry(name, entry)
+    old, packages = write_program_entry(name, entry)
     print("cargo rattle: added %s %s, from the index" % (name, visible(entry["version"])))
+    _note_other_crate_names(name, record)
     if type(old) is dict and old != entry:  # an entry of this name is there already
         print("  it replaces %s %s (%s)"
               % (name, visible(old.get("version")), visible(old.get("path") or old.get("url"))))
@@ -720,9 +742,11 @@ def add_from_index(args):
     print("  sha256: %s" % entry["sha256"])
     if requires:
         print("  note: it requires %s; `cargo rattle update` adds what is missing"
-              % visible(", ".join("%s %s" % kv for kv in sorted(requires.items()))))
+              % visible(", ".join("%s %s" % (k, _require_parts(v)[0])
+                                  for k, v in sorted(requires.items()))))
     print("  wrote the entry into %s; nothing was downloaded, and `cargo rattle vendor` or "
           "the build checks the archive against this sha256" % PROGRAM_MANIFEST)
+    _warn_crate_clashes(packages, here, {name}, index)
 
 
 def refuse_add_at_workspace_root():
@@ -745,7 +769,7 @@ def cmd_add_any(args):
         die("add takes the archive's URL, or --path DIR for a folder, and one of the two")
     refuse_add_at_workspace_root()
     if args.path is not None:
-        return add_folder(args.path)
+        return add_folder(args.path, _index_of(args))
     if re.match(r"^(https://|file:///)", args.url):
         return cmd_add(args)
     return add_from_index(args)
@@ -756,7 +780,7 @@ def _text_field(manifest, key, where):
     return value
 
 
-def add_folder(given):
+def add_folder(given, index=None):
     """`add --path DIR`: the entry names a folder of this machine. `packages` is one list for
     the whole graph, so this replaces the package for everything that uses it, as `[patch]`
     does in Cargo. Bazel reads the folder's own Rattle.json, so the folder needs one."""
@@ -816,6 +840,8 @@ def add_folder(given):
         if "url" in old:
             print("  to go back: cargo rattle add %s" % visible(old["url"]))
     print("  a build reads the folder as it is: there is no sha256 to check")
+    _note_other_crate_names(name, manifest)
+    _warn_crate_clashes(program["packages"], here, {name}, index, manifest)
 
 
 def _path_packages_needed(folder, manifest, here, have):
@@ -842,6 +868,234 @@ def _path_packages_needed(folder, manifest, here, have):
             found.append((name, {"version": version, "path": path}))
             todo.append((other, theirs))
     return found
+
+
+_CLASH_REMOTE_LIMIT = 64  # cap remote HTTPS index lookups performed just for an `add` clash warning
+
+
+def _index_of(args):
+    """The index that `add` reads, as an IndexSource, or None when the command was given no index
+    at all. It is read only for what a record says, so an index that cannot be read is not read
+    here."""
+    where = getattr(args, "index", None)
+    if where is None:
+        return None
+    try:
+        src = IndexSource(where)
+    except (Refusal, OSError, ValueError):
+        return None
+    return src if src.where is not None else None
+
+
+def _try_read_json(path):
+    """Bounded, non-exiting JSON object read for optional warning metadata (routes through
+    `manifest_bytes` + `_manifest_json` so network paths and oversized files are refused without
+    calling `die`)."""
+    try:
+        raw = manifest_bytes(Path(path))
+        data = _manifest_json(raw.decode("utf-8"))
+        return data if type(data) is dict else None
+    except (OSError, UnicodeDecodeError, ValueError, TypeError, SystemExit):
+        return None
+
+
+def _safe_requires(record, name):
+    """The version floor and optional address of each dependency we can check."""
+    if type(record) is not dict:
+        return {}
+    if record.get("t") == "version":
+        try:
+            parsed = _record_requires(record, name)
+        except (Refusal, ValueError, TypeError, KeyError):
+            return {}
+        return {dep: _require_parts(val) for dep, val in parsed.items()}
+    # A path or archive manifest can also list requirements we can't check.
+    raw = record.get("requires")
+    if type(raw) is not dict:
+        return {}
+    return {dep: _require_parts(val) for dep, val in raw.items()
+            if _INDEX_NAME.fullmatch(dep) and not _require_entry_problem(dep, val, require_vers_form=True)}
+
+
+def _crates_from_obj(obj):
+    """Set of crate name strings from a manifest dict or index version record, or None."""
+    if type(obj) is not dict:
+        return None
+    crates = obj.get("crates")
+    if type(crates) is dict:
+        return {k for k in crates if type(k) is str}
+    if type(crates) is list:
+        return {k for k in crates if type(k) is str}
+    return None
+
+
+def _joined(names):
+    """`a` and `b`, or `a`, `b` and `c`: package names as the words of one sentence."""
+    shown = ["`%s`" % name for name in sorted(names)]
+    return shown[0] if len(shown) < 2 else (
+        ", ".join(shown[:-1]) + " and " + shown[-1])
+
+
+def _warn_crate_clashes(packages, folder, added, index, archive=None):
+    """`add` does not refuse a package that brings a crate name that another package already has:
+    a program need not link both, and a build stops only when one target meets both. Each clashing
+    crate is printed after `Rattle.json` is written, with the packages that provide it and who asked
+    for each. Pending transitive dependencies are resolved at the least usable version meeting all
+    requirements (matching `_Resolver.settle`), caching each index read once and capping remote
+    lookups so `add` never hangs or crashes on malformed downstream records."""
+    pkg_cache = {}
+    remote_fetches = 0
+    truncated = False
+
+    def fetch_pkg(name):
+        nonlocal remote_fetches, truncated
+        if name in pkg_cache:
+            return pkg_cache[name]
+        if index is None or index.where is None or type(name) is not str or not _INDEX_NAME.fullmatch(name):
+            pkg_cache[name] = None
+            return None
+        if not index.local and remote_fetches >= _CLASH_REMOTE_LIMIT:
+            truncated = True
+            return None
+        if not index.local:
+            remote_fetches += 1
+        try:
+            pf = read_package(index, name)
+        except (Refusal, OSError, ValueError):
+            pf = None
+        pkg_cache[name] = pf
+        return pf
+
+    def record_for_entry(name, entry):
+        if type(entry) is not dict:
+            return None
+        if type(entry.get("path")) is str:
+            return _try_read_json((Path(folder) / entry["path"]).resolve() / MANIFEST)
+        if "url" not in entry or type(entry.get("version")) is not str:
+            return None
+        pf = fetch_pkg(name)
+        if pf is None:
+            return None
+        return _release(pf, entry["version"])
+
+    def record_for_requirements(name, needs):
+        """Pick the least usable release at the requested address, as in `_Resolver.settle`."""
+        pf = fetch_pkg(name)
+        if pf is None:
+            return None
+        fits = (v for v, record in pf.versions.items() if _usable(pf, v)
+                and all(version_satisfies(v, floor) is True
+                        and (addr is None or record.get("from") == addr) for floor, addr in needs))
+        return _release(pf, min(fits, key=_number, default=None))
+
+    # Gather metadata (crates + validated requires) for all packages in `packages` and reachable
+    # pending transitive dependencies.
+    meta = {}      # name -> (crates_set_or_None, reqs_dict)
+    pending = {}   # name -> {"needs": set of (version floor, address or None), "by": set of requesters}
+
+    def load_listed(name):
+        if name in meta:
+            return meta[name]
+        if name in added and archive is not None:
+            obj = archive
+        else:
+            obj = record_for_entry(name, packages.get(name))
+        res = (_crates_from_obj(obj), _safe_requires(obj, name))
+        meta[name] = res
+        return res
+
+    # Load all currently listed packages so existing clashes and requesters are known.
+    for name in sorted(packages):
+        load_listed(name)
+
+    # Fixed-point BFS over reachable dependencies starting from `added`: explores listed
+    # dependencies once each (at their pinned version) and re-evaluates pending packages whenever
+    # a new floor or address arrives, even at the same version.
+    queue = sorted(added)
+    queued = set(queue)
+    listed_visited = set(added)
+    while queue:
+        name = queue.pop(0)
+        queued.discard(name)
+        if name in packages:
+            _, reqs = load_listed(name)
+        else:
+            rec = record_for_requirements(name, pending[name]["needs"])
+            meta[name] = (_crates_from_obj(rec), _safe_requires(rec, name))
+            reqs = meta[name][1]
+        for dep, need in sorted(reqs.items()):
+            if dep in packages:
+                if dep in listed_visited:
+                    continue
+                listed_visited.add(dep)
+            else:
+                if dep not in pending:
+                    pending[dep] = {"needs": set(), "by": set()}
+                info = pending[dep]
+                info["by"].add(name)
+                if need in info["needs"]:
+                    continue
+                info["needs"].add(need)
+            if dep not in queued:
+                queue.append(dep)
+                queued.add(dep)
+
+    by_crate = {}
+    for name in sorted(meta):
+        crates = meta[name][0]
+        if not crates:
+            continue
+        for crate in sorted(crates):
+            by_crate.setdefault(crate, []).append(name)
+
+    def asked_for(target):
+        holders = sorted(h for h in sorted(meta) if h != target and target in meta[h][1])
+        return "requested directly" if not holders else "required by %s" % ", ".join(holders)
+
+    lines = []
+    for crate in sorted(by_crate):
+        holders = by_crate[crate]
+        if len(holders) < 2:
+            continue
+        quant = "both" if len(holders) == 2 else "all"
+        lines.append("cargo rattle: warning: the packages %s %s provide the crate `%s`; a "
+                     "program can't use both, and a build that meets both stops"
+                     % (_joined(holders), quant, visible(crate)))
+        for name in holders:
+            if name in added:
+                why = "requested directly"
+            elif name in packages:
+                why = asked_for(name)
+            else:
+                why = "required by %s, and not in %s yet; `cargo rattle update` adds it" % (
+                    ", ".join(sorted(pending[name]["by"])), PROGRAM_MANIFEST)
+            lines.append("  %s: %s" % (name, why))
+    if truncated:
+        lines.append("cargo rattle: note: stopped checking transitive dependencies for crate clashes "
+                     "after %d remote index lookups" % _CLASH_REMOTE_LIMIT)
+    for line in lines:
+        print(line)
+
+
+def _note_other_crate_names(name, manifest):
+    """Print the crates of the package's manifest or index record that are named otherwise than
+    the package's own, since a build names a crate by these and not by the package name."""
+    crates = manifest.get("crates") if type(manifest) is dict else None
+    if type(crates) is dict:
+        names = [k for k in crates if type(k) is str]
+    elif type(crates) is list:
+        names = [k for k in crates if type(k) is str]
+    else:
+        return
+    own = {name, name.replace("-", "_")}
+    other = sorted(c for c in names if c not in own)
+    if not other:
+        return
+    word = "crate" if len(other) == 1 else "crates"
+    print("  it has the %s %s; a build names %s by %s, not by the package name"
+          % (word, visible(", ".join("`%s`" % c for c in other)),
+             "it" if len(other) == 1 else "them",
+             "this" if len(other) == 1 else "these"))
 
 
 def cmd_add(args):
@@ -895,6 +1149,8 @@ def cmd_add(args):
     print("  sha256: %s" % digest)
     print("  wrote the entry into %s; Bazel fetches the archive and checks the"
           " hash at build time, so nothing here has to be believed" % PROGRAM_MANIFEST)
+    _note_other_crate_names(name, manifest)
+    _warn_crate_clashes(packages, Path.cwd(), {name}, _index_of(args), manifest)
 
 
 def _removal_manifest(args):
@@ -1110,10 +1366,10 @@ def _package_info(manifest, where):
         die("%s needs a name and a version, both text" % where)
     crates = manifest.get("crates", {})
     requires = manifest.get("requires")
-    if requires is not None and (
-            type(requires) is not dict
-            or any(type(v) is not str for v in requires.values())):
-        die("`requires` of %s has to be an object of version texts" % where)
+    if requires is not None:
+        problem = _requires_manifest_problem(requires, where)
+        if problem:
+            die(problem)
     return {"name": name, "version": version,
             "crates": sorted(crates) if type(crates) is dict else [],
             "rattle": manifest.get("rattle"), "requires": requires}
@@ -1203,11 +1459,22 @@ def _edges(requires, resolved):
     """The dependencies that `requires` names, as a sorted list."""
     edges = []
     for dep in sorted(requires):
+        req_vers, req_from = _require_parts(requires[dep])
         have = resolved.get(dep)
-        edges.append({"name": dep, "req": requires[dep], "found": have is not None,
-                      "compatible": version_satisfies(have["version"], requires[dep])
-                      if have is not None else False})
+        edge = {"name": dep, "req": req_vers, "found": have is not None,
+                "compatible": version_satisfies(have["version"], req_vers)
+                if have is not None else False}
+        if req_from is not None:
+            edge["from"] = req_from
+        edges.append(edge)
     return edges
+
+
+def _edge_req(edge):
+    """The requirement carried by an edge: `{"version", "from"}` when addressed, else version."""
+    if "from" in edge:
+        return {"version": edge["req"], "from": edge["from"]}
+    return edge["req"]
 
 
 # ---------------------------------------------------------------------------
@@ -1565,9 +1832,9 @@ def _nodes(loaded, problems):
         if manifest is not None:
             crates = sorted(manifest["crates"]) if type(manifest.get("crates")) is dict else []
             requires = manifest.get("requires") or {}
-            if type(requires) is not dict or any(type(v) is not str for v in requires.values()):
-                problems.append({"package": name, "message": "`requires` is not an object "
-                                 "of version texts"})
+            problem = _requires_manifest_problem(requires, name)
+            if problem:
+                problems.append({"package": name, "message": problem})
                 requires = {}
             deps = _edges(requires, loaded)
         info.update(crates=crates, dependencies=deps)
@@ -1583,9 +1850,10 @@ def _direct_edges(data, package, names, loaded, where):
     if requires is None:
         return [{"name": n, "req": None, "found": True, "compatible": None}
                 for n in sorted(names)]
-    if type(requires) is dict and all(type(v) is str for v in requires.values()):
+    problem = _requires_manifest_problem(requires, where)
+    if problem is None:
         return _edges(requires, loaded)
-    die("`requires` of %s has to be an object of version texts" % where)
+    die(problem)
 
 
 def read_graph(folder, archives=None):
@@ -1753,8 +2021,17 @@ def _lock_problems(lock):
     holders = [("the program", lock["requires"])] if not lock.get("members") else []
     holders += [("the member %s" % q(m["path"]), m["requires"]) for m in lock.get("members", [])]
     holders += [(p["name"], p["requires"]) for p in lock["packages"]]
+    wanted_from = {}
     for holder, requires in holders:
-        for dep, want in sorted(requires.items()):
+        for dep, raw_want in sorted(requires.items()):
+            want, want_from = _require_parts(raw_want)
+            if want_from is not None:
+                prev = wanted_from.get(dep)
+                if prev is not None and prev[1] != want_from:
+                    problems.append("%s requires %s from %s, while %s requires %s from %s"
+                                    % (prev[0], dep, q(prev[1]), holder, dep, q(want_from)))
+                else:
+                    wanted_from[dep] = (holder, want_from)
             if dep not in versions:
                 other = by_crate.get(crate_name_for(dep))
                 problems.append("%s requires %s %s, and `packages` has no %s%s"
@@ -1776,7 +2053,7 @@ def _lock_from_graph(graph, known, comparing):
     for node in graph["packages"]:
         requires = None
         if node["dependencies"] is not None:
-            requires = {e["name"]: e["req"] for e in node["dependencies"]}
+            requires = {e["name"]: _edge_req(e) for e in node["dependencies"]}
         else:
             old = (known or {}).get(node["name"])
             # The sha256 fixes the archive, so what it requires is fixed with it.
@@ -1788,14 +2065,14 @@ def _lock_from_graph(graph, known, comparing):
                 unknown.append(node["name"])
         packages.append({"name": node["name"], "version": node["version"],
                          "source": node["source"], "requires": requires})
-    wanted = {e["name"]: e["req"] for e in graph["root"]["dependencies"]
+    wanted = {e["name"]: _edge_req(e) for e in graph["root"]["dependencies"]
               if e["req"] is not None}
     lock = {"format_version": LOCK_FORMAT_VERSION, "requires": wanted}
     if "workspace" in graph:
         # One lock for the workspace: what each member requires, since there is no program.
         lock["requires"] = {}
         lock["members"] = [
-            {"path": m["path"], "requires": {e["name"]: e["req"] for e in m["dependencies"]
+            {"path": m["path"], "requires": {e["name"]: _edge_req(e) for e in m["dependencies"]
                                              if e["req"] is not None}}
             for m in sorted(graph["workspace"]["members"], key=lambda m: m["path"])]
     lock["packages"] = packages
@@ -2220,10 +2497,12 @@ MOST_FILE = 1 << 20  # bytes of a package file
 LEAST_ARCHIVE = 22  # the smallest zip there is
 MOST_TEXT = 280  # characters of a description or a yank reason
 MOST_URL = 1024  # characters of a url or repository
+MOST_ADDRESS = 200  # characters of an address (host + path, RFC 0000-packages.md)
 MOST_LICENSE = 128
 MOST_REQUIRES = 32
 MOST_DIGITS = 18
 MOST_JSON_DEPTH = 6
+MOST_ID = (1 << 53) - 1  # the largest GitHub id (same exact-JSON bound as GitHub owner ids)
 MOST_MANIFEST = 1 << 20
 MOST_MANIFEST_DEPTH = 16
 MOST_ENTRIES = 10_000  # V5
@@ -2420,6 +2699,102 @@ def _url(value, field):
     return text
 
 
+_ADDRESS_SEGMENT = re.compile(r"[a-z0-9._~-]+")
+
+
+def address_problem(text):
+    """Why this is not a valid address (host + path, lowercase, rfcs/0000-packages.md), or None."""
+    if not text:
+        return "is empty"
+    if len(text) > MOST_ADDRESS:
+        return "is longer than %d characters" % MOST_ADDRESS
+    if "://" in text or text.lower().startswith(("http:", "https:")):
+        return "cannot include a protocol like `https://`"
+    if "/" not in text:
+        return "has to be a lowercase host name followed by `/` and a path"
+    host, path = text.split("/", 1)
+    if ":" in host:
+        return "cannot include a port in its host"
+    if not re.fullmatch(r"[a-z0-9.-]+", host):
+        return "has a host with characters that are not lowercase letters, digits, `.` or `-`"
+    labels = host.split(".")
+    if (len(labels) < 2 or len(host) > 253 or any(
+            not it or len(it) > 63 or it[0] == "-" or it[-1] == "-" for it in labels)):
+        return "has a host that is not a domain name with a dot in it"
+    if not labels[-1][0].isalpha():
+        return "has a host that looks like an IP address"
+    if path.endswith("/"):
+        return "has a path that ends in `/`"
+    parts = path.split("/")
+    for part in parts:
+        if not part or part in (".", ".."):
+            return "has a path with an empty, `.` or `..` part"
+        if not _ADDRESS_SEGMENT.fullmatch(part):
+            return ("has a path with characters that are not lowercase letters, "
+                    "digits, `-._~` or `/`")
+        if part.endswith(".git"):
+            return "has a path part that ends in `.git`"
+    return None
+
+
+def _address(value, field):
+    text = _string(value, field)
+    problem = address_problem(text)
+    if problem:
+        raise Refusal("address-form", "`%s` %s: %s" % (field, problem, q(text)))
+    return text
+
+
+def _require_parts(want):
+    """(version, from_or_None) of a validated `requires` entry."""
+    if type(want) is str:
+        return want, None
+    return want["version"], want.get("from")
+
+
+def _require_entry_problem(dep, want, *, require_vers_form=False, require_key_order=False):
+    """Why one `requires` value is invalid (RFC #723), or None."""
+    if type(want) is str:
+        if require_vers_form and not _VERS.fullmatch(want):
+            return ("`requires` asks for %s of %s, and has to ask for a version like \"0.1.0\""
+                    % (q(want), q(dep)))
+        return None
+    if type(want) is dict:
+        keys = list(want)
+        if set(keys) != {"version", "from"}:
+            return ("a `requires` entry for %s has to be a version string or an object "
+                    "with `version` and `from`" % q(dep))
+        if require_key_order and keys != ["version", "from"]:
+            return ("a `requires` entry for %s has to put `version` before `from`" % q(dep))
+        vers, addr = want["version"], want["from"]
+        if type(vers) is not str:
+            return "a `requires` entry for %s has a `version` that is not text" % q(dep)
+        if require_vers_form and not _VERS.fullmatch(vers):
+            return ("`requires` asks for %s of %s, and has to ask for a version like \"0.1.0\""
+                    % (q(vers), q(dep)))
+        if type(addr) is not str:
+            return "a `requires` entry for %s has a `from` that is not text" % q(dep)
+        prob = address_problem(addr)
+        if prob:
+            return "a `requires` entry for %s has a `from` that %s: %s" % (q(dep), prob, q(addr))
+        return None
+    return ("a `requires` entry for %s has to be a version string or an object with "
+            "`version` and `from`" % q(dep))
+
+
+def _requires_manifest_problem(requires, where):
+    """Why a manifest's `requires` is invalid, or None."""
+    if type(requires) is not dict:
+        return "`requires` of %s has to be an object" % where
+    for dep, want in requires.items():
+        if type(dep) is not str:
+            return "`requires` of %s has a non-text package name" % where
+        prob = _require_entry_problem(dep, want)
+        if prob:
+            return "%s (in %s)" % (prob, where)
+    return None
+
+
 def spdx_ok(text):
     """Whether `text` has the form of an SPDX license expression: ids, `+`, `WITH`,
     `AND`, `OR`, brackets, single spaces. Whether an id is on the SPDX list is not
@@ -2501,9 +2876,74 @@ def _crate_ok(crate, name):
                                and _CRATE_TAIL.fullmatch(crate[len(prefix) + 1:]) is not None)
 
 
+def _folder(value, field):
+    """A relative repository folder path: 1 to 200 characters, no leading or trailing `/`, no empty/./.. segments,
+    only safe path characters [A-Za-z0-9._~-]."""
+    text = _string(value, field)
+    if not 1 <= len(text) <= 200:
+        raise Refusal("folder-form", "`%s` has %d characters, and has to have 1 to 200" % (field, len(text)))
+    if text.startswith("/") or text.endswith("/"):
+        raise Refusal("folder-form", "`%s` starts or ends with a slash" % field)
+    if "\\" in text:
+        raise Refusal("folder-form", "`%s` has a backslash" % field)
+    parts = text.split("/")
+    for part in parts:
+        if not part or part == "." or part == "..":
+            raise Refusal("folder-form", "`%s` has an empty, `.` or `..` part" % field)
+        if not re.fullmatch(r"[A-Za-z0-9._~-]+", part):
+            raise Refusal("folder-form", "`%s` has characters outside [A-Za-z0-9._~-]" % field)
+    return text
+
+
+def _repository_id(value, field):
+    """A positive whole number from 1 to MOST_ID (same exact-JSON bound as GitHub owner ids), not a bool."""
+    if type(value) is bool or type(value) is not int:
+        raise Refusal("repository-id-form", "`%s` has to be a whole number" % field)
+    if value < 1 or value > MOST_ID:
+        raise Refusal("repository-id-form", "`%s` is %d, and has to be from 1 to %d" % (field, value, MOST_ID))
+    return value
+
+
+def _folder_from(folder, from_address):
+    """Check that `folder` is a subfolder of the repository path in `from_address`.
+    `from_address` is the repository's address followed by `folder` in lowercase. On `github.com`
+    both owner and repository stay in front of `folder` (at least 3 slashes remaining); on other
+    hosts at least the host and repository segment stay in front (at least 2 slashes remaining)."""
+    suffix = "/" + folder.lower()
+    if not from_address.lower().endswith(suffix):
+        return False
+    host = from_address.split("/", 1)[0]
+    remaining_slashes = from_address.count("/") - folder.count("/")
+    min_slashes = 3 if host == "github.com" else 2
+    if remaining_slashes < min_slashes:
+        return False
+    return True
+
+
 def check_version_record(record, name):
     """The fields of a `version` record, by the rules of the validator."""
     _vers(record["vers"], "vers")
+    if "from" in record:
+        _address(record["from"], "from")
+    # V1 form checks for commit, folder, repository_id (RFC 0000)
+    if "commit" in record:
+        commit = _string(record["commit"], "commit")
+        if not _COMMIT.fullmatch(commit):
+            raise Refusal("commit-form", "`commit` is %s, and has to be 40 or 64 lowercase hex digits" % q(commit))
+        if "from" not in record:
+            raise Refusal("commit-form", "`commit` requires `from` but `from` is missing")
+    if "folder" in record:
+        _folder(record["folder"], "folder")
+        if "from" not in record:
+            raise Refusal("folder-form", "`folder` requires `from` but `from` is missing")
+        if "commit" not in record:
+            raise Refusal("folder-form", "`folder` requires `commit` but `commit` is missing")
+        if not _folder_from(record["folder"], record["from"]):
+            raise Refusal("folder-form", "`folder` %s is not a subfolder of the repository path in `from`" % q(record["folder"]))
+    if "repository_id" in record:
+        _repository_id(record["repository_id"], "repository_id")
+        if "from" not in record:
+            raise Refusal("repository-id-form", "`repository_id` requires `from` but `from` is missing")
     _url(record["url"], "url")
     sha = _string(record["sha256"], "sha256")
     if not _SHA256.fullmatch(sha):
@@ -2533,7 +2973,7 @@ def check_version_record(record, name):
         raise Refusal("requires-form", "`requires` names %d packages, and the most is %d"
                       % (len(requires), MOST_REQUIRES))
     seen_req = {}
-    for key, version in requires.items():
+    for key, want in requires.items():
         if not _INDEX_NAME.fullmatch(key) or len(key) > LONGEST_NAME or crate_name_for(key) == prefix:
             raise Refusal("requires-form", "`requires` has the name %s, and has to name "
                           "other packages" % q(key))
@@ -2542,9 +2982,10 @@ def check_version_record(record, name):
             raise Refusal("requires-form", "`requires` names both %s and %s, which share "
                           "the crate name %s" % (q(seen_req[ckey]), q(key), q(ckey)))
         seen_req[ckey] = key
-        if type(version) is not str or not _VERS.fullmatch(version):
-            raise Refusal("requires-form", "`requires` asks for %s of %s, and has to ask "
-                          "for a version like \"0.1.0\"" % (q(version), q(key)))
+        # RFC #723: entry is either a version string (legacy) or {"version", "from"}.
+        prob = _require_entry_problem(key, want, require_vers_form=True, require_key_order=True)
+        if prob:
+            raise Refusal("requires-form", prob)
     if list(requires) != sorted(requires):
         raise Refusal("requires-form", "`requires` has to be sorted by name")
     if "rattle" in record:
@@ -2577,10 +3018,10 @@ def read_manifest(text):
 
 
 def build_version(manifest, *, url, sha256, size, license, description=None,
-                  repository=None):
+                  repository=None, from_address=None, commit=None, folder=None, repository_id=None):
     """The record of one version, from what the archive's manifest says and what
     the author gives. It is checked before it is returned, so that this program
-    cannot write a line that the validator refuses."""
+    cannot write a line that the validator refuses. Keys are in exact RFC 0000 order."""
     if type(manifest) is not dict:
         raise Refusal("manifest-form", "the manifest is not a JSON object")
     for key in manifest:
@@ -2600,9 +3041,22 @@ def build_version(manifest, *, url, sha256, size, license, description=None,
     if type(crates) is not dict or not crates:
         raise Refusal("manifest-form",
                       "`crates` of the manifest has to be an object with at least one crate")
-    record = {"t": "version", "vers": manifest["version"], "url": url,
-              "sha256": sha256, "size": size, "crates": sorted(crates),
-              "requires": manifest.get("requires", {})}
+    # Build record with keys in exact RFC 0000 order:
+    # t, vers, from, commit, folder, repository_id, url, sha256, size, crates, requires, rattle, description, license, repository
+    record = {"t": "version", "vers": manifest["version"]}
+    if from_address is not None:
+        record["from"] = from_address
+    if commit is not None:
+        record["commit"] = commit
+    if folder is not None:
+        record["folder"] = folder
+    if repository_id is not None:
+        record["repository_id"] = repository_id
+    record["url"] = url
+    record["sha256"] = sha256
+    record["size"] = size
+    record["crates"] = sorted(crates)
+    record["requires"] = manifest.get("requires", {})
     if type(record["requires"]) is dict:
         record["requires"] = {k: record["requires"][k] for k in sorted(record["requires"])}
     if "rattle" in manifest:
@@ -2634,6 +3088,51 @@ def build_owners(ident, login):
         raise Refusal("owners-form", "the login %s has 1 to 39 letters, digits, dashes "
                       "and underscores" % q(login))
     return {"t": "owners", "github": [{"id": ident, "login": login}]}
+
+
+def build_owners_record(accounts):
+    """Build an `owners` record from a non-empty list of `(ident, login)` pairs (or
+    dicts `{"id": ..., "login": ...}`). Validates matching crate_index.py's `_owners_list`:
+    non-empty, each id is an int in [1, MOST_ID], each login matches `_LOGIN`, no
+    duplicate id and no duplicate case-insensitive login. Returns
+    `{"t": "owners", "github": [{"id": ..., "login": ...}, ...]}` with exact key
+    order id then login."""
+    if not accounts:
+        raise Refusal("owners-empty", "an `owners` record needs at least one owner, and "
+                      "a package cannot have none")
+    seen_ids, seen_logins = set(), set()
+    entries = []
+    for account in accounts:
+        if type(account) is dict:
+            ident, login = account.get("id"), account.get("login")
+        else:
+            ident, login = account
+        if type(ident) is not int or not (1 <= ident <= MOST_ID):
+            raise Refusal("owners-form", "`id` has to be a whole number from 1 to %d"
+                          % MOST_ID)
+        if type(login) is not str or not _LOGIN.fullmatch(login):
+            raise Refusal("owners-form", "the login %s has 1 to 39 letters, digits, dashes "
+                          "and underscores" % q(login))
+        if ident in seen_ids or login.lower() in seen_logins:
+            raise Refusal("owners-form", "the account %s (id %d) is already in the owners "
+                          "list" % (q(login), ident))
+        seen_ids.add(ident)
+        seen_logins.add(login.lower())
+        entries.append({"id": ident, "login": login})
+    return {"t": "owners", "github": entries}
+
+
+def build_moved(from_addr, to_addr):
+    """A `moved` line: the project at `from_addr` continues at `to_addr`
+    (RFC 0000, section 1, "For `moved`"). Both addresses are validated with
+    `_address`; a `to` that equals `from` is refused with `moved-same`. The
+    returned record has the exact key order `t`, `from`, `to` that matches
+    `MOVED_KEYS` in crate_index.py."""
+    _address(from_addr, "from")
+    _address(to_addr, "to")
+    if from_addr == to_addr:
+        raise Refusal("moved-same", "`to` is %s, the same address as `from`" % q(to_addr))
+    return {"t": "moved", "from": from_addr, "to": to_addr}
 
 
 # --- Names (V2).
@@ -3020,6 +3519,17 @@ class IndexSource:
             self.require()
         return data
 
+    def check_local(self):
+        """Refuses a local index folder with no `packages/` directory, checking for a link to
+        another computer before touching it."""
+        if not self.local:
+            return
+        packages = Path(self.where) / "packages"
+        self._stay_here(packages)
+        if not packages.is_dir():
+            raise Refusal("index-absent", "%s is not a package index (it has no packages/ folder)"
+                          % q(self.where, 100))
+
     def require(self):
         """Raises `index-absent` when the address serves no index at all (no config.json:
         a 404 for the whole repository), so that a missing package is not told as a missing
@@ -3097,6 +3607,10 @@ class PackageFile:
         self.owners = []
         self.versions = {}
         self.yanked = set()
+        self.yank_reasons = {}
+        self.address = None
+        self.moved_from = set()  # addresses a `moved` record left, which `to` continues
+        self.repository_id = None  # the latest repository_id under the current address
         if not data.endswith(b"\n"):
             raise Refusal("index-invalid", "%s does not end in a newline" % package_path(name))
         for number, raw in enumerate(data.split(b"\n")[:-1], 1):
@@ -3116,11 +3630,62 @@ class PackageFile:
                     raise Refusal("index-invalid", "%s of the index has `github` that is not a list of owners, "
                                   "each with a numeric `id`" % where)
             elif kind == "version":
+                if "from" in record:
+                    addr = record["from"]
+                    if type(addr) is not str or address_problem(addr):
+                        raise Refusal("index-invalid", "%s of the index has a `from` that "
+                                      "is not a valid package address" % where)
+                    if self.address is not None and self.address != addr:
+                        raise Refusal("index-invalid", "%s of the index changes `from` of %s "
+                                      "from %s to %s (one name in an index belongs to one "
+                                      "address)" % (where, name, q(self.address), q(addr)))
+                    self.address = addr
+                elif self.address is not None:
+                    raise Refusal("index-invalid", "%s of the index omits `from` for %s after "
+                                  "an earlier version set `from` to %s (once a name has a `from`, "
+                                  "every later version keeps the same address)"
+                                  % (where, name, q(self.address)))
                 self.versions[record.get("vers")] = record
+                # RFC 0000: track repository_id for each version
+                if ("repository_id" in record and type(record["repository_id"]) is int
+                        and 1 <= record["repository_id"] <= MOST_ID):
+                    self.repository_id = record["repository_id"]
             elif kind == "yank":
-                self.yanked.add(record.get("vers"))
+                vers = record.get("vers")
+                self.yanked.add(vers)
+                reason = record.get("reason")
+                if type(reason) is str:
+                    self.yank_reasons[vers] = reason
+                else:
+                    self.yank_reasons.pop(vers, None)
             elif kind == "unyank":
                 self.yanked.discard(record.get("vers"))
+                self.yank_reasons.pop(record.get("vers"), None)
+            elif kind == "moved":
+                old, new = record.get("from"), record.get("to")
+                if type(old) is not str or address_problem(old):
+                    raise Refusal("index-invalid", "%s of the index has a `moved` whose "
+                                  "`from` is not a valid package address" % where)
+                if type(new) is not str or address_problem(new):
+                    raise Refusal("index-invalid", "%s of the index has a `moved` whose "
+                                  "`to` is not a valid package address" % where)
+                if self.address is None:
+                    raise Refusal("index-invalid", "%s of the index has a `moved` before "
+                                  "any version set `from` for %s" % (where, name))
+                if self.address != old:
+                    raise Refusal("index-invalid", "%s of the index has a `moved` that "
+                                  "leaves %s, but %s is the address of %s until then "
+                                  "(`moved` says the address in use continues)"
+                                  % (where, q(old), q(self.address), name))
+                if new == old:
+                    raise Refusal("index-invalid", "%s of the index has a `moved` whose "
+                                  "`to` is %s, and the name does not move to its own "
+                                  "address" % (where, q(new)))
+                self.moved_from.add(old)
+                # The records before it stay as they are; later versions carry `to`.
+                self.address = new
+                # RFC 0000: moving changes the address, so repository_id resets.
+                self.repository_id = None
 
     def owner_ids(self):
         return {it.get("id") for it in self.owners if type(it) is dict}
@@ -3331,7 +3896,7 @@ def _refuse_two_defaults(conflict):
 # What an alias of a project may not run: these change your tools or what you installed. With
 # `--submit`, the commands of _SENDS send something with your own GitHub login.
 _NOT_FOR_A_PROJECT = ("toolchain", "install", "uninstall")
-_SENDS = ("publish", "yank", "unyank")
+_SENDS = ("publish", "yank", "unyank", "owners", "move")
 
 
 def _flag_among(words, flags):
@@ -3593,11 +4158,14 @@ def refuse_other_packages(manifest, reserved):
                                   "of the RFC for packages lands" % (key, q(crate), q(dep)))
 
 
-def plan_publish(index, archive, manifest, *, url, license, description, repository, who):
+def plan_publish(index, archive, manifest, *, url, license, description, repository, who,
+                from_address=None, commit=None, folder=None, repository_id=None):
     """Check a new version against the rules of the index and make its change."""
     name, vers = manifest["name"], manifest["version"]
     record = build_version(manifest, url=url, sha256=archive["sha256"], size=archive["size"],
-                           license=license, description=description, repository=repository)
+                           license=license, description=description, repository=repository,
+                           from_address=from_address, commit=commit, folder=folder,
+                           repository_id=repository_id)
     notes = []
     checked = ["the record is valid, and is the one that the validator builds from the "
                "manifest in the archive",
@@ -3635,15 +4203,43 @@ def plan_publish(index, archive, manifest, *, url, license, description, reposit
                           "version never changes: publish a new version number"
                           % (name, vers))
         _must_own(package, name, who, notes, checked)
+        # RFC 0000: once a package has a `from` address, every later version keeps it
+        # unless a `moved` record moved the package first.
+        if package.address is not None:
+            if from_address is None:
+                raise Refusal("from-mismatch", "the package already has `from` address %s, "
+                              "and every later version keeps the same address: publish again "
+                              "with --from %s" % (q(package.address), q(package.address)))
+            if from_address != package.address:
+                raise Refusal("from-mismatch", "`from` is %s, but the package's address is "
+                              "%s (one name in an index belongs to one address). To change it, "
+                              "first publish a `moved` record" % (q(from_address), q(package.address)))
+        if package.repository_id is not None:
+            if repository_id is None:
+                notes.append("the previous version of %s had `repository_id` %d, and you "
+                             "omitted it: the bot will hold the pull request for a maintainer"
+                             % (name, package.repository_id))
+            elif repository_id != package.repository_id:
+                notes.append("`repository_id` is %d, but the previous version had %d: the bot "
+                             "will hold the pull request for a maintainer to review the change"
+                             % (repository_id, package.repository_id))
         checked.append("%s %s is not in the index yet" % (name, vers))
     for dep, want in record["requires"].items():
+        req_vers, req_from = _require_parts(want)
         other = read_package(index, dep)
-        if other is None or want not in other.versions:
+        if other is None or req_vers not in other.versions:
             raise Refusal("requires-unknown", "`requires` asks for %s of %s, which the "
-                          "index does not have" % (q(want), q(dep)))
-        if want in other.yanked:
+                          "index does not have" % (q(req_vers), q(dep)))
+        if req_vers in other.yanked:
             raise Refusal("requires-yanked", "`requires` asks for %s of %s, which is yanked"
-                          % (q(want), q(dep)))
+                          % (q(req_vers), q(dep)))
+        if req_from is not None:
+            dep_from = other.versions[req_vers].get("from")
+            if dep_from != req_from:
+                raise Refusal("requires-from", "`requires` asks for %s from %s, while the "
+                              "index lists %s under %s"
+                              % (q(dep), q(req_from), q(dep),
+                                 q(dep_from) if dep_from is not None else "no `from` address"))
     if record["requires"]:
         checked.append("every `requires` exists in the index and is not yanked")
     records.append(record)
@@ -3674,6 +4270,147 @@ def plan_yank(index, name, vers, reason, undo, who):
     _must_own(package, name, who, notes, checked)
     what = "%s %s %s" % ("Unyank" if undo else "Yank", name, vers)
     return Plan(name, what, package.data, [record], notes, checked)
+
+
+def _parse_owner_spec(text):
+    """Parse an ID=LOGIN string for --add: 1 to 16 ASCII digits, 1 <= id <= MOST_ID,
+    login matching `_LOGIN`. Returns (ident, login) or raises Refusal."""
+    found = re.fullmatch(r"([0-9]{1,16})=(%s)" % _LOGIN.pattern, text)
+    if not found:
+        raise Refusal("owners-form", "--add has to be ID=LOGIN, your numeric GitHub id "
+                      "and the login you are adding, like 1000001=someone (got %s)"
+                      % q(text))
+    ident = int(found.group(1))
+    if not (1 <= ident <= MOST_ID):
+        raise Refusal("owners-form", "the id %d is not from 1 to %d"
+                      % (ident, MOST_ID))
+    login = found.group(2)
+    return ident, login
+
+
+def _parse_owner_id(text):
+    """Parse a numeric ID string for --remove: 1 to 16 ASCII digits, 1 <= id <= MOST_ID.
+    Returns the id or raises Refusal."""
+    found = re.fullmatch(r"([0-9]{1,16})", text)
+    if not found:
+        raise Refusal("owners-form", "--remove has to be a numeric GitHub id, like 1000001 "
+                      "(got %s)" % q(text))
+    ident = int(found.group(1))
+    if not (1 <= ident <= MOST_ID):
+        raise Refusal("owners-form", "the id %d is not from 1 to %d"
+                      % (ident, MOST_ID))
+    return ident
+
+
+def plan_owners(index, name, *, add=(), remove=(), who=None):
+    """Check a change of the owners of a package and make its new `owners` record."""
+    if not _INDEX_NAME.fullmatch(name):
+        raise Refusal("name-form", "%s is not a package name" % q(name))
+    package = read_package(index, name)
+    if package is None:
+        raise Refusal("owners-unknown", "the index has no package %s" % q(name))
+    existing = [{"id": it["id"], "login": it.get("login", "")} for it in package.owners]
+    notes = []
+    checked = []
+    _must_own(package, name, who, notes, checked)
+    added, removed = [], []
+    for spec in add:
+        added.append(_parse_owner_spec(spec))
+    for spec in remove:
+        if type(spec) is str:
+            removed.append(_parse_owner_id(spec))
+        elif type(spec) is int and 1 <= spec <= MOST_ID:
+            removed.append(spec)
+        else:
+            raise Refusal("owners-form", "--remove has to be a numeric GitHub id from 1 to %d"
+                          % MOST_ID)
+    added_ids = {ident for ident, _ in added}
+    removed_ids = set(removed)
+    if added_ids & removed_ids:
+        raise Refusal("owners-form", "the id %d is both added and removed"
+                      % sorted(added_ids & removed_ids)[0])
+    existing_ids = {it["id"] for it in existing}
+    for ident in sorted(removed_ids - existing_ids):
+        raise Refusal("owners-unknown", "id %d is not an owner of %s"
+                      % (ident, name))
+    result = [{"id": it["id"], "login": it["login"]} for it in existing
+              if it["id"] not in removed_ids]
+    result_ids = {it["id"] for it in result}
+    result_logins = {it["login"].lower() for it in result}
+    for ident, login in added:
+        if ident in result_ids or login.lower() in result_logins:
+            raise Refusal("owners-form", "the account %s (id %d) is already an owner of %s"
+                          % (q(login), ident, name))
+        result_ids.add(ident)
+        result_logins.add(login.lower())
+        result.append({"id": ident, "login": login})
+    record = build_owners_record(result)
+    for ident, login in added:
+        notes.append("the account %s (id %d) must approve the pull request on GitHub, and "
+                     "their GitHub login must match" % (q(login), ident))
+    for ident in sorted(removed_ids):
+        if who is None or ident != who[0]:
+            notes.append("only the author may remove themselves, so the bot will hold "
+                         "the pull request for a maintainer when owner id %d is removed"
+                         % ident)
+    checked.append("the record is valid, and has at least one owner")
+    return Plan(name, "Change owners of %s" % name, package.data, [record], notes,
+                checked)
+
+
+def plan_move(index, name, to_addr, who=None):
+    """Check a move of a package to a new canonical address and make its
+    `moved` record. Both `from` (from the current package's address) and `to`
+    are validated. Refuses when no `from` exists yet, when the move is to the
+    same address, or (on a local folder index) when another package already
+    holds `to_addr` or left it behind in its own `moved` record. Moving back
+    (A -> B -> A on the SAME package) is allowed, since the exclusivity check
+    skips the package being moved."""
+    if not _INDEX_NAME.fullmatch(name):
+        raise Refusal("name-form", "%s is not a package name" % q(name))
+    _address(to_addr, "to")
+    package = read_package(index, name)
+    if package is None:
+        raise Refusal("move-unknown", "the index has no package %s" % q(name))
+    notes, checked = [], []
+    _must_own(package, name, who, notes, checked)
+    if package.address is None:
+        raise Refusal("from-mismatch",
+                      "%s has no `from` address yet; a version carrying `from` has to "
+                      "come before a `moved` record" % q(name))
+    record = build_moved(package.address, to_addr)
+    names = index.names()
+    if names is not None:
+        for other_name in sorted(names):
+            if other_name == name:
+                continue
+            other = read_package(index, other_name)
+            if other is None:
+                continue
+            if package.address == other.address or package.address in other.moved_from:
+                raise Refusal("moved-claimed",
+                              "the left address %s is already listed under %s"
+                              % (q(package.address), q(other_name)))
+            if to_addr in other.moved_from:
+                raise Refusal("moved-claimed",
+                              "the address %s was left by a `moved` record of %s"
+                              % (q(to_addr), q(other_name)))
+            if to_addr == other.address:
+                notes.append("the address %s is also currently listed under %s "
+                             "(the index allows this, and a maintainer reviews every move)"
+                             % (q(to_addr), q(other_name)))
+    notes.append("every `moved` record waits for a maintainer: the bot holds this pull "
+                 "request until a maintainer approves it (moved-needs-human)")
+    if names is None:
+        notes.append("whether another package already lists the left address %s or "
+                     "claimed %s is left to the bot to check (the index is an address, "
+                     "which has no list of files)" % (q(package.address), q(to_addr)))
+    notes.append("older `cargo rattle` releases do not read `moved` records yet: wait "
+                 "until a release that reads `moved` ships before adding one to a live "
+                 "index")
+    checked.append("the `moved` record is valid (%s -> %s)" % (package.address, to_addr))
+    return Plan(name, "Move %s to %s" % (name, to_addr), package.data, [record], notes,
+                checked)
 
 
 # --- Sending it.
@@ -3830,7 +4567,11 @@ def cmd_publish(args):
     archive = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
     plan = plan_publish(IndexSource(args.index), archive, manifest, url=url, license=license,
                         description=description, repository=repository,
-                        who=identity(args.owner))
+                        who=identity(args.owner),
+                        from_address=getattr(args, "from_address", None),
+                        commit=getattr(args, "commit", None),
+                        folder=getattr(args, "folder", None),
+                        repository_id=getattr(args, "repository_id", None))
     if from_url:
         plan.checked.append("the url serves this archive (it was downloaded from there)")
     elif args.submit:
@@ -3861,6 +4602,38 @@ def cmd_yank(args):
     plan = plan_yank(IndexSource(args.index), args.name, args.version, args.reason, undo,
                      identity(args.owner))
     finish(plan, "%s %s %s" % ("unyank" if undo else "yank", args.name, args.version), args)
+
+
+def cmd_owners(args):
+    """Read-only list mode when neither --add nor --remove was given; mutation mode
+    otherwise."""
+    if not args.add and not args.remove:
+        # Read-only: list current owners.
+        if args.submit:
+            die("--submit needs --add or --remove; without them, `owners` only lists "
+                "current owners")
+        if not _INDEX_NAME.fullmatch(args.name):
+            raise Refusal("name-form", "%s is not a package name" % q(args.name))
+        package = read_package(IndexSource(args.index), args.name)
+        if package is None:
+            raise Refusal("owners-unknown", "the index has no package %s" % q(args.name))
+        encoding = getattr(sys.stdout, "encoding", None)
+        print("cargo rattle: owners of %s" % args.name)
+        for it in package.owners:
+            print("  %s  %s" % (it["id"], _printable(str(it.get("login", "")), encoding)))
+        return
+    # Mutation mode.
+    refuse_submit_elsewhere(args)
+    plan = plan_owners(IndexSource(args.index), args.name, add=args.add, remove=args.remove,
+                       who=identity(args.owner))
+    finish(plan, "owners %s" % args.name, args)
+
+
+def cmd_move(args):
+    refuse_submit_elsewhere(args)
+    plan = plan_move(IndexSource(args.index), args.name, args.to,
+                     who=identity(args.owner))
+    finish(plan, "move %s %s" % (args.name, args.to), args)
 
 
 def run_refusals(fn, args):
@@ -6178,27 +6951,38 @@ def _release(file, vers):
 
 
 def _record_requires(record, name):
+    """Read the `requires` of a record: each entry is either a version string (legacy) or
+    an object `{"version", "from"}` (RFC #723). Returns {name: version_or_obj}."""
     requires = record.get("requires", {})
-    if type(requires) is not dict or any(
-            type(k) is not str or type(v) is not str for k, v in requires.items()):
+    if type(requires) is not dict:
         raise Refusal("index-invalid", "the index has `requires` of %s %s that is not an "
-                      "object of version texts" % (name, q(record.get("vers"))))
-    if any(not _INDEX_NAME.fullmatch(k) or not _VERS.fullmatch(v) for k, v in requires.items()):
-        # Shown in a terminal and used by `update`: a name and a version, nothing else.
-        raise Refusal("index-invalid", "the index has `requires` of %s %s with a name or a "
-                      "version that is not in the form of one" % (name, q(record.get("vers"))))
+                      "object" % (name, q(record.get("vers"))))
+    for dep, want in requires.items():
+        if not _INDEX_NAME.fullmatch(dep):
+            raise Refusal("index-invalid", "the index has `requires` of %s %s with a name "
+                          "that is not in the form of one" % (name, q(record.get("vers"))))
+        prob = _require_entry_problem(dep, want, require_vers_form=True)
+        if prob:
+            raise Refusal("index-invalid", "the index has %s (in %s %s)"
+                          % (prob, name, q(record.get("vers"))))
     return requires
 
 
 def _record_entry(record, name):
     """The `packages` entry that an index record gives, checked for form, since it goes
-    into a file that the build reads."""
+    into a file that the build reads. `from` is validated on the record here; it is not
+    yet copied into `Rattle.json` until `crates.bzl` accepts that key."""
     url, digest = record.get("url"), record.get("sha256")
     if type(url) is not str or url_problem(url) or type(digest) is not str \
             or not _SHA256.fullmatch(digest):
         raise Refusal("index-invalid", "the index has a record of %s %s whose url or "
                       "sha256 is not in the form that the index requires"
                       % (name, q(record.get("vers"))))
+    if "from" in record:
+        addr = record["from"]
+        if type(addr) is not str or address_problem(addr):
+            raise Refusal("index-invalid", "the index has a record of %s %s with a `from` "
+                          "that is not a valid package address" % (name, q(record.get("vers"))))
     return {"version": record["vers"], "url": url, "sha256": digest}
 
 
@@ -6206,6 +6990,45 @@ def _usable(file, vers):
     """Whether `vers` is a version of the file that is in the right form and not yanked."""
     return type(vers) is str and _VERS.fullmatch(vers) is not None \
         and _release(file, vers) is not None and vers not in file.yanked
+
+
+def _address_name(index, addr, wanted):
+    """The short name of the package that the index keeps at package address `addr`, for
+    `cargo rattle add ADDRESS` (rfcs/0000-package-index.md, line 70), or a Refusal that says
+    why there is none. `wanted` is the version the caller named with `@VERSION` (or "").
+
+    A local folder index is read package file by package file; a remote index is read through
+    `search.json` (`read_listing`), whose `from` is only a lead -- the record itself is checked
+    in `add_from_index` before anything is written. For a local folder index, `wanted` (when
+    given) is resolved against that version's own `from`, so a package that moved keeps working
+    under the pre-move address with `@VERSION`; on a remote index, `search.json` carries only
+    each package's newest `from`, so pre-move addresses are not found there."""
+    matches = []
+    if index.local:
+        for name in index.names() or []:
+            file = read_package(index, name)
+            if file is None:
+                continue
+            if wanted:
+                record = _release(file, wanted)
+                if record is not None and record.get("from") == addr:
+                    matches.append(name)
+            elif file.address == addr:
+                matches.append(name)
+    else:
+        for item in read_listing(index):
+            if item.get("from") == addr:
+                matches.append(item["name"])
+    matches = sorted(set(matches))
+    if not matches:
+        raise Refusal("add-unknown", "no package of the index is at the address %s (a name "
+                      "with no `/` is looked up by name; `cargo rattle search` looks for "
+                      "one)" % q(addr, 100))
+    if len(matches) > 1:
+        raise Refusal("add-ambiguous", "more than one package is at the address %s (%s); "
+                      "`add` cannot tell which one to add, so add it by its name instead"
+                      % (q(addr, 100), ", ".join(matches)))
+    return matches[0]
 
 
 class _Resolver:
@@ -6232,6 +7055,8 @@ class _Resolver:
         self.targets, self.pins = set(targets), dict(pins)
         self.excluded = set()
         self.added = set()
+        self.unchecked_from = []
+        self.held_by_move = {}  # dep -> (who, old_addr, new_addr) when held at an older address across a move
 
     def newest(self, name):
         """Newest version that `name` may move to, within bounds (the current one if none)."""
@@ -6255,12 +7080,65 @@ class _Resolver:
                 ((n, v), r) for n, (v, r) in sorted(self.fixed.items())] + [
                 ((n, v), self.requires(n, v)) for n, v in sorted(chosen.items())]
             changed = False
+            wanted_from = {}
             for holder, requires in holders:
-                for dep, want in sorted(requires.items()):
+                who = "the program" if holder is None else "%s %s" % holder
+                for dep, raw_want in sorted(requires.items()):
+                    _want, want_from = _require_parts(raw_want)
+                    if want_from is not None:
+                        prev = wanted_from.get(dep)
+                        if prev is not None and prev[1] != want_from:
+                            return holder, (
+                                "%s requires %s from %s, while %s requires %s from %s"
+                                % (prev[0], dep, q(prev[1]), who, dep, q(want_from)))
+                        wanted_from[dep] = (who, want_from)
+            unchecked = set()
+            for holder, requires in holders:
+                who = "the program" if holder is None else "%s %s" % holder
+                for dep, raw_want in sorted(requires.items()):
+                    want, want_from = _require_parts(raw_want)
                     have = chosen.get(dep) or (self.fixed[dep][0] if dep in self.fixed else None)
                     if have is not None and version_satisfies(have, want) is True:
+                        if want_from is not None and dep in self.fixed:
+                            unchecked.add((who, dep, want_from))
+                            continue
+                        if want_from is not None and dep in chosen:
+                            file = self.known.package(dep)
+                            rec = _release(file, chosen[dep])
+                            rec_from = rec.get("from") if rec is not None else None
+                            if rec_from == want_from:
+                                continue
+                            if dep not in self.pins and file is not None:
+                                newer = [v for v in file.versions if _usable(file, v)
+                                         and (dep, v) not in self.excluded
+                                         and _number(v) > _number(have)
+                                         and version_satisfies(v, want) is True
+                                         and _same_line(v, have)
+                                         and _release(file, v).get("from") == want_from]
+                                if newer:
+                                    chosen[dep] = min(newer, key=_number)
+                                    changed = True
+                                    continue
+                            if dep in self.targets and dep not in self.pins \
+                                    and file is not None and want_from in file.moved_from \
+                                    and chosen[dep] != self.movable[dep] \
+                                    and any((v == self.movable[dep] or _usable(file, v))
+                                            and (dep, v) not in self.excluded
+                                            and _number(v) < _number(chosen[dep])
+                                            and version_satisfies(v, self.movable[dep]) is True
+                                            and version_satisfies(v, want) is True
+                                            and _release(file, v).get("from") == want_from
+                                            for v in file.versions):
+                                self.held_by_move[dep] = (who, want_from, rec_from)
+                                return (dep, chosen[dep]), (
+                                    "%s requires %s from %s, while the index lists %s %s under %s"
+                                    % (who, dep, q(want_from), dep, chosen[dep],
+                                       q(rec_from) if rec_from is not None else "no `from` address"))
+                            return holder, (
+                                "%s requires %s from %s, while the index lists %s %s under %s"
+                                % (who, dep, q(want_from), dep, chosen[dep],
+                                   q(rec_from) if rec_from is not None else "no `from` address"))
                         continue
-                    who = "the program" if holder is None else "%s %s" % holder
                     if dep in self.fixed or dep in self.pins:
                         return holder, "%s requires %s %s, and %s stays at %s" % (
                             who, dep, want, dep, have)
@@ -6272,6 +7150,15 @@ class _Resolver:
                             and (dep, v) not in self.excluded
                             and version_satisfies(v, want) is True
                             and (have is None or _same_line(v, have))]
+                    if want_from is not None:
+                        from_fits = [v for v in fits if _release(file, v).get("from") == want_from]
+                        if fits and not from_fits:
+                            rec_from = _release(file, fits[0]).get("from")
+                            return holder, (
+                                "%s requires %s from %s, while the index lists %s under %s"
+                                % (who, dep, q(want_from), dep,
+                                   q(rec_from) if rec_from is not None else "no `from` address"))
+                        fits = from_fits
                     if not fits:
                         return holder, ("%s requires %s %s, and no version of %s meets that "
                                         "and is compatible with the %s that is listed or "
@@ -6281,6 +7168,7 @@ class _Resolver:
                     chosen[dep] = min(fits, key=_number)
                     changed = True
             if not changed:
+                self.unchecked_from = sorted(unchecked)
                 return None
 
     def run(self):
@@ -6332,12 +7220,15 @@ class _Known:
 def _workspace_root_requires(graph):
     """What the members of a workspace need together: for each package the greatest least
     version that any member asks for, or die if two members ask for versions that no one
-    version meets."""
+    version meets or for different `from` addresses."""
     asked = {}
+    asked_from = {}
     for member in graph["workspace"]["members"]:
         for edge in member["dependencies"]:
             if edge["req"] is not None:
                 asked.setdefault(edge["name"], {})[member["path"]] = edge["req"]
+                if "from" in edge:
+                    asked_from.setdefault(edge["name"], {})[member["path"]] = edge["from"]
     root = {}
     for dep, who in sorted(asked.items()):
         top = max(who.values(), key=lambda v: _number(v) if _VERS.fullmatch(v) else (-1,))
@@ -6346,7 +7237,16 @@ def _workspace_root_requires(graph):
             if _VERS.fullmatch(top) and _VERS.fullmatch(want) and not _same_line(top, want):
                 die("the members need %s in versions that no one version meets: %s asks for "
                     "%s, and %s asks for %s" % (dep, q(path), want, q(keeper), top))
-        root[dep] = top
+        addrs = asked_from.get(dep, {})
+        chosen_from = None
+        if addrs:
+            first_path, first_addr = next(iter(sorted(addrs.items())))
+            for path, addr in sorted(addrs.items()):
+                if addr != first_addr:
+                    die("the members need %s from different addresses: %s asks for %s, "
+                        "and %s asks for %s" % (dep, q(first_path), q(first_addr), q(path), q(addr)))
+            chosen_from = first_addr
+        root[dep] = {"version": top, "from": chosen_from} if chosen_from is not None else top
     return root
 
 
@@ -6414,7 +7314,7 @@ def plan_update(folder, index, names, precise, recursive):
             movable[name] = entry["version"]
             continue
         if node["dependencies"] is not None:
-            requires = {e["name"]: e["req"] for e in node["dependencies"]}
+            requires = {e["name"]: _edge_req(e) for e in node["dependencies"]}
         else:
             old = ({p["name"]: p for p in old_lock["packages"]} if old_lock else {}).get(name)
             if old is None or old.get("version") != node["version"] \
@@ -6464,10 +7364,13 @@ def plan_update(folder, index, names, precise, recursive):
     if ws is not None:
         root = _workspace_root_requires(graph)
     else:
-        root = {e["name"]: e["req"] for e in graph["root"]["dependencies"]
+        root = {e["name"]: _edge_req(e) for e in graph["root"]["dependencies"]
                 if e["req"] is not None}
     resolver = _Resolver(known, root, movable, fixed, targets, pins)
     chosen = resolver.run()
+    for who, dep, want_from in resolver.unchecked_from:
+        lines.append("cargo rattle: warning: %s asks for %s from %s, which was not checked (%s)"
+                     % (who, dep, q(want_from), stays[dep]))
 
     new_packages = dict(packages)
     for name in sorted(chosen):
@@ -6475,15 +7378,37 @@ def plan_update(folder, index, names, precise, recursive):
         record = _release(known.package(name), vers)
         if name in movable:
             if vers != movable[name]:
+                old_rec = _release(known.package(name), movable[name])
+                old_from = old_rec.get("from") if old_rec is not None else None
+                new_from = record.get("from")
                 new_packages[name] = _record_entry(record, name)
                 lines.append("cargo rattle: updating %s %s -> %s" % (name, movable[name], vers))
+                if old_from is not None and new_from is not None and old_from != new_from:
+                    lines.append("cargo rattle: note: %s moved from %s to %s"
+                                 % (name, q(old_from), q(new_from)))
         else:
             new_packages[name] = _record_entry(record, name)
             lines.append("cargo rattle: adding %s %s" % (name, vers))
     for name in sorted(targets - pins.keys()):
         file = known.package(name)
         later = [v for v in file.versions if _usable(file, v) and _number(v) > _number(chosen[name])]
-        if later:
+        if not later:
+            continue
+        chosen_from = _release(file, chosen[name]).get("from")
+        held = resolver.held_by_move.get(name)
+        moved_later = [v for v in later if version_satisfies(v, chosen[name]) is True
+                       and _release(file, v).get("from") != chosen_from]
+        if held is not None and held[1] == chosen_from and moved_later:
+            who, old_addr, _ = held
+            newest_moved = max(moved_later, key=_number)
+            new_addr = _release(file, newest_moved).get("from") or file.address
+            lines.append("cargo rattle: %s stays at %s (%s requires it from %s; %s moved to %s, latest: %s)"
+                         % (name, chosen[name], who, q(old_addr), name, q(new_addr), newest_moved))
+            out_of_bounds = [v for v in later if version_satisfies(v, chosen[name]) is not True]
+            if out_of_bounds:
+                lines.append("cargo rattle: %s stays at %s (latest: %s, which is not within bounds)"
+                             % (name, chosen[name], max(out_of_bounds, key=_number)))
+        else:
             lines.append("cargo rattle: %s stays at %s (latest: %s, which is not within bounds)"
                          % (name, chosen[name], max(later, key=_number)))
     if not any(l.startswith(("cargo rattle: updating", "cargo rattle: adding")) for l in lines):
@@ -6516,9 +7441,15 @@ def plan_update(folder, index, names, precise, recursive):
             requires = fixed[name][1]
         else:
             requires = _record_requires(_release(known.package(name), entry["version"]), name)
+        deps_out = []
+        for d in sorted(requires):
+            req_v, req_f = _require_parts(requires[d])
+            item = {"name": d, "req": req_v}
+            if req_f is not None:
+                item["from"] = req_f
+            deps_out.append(item)
         new_nodes.append({"name": name, "version": entry["version"], "source": source,
-                          "dependencies": [{"name": d, "req": requires[d]}
-                                           for d in sorted(requires)]})
+                          "dependencies": deps_out})
     shaped = {"packages": new_nodes, "root": graph["root"]}
     if ws is not None:
         shaped["workspace"] = graph["workspace"]
@@ -6600,8 +7531,17 @@ def _listing_entry(item, where):
             or type(item.get("description")) is not str or type(item.get("yanked")) is not bool:
         raise Refusal("search-invalid", "%s has an entry that is not {\"name\", \"version\", "
                       "\"description\", \"yanked\"} of the right forms: %s" % (where, q(item, 80)))
-    return {"name": item["name"], "version": item["version"], "yanked": item["yanked"],
-            "description": _search_text(item["description"])}
+    entry = {"name": item["name"], "version": item["version"], "yanked": item["yanked"],
+             "description": _search_text(item["description"])}
+    # `from` is the package address (rfcs/0000-package-index.md, line 70): `add ADDRESS`
+    # uses it to find the package. search.json is not trusted, so an entry with no `from`,
+    # or one whose `from` is not a valid address, simply has none -- it is not matched by an
+    # address, and `search` shows it as it did before `from` was read.
+    if "from" in item:
+        addr = item["from"]
+        if type(addr) is str and not address_problem(addr):
+            entry["from"] = addr
+    return entry
 
 
 def read_listing(index):
@@ -6618,9 +7558,14 @@ def read_listing(index):
             open_ = [v for v in versions if v not in file.yanked]
             shown = max(open_ or versions, key=_number)
             description = file.versions[shown].get("description", "")
-            listing.append({"name": name, "version": shown, "yanked": not open_,
-                            "description": _search_text(description) if type(description) is str
-                            else ""})
+            entry = {"name": name, "version": shown, "yanked": not open_,
+                     "description": _search_text(description) if type(description) is str
+                     else ""}
+            # The package address of the folder index (rfcs/0000-package-index.md, line 70):
+            # `add ADDRESS` reads this instead of search.json, which a folder has none of.
+            if file.address is not None:
+                entry["from"] = file.address
+            listing.append(entry)
         return listing
     address = search_address(index.where)
     data = fetch(address, MOST_SEARCH, missing_ok=True)
@@ -6639,17 +7584,21 @@ def read_listing(index):
 
 
 def search_matches(listing, query):
-    """The entries of `listing` that match every word of `query` (in the name or the
-    description, ignoring case), the best first: the name that is the query, then names
-    that start with it, then other names that have it, then the rest; by name within each."""
+    """The entries of `listing` that match every word of `query` (ignoring case) — in the
+    name or description, and for any word containing `/` in the address (`from`) too — the
+    best first: the name or address that is the query, then names that start with it, then
+    other names that have it, then the rest; by name within each."""
     words = query.lower().split()
     found = []
     for item in listing:
         name, description = item["name"], item["description"].lower()
-        if not all(w in name or w in description for w in words):
+        from_addr = (item.get("from") or "").lower()
+        if not all(w in name or w in description or ("/" in w and w in from_addr)
+                   for w in words):
             continue
         whole = " ".join(words)
-        rank = 0 if name == whole else 1 if whole and name.startswith(whole) \
+        rank = 0 if name == whole or (whole and from_addr == whole) \
+            else 1 if whole and name.startswith(whole) \
             else 2 if whole and whole in name else 3
         found.append((rank, name, item))
     return [item for _rank, _name, item in sorted(found, key=lambda f: f[:2])]
@@ -6689,6 +7638,117 @@ def _limit(text):
     if not 1 <= number <= MOST_LIMIT:
         raise argparse.ArgumentTypeError("has to be a number from 1 to %d" % MOST_LIMIT)
     return number
+
+
+def _repo_id_arg(text):
+    """Parse a --repository-id value: 1 to 16 ASCII decimal digits, from 1 to MOST_ID."""
+    if not re.fullmatch(r"[0-9]{1,16}", text):
+        raise argparse.ArgumentTypeError("%r is not a whole number from 1 to %d" % (text[:32], MOST_ID))
+    number = int(text)
+    if not 1 <= number <= MOST_ID:
+        raise argparse.ArgumentTypeError("has to be a number from 1 to %d" % MOST_ID)
+    return number
+
+
+# ---------------------------------------------------------------------------
+# audit: check packages against the index for yanked versions and hash mismatches.
+
+def cmd_audit(args):
+    """Check each non-path package of the program or workspace for yanked versions or
+    hash mismatches against the index."""
+    folder = Path(args.folder or ".")
+    found = locate(folder)
+    if found is not None:
+        ws = found[0]
+        data, packages = None, workspace_packages(ws)
+    else:
+        ws = None
+        data, manifest_path = _read_root_manifest(folder)
+        if not (folder / MANIFEST).is_file():
+            die("there is no %s in %s, and `audit` has nothing to check"
+                % (MANIFEST, folder))
+        packages = data.get("packages", {})
+        if type(packages) is not dict:
+            die("`packages` of %s has to be an object" % manifest_path)
+    index = IndexSource(args.index)
+    index.check_local()
+    findings = []
+    notes = []
+    checked = 0
+    skipped = 0
+    for name in sorted(packages):
+        entry = packages[name]
+        if type(entry) is not dict:
+            findings.append(("INVALID ENTRY", name, "", "entry is not an object"))
+            continue
+        if "path" in entry:
+            continue
+        vers = entry.get("version")
+        if type(vers) is not str or not _VERS.fullmatch(vers):
+            findings.append(("INVALID ENTRY", name, "", "missing or malformed `version`"))
+            continue
+        lock_sha = entry.get("sha256")
+        if type(lock_sha) is not str or not _SHA256.fullmatch(lock_sha):
+            findings.append(("INVALID ENTRY", name, vers, "missing or malformed `sha256`"))
+            continue
+        if not _INDEX_NAME.fullmatch(name):
+            notes.append("cargo rattle: note: %s %s is not in the index (skipped)" % (visible(name), visible(vers)))
+            skipped += 1
+            continue
+        file = read_package(index, name)
+        if file is None:
+            notes.append("cargo rattle: note: %s %s is not in the index (skipped)" % (name, visible(vers)))
+            skipped += 1
+            continue
+        record = _release(file, vers)
+        if record is None:
+            notes.append("cargo rattle: note: %s %s is not in the index (skipped)" % (name, visible(vers)))
+            skipped += 1
+            continue
+        index_sha = record.get("sha256")
+        if type(index_sha) is not str or not _SHA256.fullmatch(index_sha):
+            raise Refusal("index-invalid", "the index has a record of %s %s whose sha256 "
+                          "is not in the form that the index requires" % (name, q(vers)))
+        checked += 1
+        if lock_sha != index_sha:
+            findings.append(("HASH MISMATCH", name, vers, lock_sha, index_sha))
+        else:
+            lock_url, index_url = entry.get("url"), record.get("url")
+            if type(lock_url) is str and type(index_url) is str and lock_url != index_url:
+                notes.append("cargo rattle: note: %s %s has a different url than the index (sha256 matches)\n"
+                             "  lock:  %s\n  index: %s" % (name, vers, q(lock_url, 120), q(index_url, 120)))
+        if vers in file.yanked:
+            reason = file.yank_reasons.get(vers, "")
+            findings.append(("YANKED", name, vers, reason))
+    for line in notes:
+        print(line)
+    if findings:
+        for finding in findings:
+            kind = finding[0]
+            if kind == "HASH MISMATCH":
+                _, name, vers, sha1, sha2 = finding
+                print("cargo rattle: HASH MISMATCH: %s %s\n  lock:    %s\n  index:   %s"
+                      % (name, vers, q(sha1, 80), q(sha2, 80)))
+            elif kind == "INVALID ENTRY":
+                _, name, vers, detail = finding
+                label = ("%s %s" % (visible(name), visible(vers))) if vers else visible(name)
+                print("cargo rattle: INVALID ENTRY: %s (%s)" % (label, detail))
+            else:
+                _, name, vers, reason = finding
+                reason = _search_text(reason) if reason else ""
+                print("cargo rattle: YANKED: %s %s (reason: %s)" % (name, vers, q(reason, 280)))
+        sys.exit(1)
+    if checked == 0:
+        if skipped:
+            print("cargo rattle: nothing checked (0 checked, %d skipped)" % skipped)
+        else:
+            print("cargo rattle: nothing to check (0 packages)")
+    elif skipped:
+        print("cargo rattle: audit clean (%d package%s checked, %d skipped)"
+              % (checked, "" if checked == 1 else "s", skipped))
+    else:
+        print("cargo rattle: audit clean (%d package%s checked)"
+              % (checked, "" if checked == 1 else "s"))
 
 
 # ---------------------------------------------------------------------------
@@ -6975,6 +8035,9 @@ def _usual_std(kind):
     return _STD_PROGRAM if kind == "bin" else _STD_NEEDED
 _PROGRAM_SUFFIX = "_main"  # the program of a package that has src/main and src/lib
 _PROVE_TIME_SETTINGS = ("large", "threads", "proof_megabytes")  # also for such a program: they change time only
+# The axioms of the logic that a crate may accept with `"axioms"` in Rattle.json (rattle/bazel/crates.bzl
+# `_SETTINGS` permits the key; rattle/bazel/proofs.bzl `axiom_words` passes each as `--axiom NAME`).
+_PROVE_LOGIC_AXIOMS = ("Prim.Axiom.lem", "Prim.Axiom.ac")
 _CRATE_NAME = re.compile(r"[a-z][a-z0-9_]*\Z")
 _BUILD_SECONDS = 3600  # a build that takes longer is a hang
 # What the compiler says of a program that calls the C library (rattle/compiler/cli/src/messages.rt,
@@ -7642,8 +8705,11 @@ def _read_crates(project, package, manifest, manifest_file):
                 die("%s has both src/main and src/lib, so its program is the crate `%s`, and a crate of "
                     "that name exists: rename one" % (where, program))
             project.crates[name] = Crate(name, folder, kinds["lib"], "lib", deps, package, settings)
+            program_settings = {k: v for k, v in settings.items() if k in _PROVE_TIME_SETTINGS}
+            if "axioms" in settings:
+                program_settings["axioms"] = settings["axioms"]
             project.crates[program] = Crate(program, folder, kinds["bin"], "bin", [name] + [d for d in deps if d != name],
-                                            package, {k: v for k, v in settings.items() if k in _PROVE_TIME_SETTINGS})
+                                            package, program_settings)
             project.crates[program].program_of = name
             continue
         kind, root = found[0]
@@ -8841,6 +9907,11 @@ class Build:
 # read other text. With no list from the compiler, only the second rule is left.
 
 STATUS_FORMAT = 1
+# The theorem step has one target, independent of the host and the build target.
+PROOF_TARGET = "x86_64-linux"
+# Module replacements in driver/src/modules.rt, including the two ARM64 ports.
+_OTHER_TARGET_FILES = (".windows.rt", ".arm64-macos.rt", ".aarch64-linux.rt")
+
 # What a clause starts with (rattle/docs/REFERENCE.md, "Each clause"), and the marks that give a
 # function a contract without one.
 _CLAUSES = ("requires", "ensures", "total_if", "panics_only_if", "canceled", "always", "spec")
@@ -9614,7 +10685,8 @@ def _load_record(project, target):
         ok = (type(wrapper) is dict and wrapper["project"] == key and wrapper["sha256"] == _seal_of(key, data)
               and type(data) is dict and data["format"] == RECORD_FORMAT and type(data["programs"]) is dict
               and all(type(data[k]) is str and _SUM.fullmatch(data[k]) for k in ("compiler_sha256", "kit_sha256"))
-              and ("reused" not in data or (type(data["reused"]) is int and data["reused"] > 0)))
+              and ("reused" not in data or (type(data["reused"]) is int and data["reused"] > 0))
+              and ("taken" not in data or (type(data["taken"]) is list and all(type(c) is str for c in data["taken"]))))
         for entry in (data["programs"].values() if ok else ()):
             ok = ok and type(entry) is dict and type(entry["verdict"]) is str and _SUM.fullmatch(entry["verdict"]) \
                 and type(entry["crates"]) is list and all(type(c) is str for c in entry["crates"])
@@ -9631,6 +10703,9 @@ def _load_record(project, target):
         ok = False
     if not ok:
         return None, "the record of the last proof (%s) is damaged, cut short or not this project's" % file
+    # Earlier format 1 records predate this field and could only prove x86_64-linux.
+    if data.get("target", "x86_64-linux") != PROOF_TARGET:
+        return None, "the last proof does not name the expected target " + PROOF_TARGET
     return data, None
 
 
@@ -9684,6 +10759,62 @@ def _assumptions_of(project, scans):
     return found, sum(s.macros_with_extern + len(s.problems) for s in scans.values())
 
 
+def _crate_axioms(crate):
+    """The logic axioms that CRATE accepts, as the proof takes them: a sorted list, so that the order in
+    `Rattle.json` (and the order of a crate's `--axiom` flags) never matters. The key is not there, or is empty:
+    none. The shape of the value (a list, no duplicates, names the logic knows) is checked where it is refused:
+    `Prove.settings_ok` for a proof, `_axioms_problem` for `status`, and neither trusts this."""
+    value = crate.settings.get("axioms")
+    return sorted(value) if type(value) is list and all(type(x) is str for x in value) else []
+
+
+def _axioms_problem(crates, name):
+    """Why `prove` refuses the `"axioms"` of crate NAME, or None: a bad shape (not a list of names, a name twice),
+    a name that is not one of the logic's, or an axiom that a crate below it accepts and NAME does not list (as
+    rattle/bazel/proofs.bzl asks of every step). Returns a sentence that names the crate, the bad or missing
+    axiom and what to write in `Rattle.json`, or None when the setting is sound."""
+    if name not in crates:
+        return None
+    if "axioms" in crates[name].settings:
+        value = crates[name].settings["axioms"]
+        if type(value) is not list or any(type(x) is not str for x in value):
+            return "`axioms` of the crate `%s` has to be a list of axiom names, not %s" % (
+                name, json.dumps(value))
+        if len(set(value)) != len(value):
+            return "`axioms` of the crate `%s` names an axiom twice" % name
+        odd = [x for x in value if x not in _PROVE_LOGIC_AXIOMS]
+        if odd:
+            return ("%s of the crate `%s` is not an axiom of the logic (the logic has: %s). "
+                    "Write e.g. `\"axioms\": [\"%s\"]` under `%s` in `Rattle.json`."
+                    % (", ".join("`%s`" % x for x in odd), name,
+                       ", ".join("`%s`" % x for x in _PROVE_LOGIC_AXIOMS),
+                       _PROVE_LOGIC_AXIOMS[0], name))
+        have = set(value)
+    else:
+        have = set()
+    # Walk dependencies (direct first, then transitive) so any missing axiom from below is caught.
+    seen, stack = set(), list(crates[name].deps)
+    while stack:
+        dep = stack.pop(0)
+        if dep in seen or dep not in crates:
+            continue
+        seen.add(dep)
+        missing = sorted(set(_crate_axioms(crates[dep])) - have)
+        if missing:
+            return ("the crate `%s` needs `%s`, which accepts %s; `%s` does not list %s. Add %s to "
+                    "`\"axioms\"` of `%s` in `Rattle.json`."
+                    % (name, dep, ", ".join("`%s`" % a for a in missing),
+                       name, "it" if len(missing) == 1 else "them",
+                       ", ".join('"%s"' % a for a in missing), name))
+        stack.extend(crates[dep].deps)
+    return None
+
+
+def _axioms_of_closure(crates, closure):
+    """{crate: the sorted logic axioms it accepts}, for the record that `status` reads back."""
+    return {c: _crate_axioms(crates[c]) for c in closure if c in crates}
+
+
 def status_report(project, target, everything=False, compiler=None):
     """The report of PROJECT as a dictionary (the JSON of `status`). TARGET is the target folder;
     COMPILER is the --compiler option, to find the compiler that a record names."""
@@ -9696,12 +10827,17 @@ def status_report(project, target, everything=False, compiler=None):
 
     def blocked(name):
         """Why `prove` cannot cover this crate or one below it, or None: it refuses a setting such
-        as `proved: false` or `axioms`, so a verdict cannot have taken it in."""
+        as `proved: false`, or an `"axioms"` that is not a list of the logic's names or does not carry those
+        of a crate below it, so a verdict cannot have taken it in."""
         for b in closure(name):
-            odd = sorted(k for k in crates[b].settings if k not in _PROVE_SETTINGS_IGNORED)
+            odd = sorted(k for k in crates[b].settings
+                         if k not in _PROVE_SETTINGS_IGNORED and k != "axioms")
             if odd:
                 return "`%s` sets `%s`, which `cargo rattle prove` does not take, so no verdict covers it" % (
                     b, "`, `".join(odd))
+            problem = _axioms_problem(crates, b)
+            if problem:
+                return problem
         return None
 
     shared = {}  # the record and the check of the compiler: once for all programs
@@ -9727,6 +10863,9 @@ def status_report(project, target, everything=False, compiler=None):
         # A record with no `features` was made by a `cargo rattle` that knew none: it proved without any.
         if (entry.get("features") or {b: [] for b in below}) != {b: project.crate_features(b) for b in below}:
             return "the features of `%s` differ from those that were proved" % name
+        # A record with no `axioms` was made before `prove` read the key: it proved without any.
+        if (entry.get("axioms") or {b: [] for b in below}) != _axioms_of_closure(crates, below):
+            return "the axioms of `%s` differ from those that were proved" % name
         files = {}
         for b in below:
             files.update(_proof_input_files(b, crates[b].folder, crates[b].program_of is not None))
@@ -9763,6 +10902,9 @@ def status_report(project, target, everything=False, compiler=None):
             continue
         below = closure(name)
         needs = [a for a in assumptions if a["crate"] in below]
+        # the logic's axioms that a crate below this one accepts (its own, or a dependency's): a verdict
+        # that took them in is "proved up to" them, never plain `proved`
+        logic_axioms = sorted({ax for b in below for ax in _crate_axioms(crates[b])})
         if IS_WINDOWS:  # `prove` refuses here, so no reason may send the reader to it
             state, why = "unproved", "not proved here: proofs need Linux (nothing models Windows)"
         elif blocked(name):
@@ -9777,6 +10919,12 @@ def status_report(project, target, everything=False, compiler=None):
                     if name in closure(p)]
             state, why = "unproved", "no verdict covers this library (a library alone is not enough)" + (
                 "; " + "; ".join(over) if over else "")
+        # The scan follows the ordinary module files, so it misses the replacements.
+        # List source files by convention, without counting them as functions or
+        # changing which inputs must still agree with the record.
+        sources = _proof_input_files(name, c.folder, program=True)
+        unproved_files = sorted(_shown(p, c.folder) for p in sources.values()
+                                if p.name.endswith(_OTHER_TARGET_FILES))
         functions = []
         # The functions that the proof names. `proved` comes only from them: what the scan finds and the
         # proof does not name was perhaps never compiled (a `cfg` that is off), and a verdict says
@@ -9792,6 +10940,9 @@ def status_report(project, target, everything=False, compiler=None):
             notes = list(fn.notes)
             if fn.kind == "foreign":
                 word = "foreign"
+            elif fn.file.endswith(_OTHER_TARGET_FILES):
+                word = "unproved"
+                notes.append("file for another target")
             elif state == "proved":
                 if fn.doubts:
                     why_not_seen = "under " + ", ".join(fn.doubts) + ", so the compiler may not have seen it as written"
@@ -9800,7 +10951,7 @@ def status_report(project, target, everything=False, compiler=None):
                 else:
                     why_not_seen = None
                 if why_not_seen is None:
-                    word = "no-contract" if not fn.contract else ("proved-up-to" if needs else "proved")
+                    word = "no-contract" if not fn.contract else ("proved-up-to" if needs or logic_axioms else "proved")
                 else:
                     notes.append(why_not_seen)
                     cfg_off = named is not None and fn.spelling not in named and any(
@@ -9814,20 +10965,28 @@ def status_report(project, target, everything=False, compiler=None):
             if fn.abi:
                 item["abi"] = fn.abi
             if word == "proved-up-to":
-                item["up_to"] = sorted({a["name"] for a in needs})
+                item["up_to"] = sorted({a["name"] for a in needs} | set(logic_axioms))
             functions.append(item)
         report_crates.append({"name": name, "package": c.package.name, "kind": c.kind,
                               "state": state, "why": why, "files": scan.files,
+                              "unproved_files": unproved_files,
                               "macros": scan.macros, "problems": scan.problems,
-                              "functions": functions})
+                              "axioms": logic_axioms, "functions": functions})
+    axioms = [{"crate": c["name"], "name": ax} for c in report_crates for ax in c["axioms"]]
     report = {"format": STATUS_FORMAT, "package": {"name": own.name, "version": own.version},
+              "proof_target": PROOF_TARGET,
               "summary": counts, "assumptions": assumptions, "rests_on": _RESTS_ON,
               "assumptions_may_lack": may_lack,
               "assumptions_found_by": "source scan",
               "crates": report_crates}
+    if axioms:
+        report["axioms"] = axioms  # the logic axioms that a crate of the proof accepted
     kept = (shared["record"][0] or {}).get("reused", 0) if "record" in shared else 0
     if kept:
         report["reused_steps"] = kept  # only when the last proof took results that an earlier run kept
+    taken = (shared["record"][0] or {}).get("taken") if "record" in shared else None
+    if taken:
+        report["taken_crates"] = taken  # only when the last proof took whole crates from a folder (`--proved`)
     return report
 
 
@@ -9848,18 +11007,25 @@ def status_lines(report):
                  if foreign else "no foreign function found in the source", report["rests_on"]))
     if report["assumptions_may_lack"]:
         second += "; the source may declare more, which `cargo rattle status` says"
+    axioms = report.get("axioms")
+    if axioms:
+        second += "; proved up to logic axioms: %s" % ", ".join(
+            "%s (%s)" % (a["name"], a["crate"]) for a in axioms)
     third = "note: `cargo rattle status` lists every function; `--json` gives the same for tools"
     return [first, second, third]
 
 
 def status_text(report):
     out = ["%s v%s" % (report["package"]["name"], report["package"]["version"])]
+    out.append("proof target: " + report["proof_target"])
     for c in report["crates"]:
         out.append("")
         out.append("%s (%s, %d file%s): %s" % (c["name"], "program" if c["kind"] == "bin" else
                                                  "library", c["files"], "" if c["files"] == 1 else "s",
                                                  c["state"]))
         out.append("  " + c["why"])
+        for path in c["unproved_files"]:
+            out.append("  unproved  %s (file for another target)" % path)
         if c["macros"]:
             out.append("  %d macro%s here may write functions that are not listed"
                        % (c["macros"], "" if c["macros"] == 1 else "s"))
@@ -9885,6 +11051,9 @@ def status_text(report):
         out.append("%d not compiled: the proof does not name them, and they are under a `cfg`" % s["not-compiled"])
     if s["tests"]:
         out.append("%d #[test] function%s not counted" % (s["tests"], " is" if s["tests"] == 1 else "s are"))
+    if report.get("axioms"):
+        out.append("accepted logic axioms:")
+        out += ["  %s (crate `%s`)" % (a["name"], a["crate"]) for a in report["axioms"]]
     if report["assumptions"]:
         out.append("assumed, not proved:")
         out += ["  %s (%s:%d, extern \"%s\")" % (a["name"], a["file"], a["line"], a["abi"])
@@ -9898,6 +11067,10 @@ def status_text(report):
         out.append("the last proof took the results of %d step%s from an earlier run: for a verdict that others "
                    "rely on, run `cargo rattle prove --no-cache`"
                    % (report["reused_steps"], "" if report["reused_steps"] == 1 else "s"))
+    if report.get("taken_crates"):
+        out.append("the last proof took the results of %d crate%s from a folder (`--proved`), and trusts whoever can "
+                   "write to it: %s" % (len(report["taken_crates"]), "" if len(report["taken_crates"]) == 1 else "s",
+                                        ", ".join(report["taken_crates"])))
     out.append("every proof rests on " + report["rests_on"])
     return "\n".join(visible(line) for line in out)
 
@@ -9910,7 +11083,7 @@ def cmd_status(args):
     if getattr(args, "json", False):
         # JSON has escapes for what is in its strings: the data is the same, and no control character is raw.
         print(_TERMINAL_CONTROL.sub(lambda found: "\n" if found[0] == "\n" else "\\u%04x" % ord(found[0]),
-                                    json.dumps(report, indent=2, ensure_ascii=False)))
+                                    json.dumps(report, indent=2)))
     else:
         print(status_text(report))
 
@@ -10317,7 +11490,7 @@ def _hash_file(path):
 # changes in place changes its modification time and its change time (which no program but the clock can set);
 # a file that is replaced has another inode. A file that was young when it was sealed (its times are within
 # `_KIT_SEAL_AGE_NS` of the moment when the listing was made) is never sealed, since a write in the same tick
-# of the clock would not show. `--recheck`, `--no-cache` and `--check-kit` always read and hash everything.
+# of the clock would not show. `--recheck`, `--no-cache`, `--keep-proved` and `--check-kit` always read and hash everything.
 KIT_SEAL_FORMAT = 1
 KIT_SEAL_LEAF = "kit-seal"
 _KIT_SEAL_AGE_NS = 3 * 10**9
@@ -10970,8 +12143,11 @@ class ProveCache:
     @staticmethod
     def for_job(job):
         """The cache of this run, or None where there is none: --no-cache, --recheck (which trusts nothing
-        that was made before), $CARGO_RATTLE_PROVE_CACHE=0, or no folder of the user's to keep it in."""
+        that was made before), --keep-proved (what it keeps must not rest on an earlier run unsaid),
+        $CARGO_RATTLE_PROVE_CACHE=0, or no folder of the user's to keep it in."""
         if getattr(job.args, "no_cache", False) or getattr(job.args, "recheck", False):
+            return None
+        if getattr(job.args, "keep_proved", None) is not None:
             return None
         if os.environ.get("CARGO_RATTLE_PROVE_CACHE") == "0":
             return None
@@ -11161,6 +12337,209 @@ class ProveCache:
             pass
 
 
+# --- the kept results of whole libraries
+#
+# The cache above saves the checking inside a step, and every step still starts. `--keep-proved DIR` keeps what
+# the steps of a library made, and `--proved DIR` takes it in place of those steps. An entry, `DIR/KEY/`, is named by
+# all that the steps read: the compiler, the kit, this script (which says what the steps are), the crate's name, kind
+# and features, the texts that the steps were given (their copies, not the package's folder), and the files of the
+# crates below that they read. Only the verdict reads the rest of what is below, and it always runs.
+#
+# The sums find a file that is damaged, not one that is forged: a verdict over taken results trusts whoever can
+# write to DIR. So it is only ever a folder that the person names, and each place that says `Proved` says it too.
+
+KEPT_FORMAT = 1
+_KEPT_FILE = "result.json"
+
+
+class KeptResults:
+    def __init__(self, job):
+        args = job.args
+        self.job = job
+        self.source = getattr(args, "proved", None)
+        self.dest = getattr(args, "keep_proved", None)
+        self.taken = {}  # {a crate: the names of the files that were put in place}
+        self.foreign = {}  # {a crate that this run proved: [its foreign functions, those that only the list with its
+        # tests has], or None without a whole list}
+        self.rejected = set()  # the keys of the entries that were there and could not be used
+        self.keys = {}  # {a library: its key}
+        for flag, folder in (("--proved", self.source), ("--keep-proved", self.dest)):
+            if folder is None:
+                continue
+            if getattr(args, "recheck", False):
+                die("%s does not go with --recheck, which trusts no earlier result" % flag)
+            if folder == "":
+                die("%s needs a folder" % flag)
+            if _under(Path(os.path.realpath(folder)), Path(os.path.realpath(job.out))):
+                die("%s names a folder in %s, which each `cargo rattle prove` deletes" % (flag, job.path(job.out)))
+        if self.source is not None and getattr(args, "no_cache", False):
+            die("--proved does not go with --no-cache, which proves from nothing")
+        if self.dest is not None:  # now, and not when all is proved
+            try:
+                os.makedirs(self.dest, exist_ok=True)
+            except OSError as e:
+                die("--keep-proved: cannot make the folder %s: %s" % (self.dest, e.strerror or e))
+        if self.source is not None and not os.path.isdir(self.source):
+            die("--proved: %s is not a folder" % self.source)
+        self.script = sha256_file(Path(__file__).resolve()) if self.source or self.dest else None
+
+    @staticmethod
+    def read_above(pc):
+        """The files of a library that the steps of the crates above it read."""
+        return [pc.rti, pc.rtc, pc.contracts] + [Path(str(pc.contracts) + end)
+                                                 for end in (".below", ".layouts", ".records")]
+
+    def key(self, item, tests):
+        """The name of the entry for the library ITEM, its `#[test]` functions proved too or not (`tests`). Every
+        crate below it is in place by now."""
+        job, crate = self.job, item["crate"]
+        folder = crate.folder
+        specs, _, proofs = job.groups(crate)
+        texts = [path for path in map(Path, job.made) if _under(path, folder / "src")] + specs + proofs
+        below = {}
+        for name in job.postorder(crate.name):
+            if name != crate.name and name not in job.kit.library:
+                below[name] = {path.name: job.made[str(path)] for path in self.read_above(job.items[name]["pc"])}
+        data = {"format": KEPT_FORMAT, "script": self.script, "compiler": job.kit.data["compiler_sha256"],
+                "kit": job.kit.json_sha, "crate": crate.name, "root": job.path(crate.root),
+                "features": [str(word) for word in job.feature_flags(crate.name)],
+                "axioms": _crate_axioms(crate),
+                "step_limit": getattr(job.args, "step_limit", None), "tests": tests,
+                "deps": item["deps"], "library": item["library"], "below": below,
+                "texts": {path.relative_to(folder).as_posix(): job.made[str(path)] for path in texts}}
+        text = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    def files(self, item):
+        """({name in an entry: path}, the same for those that are there only if a program was proved above)."""
+        pc = item["pc"]
+        needed = {path.name: path for path in self.read_above(pc) + [pc.typing, _exports_of(pc.theorem)]}
+        return needed, {path.name: path for path in (pc.rtb, pc.rtg)}
+
+    def take_proved(self, item):
+        """Puts the kept results of a library in the place of its steps. False: there are none that are whole and
+        for exactly this, and the crate has to be proved."""
+        crate = item["crate"]
+        if crate.kind == "bin" or not (self.source or self.dest):
+            return False
+        tests = not self.job.leaves_tests(crate)
+        key = self.keys[crate.name] = self.key(item, tests)
+        if self.source is None:
+            return False
+        # A proof with the tests stands for one without them too, and never the other way round.
+        return self.take_entry(item, key, tests) or (not tests and self.take_entry(item, self.key(item, True), tests))
+
+    def take_entry(self, item, key, tests):
+        """`take_proved` from the one entry KEY."""
+        crate, entry = item["crate"], Path(self.source) / key
+        if not os.path.lexists(entry):
+            return False
+        needed, more = self.files(item)
+        placed = []
+        try:
+            text = read_regular(entry / _KEPT_FILE, _PROVE_KIT_TEXT)
+            if text is None:
+                raise ValueError("it has no plain %s" % _KEPT_FILE)
+            whole = json.loads(text.decode("utf-8"))
+            data = whole["result"]
+            if whole["sha256"] != _seal_of(key, data) or data["format"] != KEPT_FORMAT or data["crate"] != crate.name:
+                raise ValueError("%s is not as it was written" % _KEPT_FILE)
+            sums, foreign = data["files"], data["foreign"] + (data["foreign_in_tests"] if tests else [])
+            if set(sums) not in (set(needed), set(needed) | set(more)):
+                raise ValueError("it lists other files")
+            for name, path in {**needed, **more}.items():
+                if name not in sums:
+                    continue
+                if not stat.S_ISREG(os.lstat(entry / name).st_mode):
+                    raise ValueError("%s is not a plain file" % name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                placed.append(path)
+                shutil.copyfile(entry / name, path)
+                if _hash_file(path) != sums[name]:  # of the copy, which is what is read from here on
+                    raise ValueError("%s is damaged" % name)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
+            for path in placed:
+                with contextlib.suppress(OSError):
+                    path.unlink()
+            with contextlib.suppress(OSError):  # an empty cache folder would keep the theorem step from its cache
+                _exports_of(item["pc"].theorem).parent.rmdir()
+            self.rejected.add(key)
+            say("Note", "the kept result %s of `%s` is not used, and the crate is proved: %s"
+                % (entry, crate.name, (e.strerror or e) if isinstance(e, OSError) else e), self.job.quiet)
+            return False
+        self.job.check_lock()
+        self.job.note_made([path for path in placed if path != needed[_exports_of(item["pc"].theorem).name]]
+                           + [item["pc"].theorem])  # the theorem is not there: this notes the exports beside it
+        self.job.compiler_foreign += foreign
+        self.taken[crate.name] = set(sums)
+        self.job.say("Taking", "%s v%s, proved by an earlier run" % (crate.name, crate.package.version))
+        return True
+
+    def has_bodies(self, item):
+        return item["pc"].rtb.name in self.taken.get(item["crate"].name, ())
+
+    def tell_taken(self):
+        """At the end of a run, proved or refused: which crates it did not prove itself."""
+        if self.taken:
+            count = len(self.taken)
+            say("Taken", "from %s, and not proved by this run: %d crate%s (%s). The run trusts whoever can write "
+                "to that folder" % (self.source, count, "" if count == 1 else "s",
+                                    ", ".join("`%s`" % n for n in sorted(self.taken))), False)
+
+    def keep(self):
+        """Once all is proved and the record is written: keeps the result of each library that this run proved. An
+        entry that is there already is left as it is, so that no later run can replace what an earlier one made. Only
+        one that this run found damaged is replaced."""
+        if self.dest is None:
+            return
+        kept = 0
+        same = self.source is not None and os.path.realpath(self.source) == os.path.realpath(self.dest)
+        for name, key in self.keys.items():
+            entry, foreign = Path(self.dest) / key, self.foreign.get(name)
+            damaged = same and key in self.rejected
+            if name in self.taken or (os.path.lexists(entry) and not damaged):
+                continue
+            if foreign is None:
+                say("Note", "the result of `%s` was not kept: the compiler gave no whole list of its foreign functions"
+                    % name, self.job.quiet)
+                continue
+            needed, more = self.files(self.job.items[name])
+            if all(str(path) in self.job.made for path in more.values()):
+                needed.update(more)
+            # not the process id: two containers that share the folder can have the same one
+            tmp = Path(self.dest) / (".new-%s-%s" % (key, os.urandom(8).hex()))
+            old, made = tmp.with_name(tmp.name + ".old"), False
+            try:
+                if any(str(path) not in self.job.made for path in needed.values()):
+                    raise OSError("a step left no list of the crate's functions")
+                tmp.mkdir()
+                made = True
+                for file, path in needed.items():
+                    shutil.copyfile(path, tmp / file)
+                    if _hash_file(tmp / file) != self.job.made[str(path)]:
+                        raise OSError("%s changed while it was copied" % file)
+                data = {"format": KEPT_FORMAT, "crate": name, "foreign": foreign[0], "foreign_in_tests": foreign[1],
+                        "files": {file: self.job.made[str(path)] for file, path in needed.items()}}
+                (tmp / _KEPT_FILE).write_text(json.dumps({"result": data, "sha256": _seal_of(key, data)},
+                                                         indent=1, sort_keys=True), encoding="utf-8")
+                if damaged and os.path.lexists(entry):
+                    os.rename(entry, old)
+                os.rename(tmp, entry)
+                kept += 1
+            except OSError as e:
+                if not os.path.lexists(entry):  # else another run kept the same one meanwhile
+                    say("Note", "the result of `%s` was not kept: %s" % (name, e.strerror or e), self.job.quiet)
+            finally:
+                if made:
+                    shutil.rmtree(tmp, ignore_errors=True)
+                if old.is_dir() and not old.is_symlink():
+                    shutil.rmtree(old, ignore_errors=True)
+                elif os.path.lexists(old):
+                    with contextlib.suppress(OSError):
+                        old.unlink()
+        self.job.say("Kept", "the results of %d librar%s in %s" % (kept, "y" if kept == 1 else "ies", self.dest))
+
+
 class Prove:
     def __init__(self, args):
         if IS_WINDOWS:  # first, so that no one is asked for a package or a compiler to no end
@@ -11174,9 +12553,11 @@ class Prove:
         if getattr(args, "release", False):
             die("--release makes no difference to a proof; leave it out")
         say("Checking", "the proof kit of %s" % self.compiler.exe.parent, self.quiet)
-        # --no-cache and --recheck do everything: the kit is read and hashed whole, as it always was
+        # --no-cache and --recheck do everything: the kit is read and hashed whole, as it always was. So it is for
+        # --keep-proved, whose results later runs take
         self.kit = Kit.load(self.compiler, project=self.project,
-                            sealed=not (getattr(args, "no_cache", False) or getattr(args, "recheck", False)))
+                            sealed=not (getattr(args, "no_cache", False) or getattr(args, "recheck", False)
+                                        or getattr(args, "keep_proved", None) is not None))
         self.target = target_dir(self.project, args)
         self.out = self.target / "prove"
         guard(self.project, self.out)
@@ -11188,6 +12569,7 @@ class Prove:
                         True: self.kit.p("prebuilt", "checked_linux_logic")}
         self.recheck_dir = None
         self.cache = ProveCache.for_job(self)
+        self.kept = KeptResults(self)
         self.items = {}
         self.unsnapped = []
         self.lock = self.outer_lock = None
@@ -11211,6 +12593,7 @@ class Prove:
         if getattr(args, "message_format", "human") == "json":
             self.json = self.reporter
         self.current_crate = None
+        self.axioms = []  # the logic axioms that this proof accepted (set in `prepare`)
         self.broken = None
         if not getattr(args, "no_values", False):
             self.broken = BrokenBy(self.project.folder, self.compiler.exe.parent, self.source_line,
@@ -11571,8 +12954,13 @@ class Prove:
                         % (key, crate.name, "boolean" if key in _PROVE_BOOLEAN_SETTINGS else "whole number from 1 to %d"
                            % _PROVE_MOST, json.dumps(value)))
                 continue
+            if key == "axioms":
+                continue
             die("the crate `%s` sets `%s`, which `cargo rattle prove` does not support yet, and so "
                 "cannot say that it is proved" % (crate.name, key))
+        problem = _axioms_problem(self.project.crates, crate.name)
+        if problem:
+            die(problem)
         # what the Bazel rules refuse and `build` does not
         if crate.name in self.kit.library:
             die("the crate `%s` has the name of a crate of the standard library, so a crate that needs "
@@ -11793,6 +13181,8 @@ class Prove:
         words = ["--threads", self.threads] if threads else []
         words += ["--logic-hashes", self.kit.p("linux_logic.hashes" if linux else "logic.hashes")]
         words += self.kit.logic_words(linux, self.project.folder) + ["--checked-logic", self.checked[linux]]
+        for ax in _crate_axioms(item["crate"]):
+            words += ["--axiom", ax]
         return words
 
     def interface_words(self, item, codegen):
@@ -11816,6 +13206,9 @@ class Prove:
         pc = ProveCrate(crate, self.out / "crates" / crate.name)
         deps = self.direct(crate)
         item = {"crate": crate, "own": own, "pc": pc, "deps": deps}
+        for ax in _crate_axioms(crate):
+            if ax not in self.axioms:
+                self.axioms.append(ax)
         library = []
         for d in deps:
             for c in self.below_library(d):
@@ -11901,6 +13294,7 @@ class Prove:
         where there is none, the proof stands and says that its list may be too short."""
         crate = item["crate"]
         name, library = crate.name, item["library"]
+        found, self.kept.foreign[name] = [], None
         # without the tests and, where they are proved, with them: a `cfg` can leave a function out of either
         for tests in [[]] if self.leaves_tests(crate) else [[], ["--tests"]]:
             out = item["pc"].folder / (name + ".foreign.jsonl")
@@ -11914,14 +13308,19 @@ class Prove:
                 lines = _contract_lines(out.read_text(encoding="utf-8")) if status == 0 else []
                 if not lines or lines[-1]["reason"] != "contracts-finished":
                     raise ValueError("no whole list")
-                self.compiler_foreign += [line["path"] for line in lines if line["reason"] == "function"
-                                          and line["implementation"] == "foreign"]
+                more = [line["path"] for line in lines if line["reason"] == "function"
+                        and line["implementation"] == "foreign"]
+                self.compiler_foreign += more
+                found.append(more)
             except (OSError, ValueError, KeyError, StepTimedOut, SystemExit):
                 self.foreign_unlisted.append(name)
                 return
             finally:  # read, and no part of the proof
                 with contextlib.suppress(OSError):
                     out.unlink()
+        plain, in_tests = found[0], found[1] if len(found) > 1 else []
+        known = set(plain)
+        self.kept.foreign[name] = [plain, [path for path in in_tests if path not in known]]
 
     def leaves_tests(self, crate):
         """Whether the `#[test]` functions of CRATE are not proved: it is of another package than yours, and
@@ -11974,6 +13373,12 @@ class Prove:
         os.chmod(final, 0o755)
         self.made[str(final)] = self.made[str(pc.verdict)]
         self.programs.append((final, _stat_key(os.stat(final))))
+        sidecar = Path(str(pc.verdict) + ".axioms")
+        if sidecar.is_file():
+            bin_sidecar = self.out / "bin" / (crate.name + ".axioms")
+            shutil.copyfile(sidecar, bin_sidecar)
+            self.made[str(bin_sidecar)] = _hash_file(sidecar)
+            self.programs.append((bin_sidecar, _stat_key(os.stat(bin_sidecar))))
         return final
 
     def bodies_for(self, name, done):
@@ -11983,6 +13388,8 @@ class Prove:
                 continue
             done.add(c)
             item = self.items[c]
+            if self.kept.has_bodies(item):
+                continue
             crate, pc = item["crate"], item["pc"]
             self.run_step(["bodies", "--crate-name", c, "--threads", 1, "--output", pc.rtb]
                           + self.feature_flags(c) + self.interface_words(item, codegen=True)
@@ -12169,6 +13576,8 @@ class Prove:
                 self.tests_left.append({"package": name, "tests": count, **({"may_be_more": True} if more else {})})
         for name in order:
             try:
+                if self.kept.take_proved(self.items[name]):
+                    continue
                 self.prove_crate(self.items[name])
             except Refused:
                 self.program_hint(self.items[name]["crate"])
@@ -12183,7 +13592,7 @@ class Prove:
             results.append(self.verdict(self.items[name]))
         used = {below for name, _ in programs for below in self.postorder(name)}
         self.alone = [name for name in order if name not in used]
-        if self.planned != self.ran or self.ran == 0:
+        if self.planned != self.ran or (self.ran == 0 and not self.kept.taken):
             raise Refused("a step did not run")
         self.check_unedited()
         self.check_own()
@@ -12195,6 +13604,7 @@ class Prove:
                     pass
             raise Refused("the proof kit or the compiler changed while the proof ran", _EXIT_EDITED)
         self.write_record(programs, results)
+        self.kept.keep()
         return order, results
 
     def write_record(self, programs, results):
@@ -12216,11 +13626,15 @@ class Prove:
             entries[name] = {"verdict": _hash_file(verdict), "crates": closure, "files": files,
                              "manifests": manifests,
                              "features": {c: self.project.crate_features(c) for c in closure},
+                             "axioms": _axioms_of_closure(self.project.crates, closure),
                              "named": None if any(v is None for v in lists.values()) else lists}
         record = {"format": RECORD_FORMAT, "compiler_sha256": self.kit.data["compiler_sha256"],
+                  "target": PROOF_TARGET,
                   "kit_sha256": self.kit.json_sha, "programs": entries}
         if self.cache is not None and self.cache.reused:
             record["reused"] = self.cache.reused  # steps that took what an earlier run kept (see `status`)
+        if self.kept.taken:
+            record["taken"] = sorted(self.kept.taken)  # the crates whose steps did not run (`--proved`)
         self.check_lock()  # the last look: all that the record says was read before it
         tmp = self.out / (RECORD_FILE + ".tmp")
         tmp.write_text(json.dumps(record, indent=1, sort_keys=True), encoding="utf-8")
@@ -12232,8 +13646,9 @@ class Prove:
 
     def finish(self, order, results):
         what = "rechecked from its texts" if self.recheck_dir else "taken from the proof kit, which was checked when it was made"
-        say("Proved", "%s (%d steps, %.1fs)" % (", ".join("`%s`" % n for n in order), self.ran,
-                                                  time.monotonic() - self.started), False)
+        names = ", ".join("`%s`" % n for n in order)
+        say("Proved", "%s (%d steps, %.1fs) for %s" % (
+            names, self.ran, time.monotonic() - self.started, PROOF_TARGET), False)
         if self.cache is not None:
             for note in self.cache.notes:
                 say("Note", note, self.quiet)
@@ -12241,6 +13656,7 @@ class Prove:
                 say("Reused", "what antt kept of %d step%s of an earlier run (for a verdict that others rely on, "
                     "run `cargo rattle prove --no-cache`, which starts from nothing)"
                     % (self.cache.reused, "" if self.cache.reused == 1 else "s"), self.quiet)
+        self.kept.tell_taken()
         for r in results:
             say("Made", "the proved program %s" % self.path(r), False)
         active_feats = ["%s: %s" % (n, ", ".join(self.project.crate_features(n)))
@@ -12307,6 +13723,9 @@ class Prove:
                       "librar%s %s, which %s proved alone" % (
                           "y" if len(self.alone) == 1 else "ies", ", ".join("`%s`" % n for n in self.alone),
                           "was" if len(self.alone) == 1 else "were")), file=sys.stderr)
+        if self.axioms:
+            print("note: proved up to axioms: %s \u2014 these axioms of the logic were accepted; "
+                  "`cargo rattle status` lists them" % ", ".join(sorted(self.axioms)), file=sys.stderr)
 
 
 # What a step of the compiler ends with: 1 is a refusal, 3 a limit that it met, 4 a file that changed while it
@@ -12529,15 +13948,19 @@ class JsonReport:
         self.errors += 1
 
     def finish(self, verdict, exit_status, message=None, assumed=None, may_lack=False, alone=None, tests_not_run=None,
-               tests_not_proved=None, tests_may_be_more=False):
+               tests_not_proved=None, tests_may_be_more=False, taken=None, axioms=None):
         line = {"reason": "prove-finished", "verdict": verdict, "exit_status": exit_status,
                 "goals": self.goals, "errors": self.errors, "message": message}
+        if axioms:  # the logic axioms that the proof accepted (see `status`)
+            line["axioms"] = sorted(axioms)
         if assumed:  # `proved` is up to these: their contracts are axioms (see `status`)
             line["assumed"] = assumed
         if may_lack:  # there may be more of them than the source shows
             line["assumed_may_lack"] = True
         if alone:  # `proved` says less of these: no program that was proved uses them
             line["alone"] = alone
+        if taken:  # their steps did not run: `proved` trusts the folder that they came from
+            line["taken"] = taken
         if tests_not_run:  # none of them was run
             line["tests_not_run"] = tests_not_run
         if tests_may_be_more:
@@ -12553,11 +13976,13 @@ class JsonReport:
 
 # --- broken by: the values that a refused goal shows, in the user's names ------------------------
 #
-# `grind_qf` and `omega` print values at which the facts of a goal hold and the goal fails, as terms of
-# the prover (`known.args.a` = `2147483648`). This reads them from the notes of a goal (the compiler
-# prints them only as text, so a test with the real wording of each tactic keeps this reader honest:
-# tests/test_broken_by.py), puts the user's own names on them (`a`, `balance.old`, `now.i`) and says
-# them in one line with the function, the clause and its place. Two ways to say them, and only two:
+# Where the prover's kernel has checked the values, the compiler says them first, in the user's names
+# (`v = [7, 9], result = 2`), and this takes them from there. Else `grind_qf` and `omega` may print values
+# at which the facts of a goal hold and the goal fails, as terms of the prover (`known.args.a` =
+# `2147483648`), and this puts the user's own names on them (`a`, `balance.old`, `now.i`). It reads the
+# notes of a goal (the compiler prints them only as text, so a test with the real wording of each keeps
+# this reader honest: tests/test_broken_by.py) and says the values in one line with the function, the
+# clause and its place. Two ways to say them, and only two:
 #   "ran": the function can be run on those values (whole numbers, bools and `&mut` of them, a plain
 #          function of the crate's library): it is built and run with `rattle build --unproved`, and what
 #          it returns is said, and held against the clause where this can be computed. The run is what
@@ -12567,11 +13992,16 @@ class JsonReport:
 #          counterexample: a weak invariant gives values that the program never reaches.
 # A tactic that gives up says nothing here, and neither does a goal with no values.
 
+_BB_CHECKED = "all that is known holds, and the goal fails, at "  # antt-facade/src/values.rs prints it
+# A name that a macro gives has a `!` at its end, or `!2` if it is the second (proving/derivation/README.md).
+_BB_CHECKED_NAME = re.compile(r"usize::BITS|[^\W\d][\w'!-]*(?:\.[^\W\d][\w'!-]*|\.\d+|\[\d+\])*(?:\.len\(\))?")
+_BB_KNOWN = re.compile(r"(?<![\w.])known\.([\w'!-]+(?:\.[\w'!-]+)+)")
+_BB_PART = re.compile(r"\.len\(\)$|\[\d+\]$")  # what is told of a list
 _BB_MARKS = ("The hypotheses hold, and the goal fails", "All of that holds, and the goal fails",
              "All of that holds, and it fails", "All of that holds, and the part fails")
 _BB_PAIR = re.compile(r"`([^`]+)` = (`[^`]+`|-?\d+)")
 _BB_TAKE = re.compile(r"^Take `")
-_BB_LENGTH = re.compile(r"^length(?:_in)? (?:\{[^}]*\} ℕ )?known\.args\.(\w+)\.now$")
+_BB_LENGTH = re.compile(r"^length(?:_in)? (?:\{[^}]*\} ℕ )?known\.args\.([\w!]+)\.now$")
 _BB_NEGSUC = re.compile(r"^(?:\w+\.)*(?:Integer\.)?negsuc (\d+)$")
 _BB_POS = re.compile(r"^(?:\w+\.)*(?:Integer\.)?pos (\d+)$")
 _BB_CAVEAT = (("It left out", "the tactic left out facts that these values may break"),
@@ -12607,7 +14037,7 @@ def _bb_name(term):
     if not term.startswith("known."):
         return None
     path = term[len("known."):]
-    if not re.fullmatch(r"[\w.'-]+", path):
+    if not re.fullmatch(r"[\w.'!-]+", path):
         return None
     parts = path.split(".")
     if parts[0] == "args" and len(parts) in (2, 3):
@@ -12623,10 +14053,74 @@ def _bb_name(term):
     return None
 
 
+def _bb_split(text):
+    """The parts of `text` between the commas that are in no bracket, or none if a bracket is left open."""
+    parts, depth, start = [], 0, 0
+    for i, letter in enumerate(text):
+        if letter in "([{":
+            depth += 1
+        elif letter in ")]}":
+            depth -= 1
+        elif letter == "," and depth == 0:
+            parts.append(text[start:i].strip())
+            start = i + 1
+    return parts + [text[start:].strip()] if depth == 0 else []
+
+
+def _bb_groups(notes):
+    """The group of each of the user's names that the tactic writes as a term of `known`: {name: group}. A parameter can
+    be called `now`, and have a field `value`, so a name alone does not always tell. One that is in two groups is left out:
+    the compiler then says the term's path in `known` (`args.now.i`, `loop-i.i`), and that is here too."""
+    groups = {}
+    for path in _BB_KNOWN.findall(" ".join(notes)):
+        first, _, rest = path.partition(".")
+        group = "arg" if first == "args" else "step"
+        if first.startswith("loop-"):
+            group = "arg" if rest.startswith("args.") else "loop"
+            rest = rest[len("args."):] if group == "arg" else "now." + rest
+        elif group == "step":
+            rest = path
+        for name in {rest, path}:
+            groups.setdefault(name, set()).add(group)
+    return {name: next(iter(of)) for name, of in groups.items() if len(of) == 1}
+
+
+def _bb_checked(note, groups):
+    """The values that the compiler says in the user's names, as `_bb_read` gives them, but with no prover's term.
+    A value is a number, or the text of any other. None if the note has no such values. `groups` is of `_bb_groups`."""
+    if not note.startswith(_BB_CHECKED):
+        return None
+    out = []
+    for part in _bb_split(note[len(_BB_CHECKED):]):
+        name, equals, value = part.partition(" = ")
+        if not equals or not _BB_CHECKED_NAME.fullmatch(name):
+            return None
+        known = groups.get(_BB_PART.sub("", name))
+        if known is not None:
+            group = known
+        elif name.startswith(("now.", "loop-")):
+            group = "loop"
+        elif name in ("result", "usize::BITS") or "-" in name or name.endswith((".result", ".value")):
+            group = "step"
+        else:
+            group = "arg"
+        out.append((None, name, group, int(value) if re.fullmatch(r"-?\d+", value) else value))
+    return out or None
+
+
+def _bb_number(value):
+    """The number that a run or a clause can take for a value, or None."""
+    return {"true": 1, "false": 0}.get(value, value if isinstance(value, int) else None)
+
+
 def _bb_read(notes):
     """(values, caveat, zero) from the notes of a goal: values is [(prover's term, user's name, group, number)]
     in the order printed; caveat says what makes them a weaker claim, or is None; zero is whether the tactic
     said that every atom that it does not list is 0. (None, None, False) if no tactic printed values."""
+    groups = _bb_groups(notes)
+    checked = next(filter(None, (_bb_checked(note, groups) for note in notes)), None)
+    if checked is not None:
+        return checked, None, False  # the kernel checked every fact at them
     start, taking = None, False
     for i, note in enumerate(notes):
         if _BB_TAKE.match(note):
@@ -12662,7 +14156,7 @@ class _BBUnknown(Exception):
     pass
 
 
-_BB_TOKEN = re.compile(r"\s*(\d+|[^\W\d]\w*(?:\.[^\W\d]\w*)*|≡|≢|≤|≥|<|>|\+|-|\*|/|%|\^|×|⊎|→|\(|\))")
+_BB_TOKEN = re.compile(r"\s*(\d+|[^\W\d][\w!]*(?:\.[^\W\d][\w!]*)*|≡|≢|≤|≥|<|>|\+|-|\*|/|%|\^|×|⊎|→|\(|\))")
 
 
 def _bb_tokens(text):
@@ -12803,13 +14297,19 @@ def _bb_holds(clause, env):
     return value if isinstance(value, bool) else None
 
 
-def _bb_claim(message, values):
+def _bb_claim(message, values, notes):
     """For a goal whose statement is only about the arguments (an overflow, a `requires` of a call): the statement in
-    the user's names, with the numbers put in, if it is false for them. {"claim", "numbers"}, or None."""
-    env = {}
+    the user's names, with the numbers put in, if it is false for them. {"claim", "numbers"}, or None.
+    `args.i` is the path of a parameter `i` that shares its name, or the field `i` of a parameter called `args`: the
+    terms in `notes` tell which."""
+    terms = set(_BB_KNOWN.findall(" ".join(notes)))
+    env, said = {}, {}
     for term, name, group, number in values:
-        if group == "arg" and term.startswith("known.args.") and number >= 0:
-            env[term[len("known."):]] = number
+        if group == "arg" and isinstance(number, int) and number >= 0 and "[" not in name and "(" not in name:
+            path = "args." + name
+            if name.startswith("args.") and path not in terms and name in terms:
+                path = name
+            env[path], said[path] = number, name
     if not env:
         return None
     try:
@@ -12817,8 +14317,8 @@ def _bb_claim(message, values):
             return None
     except (_BBUnknown, RecursionError, OverflowError):
         return None
-    numbers = re.sub(r"args\.[^\W\d]\w*(?:\.[^\W\d]\w*)*", lambda m: str(env[m.group(0)]), message)
-    return {"claim": message.replace("args.", ""), "numbers": numbers}
+    put = lambda what: re.sub(r"args\.[^\W\d][\w!]*(?:\.[^\W\d][\w!]*)*", lambda m: str(what[m.group(0)]), message)
+    return {"claim": put(said), "numbers": put(env)}
 
 
 def _bb_clause(message):
@@ -13014,7 +14514,7 @@ class BrokenBy:
         if ran is not None:
             entry["how"], entry["ran"] = "ran", ran
         else:
-            entry["claim"] = _bb_claim(goal["message"], values)
+            entry["claim"] = _bb_claim(goal["message"], values, goal["notes"])
         entry["values"].sort(key=rank)
         entry["text"] = self.say(entry)
         return entry
@@ -13030,11 +14530,13 @@ class BrokenBy:
             sig = _bb_signature(self.lines_from(file, declaration_at["line"]))
         if sig is None or sig[0] != function or crate is None:
             return None
+        if any(g == "arg" and "!" in n for _, n, g, _ in values):
+            return None  # a parameter that a macro names is not the one of that name in the source
         name, params, result = sig
         known = {}
         for _, n, g, v in values:
             if g == "arg":
-                known.setdefault(n.rpartition(".")[0] if n.endswith((".old", ".now")) else n, v)
+                known.setdefault(n.rpartition(".")[0] if n.endswith((".old", ".now")) else n, _bb_number(v))
         call = {}
         for param, kind, is_mut in params:
             number = known.get(param)
@@ -13541,14 +15043,16 @@ def _tests_not_run(project):
 
 
 def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed=None, may_lack=False,
-                    alone=None, tests_not_run=None, tests_not_proved=None, tests_may_be_more=False):
+                    alone=None, tests_not_run=None, tests_not_proved=None, tests_may_be_more=False,
+                    axioms=None):
     """The last line of `--message-format json`, whatever way `prove` ended. A command that stopped before
     its steps (no proof kit, a bad setting) has no job to count with, and still says how it ended."""
     if not wants_json:
         return
     report = job.json if job is not None and job.json is not None else JsonReport(None, str)
     report.finish(verdict, exit_status, message, assumed=assumed, may_lack=may_lack, alone=alone,
-                  tests_not_run=tests_not_run, tests_not_proved=tests_not_proved, tests_may_be_more=tests_may_be_more)
+                  tests_not_run=tests_not_run, tests_not_proved=tests_not_proved, tests_may_be_more=tests_may_be_more,
+                  taken=sorted(job.kept.taken) if job is not None else None, axioms=axioms)
 
 
 def _prove_fill(args, job):
@@ -13768,6 +15272,8 @@ def cmd_prove(args):
                 args.fill = False  # the run that counts is an ordinary one
                 return _prove_filled(args, job.project.folder / "proofs", *filled)
         print("error: %s, so nothing is proved" % why, file=sys.stderr)
+        if job is not None:
+            job.kept.tell_taken()
         if job is not None and job.step_failed and job.json is None and not job.older_compiler:
             print("help: change the code, its contract or proofs/, then run `cargo rattle prove` again",
                   file=sys.stderr)
@@ -13787,7 +15293,7 @@ def cmd_prove(args):
     job.finish(order, results)  # first: it finds out what the proof takes on trust
     _prove_json_end(job, wants_json, "proved", 0, assumed=job.assumed, may_lack=bool(job.assumed_may_lack),
                     alone=job.alone, tests_not_run=job.tests_not_run, tests_not_proved=job.tests_left,
-                    tests_may_be_more=job.tests_may_be_more)
+                    tests_may_be_more=job.tests_may_be_more, axioms=job.axioms)
 
 
 def exit_text(code):
@@ -19494,7 +21000,7 @@ pub ruleset default_tactic = (auto, total-append)
 ```console
 $ cargo rattle prove
      Proving tally v0.1.0 (.)
-      Proved `tally` (5 steps, 3.0s)
+      Proved `tally` (5 steps, 3.0s) for x86_64-linux
 ```
 
 ## A second example: an index loop and one open goal
@@ -19810,19 +21316,138 @@ def installed_sha256(folder):
 
 
 def _compiler_exe(folder):
-    """The compiler in a compiler package: `rattle`, or `rattle.exe` on Windows."""
+    """The compiler in a compiler package: `rattle`, or `rattle.exe` on Windows.
+
+    By `os.path.isfile`, as `which_on_path` does and for the reason written there: `Path.is_file()`
+    raises where a folder cannot be searched up to 3.13, and answers `False` from 3.14. Either way
+    the caller learns "absent" about a file it was never allowed to look at.
+    """
     for name in (("rattle.exe", "rattle") if IS_WINDOWS else ("rattle",)):
-        if (folder / name).is_file():
+        if os.path.isfile(folder / name):
             return folder / name
     return None
 
 
+# `_unsearchable` follows at most this many links, which is what ends a loop of them.
+_LINKS_FOLLOWED_MOST = 40
+
+
+def _too_many_links(folder):
+    """Whether the system gives up following links before it reaches `folder`.
+
+    `_unsearchable` follows up to 40 links, and a system may stop sooner: Darwin stops at 32. For a
+    chain between the two the walk reaches a folder that the name cannot reach, and changing that
+    folder's mode would not help. `os.stat`, because `os.path.isdir` and `os.path.isfile` answer
+    False without saying why.
+    """
+    try:
+        os.stat(folder)
+    except ValueError:  # A name this platform cannot pass to the system at all.
+        return False
+    except OSError as why:
+        return why.errno == errno.ELOOP
+    return False
+
+
+def _unsearchable(folder):
+    """The outermost folder on the way to `folder` and its `std/` that exists and cannot be searched.
+
+    Answers `(folder_that_refuses, named_as)`, or `(None, None)`. `named_as` is the path as it was
+    given, and only when a link was followed to reach the refusal.
+
+    By `os.access`, which asks whether the walk may pass, rather than by a read, which is the thing
+    that cannot be done. By `os.path.isdir`, for the reason written in `_compiler_exe`.
+
+    A relative path is joined to the current folder and not normalised: `os.path.abspath` turns
+    `closed/../pack` into `pack`, while the system passes through `closed`. A `..` after a folder
+    that was already asked about goes back to its parent by name, which keeps the path short. After
+    a link it does not, since there `..` is the parent of the link's target.
+
+    A link is followed as `_link_to_another_computer` does: its target goes in front of the parts
+    that remain, so what follows the link is still asked about. A link that is followed is not asked about
+    itself, since `os.access` would answer for its target. The target is not normalised either, for the same
+    reason as above, and it loses the prefix `\\\\?\\` only on Windows: elsewhere that is part of a
+    name. `os.readlink` and not `resolve()`, which raises a `RuntimeError` on a link that points at
+    itself up to 3.12, where `main` catches only `OSError`.
+
+    Past `_LINKS_FOLLOWED_MOST` a link is not followed and the walk goes on, because the system may
+    still resolve what is left of the chain. Only a folder that was seen to refuse is named.
+
+    On Windows this finds nothing: `os.access` there does not look at `X_OK`.
+    """
+    walked = folder if folder.is_absolute() else Path.cwd() / folder
+    at, rest = Path(walked.anchor), list(walked.parts[1:]) + ["std"]
+    links, named_as = 0, None
+    while rest:
+        part = rest.pop(0)
+        if part == ".." and at.name != ".." and not os.path.islink(at):
+            at = at.parent
+            continue
+        step = at / part
+        is_folder = os.path.isdir(step)
+        target = None
+        try:
+            target = os.readlink(step)
+            if IS_WINDOWS:
+                target = _plain_path(target)
+        except (OSError, ValueError):  # Not a link, or a name this platform cannot read as one.
+            if not is_folder:
+                return None, None  # The system stops here too.
+        if target is None or links >= _LINKS_FOLLOWED_MOST:
+            if is_folder and not os.access(step, os.X_OK):
+                return step, named_as
+            at = step
+            continue
+        links += 1
+        there = Path(target)
+        if there.anchor:
+            at, rest = Path(there.anchor), list(there.parts[1:]) + rest
+        else:
+            at, rest = step.parent, list(there.parts) + rest
+        named_as = named_as or str(folder)
+    return None, None
+
+
 def _compiler_problem(folder):
-    """Why `folder` is not a compiler package, or None."""
+    """Why `folder` cannot be used as a compiler package, or None.
+
+    Each message names what is absent, and does not name a part that is there. The test was an
+    `or` while the message said `and`, so a folder holding one of the two parts was told it held
+    neither; and a part under a folder that cannot be searched reads as absent, so the same
+    sentence was printed about files that were there -- or, up to 3.13, `Path.is_file()` raised
+    and the command ended in a traceback. A folder that refuses is reported as refusing rather
+    than as empty.
+
+    A chain of links the system will not follow is reported before either, because nothing below
+    it can be read and no other answer about the contents would mean anything.
+
+    The refusal is reported before the absences, so a shut `std/` hides a `rattle` that is
+    genuinely gone, and the reader meets a second refusal after opening the folder. Naming what
+    cannot be read is the lesser of the two, because the other answer would be a guess.
+    """
     exe = _compiler_exe(folder)
-    if exe is None or not (folder / "std" / "std.rti").is_file():
-        return "it has no `rattle` and `std/std.rti`"
-    if not os.access(exe, os.X_OK):
+    has_std = os.path.isfile(folder / "std" / "std.rti")
+    if exe is None or not has_std:
+        for path in (folder, folder / "std"):
+            if _too_many_links(path):
+                return "`%s` is reached through more links than this system will follow" % visible(path)
+        shut, named_as = _unsearchable(folder)
+        if shut is not None and named_as is not None:
+            return "`%s` leads to `%s`, which cannot be searched" % (visible(named_as), visible(shut))
+        if shut is not None:
+            return "`%s` cannot be searched, so what it holds cannot be read" % visible(shut)
+    if exe is None and not has_std:
+        return "it has no `rattle` and no `std/std.rti`"
+    if exe is None:
+        return "it has no `rattle`"
+    if not has_std:
+        return "it has no `std/std.rti`"
+    # Not on Windows, where `os.access` reads only the bit `W_OK` stands for, against
+    # FILE_ATTRIBUTE_READONLY, so the answer there is about writing rather than running.
+    # `find_program` skips it on Windows too, though it does not say why. What a real Windows host
+    # answers is not measured here: the test that showed this sets `IS_WINDOWS` and runs on a POSIX
+    # machine, where the mode is real.
+    if not IS_WINDOWS and not os.access(exe, os.X_OK):
         return "its `rattle` is not executable"
     return None
 
@@ -20651,15 +22276,16 @@ def main():
     p.add_argument("folder", nargs="?", help="the package folder (default: .)")
     p.set_defaults(fn=cmd_pack)
 
-    p = sub.add_parser("add", help="add a dependency, from an archive URL, by its name in the "
-                                   "index, or from a folder")
+    p = sub.add_parser("add", help="add a dependency, from an archive URL, by its name or "
+                                   "address in the index, or from a folder")
     p.add_argument("--path", metavar="DIR", help="use the package in this folder, for example "
                    "while you change it. An entry of that name is replaced, for every package "
                    "that uses it")
-    p.add_argument("url", nargs="?", metavar="URL|NAME[@VERSION]",
-                   help="the archive's URL (https:// or file:///), or the name of a package "
-                        "of the index, with a version if you want one (default: the newest "
-                        "that is not yanked); not with --path")
+    p.add_argument("url", nargs="?", metavar="URL|NAME|ADDRESS[@VERSION]",
+                   help="the archive's URL (https:// or file:///), a package name of the "
+                        "index, or a package address (`host/path`, resolved via the index), "
+                        "with a version if you want one (default: the newest that is not "
+                        "yanked); not with --path")
     _which_index(p, None)
     p.set_defaults(fn=lambda a: run_refusals(cmd_add_any, a))
 
@@ -20781,6 +22407,14 @@ def main():
                    "`license` in rattle.toml)")
     p.add_argument("--description", help="at most 280 characters (default: rattle.toml)")
     p.add_argument("--repository", help="an https:// URL (default: rattle.toml)")
+    p.add_argument("--from", dest="from_address", metavar="ADDRESS",
+                   help="canonical project address, like github.com/someone/http (RFC 0000)")
+    p.add_argument("--commit", metavar="HEX",
+                   help="40 or 64 lowercase hex git commit for this version")
+    p.add_argument("--folder", metavar="PATH",
+                   help="relative folder inside the repository, when not at its root")
+    p.add_argument("--repository-id", type=_repo_id_arg, metavar="ID",
+                   help="host numeric repository id (positive integer)")
     _index_flags(p)
     p.set_defaults(fn=lambda a: run_refusals(cmd_publish, a))
 
@@ -20796,6 +22430,32 @@ def main():
             p.add_argument("--undo", action="store_true", help="same as `unyank`")
         _index_flags(p)
         p.set_defaults(fn=lambda a: run_refusals(cmd_yank, a))
+
+    p = sub.add_parser(
+        "owners", help="list or change the owners of a package in the index",
+        description="List the current owners of NAME in the index, or (with --add or "
+                    "--remove) change them. An `owners` record is added to the index's "
+                    "package file. Nothing is sent unless --submit is given.")
+    p.add_argument("name", help="the package name")
+    p.add_argument("--add", action="append", default=[], metavar="ID=LOGIN",
+                   help="add a GitHub account as owner (must approve the pull request)")
+    p.add_argument("--remove", action="append", default=[], metavar="ID",
+                   help="remove a GitHub owner by numeric id (removing someone else "
+                        "waits for a maintainer)")
+    _index_flags(p)
+    p.set_defaults(fn=lambda a: run_refusals(cmd_owners, a))
+
+    p = sub.add_parser(
+        "move", help="move a package in the index to a new `from` address",
+        description="Add a `moved` record to NAME so the project at its current `from` "
+                    "address continues at the new canonical address you give. The left "
+                    "address cannot be listed under another name; every `moved` record "
+                    "waits for a maintainer. Nothing is sent unless --submit is given.")
+    p.add_argument("name", help="the package name")
+    p.add_argument("to", metavar="ADDRESS",
+                   help="the new canonical project address, like github.com/neworg/http")
+    _index_flags(p)
+    p.set_defaults(fn=lambda a: run_refusals(cmd_move, a))
 
     p = sub.add_parser(
         "test", help="run the `#[test]` functions of the package (it proves nothing)",
@@ -20950,9 +22610,10 @@ def main():
     p.set_defaults(fn=lambda a: run_refusals(cmd_update, a))
 
     p = sub.add_parser(
-        "search", help="search the package index by name and description",
-        description="List the packages of the index whose name or description has every "
-                    "word of QUERY (ignoring case), the best match first, as `name = "
+        "search", help="search the package index by name, description, or address",
+        description="List the packages of the index matching every word of QUERY (ignoring "
+                    "case): in the name or description, and for any word with a `/` in the "
+                    "package's address (`from`) as well. Best match first, as `name = "
                     "\"version\"    # description`. An index at an address is searched "
                     "through the search.json of its site; a folder, through its package "
                     "files.")
@@ -20962,6 +22623,16 @@ def main():
                         % MOST_LIMIT)
     _which_index(p, None)
     p.set_defaults(fn=lambda a: run_refusals(cmd_search, a))
+
+    p = sub.add_parser(
+        "audit", help="check packages against the index for yanked versions and hash mismatches",
+        description="Check each non-path package in `packages` of Rattle.json (or of a "
+                    "workspace's members) against the index: list any that are yanked "
+                    "(with the reason), and any whose sha256 in Rattle.json differs from "
+                    "the index's. Exit with 0 if clean, or 1 if any are found.")
+    p.add_argument("folder", nargs="?", help="a program or workspace folder (default: .)")
+    _which_index(p, None)
+    p.set_defaults(fn=lambda a: run_refusals(cmd_audit, a))
 
     p = sub.add_parser(
         "install", help="build a program of a Bazel module and install it",
@@ -21145,6 +22816,11 @@ def main():
     p.add_argument("--no-cache", action="store_true", help="start every step from nothing, and keep "
                    "nothing of antt's cache for the next run (the default keeps it, sealed, in your own "
                    "folder: see `clean`)")
+    p.add_argument("--keep-proved", metavar="DIR", help="once all is proved, keep the results of each library that "
+                   "this run proved in DIR, for --proved. Such a run takes nothing from the proof cache")
+    p.add_argument("--proved", metavar="DIR", help="take the results that --keep-proved kept in DIR for a library whose "
+                   "sources, features, compiler, proof kit and crates below are exactly the same, and leave out its "
+                   "proof steps. The proof then trusts whoever can write to DIR; the program's verdict is always made")
     p.add_argument("--check-kit", action="store_true", help="only check the files of the kit "
                    "against its KIT.json")
     p.add_argument("--step-limit", type=int, metavar="COUNT",
