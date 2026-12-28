@@ -324,3 +324,32 @@ The probe checks both addition layouts and rejects the XOR image.
 It also changes the return path in the model to step onto a zero
 instruction word when the reply is three. It checks which two schedules
 fail and that the combined check rejects this image.
+
+## From the entry stores through main to the printed sum
+
+The same image can pass the layout and every positive write schedule
+without executing one of the six expected stores. In the raw model,
+replace the first store with a NOP and prefill that slot. The bytes
+at main and the printed sum still agree.
+
+`Darwin.ThroughMain.check` requires both the fixed file sum store replay
+and the positive write check. The theorem `Darwin.ThroughMain.sound`
+connects them. The first mapping and signal requests in the startup
+search must be the ones in the entry replay. After the signal reply
+the path to the next allocation goes through the observed main state.
+Its first eight instructions are charged against the same search limit.
+Each positive schedule then has a trace from entry through that read
+and the exact write requests to the final state.
+
+This uses the fixed file sum layout and the same scripted replies.
+The frame condition covers the six individual stores. There is no
+claim about all intervening writes, the loader, other host responses
+or the source of the bytes. The two checks still run separately.
+
+```sh
+lake env lean --run darwin/probes/through_main.lean good.bin mutant.bin
+```
+
+The probe uses two bytes of value 255. It also checks the opposite
+case, where the XOR image passes entry but fails the sum. The prefilled
+image is a model input only.
