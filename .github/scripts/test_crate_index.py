@@ -2913,5 +2913,168 @@ class ProvenanceFields(unittest.TestCase):
         self.assertEqual(caught.exception.code, "repository-id-form")
 
 
+class MovedRecords(unittest.TestCase):
+    """RFC 0000 `moved` record validation, builder, repository_id reset, requires stability, and left-address claims."""
+
+    def _ver(self, name, vers, addr, repo_id=None, requires=None):
+        rec = {
+            "t": "version",
+            "vers": vers,
+            "from": addr,
+            "url": "https://github.com/someone/%s/releases/download/v%s/%s-%s.zip" % (name, vers, name, vers),
+            "sha256": "2" * 64,
+            "size": 48211,
+            "crates": [name],
+            "requires": requires if requires is not None else {},
+            "license": "Apache-2.0",
+        }
+        if repo_id is not None:
+            ordered = {"t": "version", "vers": vers, "from": addr, "repository_id": repo_id}
+            for k in ("url", "sha256", "size", "crates", "requires", "license"):
+                ordered[k] = rec[k]
+            rec = ordered
+        return B.line_bytes(rec)
+
+    def test_build_moved_round_trip_and_refusals(self):
+        line = B.build_moved("github.com/someone/http", "github.com/other/http")
+        self.assertEqual(line, b'{"t":"moved","from":"github.com/someone/http","to":"github.com/other/http"}\n')
+        rec = B.parse_line(line[:-1], "http", "test")
+        self.assertEqual(rec, {"t": "moved", "from": "github.com/someone/http", "to": "github.com/other/http"})
+        # Cross-host move (not limited to hosts.txt) is valid in V1
+        cross = B.build_moved("github.com/someone/http", "example.org/http")
+        self.assertEqual(B.parse_line(cross[:-1], "http", "test")["to"], "example.org/http")
+        # Same address refused immediately by check_record / build_moved
+        with self.assertRaises(B.Stop) as caught:
+            B.build_moved("github.com/someone/http", "github.com/someone/http")
+        self.assertEqual(caught.exception.code, "moved-same")
+        # Bad address forms refused for both `from` and `to`
+        for bad_from, bad_to in (
+            ("https://github.com/someone/http", "github.com/other/http"),
+            ("github.com/someone/http", "https://github.com/other/http"),
+            ("github.com/Someone/http", "github.com/other/http"),
+            ("github.com/someone/http", "github.com/Other/http"),
+        ):
+            with self.assertRaises(B.Stop) as caught:
+                B.build_moved(bad_from, bad_to)
+            self.assertEqual(caught.exception.code, "address-form")
+
+    def test_moved_record_key_rules(self):
+        for raw, code in (
+            (b'{"t":"moved","from":"github.com/someone/http"}', "key-missing"),
+            (b'{"t":"moved","to":"github.com/other/http"}', "key-missing"),
+            (b'{"t":"moved","from":"github.com/someone/http","to":"github.com/other/http","extra":1}', "key-unknown"),
+            (b'{"t":"moved","to":"github.com/other/http","from":"github.com/someone/http"}', "key-order"),
+        ):
+            with self.subTest(code):
+                with self.assertRaises(B.Stop) as caught:
+                    B.parse_line(raw, "http", "test")
+                self.assertEqual(caught.exception.code, code)
+
+    def test_moved_requires_owner_and_valid_combo(self):
+        old_files = dict(VALID)
+        old_files[PATH] = VALID[PATH] + self._ver("http", "0.1.2", "github.com/someone/http")
+        moved = B.build_moved("github.com/someone/http", "github.com/other/http")
+        # Non-owner gets refused with owner-author (never held with moved-needs-human)
+        new_files = dict(old_files, **{PATH: old_files[PATH] + moved})
+        verdict = B.check(B.MemTree(old_files), B.MemTree(new_files), author=9999999)
+        self.assertEqual((verdict.status, verdict.code), ("refuse", "owner-author"))
+        # Adding moved + version in one PR is refused with lines-combo
+        combo = dict(old_files, **{PATH: old_files[PATH] + moved + self._ver("http", "0.2.0", "github.com/other/http")})
+        verdict = B.check(B.MemTree(old_files), B.MemTree(combo), author=1000001)
+        self.assertEqual((verdict.status, verdict.code), ("refuse", "lines-combo"))
+        # New package starting with owners + moved fails parse_file (no address yet)
+        new_pkg_no_ver = dict(old_files, **{"packages/fo/foobar.json": B.build_owners([(1000001, "someone")]) + moved})
+        verdict = B.check(B.MemTree(old_files), B.MemTree(new_pkg_no_ver), author=1000001, recent_new_names=0, author_login="someone")
+        self.assertEqual((verdict.status, verdict.code), ("refuse", "from-mismatch"))
+        # New package adding owners + version + moved in one PR is refused with lines-combo
+        new_pkg_combo = dict(old_files, **{"packages/fo/foobar.json": B.build_owners([(1000001, "someone")]) + self._ver("foobar", "0.1.0", "github.com/someone/foobar") + B.build_moved("github.com/someone/foobar", "github.com/other/foobar")})
+        verdict = B.check(B.MemTree(old_files), B.MemTree(new_pkg_combo), author=1000001, recent_new_names=0, author_login="someone")
+        self.assertEqual((verdict.status, verdict.code), ("refuse", "lines-combo"))
+
+    def test_version_after_moved_enforces_new_address_and_resets_repository_id(self):
+        v1 = self._ver("http", "0.1.2", "github.com/someone/http", repo_id=2000001)
+        m1 = B.build_moved("github.com/someone/http", "github.com/other/http")
+        base = dict(VALID, **{PATH: VALID[PATH] + v1 + m1})
+        # Version using old address is refused
+        old_addr = dict(base, **{PATH: base[PATH] + self._ver("http", "0.2.0", "github.com/someone/http", repo_id=2000001)})
+        verdict = B.check(B.MemTree(base), B.MemTree(old_addr), author=1000001)
+        self.assertEqual((verdict.status, verdict.code), ("refuse", "from-mismatch"))
+        # First version at new address with NO repository_id (e.g. moved to a host without one) passes
+        m_host = B.build_moved("github.com/someone/http", "example.org/http")
+        base_host = dict(VALID, **{PATH: VALID[PATH] + v1 + m_host})
+        first_no_id = dict(base_host, **{PATH: base_host[PATH] + self._ver("http", "0.2.0", "example.org/http")})
+        verdict = B.check(B.MemTree(base_host), B.MemTree(first_no_id), author=1000001)
+        self.assertEqual(verdict.status, "ok", verdict.detail)
+        # First version at new address with a new repository_id passes, and establishes the new baseline
+        v2 = self._ver("http", "0.2.0", "github.com/other/http", repo_id=3000001)
+        after_v2 = dict(base, **{PATH: base[PATH] + v2})
+        verdict = B.check(B.MemTree(base), B.MemTree(after_v2), author=1000001)
+        self.assertEqual(verdict.status, "ok", verdict.detail)
+        # Second version at the new address changing repository_id holds
+        v3_diff = self._ver("http", "0.2.1", "github.com/other/http", repo_id=3000002)
+        verdict = B.check(B.MemTree(after_v2), B.MemTree(dict(after_v2, **{PATH: after_v2[PATH] + v3_diff})), author=1000001)
+        self.assertEqual((verdict.status, verdict.code), ("hold", "repository-id-changed"))
+
+    def test_chained_moves_and_left_address_claims(self):
+        # Package ascii moves A -> B -> C
+        owners = B.build_owners([(1000001, "someone")])
+        a_v1 = self._ver("ascii", "0.2.0", "github.com/someone/ascii")
+        a_m1 = B.build_moved("github.com/someone/ascii", "github.com/team/ascii")
+        a_m2 = B.build_moved("github.com/team/ascii", "example.org/ascii")
+        a_v2 = self._ver("ascii", "0.3.0", "example.org/ascii")
+        files = dict(VALID, **{"packages/as/ascii.json": owners + a_v1 + a_m1 + a_m2 + a_v2})
+        self.assertEqual(B.lint(B.MemTree(files)).status, "ok")
+        # Another package cannot move TO an address left by ascii (neither A nor B)
+        h_v1 = self._ver("http", "0.1.2", "github.com/someone/http")
+        old_files = dict(files, **{PATH: files[PATH] + h_v1})
+        for left in ("github.com/someone/ascii", "github.com/team/ascii"):
+            new_files = dict(old_files, **{PATH: old_files[PATH] + B.build_moved("github.com/someone/http", left)})
+            verdict = B.check(B.MemTree(old_files), B.MemTree(new_files), author=1000001)
+            self.assertEqual((verdict.status, verdict.code), ("refuse", "moved-claimed"), left)
+        # Existing requires pointing at ascii@0.2.0's historical `from` still passes; pointing at 0.3.0 requires new `from`
+        req_old = self._ver("http", "0.1.3", "github.com/someone/http",
+                            requires={"ascii": {"version": "0.2.0", "from": "github.com/someone/ascii"}})
+        verdict = B.check(B.MemTree(old_files), B.MemTree(dict(old_files, **{PATH: old_files[PATH] + req_old})), author=1000001)
+        self.assertEqual(verdict.status, "ok", verdict.detail)
+        req_new_ok = self._ver("http", "0.1.3", "github.com/someone/http",
+                               requires={"ascii": {"version": "0.3.0", "from": "example.org/ascii"}})
+        verdict = B.check(B.MemTree(old_files), B.MemTree(dict(old_files, **{PATH: old_files[PATH] + req_new_ok})), author=1000001)
+        self.assertEqual(verdict.status, "ok", verdict.detail)
+        req_new_bad = self._ver("http", "0.1.3", "github.com/someone/http",
+                                requires={"ascii": {"version": "0.3.0", "from": "github.com/someone/ascii"}})
+        verdict = B.check(B.MemTree(old_files), B.MemTree(dict(old_files, **{PATH: old_files[PATH] + req_new_bad})), author=1000001)
+        self.assertEqual((verdict.status, verdict.code), ("refuse", "from-mismatch"))
+
+    def test_move_back_and_existing_address_skips_full_index_scan(self):
+        # A package moving A -> B -> A holds with moved-needs-human, accepts a subsequent version at A,
+        # passes lint, and still prevents other packages from claiming either A or B.
+        v1 = self._ver("http", "0.1.2", "github.com/someone/http")
+        m_ab = B.build_moved("github.com/someone/http", "github.com/other/http")
+        m_ba = B.build_moved("github.com/other/http", "github.com/someone/http")
+        v2 = self._ver("http", "0.2.0", "github.com/someone/http")
+        at_b = dict(VALID, **{PATH: VALID[PATH] + v1 + m_ab})
+        back_at_a = dict(at_b, **{PATH: at_b[PATH] + m_ba})
+        verdict = B.check(B.MemTree(at_b), B.MemTree(back_at_a), author=1000001)
+        self.assertEqual((verdict.status, verdict.code), ("hold", "moved-needs-human"))
+        with_v2 = dict(back_at_a, **{PATH: back_at_a[PATH] + v2})
+        verdict = B.check(B.MemTree(back_at_a), B.MemTree(with_v2), author=1000001)
+        self.assertEqual(verdict.status, "ok", verdict.detail)
+        self.assertEqual(B.lint(B.MemTree(with_v2)).status, "ok")
+        # Another package still cannot claim either A or B
+        for addr in ("github.com/someone/http", "github.com/other/http"):
+            other = dict(with_v2, **{"packages/fo/foobar.json": B.build_owners([(1000001, "someone")]) + self._ver("foobar", "0.1.0", addr)})
+            verdict = B.check(B.MemTree(with_v2), B.MemTree(other), author=1000001, recent_new_names=0, author_login="someone")
+            self.assertEqual((verdict.status, verdict.code), ("refuse", "moved-claimed"), addr)
+        # Adding a new version that keeps the package's existing `from` does NOT read unrelated package files
+        # (even if another unrelated package file at `main` is corrupt).
+        corrupt_base = dict(VALID, **{
+            PATH: VALID[PATH] + v1,
+            "packages/br/broken.json": b"not json at all\n",
+        })
+        same_addr_next = dict(corrupt_base, **{PATH: corrupt_base[PATH] + self._ver("http", "0.1.3", "github.com/someone/http")})
+        verdict = B.check(B.MemTree(corrupt_base), B.MemTree(same_addr_next), author=1000001)
+        self.assertEqual(verdict.status, "ok", verdict.detail)
+
+
 if __name__ == "__main__":
     unittest.main()

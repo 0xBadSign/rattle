@@ -13,11 +13,13 @@ and never extracts it, and `Download` fetches one, with the network behind two f
 Today nothing calls this program (no workflow does). It will decide what a bot merges, so every refusal has a stable code (`--explain`
 prints them all with the rule that gives each) and hostile input is refused with a reason and never ends in a traceback.
 
-Note on `from`, `commit`, `folder` and `repository_id`: this program checks their format, `folder`/`from` consistency,
-one-name-one-address, `requires` target `from` equality, and holds for a maintainer (`repository-id-changed`) if a new
-version changes or drops `repository_id`. Live verification that the archive's bytes match the upstream repository's
-`commit`, `folder`, and `repository_id` over the network is not implemented here yet. Do not open a live index on that
-`ok` until repository verification lands.
+Note on `from`, `commit`, `folder`, `repository_id` and `moved`: this program checks their format, `folder`/`from`
+consistency, one-name-one-address, `requires` target `from` equality, left-address exclusivity for `moved`, and holds
+for a maintainer on `repository-id-changed` and on every `moved` record. Live verification that the archive's bytes
+match the upstream repository's `commit`, `folder`, and `repository_id` over the network is not implemented here yet. Do
+not open a live index on that `ok` until repository verification lands, and do not add a `moved` record to a live index
+before a `cargo rattle` release that reads `moved` ships (older readers skip unknown record types and refuse a package
+whose address changes).
 
   crate_index.py check OLD NEW --author ID [--approved ID]... [--approved-login ID=LOGIN]... [--recent-new-names N]
                           [--author-login LOGIN] [--json]
@@ -110,7 +112,8 @@ CODES = {
     "json-constant": ("V1", "refuse", "NaN, Infinity or -Infinity"),
     "json-number": ("V1", "refuse", "a number that is not a whole number of at most 18 digits"),
     "not-object": ("V1", "refuse", "a record is not a JSON object"),
-    "record-type": ("V1", "refuse", "`t` is missing or is not owners, version, yank or unyank"),
+    "record-type": ("V1", "refuse", "`t` is missing or is not owners, version, yank, unyank or moved"),
+    "moved-same": ("V1", "refuse", "a `moved` record whose `to` is the address the package is already at"),
     "key-unknown": ("V1", "refuse", "a key that the record type does not have"),
     "key-missing": ("V1", "refuse", "a key that the record type needs"),
     "key-order": ("V1", "refuse", "the keys are not in the order of the RFC's table"),
@@ -157,14 +160,16 @@ CODES = {
     # What a version asks of the rest of the index (V3 for `requires`, V4 for the host: the parts of them that need no network).
     "requires-unknown": ("V3", "refuse", "a `requires` that names a package or a version that the index does not have"),
     "requires-yanked": ("V3", "refuse", "a `requires` that names a version that is yanked"),
-    "address-form": ("V1", "refuse", "`from` is not a valid address (host + path, lowercase)"),
-    "from-mismatch": ("V3", "refuse", "a `version` record or `requires` entry names an address that differs from the name's address"),
+    "address-form": ("V1", "refuse", "`from` or `to` is not a valid address (host + path, lowercase)"),
+    "from-mismatch": ("V3", "refuse", "a `version` record, `moved` record or `requires` entry names an address that differs from the name's address"),
+    "moved-claimed": ("V3", "refuse", "an address left by a `moved` record is listed under another name"),
     "hosts-invalid": ("V4", "refuse", "hosts.txt is missing or is not one lowercase host name per line"),
     "url-host": ("V4", "refuse", "the host of `url` is not in hosts.txt"),
     "commit-form": ("V1", "refuse", "`commit` is not 40 or 64 lowercase hex digits"),
     "folder-form": ("V1", "refuse", "`folder` is not a valid relative repository path: 1 to 200 characters, no leading or trailing `/`, no empty/./.. segments, only [A-Za-z0-9._~-]"),
     "repository-id-form": ("V1", "refuse", "`repository_id` is not a positive whole number from 1 to 9007199254740991"),
     "repository-id-changed": ("V3", "hold", "a new version names a repository_id that differs from the one before it"),
+    "moved-needs-human": ("V3", "hold", "a `moved` record: every one waits for a maintainer"),
     # The builder (section 1: "The validator builds the record from [the manifest]").
     "manifest-form": ("build", "refuse", "a manifest that is not an object of the keys crates.bzl takes"),
     "manifest-name": ("build", "refuse", "the name in the manifest is not a name of the index"),
@@ -180,6 +185,7 @@ VERSION_KEYS = ["t", "vers", "from", "commit", "folder", "repository_id", "url",
 VERSION_REQUIRED = ["t", "vers", "url", "sha256", "size", "crates", "requires", "license"]
 YANK_KEYS = ["t", "vers", "reason"]
 UNYANK_KEYS = ["t", "vers"]
+MOVED_KEYS = ["t", "from", "to"]
 
 # `[0-9]`, never `\d`, which takes other scripts' digits. A number has at most 9 digits: well inside Starlark's range.
 _NUMBER = r"(?:0|[1-9][0-9]{0,8})"
@@ -667,11 +673,17 @@ def check_record(value, name, where):
     if type(value) is not dict:
         raise refuse("not-object", "%s is not a JSON object" % where)
     kind = value.get("t")
-    if list(value)[:1] != ["t"] or type(kind) is not str or kind not in ("owners", "version", "yank", "unyank"):
-        raise refuse("record-type", "%s has no `t` first, or has %s, and `t` is one of owners, version, yank and unyank" % (where, q(kind)))
+    if list(value)[:1] != ["t"] or type(kind) is not str or kind not in ("owners", "version", "yank", "unyank", "moved"):
+        raise refuse("record-type", "%s has no `t` first, or has %s, and `t` is one of owners, version, yank, unyank and moved" % (where, q(kind)))
     if kind == "owners":
         _keys(value, OWNERS_KEYS, OWNERS_KEYS, where)
         _owners_list(value["github"], where)
+    elif kind == "moved":
+        _keys(value, MOVED_KEYS, MOVED_KEYS, where)
+        _address(value["from"], "from", where)
+        _address(value["to"], "to", where)
+        if value["from"] == value["to"]:
+            raise refuse("moved-same", "%s: `to` is %s, the same address as `from`" % (where, q(value["to"])))
     elif kind == "version":
         _keys(value, VERSION_KEYS, VERSION_REQUIRED, where)
         _vers(value["vers"], "vers", where)
@@ -736,8 +748,13 @@ class State:
         self.owners = []  # the latest `owners` list
         self.versions = {}  # vers -> its record
         self.yanked = set()
-        self.address = None  # the package's address, once any version sets it
-        self.repository_id = None  # the latest repository_id, once any version sets it
+        self.address = None  # the package's address, once any version sets it (or `to` of its latest `moved`)
+        self.moved_from = set()  # every address left behind by a `moved` record of this file
+        self.repository_id = None  # the latest repository_id under the current address, once any version sets it
+
+    def addresses(self):
+        """Every address ever listed under this package (its current address plus any left by `moved`)."""
+        return ({self.address} if self.address is not None else set()) | self.moved_from
 
     def add(self, record, where):
         kind = record["t"]
@@ -763,6 +780,20 @@ class State:
             # V3: track repository_id for each version
             if "repository_id" in record:
                 self.repository_id = record["repository_id"]
+        elif kind == "moved":
+            # RFC, section 1 "For `moved`": `from` is the name's address until then, and every later version has `to`
+            # as its `from`. The left address stays in `moved_from` so no other name may list it. Moving changes the
+            # address, so `repository_id` resets: RFC compares `repository_id` only "under the same address".
+            if self.address is None:
+                raise refuse("from-mismatch", "%s: a `moved` record has no address to move from; a version carrying `from` has to come before it" % where)
+            if record["from"] != self.address:
+                raise refuse("from-mismatch", "%s: a `moved` record moves from %s, but the package's address is %s" % (
+                    where, q(record["from"]), q(self.address)))
+            if record["to"] == self.address:
+                raise refuse("moved-same", "%s: a `moved` record moves to %s, where the package already is" % (where, q(record["to"])))
+            self.moved_from.add(self.address)
+            self.address = record["to"]
+            self.repository_id = None
         else:
             if record["vers"] not in self.versions:
                 raise refuse("yank-unknown", "%s: %s has no `version` record before this line" % (where, q(record["vers"])))
@@ -1046,6 +1077,37 @@ def _all_names(tree):
     return sorted(filter(None, (package_name(path) for path in tree.files)))
 
 
+def _check_moved_claims(tree, changed_path, changed_state):
+    """RFC, section 1 "For `moved`": "The address it leaves can't be listed under another name, since archives that
+    name it mean this project." Checks both directions against every other package file in `tree`:
+    1. `changed_state` cannot list any address that another package's `moved` record left behind.
+    2. `changed_state`'s `moved_from` cannot contain any address already listed under another package."""
+    changed_addresses = changed_state.addresses()
+    if not changed_addresses:
+        return
+    for other_path in sorted(tree.files):
+        if other_path == changed_path:
+            continue
+        other_name = package_name(other_path)
+        if other_name is None:
+            continue
+        if tree.files[other_path][0] > MOST_FILE:
+            raise refuse("file-size", "%s at main has more than %d bytes" % (other_path, MOST_FILE))
+        try:
+            other_state = parse_file(tree.read(other_path, MOST_FILE + 1), other_name, "%s at main" % other_path)
+        except Stop as stop:
+            raise Stop(stop.status, stop.code, "the index itself is not valid: " + stop.detail) from None
+        claimed = sorted(changed_addresses & other_state.moved_from)
+        if claimed:
+            raise refuse("moved-claimed", "%s: the address %s was left by a `moved` record of %s, so no other name may list it" % (
+                changed_path, q(claimed[0]), q(other_name)))
+        if changed_state.moved_from:
+            taken = sorted(changed_state.moved_from & other_state.addresses())
+            if taken:
+                raise refuse("moved-claimed", "%s: the address %s left by `moved` is listed under %s, so no other name may list it" % (
+                    changed_path, q(taken[0]), q(other_name)))
+
+
 def check_name(name, others, reserved):
     """V2 for a new `name`, given the names that exist and the reserved ones. Returns nothing, or raises."""
     if not _NAME.fullmatch(name) or not SHORTEST_NAME <= len(name) <= LONGEST_NAME:
@@ -1082,9 +1144,9 @@ class Verdict:
 
 def _added_kinds(old_exists, added):
     kinds = [it["t"] for it in added]
-    allowed = [["owners", "version"]] if not old_exists else [["version"], ["yank"], ["unyank"], ["owners"]]
+    allowed = [["owners", "version"]] if not old_exists else [["version"], ["yank"], ["unyank"], ["owners"], ["moved"]]
     if kinds not in allowed:
-        wanted = "owners and version, for a new name" if not old_exists else "one `version`, one `yank`, one `unyank` or one `owners`"
+        wanted = "owners and version, for a new name" if not old_exists else "one `version`, one `yank`, one `unyank`, one `owners` or one `moved`"
         raise refuse("lines-combo", "the change adds %s, and an allowed change adds %s" % (
             "no line" if not kinds else ", ".join(kinds), wanted))
 
@@ -1192,11 +1254,17 @@ def _check(old, new, author, approved, recent_new_names, author_login, logins):
         _check_owner_record(added[0], old_state.owners, author, approved, logins, where)
         return Verdict("ok", "", "a new `owners` record for %s" % name)
 
-    # What a new version asks of the rest of the index: the host of its archive (V4) and its requirements (V3).
+    # What a new version or moved record asks of the rest of the index (V3 and the host of V4).
     for record in added:
+        if record["t"] == "moved":
+            _check_moved_claims(old, where, new_state)
+            raise hold("moved-needs-human", "%s: the project at %s continues at %s, and every `moved` record waits for a maintainer" % (
+                where, q(record["from"]), q(record["to"])))
         if record["t"] == "version":
             _check_host(record, read_hosts(old), where)
             _check_requires(old, record, where)
+            if "from" in record and new_state.address not in old_state.addresses():
+                _check_moved_claims(old, where, new_state)
             # V3: repository_id change or omission check (hold for maintainer, not refuse)
             if old_state.repository_id is not None:
                 if "repository_id" not in record:
@@ -1246,6 +1314,17 @@ def lint(tree):
                     if target_from != want_from:
                         raise refuse("from-mismatch", "%s: `requires` asks for %s of %s from %s, but the index lists it from %s" % (
                             where, q(vers), q(dep), q(want_from), q(target_from)))
+    by_address = {}
+    for name, state in sorted(names.items()):
+        for address in state.addresses():
+            by_address.setdefault(address, []).append(name)
+    for name, state in sorted(names.items()):
+        for address in sorted(state.moved_from):
+            others = [other for other in by_address.get(address, ()) if other != name]
+            if others:
+                other = others[0]
+                raise refuse("moved-claimed", "packages/%s/%s.json: the address %s was left by a `moved` record of %s, so no other name may list it" % (
+                    other[:2], other, q(address), q(name)))
     keys = {}
     for other in list(reserved) + sorted(names):
         key = confusable_key(other)
@@ -1361,6 +1440,13 @@ def build_yank(vers, reason):
 def build_unyank(vers):
     record = {"t": "unyank", "vers": vers}
     check_record(record, "x", "the `unyank` record")
+    return line_bytes(record)
+
+
+def build_moved(from_address, to_address):
+    """A `moved` line: the project at `from_address` continues at `to_address` (section 1, "For `moved`")."""
+    record = {"t": "moved", "from": from_address, "to": to_address}
+    check_record(record, "x", "the `moved` record")
     return line_bytes(record)
 
 
