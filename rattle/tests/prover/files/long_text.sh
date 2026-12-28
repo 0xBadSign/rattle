@@ -58,17 +58,20 @@ echo 'pub from native.List use lengths as default_tactic' > "$work/Lib.antt"
 echo '#[lang = "prelude"] pub mod prelude {}' > "$work/std.rt"
 prove std
 
-# So many bytes that one number takes all, all but one, or all and one more.
+# So many bytes that one number takes all, all but one, or all and one more. Each byte is proved by its place.
 for bytes in abcdefghijklmno abcdefghijklmnop abcdefghijklmnopq; do
-  last=$((${#bytes} - 1))
-  code=$(printf '%d' "'${bytes:last}")
-  echo "const TABLE: &[u8; ${#bytes}] = b\"$bytes\";
-pub fn first() -> u8 ensures { result ≡ 97 } { TABLE[0] }
-pub fn last() -> u8 ensures { result ≡ $code } { TABLE[$last] }" > "$work/short.rt"
+  {
+    echo "const TABLE: &[u8; ${#bytes}] = b\"$bytes\";"
+    for ((i = 0; i < ${#bytes}; i++)); do
+      echo "pub fn at_$i() -> u8 ensures { result ≡ $((97 + i)) } { TABLE[$i] }"
+    done
+  } > "$work/short.rt"
   prove short std
   types short std
-  sed -i "s/result ≡ $code/result ≡ 97/" "$work/short.rt"
-  refused "last" prove short std
+  for i in 7 $((${#bytes} - 1)); do
+    sed "s/result ≡ $((97 + i)) /result ≡ $((96 + i)) /" "$work/short.rt" > "$work/wrong.rt"
+    refused "at_$i" prove wrong std
+  done
 done
 
 echo "pub const TEXT: &[u8; 1048576] = b\"$(text 1048576)\";
