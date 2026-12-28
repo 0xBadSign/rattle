@@ -58,6 +58,27 @@ files:
   - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "Include proof goals in project JSON reports on request (#127)"}
   - {"path": "antt/crates/antt-tactics/tests/calls.rs", "change": "edited", "why": "Forbid unsafe code in the integration test crate"}
   - {"path": "antt/crates/antt-tactics/src/grind/shown.rs", "change": "edited", "why": "Show inputs before derived subterms in short counterexamples (#91)"}
+  - {"path": "rattle/compiler/antt-facade/src/check.rs", "change": "edited", "why": "Once a check has failed, look for values at which its goals fail (#106)"}
+  - {"path": "rattle/compiler/antt-facade/src/explain.rs", "change": "edited", "why": "Put those values first, in the host's words (#106)"}
+  - {"path": "rattle/compiler/antt-facade/src/lib.rs", "change": "edited", "why": "The module that says them (#106)"}
+  - {"path": "rattle/compiler/antt-facade/src/library.rs", "change": "edited", "why": "Leave only the refused definitions for the run that looks for values (#106)"}
+  - {"path": "rattle/compiler/antt-facade/src/module.rs", "change": "edited", "why": "`unfold_for_values`: what that run sees through (#106)"}
+  - {"path": "rattle/compiler/antt-facade/src/replay/terms.rs", "change": "edited", "why": "That run needs only the first call of a `first_of` (#106)"}
+  - {"path": "rattle/compiler/antt-facade/src/report.rs", "change": "edited", "why": "Whether an error has values (#106)"}
+  - {"path": "rattle/compiler/antt-facade/BUILD.bazel", "change": "edited", "why": "Run the test of values (#106)"}
+  - {"path": "rattle/compiler/antt/src/facade.rt", "change": "edited", "why": "Expose `unfold_for_values` (#106)"}
+  - {"path": "rattle/compiler/antt/src/module.rt", "change": "edited", "why": "`unfold_for_values` (#106)"}
+  - {"path": "rattle/compiler/antt/src/send.rt", "change": "edited", "why": "Send those items to the facade (#106)"}
+  - {"path": "rattle/compiler/antt/proofs/Invariants/Send.antt", "change": "edited", "why": "The loop that sends them (#106)"}
+  - {"path": "rattle/compiler/antt/proofs/Answers/Send.antt", "change": "edited", "why": "The loop that sends them (#106)"}
+  - {"path": "rattle/compiler/proving/prover/src/generated/answers.rt", "change": "edited", "why": "Name what antt may unfold to find values at which a goal fails, and call a function's result `result` there (#106)"}
+  - {"path": "rattle/tests/prover/BUILD.bazel", "change": "edited", "why": "The test `values` (#106)"}
+  - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "Say where the values of a refused goal come from and how they read (#106)"}
+  - {"path": "antt/crates/antt-text/src/show.rs", "change": "edited", "why": "Tell which projection's label a display leaves out (#106)"}
+  - {"path": "antt/crates/antt-elab/src/session/standing.rs", "change": "edited", "why": "A run that keeps no file leaves the record of what was judged as it is, so that a look for values changes nothing in the cache (#106)"}
+  - {"path": "antt/crates/antt-elab/src/session/options.rs", "change": "edited", "why": "Say what a run that keeps no file does to the record of what was judged (#106)"}
+  - {"path": "antt/crates/antt-tactics/src/grind/check.rs", "change": "edited", "why": "A trial list also takes the elements that `some` of one tells, as for a goal about `get_elem?` (#106)"}
+  - {"path": "antt/crates/antt/tests/grind.rs", "change": "edited", "why": "Test values for lists of which only optional elements are told (#106)"}
   - {"path": "antt/crates/antt/tests/cli_no_module.rs", "change": "edited", "why": "Test `lay_tree` idempotence for escaped and named blocks"}
   - {"path": "antt/crates/antt/tests/grind.rs", "change": "edited", "why": "Check that a deciding field survives the value limit in text and JSON (#91); Windows: write the project file's paths with `/` (#289); test that `cc` looks again, with more steps, at a pair that was broken off (anthropics/rattle#1457)"}
   - {"path": "antt/crates/antt-tactics/src/cc/late.rs", "change": "edited", "why": "Let `cc` compare a pair again when it has more steps than before (anthropics/rattle#1457)"}
