@@ -57,6 +57,8 @@ fn position(now: Cursor) -> u8 requires { now.i ≡ 9 } ensures { result ≡ now
     while i < now.i { i += 1; }
     i
 }
+macro_rules! declare { () => { fn declared(count: u8) -> u8 { count + 1 } }; }
+declare!();
 fn unknown() ensures { (i : ℕ) → i * i ≡ 2 → ⊥ } {}
 END
 
@@ -96,4 +98,6 @@ clock
 position
   args.now.i = 9, result = 10
 unknown
+declared
+  count! = 255
 END

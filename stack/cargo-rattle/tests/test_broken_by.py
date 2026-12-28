@@ -171,6 +171,7 @@ class Reading(unittest.TestCase):
             "behind": [("x.now", 4294967295)],
             "clock": [("c.now", 1), ("c.end", 0)],
             "position": [("args.now.i", 9), ("result", 10)],
+            "declared": [("count!", 255)],
             "unknown": None})
         self.assertEqual([group for _, _, group, _ in read["position"]], ["arg", "step"])
 
@@ -198,6 +199,21 @@ class Reading(unittest.TestCase):
                 "claim": "(args.i + i) < (2 ^ 8)", "numbers": "(255 + 1) < (2 ^ 8)"}, said)
         # nothing is computed for a parameter of which no value is said
         self.assertIsNone(claim("args.i < 9", "args.i = 255", "`known.args.args.i` = `255`"))
+
+    def test_a_name_that_a_macro_gives_is_kept_with_its_mark(self):
+        goal = dict(goals_of("checked"))["declared"]
+        without = [note for note in goal["notes"] if not note.startswith("all that is known holds")]
+        self.assertEqual(len(without), len(goal["notes"]) - 1)
+        for notes in (goal["notes"], without):  # what the compiler says, and the tactic's own term
+            values, _, _ = cargo_rattle._bb_read(notes)
+            self.assertEqual([(n, g, v) for _, n, g, v in values], [("count!", "arg", 255)])
+            self.assertEqual(cargo_rattle._bb_claim(goal["text"], values, notes), {
+                "claim": "(count! + 1) < (2 ^ 8)", "numbers": "(255 + 1) < (2 ^ 8)"})
+        # a second one, a loop's variable, and the length of a list
+        notes = ["The hypotheses hold, and the goal fails, at `known.args.count!2` = `1`, `known.loop-i!.i!` = `2`, "
+                 "`length known.args.v!.now` = `3`"]
+        self.assertEqual([(n, g) for _, n, g, _ in cargo_rattle._bb_read(notes)[0]],
+                         [("count!2", "arg"), ("now.i!", "loop"), ("v!.len()", "arg")])
 
     def test_the_group_of_a_value_goes_by_the_tactics_own_term(self):
         start = "all that is known holds, and the goal fails, at "
@@ -476,6 +492,15 @@ class Runs(Setup):
         self.lib("c06-sum3", text)
         probe = self.probe("2\n")
         self.assertTrue(said(self.human())[0].startswith("values at this goal:"))
+        self.assertEqual(probe.calls, [])
+
+    def test_nothing_is_run_on_the_value_of_a_parameter_that_a_macro_names(self):
+        # here the tactic says 0 for all that it leaves out, and `c` is not 0: it is `c!`
+        text = text_of("c06-sum3").replace("known.args.c` = `0`", "known.args.c!` = `7`, at 0 for every atom that is left")
+        self.assertIn("c!` = `7`", text)
+        self.lib("c06-sum3", text)
+        probe = self.probe("2\n")
+        self.assertIn("c! = 7", said(self.human())[0])
         self.assertEqual(probe.calls, [])
 
     def test_a_value_out_of_the_range_of_its_type_is_not_run(self):
