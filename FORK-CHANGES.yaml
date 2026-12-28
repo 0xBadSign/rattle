@@ -762,7 +762,7 @@ files:
   - {"path": "rattle/examples/zlib/bytes/src/lib.rt", "change": "edited", "why": "The match helpers also promise that a match shorter than the limit ends at a differing byte"}
   - {"path": "rattle/library/std/src/panic/hook.rt", "change": "edited", "why": "The default hook's line starts with `thread 'NAME' `, as rustc's does; only on Linux, and only for a `main` that `enter_main` doesn't mark, does it guess from the `ThreadId` which thread is the main one (#526)"}
   - {"path": "rattle/library/third_party/rust/std/src/thread/current.rt", "change": "edited", "why": "The thread that `enter_main` marked is named `main`, as in Rust; Name the main thread main on Linux, whoever asks first, as Rust does"}
-  - {"path": "rattle/library/alloc/src/vec/bounds.rt", "change": "edited", "why": "`Vec`'s `Index` and `IndexMut` say what they give (#17)"}
+  - {"path": "rattle/library/alloc/src/vec/bounds.rt", "change": "edited", "why": "`Vec`'s `Index` and `IndexMut` say what they give (#17) and work with any allocator (#448)"}
   - {"path": "rattle/library/core/proofs/Invariants/Str.antt", "change": "edited", "why": "`encode_utf8`'s loop keeps the rest of the buffer (#17)"}
   - {"path": "rattle/library/core/proofs/Values/Text/Str.antt", "change": "edited", "why": "Proves that `encode_utf8` leaves the rest of the buffer (#17); `from_str` of `char` also answers the clause about errors"}
   - {"path": "rattle/library/std/src/path/boxed.rt", "change": "edited", "why": "The borrow by `DerefUnsized` says that it has the same bytes (#17)"}
@@ -1564,14 +1564,17 @@ files:
   - {"path": "rattle/library/third_party/abseil/core/src/str/parse/radix.rt", "change": "edited", "why": "More methods are `const`, as in Rust; the readers say which error they give"}
   - {"path": "rattle/library/third_party/once_cell/core/src/cell/once_cell.rt", "change": "edited", "why": "More methods are `const`, as in Rust; distinguish new and existing contents at insertion (#17)"}
   - {"path": "rattle/library/third_party/postgresql/core/src/str/utf8/automaton.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
-  - {"path": "rattle/library/third_party/rust/alloc/src/vec.rt", "change": "edited", "why": "More methods are `const`, as in Rust; lend slices and iterate by reference with any allocator (#448)"}
-  - {"path": "rattle/library/third_party/rust/alloc/src/vec.rt", "change": "edited", "why": "The loops over a borrowed `Vec` ask for no effects of its allocator, as `Vec::as_slice` does (#786)"}
-  - {"path": "rattle/library/third_party/rust/alloc/src/vec.rt", "change": "edited", "why": "`as_ref` and `as_mut` of a `Vec` ask for no effects of its allocator either (#786)"}
+  - {"path": "rattle/library/third_party/rust/alloc/src/vec.rt", "change": "edited", "why": "More methods are `const`, as in Rust; construct an empty Vec without calling its allocator, make slice access total, lend slices and iterate by reference with any allocator (#448); borrowing through loops, `as_ref` and `as_mut` asks for no effects of the allocator (#786)"}
   - {"path": "rattle/tests/programs/allowing/reading/src/main.rt", "change": "edited", "why": "A module that may not use the heap also loops over a `&mut Vec` and borrows one with `as_ref` and `as_mut` (#786)"}
-  - {"path": "rattle/library/alloc/specs/Allows.antt", "change": "edited", "why": "Keep the same effect limits on the four Vec impls for any allocator (#448)"}
+  - {"path": "rattle/library/alloc/specs/Allows.antt", "change": "edited", "why": "Keep the same effect limits on borrowed Vec impls and indexing for any allocator, and remove the heap abort allowance from Vec::new_in (#448)"}
   - {"path": "rattle/library/core/src/convert/references.rt", "change": "edited", "why": "Let AsMutSlice impls say what they lend and what is written back, also through a reference (#448)"}
   - {"path": "rattle/library/alloc/src/boxed/slice.rt", "change": "edited", "why": "Give AsMutSlice the same guarantees as the boxed slice's own as_mut (#448)"}
   - {"path": "rattle/library/arena/tests/local/src/main.rt", "change": "edited", "why": "Read and write through Vec's slice and iterator traits with a local arena (#448)"}
+  - {"path": "rattle/library/alloc/README.md", "change": "edited", "why": "Replace the old Vec::new_in abort warning with its proved guarantee (#448)"}
+  - {"path": "rattle/library/alloc/proofs/Vec/Empty.antt", "change": "edited", "why": "Transfer the supplied allocator into the empty Vec with a zero-capacity buffer (#448)"}
+  - {"path": "rattle/library/alloc/proofs/Vec/Answers.antt", "change": "edited", "why": "Use unconditional termination of slice access when cloning a Vec (#448)"}
+  - {"path": "rattle/library/alloc/proofs/Lib.antt", "change": "edited", "why": "Export the proof of the shared empty Vec constructor (#448)"}
+  - {"path": "rattle/library/arena/tests/vector/src/main.rt", "change": "edited", "why": "Prove generic construction and indexing on vectors allocated in an arena (#448)"}
   - {"path": "rattle/library/third_party/rust/core/src/alloc/layout.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/third_party/rust/core/src/cell/ref_cell.rt", "change": "edited", "why": "More methods are const, as in Rust; specify replacement and guard projection results (#17)"}
   - {"path": "rattle/library/third_party/rust/core/src/char.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
