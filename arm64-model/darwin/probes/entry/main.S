@@ -3,7 +3,11 @@
 .p2align 2
 .globl _main
 _main:
+#ifdef REPORT_MISALIGNED_SP
+    sub x3, sp, #8
+#else
     mov x3, sp
+#endif
     mov x10, x19
     mov x11, x20
     mov x12, x27
