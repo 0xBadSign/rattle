@@ -19,6 +19,7 @@ import Darwin.StartupSearch
 import Darwin.ReadSearch
 import Darwin.WriteSearch
 import Darwin.PositiveWrites
+import Darwin.ThroughMain
 import Darwin.Write.Examples
 import Darwin.Write.Install
 
