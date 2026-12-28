@@ -269,6 +269,15 @@ A missing instruction at the wrong address fails the check.
 requests under the given replies. Actual delivery, host errors, loading
 and the relation to the source program remain outside this result.
 
+A partial write leaves a second question. Does the next request contain
+the entire remaining line, even if the reply only accepts its first byte?
+`replay_requests` proves this for every successful replay. After any strict
+prefix of the reply list, `follow` uses just those replies to find the next
+state. The request there has exactly the original line with the acknowledged
+bytes removed. The remaining replies take that same state to the original
+final state. This strengthens the statement about requests under the same
+scripted replies. It adds no guarantee about delivery.
+
 With the two images verified above, run from `arm64-model` after
 `lake build`.
 
@@ -280,4 +289,10 @@ The probe moves one instruction on the return from a write into
 padding. Each return now takes two more steps. The fixed counts fail
 on that copy. Both addition images must pass three reply schedules
 and reject six others. The XOR control reaches 0 instead of 510.
+After the first byte of 510 and LF, the probe changes only the LF in
+the second request. The next reply would acknowledge just one byte.
+The checker must reject the change on both images.
+A synthetic writer restores the LF before the next request. The tail
+then passes, but the checker must still reject the earlier request with
+the wrong LF. Checking just the acknowledged bytes would miss this.
 All runs interpret bytes in the model.
