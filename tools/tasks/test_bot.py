@@ -1103,6 +1103,59 @@ class Failures(World):
         self.assertEqual(len([t for t in self.says(n) if "@bob" in t]), 1, "the answer is not written twice")
         self.assertEqual(self.g.comments[event["comment"]["id"]]["reactions"], [(BOTNAME, "confused")])
 
+    def test_an_interrupted_release_of_a_lone_holder_finishes_on_retry(self):
+        for method, path in (("PATCH", r"/issues/comments/"), ("DELETE", r"/labels/claimed$")):
+            for who, word, role in (("alice", "/release", "NONE"), ("alice", "/leave", "NONE"), ("maint", "/release", "MEMBER")):
+                with self.subTest(method=method, who=who, word=word):
+                    n = self.task()
+                    self.send(n, "alice", "/claim")
+                    event = self.g.say(n, who, word, role)
+                    self.g.fail(method, path)
+                    with self.assertRaises(api.ApiError):
+                        self.new().handle_event(event)
+                    self.new().handle_event(event)
+                    self.assertEqual(self.reactions(event["comment"]["id"]), ["+1"])
+                    self.assertEqual(self.holder(n), [])
+                    self.assertNotIn("claimed", self.g.issues[n]["labels"])
+                    self.assertIsNone(self.state(n)["holder"])
+                    self.assertEqual(len(self.says(n)), 1)
+                    self.assertIn("Free.", self.says(n)[0])
+
+    def test_a_release_interrupted_in_the_sweep_is_not_mistaken_for_a_manual_removal(self):
+        n = self.task()
+        self.send(n, "alice", "/claim")
+        event = self.g.say(n, "alice", "/release")
+        self.g.fail("PATCH", r"/issues/comments/")
+        self.assertTrue(self.sweep().errors)
+        self.assertFalse(self.sweep().errors)
+        self.assertEqual(self.reactions(event["comment"]["id"]), ["+1"])
+        self.assertIsNone(self.state(n)["holder"])
+        self.assertNotIn("claimed", self.g.issues[n]["labels"])
+
+    def test_the_sweep_can_finish_a_release_after_the_command_ages_out(self):
+        n = self.task()
+        self.send(n, "alice", "/claim")
+        self.g.fail("PATCH", r"/issues/comments/")
+        with self.assertRaises(api.ApiError):
+            self.send(n, "alice", "/release")
+        self.g.advance(days=CFG["command_window_days"] + 1)
+        self.sweep()
+        self.assertIsNone(self.state(n)["holder"])
+        self.assertNotIn("claimed", self.g.issues[n]["labels"])
+
+    def test_a_retried_release_leaves_the_next_assignees_label_alone(self):
+        n = self.task()
+        self.send(n, "alice", "/claim")
+        event = self.g.say(n, "alice", "/release")
+        self.g.fail("DELETE", r"/labels/claimed$")
+        with self.assertRaises(api.ApiError):
+            self.new().handle_event(event)
+        self.g.issues[n]["assignees"].append("bob")
+        self.new().handle_event(event)
+        self.assertEqual(self.holder(n), ["bob"])
+        self.assertIn("claimed", self.g.issues[n]["labels"])
+        self.assertEqual(self.reactions(event["comment"]["id"]), ["+1"])
+
     def test_a_failure_to_assign_leaves_nothing_half_done_and_the_sweep_finishes_the_claim(self):
         n = self.task()
         event = self.g.say(n, "alice", "/claim")

@@ -154,12 +154,19 @@ class Bot:
         cur = [a["login"] for a in self.issue(n).get("assignees", [])]
         if cur:
             self.c.delete(f"/issues/{n}/assignees", {"assignees": cur})
+        self.mark_free(n, comments, cid)
+
+    def mark_free(self, n, comments, cid):
+        # Without assignees, the label is the only way a later sweep can find a stale comment.
+        self.write_state(n, comments, {**rules.FREE_STATE, **self.passed(cid)})
+        self.remove_claim_label(n)
+
+    def remove_claim_label(self, n):
         try:
             self.c.delete(f"/issues/{n}/labels/{self.cfg['claim_label']}")
         except api.ApiError as e:
             if e.status != 404:
                 raise
-        self.write_state(n, comments, {**rules.FREE_STATE, **self.passed(cid)})
 
     def passed(self, cid):
         """What the state keeps of the command `cid`, whose asker may have no part in the task once it is done. If the
@@ -319,6 +326,10 @@ class Bot:
         state, _ = self.state_of(comments)
         holder = self.holder_of(v, state)
         if not holder:
+            if state and state.get("holder") and (state["holder"] == who or member):
+                # The assignee is gone but the run stopped before it could say so.
+                self.mark_free(n, comments, c["id"])
+                return None
             raise Refusal(f"@{who} nobody holds #{n}, so there is nothing to release.")
         if holder != who and state and state.get("holder") == who:      # a run that stopped before it wrote who leads
             return self.next_leads(n, comments, state, holder, bool(v["files"]), c["id"])
@@ -593,7 +604,10 @@ class Bot:
                 continue
             done.add(c["id"])
             raw, comments = self.issue(n), self.comments(n)
-            if (self.state_of(comments)[0] or {}).get("passed") == c["id"]:
+            state, _ = self.state_of(comments)
+            if state and state.get("passed") == c["id"]:
+                if not state["holder"] and not raw["assignees"] and self.cfg["claim_label"] in free.labels_of(raw):
+                    self.remove_claim_label(n)   # the run stopped just after it wrote Free
                 self.react(c, "+1")              # done by a run that stopped before its reaction
                 continue
             cmd = rules.parse_command(c["body"])
@@ -663,7 +677,11 @@ class Bot:
         state, _ = self.state_of(comments)
         if not v["assignees"]:
             if v["claimed"] or (state and state.get("holder")):
-                self.take_off(n, comments)        # somebody took the assignee off by hand
+                # A command in this very sweep may have stopped after removing the assignee.
+                # Its retry still needs the old holder to recognise who released the task.
+                if state and state.get("holder") and self.may_wait(self.candidates(comments)):
+                    return
+                self.mark_free(n, comments, (state or {}).get("passed"))
             return
         if not state and self.cfg["claim_label"] not in v["labels"]:
             return                                # given by hand on the web: no lease, a person takes it back by hand
