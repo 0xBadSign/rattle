@@ -900,7 +900,7 @@ def _try_read_json(path):
 
 
 def _safe_requires(record, name):
-    """Validated `{dep: version_floor}` for a record or manifest, or `{}` if malformed."""
+    """The version floor and optional address of each dependency we can check."""
     if type(record) is not dict:
         return {}
     if record.get("t") == "version":
@@ -908,20 +908,13 @@ def _safe_requires(record, name):
             parsed = _record_requires(record, name)
         except (Refusal, ValueError, TypeError, KeyError):
             return {}
-        return {dep: _require_parts(val)[0] for dep, val in parsed.items()}
-    # Local/archive Rattle.json manifest `requires`
+        return {dep: _require_parts(val) for dep, val in parsed.items()}
+    # A path or archive manifest can also list requirements we can't check.
     raw = record.get("requires")
     if type(raw) is not dict:
         return {}
-    out = {}
-    for dep, val in raw.items():
-        if type(dep) is not str or not _INDEX_NAME.fullmatch(dep):
-            continue
-        if type(val) is str and _VERS.fullmatch(val):
-            out[dep] = val
-        elif type(val) is dict and type(val.get("version")) is str and _VERS.fullmatch(val["version"]):
-            out[dep] = val["version"]
-    return out
+    return {dep: _require_parts(val) for dep, val in raw.items()
+            if _INDEX_NAME.fullmatch(dep) and not _require_entry_problem(dep, val, require_vers_form=True)}
 
 
 def _crates_from_obj(obj):
@@ -985,20 +978,20 @@ def _warn_crate_clashes(packages, folder, added, index, archive=None):
             return None
         return _release(pf, entry["version"])
 
-    def record_for_floors(name, floors):
-        """Least usable version in the index satisfying every version floor in `floors`, matching
-        `_Resolver.settle`, or None if none fits."""
+    def record_for_requirements(name, needs):
+        """Pick the least usable release at the requested address, as in `_Resolver.settle`."""
         pf = fetch_pkg(name)
         if pf is None:
             return None
-        fits = [v for v in pf.versions if _usable(pf, v)
-                and all(version_satisfies(v, floor) is True for floor in floors)]
-        return _release(pf, min(fits, key=_number)) if fits else None
+        fits = (v for v, record in pf.versions.items() if _usable(pf, v)
+                and all(version_satisfies(v, floor) is True
+                        and (addr is None or record.get("from") == addr) for floor, addr in needs))
+        return _release(pf, min(fits, key=_number, default=None))
 
     # Gather metadata (crates + validated requires) for all packages in `packages` and reachable
     # pending transitive dependencies.
     meta = {}      # name -> (crates_set_or_None, reqs_dict)
-    pending = {}   # name -> {"floors": [ver, ...], "by": set(requesters)}
+    pending = {}   # name -> {"needs": set of (version floor, address or None), "by": set of requesters}
 
     def load_listed(name):
         if name in meta:
@@ -1017,7 +1010,7 @@ def _warn_crate_clashes(packages, folder, added, index, archive=None):
 
     # Fixed-point BFS over reachable dependencies starting from `added`: explores listed
     # dependencies once each (at their pinned version) and re-evaluates pending packages whenever
-    # a new requirement floor arrives.
+    # a new floor or address arrives, even at the same version.
     queue = sorted(added)
     queued = set(queue)
     listed_visited = set(added)
@@ -1026,31 +1019,26 @@ def _warn_crate_clashes(packages, folder, added, index, archive=None):
         queued.discard(name)
         if name in packages:
             _, reqs = load_listed(name)
-        elif name in pending:
-            rec = record_for_floors(name, pending[name]["floors"])
+        else:
+            rec = record_for_requirements(name, pending[name]["needs"])
             meta[name] = (_crates_from_obj(rec), _safe_requires(rec, name))
             reqs = meta[name][1]
-        else:
-            continue
-        for dep, floor in sorted(reqs.items()):
+        for dep, need in sorted(reqs.items()):
             if dep in packages:
-                if dep not in listed_visited:
-                    listed_visited.add(dep)
-                    queue.append(dep)
-                    queued.add(dep)
+                if dep in listed_visited:
+                    continue
+                listed_visited.add(dep)
             else:
-                info = pending.get(dep)
-                if info is None:
-                    pending[dep] = {"floors": [floor], "by": {name}}
-                    queue.append(dep)
-                    queued.add(dep)
-                else:
-                    info["by"].add(name)
-                    if floor not in info["floors"]:
-                        info["floors"].append(floor)
-                        if dep not in queued:
-                            queue.append(dep)
-                            queued.add(dep)
+                if dep not in pending:
+                    pending[dep] = {"needs": set(), "by": set()}
+                info = pending[dep]
+                info["by"].add(name)
+                if need in info["needs"]:
+                    continue
+                info["needs"].add(need)
+            if dep not in queued:
+                queue.append(dep)
+                queued.add(dep)
 
     by_crate = {}
     for name in sorted(meta):
