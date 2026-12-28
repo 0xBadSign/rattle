@@ -496,12 +496,16 @@ def toWrite (s : State) (w : Word) : Option State := do
 def checkLine (s : State) (n : Nat) : Bool :=
   n ≤ 510 && s.regs 0 == 1 && (s.regs 2).toNat == (lineBytes n).length && bytesMatch s (lineBytes n)
 
-/-- Replay a successful read, positive write acknowledgements and an exit request.
-The low two bytes of w supply the file contents in little-endian order. -/
-def verdict (b : ByteArray) (w : Word) (plan : List Nat) : Option State := do
-  let s ← boot b
+/-- Keep everything after the first read request common to both startup checks. -/
+def replayFrom (start : Option State) (w : Word) (plan : List Nat) : Option State := do
+  let s ← start
   let t ← toWrite s w
   if checkLine t (sumOf w) then observedFinish plan t else none
+
+/-- Replay a successful read, positive write acknowledgements and an exit request.
+The low two bytes of w supply the file contents in little-endian order. -/
+def verdict (b : ByteArray) (w : Word) (plan : List Nat) : Option State :=
+  replayFrom (boot b) w plan
 
 end Darwin.Stream
 namespace Darwin.Stream
@@ -551,10 +555,11 @@ theorem line_sound {t : State} {n : Nat} (ok : checkLine t n = true) :
   simp only [checkLine,Bool.and_eq_true,beq_iff_eq] at ok
   exact ⟨ok.1.1.2,ok.1.2,bytes_ok _ _ ok.2⟩
 
-def Evidence (b : ByteArray) (w : Word) (plan : List Nat) (last : State) : Prop :=
+/-- Only the path to the read request varies. -/
+def EvidenceFor (route : State → State → Prop) (b : ByteArray) (w : Word) (plan : List Nat) (last : State) : Prop :=
   ∃ s src t,
     Startup.Result (init b) 0xc314 ∧
-    StartupPath startup (init b) s ∧ callAt s readTarget = true ∧ s.regs 0 = 3 ∧
+    route (init b) s ∧ callAt s readTarget = true ∧ s.regs 0 = 3 ∧
     s.regs 2 = 8 ∧
     ReadRequires privateCell 4096 s cell ∧
     ReadReturn privateCell 4096 107 s (pair s w) cell
@@ -567,24 +572,42 @@ def Evidence (b : ByteArray) (w : Word) (plan : List Nat) (last : State) : Prop 
     (∀ n ≤ 510, request t (lineBytes n) → sumOf w = n) ∧
     Completed plan (lineBytes (sumOf w)) t last
 
-theorem verdict_sound (b : ByteArray) (w : Word) (plan : List Nat) (last : State)
-    (ok : verdict b w plan = some last) : Evidence b w plan last := by
-  simp [verdict,Option.bind_eq_some_iff] at ok
-  obtain ⟨s,hboot,t,reach,check,done⟩ := ok
-  simp [boot,guard,Option.bind_eq_some_iff] at hboot
-  obtain ⟨entryOk,steps,⟨⟨atRead,fd⟩,cap⟩,room⟩ := hboot
+def Evidence (b : ByteArray) (w : Word) (plan : List Nat) (last : State) : Prop :=
+  EvidenceFor (StartupPath startup) b w plan last
+
+def atReadRequest (s : State) : Bool :=
+  callAt s readTarget && s.regs 0 == 3 && s.regs 2 == 8 && readReady s
+
+theorem finish_evidence {route : State → State → Prop} {b : ByteArray}
+    {s t last : State} {w : Word} {plan : List Nat}
+    (entryOk : prefixMatches (init b).code (init b).pc
+      (Startup.words 0xd2986289 0xf2a00009) = true)
+    (steps : route (init b) s) (rdy : atReadRequest s = true)
+    (reach : toWrite s w = some t) (check : checkLine t (sumOf w) = true)
+    (done : observedFinish plan t = some last) : EvidenceFor route b w plan last := by
+  simp [atReadRequest] at rdy
+  obtain ⟨⟨⟨atRead,fd⟩,cap⟩,room⟩ := rdy
   simp [toWrite,Option.bind_eq_some_iff] at reach
   obtain ⟨src,feedOk,seekOk⟩ := reach
   have pre := read_ready s cap room
   have req := line_sound check
   refine ⟨s,src,t,Startup.file_sum_entry _ (matches_loaded _ _ _ entryOk),
-    drive_sound _ _ _ steps,atRead,fd,cap,pre,pair_return _ w cap pre,?_,feed_sound feedOk,
-    seek_sound _ _ _ seekOk,req,?_,complete req done⟩
+    steps,atRead,fd,cap,pre,pair_return _ w cap pre,?_,feed_sound feedOk,
+    Darwin.Stream.seek_sound _ _ _ seekOk,req,?_,complete req done⟩
   · intro lib space err cell
     have len : 2 ≤ (s.regs 2).toNat := by rw [cap]; decide
     exact accepted_read s lib space err cell w len (Nat.le_trans (Nat.add_le_add_left len _) pre.fits)
   · intro n bound other
     exact unique_sum (by unfold sumOf; omega) bound req other
+
+theorem verdict_sound (b : ByteArray) (w : Word) (plan : List Nat) (last : State)
+    (ok : verdict b w plan = some last) : Evidence b w plan last := by
+  simp [verdict,replayFrom,Option.bind_eq_some_iff] at ok
+  obtain ⟨s,hboot,t,reach,check,done⟩ := ok
+  simp [boot,guard,Option.bind_eq_some_iff] at hboot
+  obtain ⟨pre,steps,⟨⟨atRead,fd⟩,cap⟩,room⟩ := hboot
+  have h : atReadRequest s = true := by simp [atReadRequest,atRead,fd,cap,room]
+  exact finish_evidence pre (Darwin.Stream.drive_sound _ _ _ steps) h reach check done
 end Darwin.Stream
 namespace Darwin.Stream
 theorem false_claim_refused {t : State} {w : Word} {claim : Nat}
@@ -602,5 +625,5 @@ theorem refused_at_output {b : ByteArray} {s t : State} {w : Word}
     (start : boot b = some s) (executes : toWrite s w = some t)
     (mismatch : checkLine t (sumOf w) = false) (plan : List Nat) :
     verdict b w plan = none := by
-  simp [verdict,start,executes,mismatch]
+  simp [verdict,replayFrom,start,executes,mismatch]
 end Darwin.Stream
