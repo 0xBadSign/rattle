@@ -342,6 +342,49 @@ This doesn't:
 ",
     ),
     (
+        "private-field",
+        "\
+A struct field with no `pub` can be named only in the module that declares the struct and
+in the modules inside that one. This holds for reading it, for writing the struct's value
+with its fields, and for a pattern. Give the struct a method for what others need, or
+write `pub` before the field if any code may change it.
+
+A tuple variant marked `#[non_exhaustive]` gives this error too, where another crate writes
+it with parentheses, as in `Leaking(1)` or the pattern `Leaking(_)`. Match it with
+`Leaking { .. }` instead, and let a function of its own crate make the value.
+
+This gives the error:
+
+    mod account {
+        pub struct Account {
+            balance: u32,
+        }
+    }
+
+    fn balance_of(it: &account::Account) -> u32 {
+        it.balance
+    }
+
+This doesn't:
+
+    mod account {
+        pub struct Account {
+            balance: u32,
+        }
+
+        impl Account {
+            pub fn balance(&self) -> u32 {
+                self.balance
+            }
+        }
+    }
+
+    fn balance_of(it: &account::Account) -> u32 {
+        it.balance()
+    }
+",
+    ),
+    (
         "chained-comparison",
         "\
 Comparison operators such as `<`, `<=`, `==`, `!=`, `>=` and `>` don't chain. Combine
@@ -423,6 +466,24 @@ This doesn't:
         };
         n
     }
+",
+    ),
+    (
+        "malformed-attribute",
+        "\
+The compiler knows the attribute, but its arguments or value have the wrong form.
+Check which arguments the attribute takes and how they are spelled. For example,
+the crate attribute `#![total(derives)]` takes the word `derives`, with a final `s`.
+
+This gives the error:
+
+    #![total(derive)]
+    fn main() {}
+
+This doesn't:
+
+    #![total(derives)]
+    fn main() {}
 ",
     ),
 ];

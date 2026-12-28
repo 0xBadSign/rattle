@@ -107,6 +107,26 @@ So `Rattle.json` is the lock file as well. A new release by someone else can't c
 
 The least set of versions that meets every `requires` is unique, as in Go's [minimal version selection](https://go.dev/ref/mod#minimal-version-selection). So the later command can fill in `packages` without a solver.
 
+### What a change means for the version number
+
+When a new release is published, the smallest allowed version bump depends on how its public API, contracts, specs, and trust boundary changed compared to the previous release (an author may always choose a larger bump, never a smaller one):
+
+| Bump | Allowed changes (examples) |
+|---|---|
+| **Breaking** (`1.4.2` → `2.0.0`, or `0.1.0` → `0.2.0`) | Removing or changing a public item's signature; adding or tightening a `requires` clause; weakening or removing an `ensures` clause; weakening `panics_only_if`, `total_if`, `io`, or `limited_to`; editing a definition in `specs/` used by a public contract or changing a public lemma's statement (even when the contract text on the function is unchanged); dropping `#[total]` or `#[never_panics]`, or adding `#[unconfined]`; requiring more from an externally implemented trait; or newly performing IO, calling foreign code, or assuming an axiom (including through a dependency). |
+| **Feature** (`1.4.2` → `1.5.0`, or `0.1.0` → `0.1.1`) | Adding a new public item; removing a `requires` clause; adding an `ensures` clause where there was none; marking an existing function `#[total]` or `#[never_panics]`; or a contract change accompanied by a checked refinement proof (below). |
+| **Patch** (`1.4.2` → `1.4.3`, or `0.1.0` → `0.1.1`) | Private code, internal proofs, and comments that leave every public signature, contract, spec definition, and trust boundary unchanged. |
+
+When several rows apply, take the largest bump; a refinement for callers does not discharge the obligations of existing trait implementers (so adding an `ensures` clause to a method on an externally implemented trait is breaking, not a feature).
+
+Five boundary cases:
+
+1. **Same promise in different words (`result ≡ n + 1` → `result ≡ 1 + n`, or renamed parameters):** breaking unless backed by a checked refinement proof. Without a proof, a tool can only compare text.
+2. **A stronger promise (`requires { n < 9 }` → `requires { n < 10 }`, or a stronger `ensures`):** breaking by default, **feature if a checked refinement proof covers every contract clause** (`requires`, `ensures`, `panics_only_if`, `total_if`, `io`, and `limited_to`) — specifically, every input satisfying the old preconditions satisfies the new ones, and for those inputs the new postconditions, panic/totality bounds, and IO/effect limits imply the old ones (see [`maraca diff --prove`](https://github.com/apenugon/maraca/blob/dfd6b5c/src/diff.rs) for one implementation that discharges `requires`/`ensures` obligations in AnTT). When a `specs/` definition changes, it stays breaking unless (a) every public contract using that definition, directly or through other specs, when read with the new definitions, is proved to refine the old contract read with the old definitions, and (b) if the changed definition is itself public and may be named in callers' own contracts, the new definition is proved equivalent to the old one.
+3. **Contract preservation vs. downstream proof scripts:** a feature (minor) release promises that callers' proved *contracts* still hold semantically; it does not promise that a caller's handwritten proof script still finds its way without repair (for example, if a tactic takes a different path with a new `ensures` or unfolds a spec definition directly). A feature release may ask for a proof to be repaired, not for callers' code to fail a contract check (aside from ordinary name collisions such as a glob import colliding with a newly added public item).
+4. **Correcting a wrong contract:** breaking, unless case 2 applies — if the old contract was proved, it was true and callers may rely on it. If an *assumed* contract (foreign code or an axiom) turns out to be false, a new version number is not enough: the old version should be yanked, since downstream proofs may rest on something untrue.
+5. **A proof that fails under a newer Rattle compiler:** no new version number. Because the package source did not change, verification status belongs in a per-compiler record alongside the release rather than in a bumped version.
+
 ## Which project a `requires` means
 
 An archive is never changed, so what it says about its dependencies names the project, not only a word. Every entry of a package's `requires` does so (what a program writes in its own is [still open](0000-package-index.md#unresolved-questions)):
