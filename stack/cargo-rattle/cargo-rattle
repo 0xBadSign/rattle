@@ -7800,6 +7800,9 @@ def _usual_std(kind):
     return _STD_PROGRAM if kind == "bin" else _STD_NEEDED
 _PROGRAM_SUFFIX = "_main"  # the program of a package that has src/main and src/lib
 _PROVE_TIME_SETTINGS = ("large", "threads", "proof_megabytes")  # also for such a program: they change time only
+# The axioms of the logic that a crate may accept with `"axioms"` in Rattle.json (rattle/bazel/crates.bzl
+# `_SETTINGS` permits the key; rattle/bazel/proofs.bzl `axiom_words` passes each as `--axiom NAME`).
+_PROVE_LOGIC_AXIOMS = ("Prim.Axiom.lem", "Prim.Axiom.ac")
 _CRATE_NAME = re.compile(r"[a-z][a-z0-9_]*\Z")
 _BUILD_SECONDS = 3600  # a build that takes longer is a hang
 # What the compiler says of a program that calls the C library (rattle/compiler/cli/src/messages.rt,
@@ -8467,8 +8470,11 @@ def _read_crates(project, package, manifest, manifest_file):
                 die("%s has both src/main and src/lib, so its program is the crate `%s`, and a crate of "
                     "that name exists: rename one" % (where, program))
             project.crates[name] = Crate(name, folder, kinds["lib"], "lib", deps, package, settings)
+            program_settings = {k: v for k, v in settings.items() if k in _PROVE_TIME_SETTINGS}
+            if "axioms" in settings:
+                program_settings["axioms"] = settings["axioms"]
             project.crates[program] = Crate(program, folder, kinds["bin"], "bin", [name] + [d for d in deps if d != name],
-                                            package, {k: v for k, v in settings.items() if k in _PROVE_TIME_SETTINGS})
+                                            package, program_settings)
             project.crates[program].program_of = name
             continue
         kind, root = found[0]
@@ -10510,6 +10516,62 @@ def _assumptions_of(project, scans):
     return found, sum(s.macros_with_extern + len(s.problems) for s in scans.values())
 
 
+def _crate_axioms(crate):
+    """The logic axioms that CRATE accepts, as the proof takes them: a sorted list, so that the order in
+    `Rattle.json` (and the order of a crate's `--axiom` flags) never matters. The key is not there, or is empty:
+    none. The shape of the value (a list, no duplicates, names the logic knows) is checked where it is refused:
+    `Prove.settings_ok` for a proof, `_axioms_problem` for `status`, and neither trusts this."""
+    value = crate.settings.get("axioms")
+    return sorted(value) if type(value) is list and all(type(x) is str for x in value) else []
+
+
+def _axioms_problem(crates, name):
+    """Why `prove` refuses the `"axioms"` of crate NAME, or None: a bad shape (not a list of names, a name twice),
+    a name that is not one of the logic's, or an axiom that a crate below it accepts and NAME does not list (as
+    rattle/bazel/proofs.bzl asks of every step). Returns a sentence that names the crate, the bad or missing
+    axiom and what to write in `Rattle.json`, or None when the setting is sound."""
+    if name not in crates:
+        return None
+    if "axioms" in crates[name].settings:
+        value = crates[name].settings["axioms"]
+        if type(value) is not list or any(type(x) is not str for x in value):
+            return "`axioms` of the crate `%s` has to be a list of axiom names, not %s" % (
+                name, json.dumps(value))
+        if len(set(value)) != len(value):
+            return "`axioms` of the crate `%s` names an axiom twice" % name
+        odd = [x for x in value if x not in _PROVE_LOGIC_AXIOMS]
+        if odd:
+            return ("%s of the crate `%s` is not an axiom of the logic (the logic has: %s). "
+                    "Write e.g. `\"axioms\": [\"%s\"]` under `%s` in `Rattle.json`."
+                    % (", ".join("`%s`" % x for x in odd), name,
+                       ", ".join("`%s`" % x for x in _PROVE_LOGIC_AXIOMS),
+                       _PROVE_LOGIC_AXIOMS[0], name))
+        have = set(value)
+    else:
+        have = set()
+    # Walk dependencies (direct first, then transitive) so any missing axiom from below is caught.
+    seen, stack = set(), list(crates[name].deps)
+    while stack:
+        dep = stack.pop(0)
+        if dep in seen or dep not in crates:
+            continue
+        seen.add(dep)
+        missing = sorted(set(_crate_axioms(crates[dep])) - have)
+        if missing:
+            return ("the crate `%s` needs `%s`, which accepts %s; `%s` does not list %s. Add %s to "
+                    "`\"axioms\"` of `%s` in `Rattle.json`."
+                    % (name, dep, ", ".join("`%s`" % a for a in missing),
+                       name, "it" if len(missing) == 1 else "them",
+                       ", ".join('"%s"' % a for a in missing), name))
+        stack.extend(crates[dep].deps)
+    return None
+
+
+def _axioms_of_closure(crates, closure):
+    """{crate: the sorted logic axioms it accepts}, for the record that `status` reads back."""
+    return {c: _crate_axioms(crates[c]) for c in closure if c in crates}
+
+
 def status_report(project, target, everything=False, compiler=None):
     """The report of PROJECT as a dictionary (the JSON of `status`). TARGET is the target folder;
     COMPILER is the --compiler option, to find the compiler that a record names."""
@@ -10522,12 +10584,17 @@ def status_report(project, target, everything=False, compiler=None):
 
     def blocked(name):
         """Why `prove` cannot cover this crate or one below it, or None: it refuses a setting such
-        as `proved: false` or `axioms`, so a verdict cannot have taken it in."""
+        as `proved: false`, or an `"axioms"` that is not a list of the logic's names or does not carry those
+        of a crate below it, so a verdict cannot have taken it in."""
         for b in closure(name):
-            odd = sorted(k for k in crates[b].settings if k not in _PROVE_SETTINGS_IGNORED)
+            odd = sorted(k for k in crates[b].settings
+                         if k not in _PROVE_SETTINGS_IGNORED and k != "axioms")
             if odd:
                 return "`%s` sets `%s`, which `cargo rattle prove` does not take, so no verdict covers it" % (
                     b, "`, `".join(odd))
+            problem = _axioms_problem(crates, b)
+            if problem:
+                return problem
         return None
 
     shared = {}  # the record and the check of the compiler: once for all programs
@@ -10553,6 +10620,9 @@ def status_report(project, target, everything=False, compiler=None):
         # A record with no `features` was made by a `cargo rattle` that knew none: it proved without any.
         if (entry.get("features") or {b: [] for b in below}) != {b: project.crate_features(b) for b in below}:
             return "the features of `%s` differ from those that were proved" % name
+        # A record with no `axioms` was made before `prove` read the key: it proved without any.
+        if (entry.get("axioms") or {b: [] for b in below}) != _axioms_of_closure(crates, below):
+            return "the axioms of `%s` differ from those that were proved" % name
         files = {}
         for b in below:
             files.update(_proof_input_files(b, crates[b].folder, crates[b].program_of is not None))
@@ -10589,6 +10659,9 @@ def status_report(project, target, everything=False, compiler=None):
             continue
         below = closure(name)
         needs = [a for a in assumptions if a["crate"] in below]
+        # the logic's axioms that a crate below this one accepts (its own, or a dependency's): a verdict
+        # that took them in is "proved up to" them, never plain `proved`
+        logic_axioms = sorted({ax for b in below for ax in _crate_axioms(crates[b])})
         if IS_WINDOWS:  # `prove` refuses here, so no reason may send the reader to it
             state, why = "unproved", "not proved here: proofs need Linux (nothing models Windows)"
         elif blocked(name):
@@ -10626,7 +10699,7 @@ def status_report(project, target, everything=False, compiler=None):
                 else:
                     why_not_seen = None
                 if why_not_seen is None:
-                    word = "no-contract" if not fn.contract else ("proved-up-to" if needs else "proved")
+                    word = "no-contract" if not fn.contract else ("proved-up-to" if needs or logic_axioms else "proved")
                 else:
                     notes.append(why_not_seen)
                     cfg_off = named is not None and fn.spelling not in named and any(
@@ -10640,17 +10713,20 @@ def status_report(project, target, everything=False, compiler=None):
             if fn.abi:
                 item["abi"] = fn.abi
             if word == "proved-up-to":
-                item["up_to"] = sorted({a["name"] for a in needs})
+                item["up_to"] = sorted({a["name"] for a in needs} | set(logic_axioms))
             functions.append(item)
         report_crates.append({"name": name, "package": c.package.name, "kind": c.kind,
                               "state": state, "why": why, "files": scan.files,
                               "macros": scan.macros, "problems": scan.problems,
-                              "functions": functions})
+                              "axioms": logic_axioms, "functions": functions})
+    axioms = [{"crate": c["name"], "name": ax} for c in report_crates for ax in c["axioms"]]
     report = {"format": STATUS_FORMAT, "package": {"name": own.name, "version": own.version},
               "summary": counts, "assumptions": assumptions, "rests_on": _RESTS_ON,
               "assumptions_may_lack": may_lack,
               "assumptions_found_by": "source scan",
               "crates": report_crates}
+    if axioms:
+        report["axioms"] = axioms  # the logic axioms that a crate of the proof accepted
     kept = (shared["record"][0] or {}).get("reused", 0) if "record" in shared else 0
     if kept:
         report["reused_steps"] = kept  # only when the last proof took results that an earlier run kept
@@ -10677,6 +10753,10 @@ def status_lines(report):
                  if foreign else "no foreign function found in the source", report["rests_on"]))
     if report["assumptions_may_lack"]:
         second += "; the source may declare more, which `cargo rattle status` says"
+    axioms = report.get("axioms")
+    if axioms:
+        second += "; proved up to logic axioms: %s" % ", ".join(
+            "%s (%s)" % (a["name"], a["crate"]) for a in axioms)
     third = "note: `cargo rattle status` lists every function; `--json` gives the same for tools"
     return [first, second, third]
 
@@ -10714,6 +10794,9 @@ def status_text(report):
         out.append("%d not compiled: the proof does not name them, and they are under a `cfg`" % s["not-compiled"])
     if s["tests"]:
         out.append("%d #[test] function%s not counted" % (s["tests"], " is" if s["tests"] == 1 else "s are"))
+    if report.get("axioms"):
+        out.append("accepted logic axioms:")
+        out += ["  %s (crate `%s`)" % (a["name"], a["crate"]) for a in report["axioms"]]
     if report["assumptions"]:
         out.append("assumed, not proved:")
         out += ["  %s (%s:%d, extern \"%s\")" % (a["name"], a["file"], a["line"], a["abi"])
@@ -12063,6 +12146,7 @@ class KeptResults:
         data = {"format": KEPT_FORMAT, "script": self.script, "compiler": job.kit.data["compiler_sha256"],
                 "kit": job.kit.json_sha, "crate": crate.name, "root": job.path(crate.root),
                 "features": [str(word) for word in job.feature_flags(crate.name)],
+                "axioms": _crate_axioms(crate),
                 "step_limit": getattr(job.args, "step_limit", None), "tests": tests,
                 "deps": item["deps"], "library": item["library"], "below": below,
                 "texts": {path.relative_to(folder).as_posix(): job.made[str(path)] for path in texts}}
@@ -12252,6 +12336,7 @@ class Prove:
         if getattr(args, "message_format", "human") == "json":
             self.json = self.reporter
         self.current_crate = None
+        self.axioms = []  # the logic axioms that this proof accepted (set in `prepare`)
         self.broken = None
         if not getattr(args, "no_values", False):
             self.broken = BrokenBy(self.project.folder, self.compiler.exe.parent, self.source_line,
@@ -12612,8 +12697,13 @@ class Prove:
                         % (key, crate.name, "boolean" if key in _PROVE_BOOLEAN_SETTINGS else "whole number from 1 to %d"
                            % _PROVE_MOST, json.dumps(value)))
                 continue
+            if key == "axioms":
+                continue
             die("the crate `%s` sets `%s`, which `cargo rattle prove` does not support yet, and so "
                 "cannot say that it is proved" % (crate.name, key))
+        problem = _axioms_problem(self.project.crates, crate.name)
+        if problem:
+            die(problem)
         # what the Bazel rules refuse and `build` does not
         if crate.name in self.kit.library:
             die("the crate `%s` has the name of a crate of the standard library, so a crate that needs "
@@ -12834,6 +12924,8 @@ class Prove:
         words = ["--threads", self.threads] if threads else []
         words += ["--logic-hashes", self.kit.p("linux_logic.hashes" if linux else "logic.hashes")]
         words += self.kit.logic_words(linux, self.project.folder) + ["--checked-logic", self.checked[linux]]
+        for ax in _crate_axioms(item["crate"]):
+            words += ["--axiom", ax]
         return words
 
     def interface_words(self, item, codegen):
@@ -12857,6 +12949,9 @@ class Prove:
         pc = ProveCrate(crate, self.out / "crates" / crate.name)
         deps = self.direct(crate)
         item = {"crate": crate, "own": own, "pc": pc, "deps": deps}
+        for ax in _crate_axioms(crate):
+            if ax not in self.axioms:
+                self.axioms.append(ax)
         library = []
         for d in deps:
             for c in self.below_library(d):
@@ -13021,6 +13116,12 @@ class Prove:
         os.chmod(final, 0o755)
         self.made[str(final)] = self.made[str(pc.verdict)]
         self.programs.append((final, _stat_key(os.stat(final))))
+        sidecar = Path(str(pc.verdict) + ".axioms")
+        if sidecar.is_file():
+            bin_sidecar = self.out / "bin" / (crate.name + ".axioms")
+            shutil.copyfile(sidecar, bin_sidecar)
+            self.made[str(bin_sidecar)] = _hash_file(sidecar)
+            self.programs.append((bin_sidecar, _stat_key(os.stat(bin_sidecar))))
         return final
 
     def bodies_for(self, name, done):
@@ -13268,6 +13369,7 @@ class Prove:
             entries[name] = {"verdict": _hash_file(verdict), "crates": closure, "files": files,
                              "manifests": manifests,
                              "features": {c: self.project.crate_features(c) for c in closure},
+                             "axioms": _axioms_of_closure(self.project.crates, closure),
                              "named": None if any(v is None for v in lists.values()) else lists}
         record = {"format": RECORD_FORMAT, "compiler_sha256": self.kit.data["compiler_sha256"],
                   "kit_sha256": self.kit.json_sha, "programs": entries}
@@ -13362,6 +13464,9 @@ class Prove:
                       "librar%s %s, which %s proved alone" % (
                           "y" if len(self.alone) == 1 else "ies", ", ".join("`%s`" % n for n in self.alone),
                           "was" if len(self.alone) == 1 else "were")), file=sys.stderr)
+        if self.axioms:
+            print("note: proved up to axioms: %s \u2014 these axioms of the logic were accepted; "
+                  "`cargo rattle status` lists them" % ", ".join(sorted(self.axioms)), file=sys.stderr)
 
 
 # What a step of the compiler ends with: 1 is a refusal, 3 a limit that it met, 4 a file that changed while it
@@ -13584,9 +13689,11 @@ class JsonReport:
         self.errors += 1
 
     def finish(self, verdict, exit_status, message=None, assumed=None, may_lack=False, alone=None, tests_not_run=None,
-               tests_not_proved=None, tests_may_be_more=False, taken=None):
+               tests_not_proved=None, tests_may_be_more=False, taken=None, axioms=None):
         line = {"reason": "prove-finished", "verdict": verdict, "exit_status": exit_status,
                 "goals": self.goals, "errors": self.errors, "message": message}
+        if axioms:  # the logic axioms that the proof accepted (see `status`)
+            line["axioms"] = sorted(axioms)
         if assumed:  # `proved` is up to these: their contracts are axioms (see `status`)
             line["assumed"] = assumed
         if may_lack:  # there may be more of them than the source shows
@@ -14677,7 +14784,8 @@ def _tests_not_run(project):
 
 
 def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed=None, may_lack=False,
-                    alone=None, tests_not_run=None, tests_not_proved=None, tests_may_be_more=False):
+                    alone=None, tests_not_run=None, tests_not_proved=None, tests_may_be_more=False,
+                    axioms=None):
     """The last line of `--message-format json`, whatever way `prove` ended. A command that stopped before
     its steps (no proof kit, a bad setting) has no job to count with, and still says how it ended."""
     if not wants_json:
@@ -14685,7 +14793,7 @@ def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed
     report = job.json if job is not None and job.json is not None else JsonReport(None, str)
     report.finish(verdict, exit_status, message, assumed=assumed, may_lack=may_lack, alone=alone,
                   tests_not_run=tests_not_run, tests_not_proved=tests_not_proved, tests_may_be_more=tests_may_be_more,
-                  taken=sorted(job.kept.taken) if job is not None else None)
+                  taken=sorted(job.kept.taken) if job is not None else None, axioms=axioms)
 
 
 def _prove_fill(args, job):
@@ -14926,7 +15034,7 @@ def cmd_prove(args):
     job.finish(order, results)  # first: it finds out what the proof takes on trust
     _prove_json_end(job, wants_json, "proved", 0, assumed=job.assumed, may_lack=bool(job.assumed_may_lack),
                     alone=job.alone, tests_not_run=job.tests_not_run, tests_not_proved=job.tests_left,
-                    tests_may_be_more=job.tests_may_be_more)
+                    tests_may_be_more=job.tests_may_be_more, axioms=job.axioms)
 
 
 def exit_text(code):

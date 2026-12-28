@@ -520,13 +520,13 @@ class LibraryAndProgram(ProveBase):
     def test_the_settings_of_the_entry_belong_to_the_library_and_the_program_takes_only_the_time_ones(self):
         pkg = self.both()
         data = json.loads((pkg / "Rattle.json").read_text())
-        data["crates"]["sift"].update(large=True, threads=2, axioms=["Prim.Axiom.lem"])
+        data["crates"]["sift"].update(large=True, threads=2, sliced=True)
         (pkg / "Rattle.json").write_text(json.dumps(data))
         self.prove_refused = Refusals.prove_refused.__get__(self)
         got, out, err = self.prove(pkg)
-        self.assertEqual(got, 1)  # `axioms` is refused for the library, and is not handed to the program
-        self.assertIn("sets `axioms`", err)
-        self.assertIn("`sift`", err.split("sets `axioms`")[0][-40:])
+        self.assertEqual(got, 1)  # `sliced` is refused for the library, and is not handed to the program
+        self.assertIn("sets `sliced`", err)
+        self.assertIn("`sift`", err.split("sets `sliced`")[0][-40:])
 
 
 class TestsOfOtherPackages(ProveBase):
@@ -668,7 +668,7 @@ class Refusals(ProveBase):
         self.prove_refused(self.lib(), "made no sift.typing", status=101)
 
     def test_a_setting_that_prove_does_not_know_is_refused_before_any_step(self):
-        for key, value in (("unproved", ["m"]), ("axioms", ["Prim.Axiom.lem"]), ("sliced", True),
+        for key, value in (("unproved", ["m"]), ("sliced", True),
                            ("test_deps", []), ("unproved_tests", [])):
             with self.subTest(key):
                 self.exec.calls.clear()
