@@ -23,6 +23,7 @@ import Darwin.PositiveWrites
 import Darwin.ThroughMain
 import Darwin.Selected
 import Darwin.Commands
+import Darwin.Placement
 import Darwin.Write.Examples
 import Darwin.Write.Install
 
