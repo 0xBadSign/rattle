@@ -3162,6 +3162,17 @@ class IndexSource:
             self.require()
         return data
 
+    def check_local(self):
+        """Refuses a local index folder with no `packages/` directory, checking for a link to
+        another computer before touching it."""
+        if not self.local:
+            return
+        packages = Path(self.where) / "packages"
+        self._stay_here(packages)
+        if not packages.is_dir():
+            raise Refusal("index-absent", "%s is not a package index (it has no packages/ folder)"
+                          % q(self.where, 100))
+
     def require(self):
         """Raises `index-absent` when the address serves no index at all (no config.json:
         a 404 for the whole repository), so that a missing package is not told as a missing
@@ -7082,9 +7093,7 @@ def cmd_audit(args):
         if type(packages) is not dict:
             die("`packages` of %s has to be an object" % manifest_path)
     index = IndexSource(args.index)
-    if index.local and not (Path(index.where) / "packages").is_dir():
-        raise Refusal("index-absent", "%s is not a package index (it has no packages/ folder)"
-                      % q(index.where, 100))
+    index.check_local()
     findings = []
     notes = []
     checked = 0
