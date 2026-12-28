@@ -21364,9 +21364,11 @@ def _unsearchable(folder):
     a link it does not, since there `..` is the parent of the link's target.
 
     A link is followed as `_link_to_another_computer` does: its target goes in front of the parts
-    that remain, so what follows the link is still asked about. The target is not normalised either,
-    for the same reason. `os.readlink` and not `resolve()`, which raises a `RuntimeError` on a link
-    that points at itself up to 3.12, where `main` catches only `OSError`.
+    that remain, so what follows the link is still asked about. A link that is followed is not asked about
+    itself, since `os.access` would answer for its target. The target is not normalised either, for the same
+    reason as above, and it loses the prefix `\\\\?\\` only on Windows: elsewhere that is part of a
+    name. `os.readlink` and not `resolve()`, which raises a `RuntimeError` on a link that points at
+    itself up to 3.12, where `main` catches only `OSError`.
 
     Past `_LINKS_FOLLOWED_MOST` a link is not followed and the walk goes on, because the system may
     still resolve what is left of the chain. Only a folder that was seen to refuse is named.
@@ -21383,19 +21385,20 @@ def _unsearchable(folder):
             continue
         step = at / part
         is_folder = os.path.isdir(step)
-        if is_folder and not os.access(step, os.X_OK):
-            return step, named_as
+        target = None
         try:
-            target = _plain_path(os.readlink(step))
+            target = os.readlink(step)
+            if IS_WINDOWS:
+                target = _plain_path(target)
         except (OSError, ValueError):  # Not a link, or a name this platform cannot read as one.
             if not is_folder:
                 return None, None  # The system stops here too.
+        if target is None or links >= _LINKS_FOLLOWED_MOST:
+            if is_folder and not os.access(step, os.X_OK):
+                return step, named_as
             at = step
             continue
         links += 1
-        if links > _LINKS_FOLLOWED_MOST:
-            at = step
-            continue
         there = Path(target)
         if there.anchor:
             at, rest = Path(there.anchor), list(there.parts[1:]) + rest

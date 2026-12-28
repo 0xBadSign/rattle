@@ -413,6 +413,70 @@ class LinkAndRemove(Case):
                     os.chmod(above, stat.S_IRWXU)
 
     @unittest.skipIf(os.name == "nt", "a refusing mode and a link both need a POSIX system")
+    def test_a_link_straight_to_the_shut_folder_names_both(self):
+        """`os.access` follows a link, so the link itself seemed to refuse. Found by CodeRabbit on #910."""
+        self.need_links()
+        shut = self.built("shut")
+        alias, second = self.base / "alias", self.base / "second"
+        alias.symlink_to(shut)
+        second.symlink_to(alias)
+        os.chmod(shut, stat.S_IRUSR | stat.S_IWUSR)
+        try:
+            with deny_access(shut):
+                said = [cargo_rattle._compiler_problem(path) for path in (alias, second, shut)]
+        finally:
+            os.chmod(shut, stat.S_IRWXU)
+        self.assertEqual(said, ["`%s` leads to `%s`, which cannot be searched" % (alias, shut),
+                                "`%s` leads to `%s`, which cannot be searched" % (second, shut),
+                                "`%s` cannot be searched, so what it holds cannot be read" % shut])
+
+    @unittest.skipIf(os.name == "nt", "a refusing mode and a link both need a POSIX system")
+    def test_a_link_that_is_not_followed_is_asked_about_itself(self):
+        """macOS lets a link refuse to be read, and past the limit none is followed: then the link is all we can name."""
+        self.need_links()
+        shut, alias = self.built("shut"), self.base / "alias"
+        alias.symlink_to(shut)
+        os.chmod(shut, stat.S_IRUSR | stat.S_IWUSR)
+        refused = "`%s` cannot be searched, so what it holds cannot be read" % alias
+        read = os.readlink
+
+        def refuse(path, *args, **kwargs):  # Only to the walk, which asks with a `Path`: `deny_access` reads links too.
+            if isinstance(path, Path):
+                raise PermissionError
+            return read(path, *args, **kwargs)
+
+        try:
+            with deny_access(shut):
+                with mock.patch.object(cargo_rattle.os, "readlink", refuse):
+                    self.assertEqual(cargo_rattle._compiler_problem(alias), refused)
+                with mock.patch.object(cargo_rattle, "_LINKS_FOLLOWED_MOST", 0):
+                    self.assertEqual(cargo_rattle._compiler_problem(alias), refused)
+        finally:
+            os.chmod(shut, stat.S_IRWXU)
+
+    @unittest.skipIf(os.name == "nt", "a backslash cannot be part of a name on Windows")
+    def test_only_windows_takes_a_prefix_off_the_target_of_a_link(self):
+        """Elsewhere `\\\\?\\closed` is a name like any other, and `closed` is another folder.
+
+        Found by CodeRabbit on #910.
+        """
+        self.need_links()
+        prefixed, closed = self.base / "\\\\?\\closed", self.base / "closed"
+        for folder in (prefixed, closed):
+            folder.mkdir()
+        alias, full = self.base / "alias", self.base / "full"
+        alias.symlink_to(prefixed.name)
+        full.symlink_to("\\\\?\\" + str(closed))  # As Windows writes a target that it keeps as a full name.
+        os.chmod(closed, stat.S_IRUSR | stat.S_IWUSR)
+        try:
+            with deny_access(closed):
+                self.assertEqual(cargo_rattle._compiler_problem(alias), "it has no `rattle` and no `std/std.rti`")
+                with mock.patch.object(cargo_rattle, "IS_WINDOWS", True):
+                    self.assertEqual(cargo_rattle._unsearchable(full), (closed, str(full)))
+        finally:
+            os.chmod(closed, stat.S_IRWXU)
+
+    @unittest.skipIf(os.name == "nt", "a refusing mode and a link both need a POSIX system")
     def test_a_link_in_the_middle_of_a_path_keeps_what_follows_it(self):
         """What comes after a link is still asked, and a folder off the way is not named."""
         self.need_links()
