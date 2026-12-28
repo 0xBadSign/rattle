@@ -70,6 +70,9 @@ class Inputs(unittest.TestCase):
             self.assertEqual(len(trace), 80)
             for a, b, c, _ in struct.iter_unpack("BBBB", trace):
                 self.assertEqual((b, c), (a ^ 85, a ^ 170))
+            events = (Path(tmp) / "merge_logs.in").read_text(encoding="ascii").splitlines()
+            self.assertEqual([int(e.split()[0]) for e in events], list(range(8)))
+            self.assertTrue(all(len(e.split()) == 3 for e in events))
 
 
 class Pinning(unittest.TestCase):

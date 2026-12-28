@@ -129,3 +129,11 @@ with open(os.path.join(out, "radix_sort.in"), "wb") as f:
     for _ in range(S(2_000_000)):
         subnet = r.randrange(256)
         f.write(bytes([subnet, subnet ^ 85, subnet ^ 170, r.randrange(256)]))
+
+r = random.Random(18)
+with open(os.path.join(out, "merge_logs.in"), "wb") as f:
+    for service in range(8):
+        stamp = 0
+        for _ in range(S(50_000)):
+            stamp += r.randrange(10)
+            f.write(f"{service} {stamp} {r.randrange(100_000)}\n".encode("ascii"))
