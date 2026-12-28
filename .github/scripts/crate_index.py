@@ -1314,16 +1314,17 @@ def lint(tree):
                     if target_from != want_from:
                         raise refuse("from-mismatch", "%s: `requires` asks for %s of %s from %s, but the index lists it from %s" % (
                             where, q(vers), q(dep), q(want_from), q(target_from)))
+    by_address = {}
     for name, state in sorted(names.items()):
-        if not state.moved_from:
-            continue
-        for other, other_state in sorted(names.items()):
-            if other == name:
-                continue
-            clash = sorted(state.moved_from & other_state.addresses())
-            if clash:
+        for address in state.addresses():
+            by_address.setdefault(address, []).append(name)
+    for name, state in sorted(names.items()):
+        for address in sorted(state.moved_from):
+            others = [other for other in by_address.get(address, ()) if other != name]
+            if others:
+                other = others[0]
                 raise refuse("moved-claimed", "packages/%s/%s.json: the address %s was left by a `moved` record of %s, so no other name may list it" % (
-                    other[:2], other, q(clash[0]), q(name)))
+                    other[:2], other, q(address), q(name)))
     keys = {}
     for other in list(reserved) + sorted(names):
         key = confusable_key(other)
