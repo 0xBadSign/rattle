@@ -6,5 +6,6 @@ import Darwin.Call
 import Darwin.Checks
 import Darwin.Read
 import Darwin.Exit
+import Darwin.Startup
 import Darwin.Write.Examples
 import Darwin.Axioms

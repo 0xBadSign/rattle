@@ -16,6 +16,15 @@ def run : Nat → State → Option State
   | 0, s => some s
   | n+1, s => step s >>= run n
 
+/-- Take one step from the fetched word when decoding succeeds and the
+stack check allows the instruction. No platform ABI is required. -/
+theorem run_of_decode {s : State} {w : BitVec 32} {i : Instr} (n : Nat)
+    (hw : s.code s.pc.toNat = some w) (hi : decode w = some i)
+    (ok : spFault s i = false) :
+    run (n+1) s = run n (exec s i) := by
+  rw [run, step_of_decode hw hi ok]
+  rfl
+
 def loaded (code : Nat → Option (BitVec 32)) : Word → List (BitVec 32) → Prop
   | _, [] => True
   | pc, w :: ws => code pc.toNat = some w ∧ loaded code (pc + 4) ws
