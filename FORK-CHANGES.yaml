@@ -2043,3 +2043,8 @@ files:
   - {"path": "rattle/library/std/src/lang/rust/borrow.rt", "change": "edited", "why": "A `Vec` is borrowed as a slice through its own methods, since `AsSlice` is for any allocator (#786)"}
   - {"path": "rattle/library/std/README.md", "change": "edited", "why": "`dbg!` prints its place now"}
   - {"path": "rattle/docs/THREAT_MODEL.md", "change": "edited", "why": "Explain which guarantees apply to Apple silicon on macOS (#459)"}
+  - {"path": "rattle/library/core/proofs/Invariants/TwoWay.antt", "change": "edited", "why": "The search for a text takes 32 positions at a time, not 16, and picks another byte when the needle's ends are the same (#929)"}
+  - {"path": "rattle/library/core/proofs/Sequences/TwoWay/Answers.antt", "change": "edited", "why": "The search for a text takes 32 positions at a time, not 16, and picks another byte when the needle's ends are the same (#929)"}
+  - {"path": "rattle/library/core/proofs/Sequences/TwoWay/Candidates.antt", "change": "edited", "why": "The search for a text takes 32 positions at a time, not 16, and picks another byte when the needle's ends are the same (#929)"}
+  - {"path": "rattle/library/core/specs/Text/Bytes.antt", "change": "edited", "why": "The search for a text takes 32 positions at a time, not 16, and picks another byte when the needle's ends are the same (#929)"}
+  - {"path": "rattle/library/core/src/third_party/memchr/two_way.rt", "change": "edited", "why": "The search for a text takes 32 positions at a time, not 16, and picks another byte when the needle's ends are the same (#929)"}
