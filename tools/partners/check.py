@@ -17,7 +17,8 @@ For each project of projects.json it makes, in Docker volumes of its own:
      the projects ask for as `third_party/rattle` or `../rattle`. It is mounted read-only into every project;
   2. the project at its pinned commit (git only: no hook, no submodule, no code of the project runs);
   3. a volume with the pinned Bazelisk and the Bazel that the project's `.bazelversion` names, mounted
-     read-only afterwards (with BAZELISK_SKIP_WRAPPER=1: a project's `tools/bazel` is never run), and a repository
+     read-only afterwards (with BAZELISK_SKIP_WRAPPER=1: a project's `tools/bazel` is never run; the file has to name
+     a release as 1.2.3, which every call gets as USE_BAZEL_VERSION, and a `.bazeliskrc` is removed), and a repository
      cache of the project's own. Every run of a target gets new volumes for the sources, the repository cache, the
      output and the product, and checks out and fetches again, so the second build has nothing of the first one
      to read: it costs one more download. Only the Bazel binary is shared, and builds mount it read-only.
@@ -36,6 +37,9 @@ kept), and one line of JSON per target goes to --out:
     peak_memory_bytes [2], size, sha256 (a list when the two differ), identical, differing_bytes, files,
     differing_files
 
+`compiler_sha256` is the compiler of the package, which the build is offered. That the build used it is not shown: a
+project's own .bazelrc or MODULE.bazel can name another one.
+
 The product of a target is every file that `bazel cquery --output=files` names for its labels (a folder with all
 that is in it); `files` is how many there are and `size` their sum. `sha256` is the hash of the file, or, when
 there are several, the hash of their `sha256  path` lines, sorted by path. `identical` is false as soon as
@@ -53,14 +57,18 @@ host, outside the container. No host path is ever mounted; files go in on stdin.
 Standard library only; Python 3.9 or newer.
 """
 import argparse
+import bz2
+import gzip
 import hashlib
 import json
+import lzma
 import re
 import posixpath
 import shlex
 import subprocess
 import sys
 import tarfile
+import threading
 import uuid
 from pathlib import Path
 
@@ -70,11 +78,34 @@ FOUNDATION = "https://github.com/rattle-foundation/rattle.git"
 BAZELISK = ("https://github.com/bazelbuild/bazelisk/releases/download/v1.28.0/bazelisk-linux-amd64",
             "1d03e564dab205d7da72fbbf506679931ab2b33bc2bc92d1dc886dfedb6ef8a7")
 TOP = "rattle-x86_64-linux"
+# What a package or a product may cost the one who checks it. The partner's code writes the product, so its sizes are its word.
+MAX_PACKAGE = 8 << 30        # bytes of a package when it is unpacked (preview 4's Linux package: 3.5 GB)
+MAX_MEMBERS = 100_000        # members of a package
+MAX_HEADER = 1 << 20         # bytes of one extended header of a member
+MAX_HEADERS = 64 << 20       # bytes of all extended headers of a package together: tarfile keeps what they say
+MAX_GLOBAL = 4096            # bytes of all global headers: tarfile copies what they say into each member after them
+MAX_PRODUCT = 4 << 30        # bytes of one product, all files together (a sparse file counts with its whole length)
+MAX_PRODUCT_FILES = 10_000
+READ_SECONDS = 1800          # for hashing a product, and again for comparing two
+MAX_OUTPUT = 4 << 20         # bytes of a container's output that are kept, the last ones
 SAFE = ["--rm", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "-u", "1000:1000", "--pids-limit", "8192",
         "-e", "HOME=/tmp"]
 # Bazelisk must not take its Bazel from a place that a project's .bazeliskrc names.
 BAZEL_ENV = {"BAZELISK_SKIP_WRAPPER": "1", "BAZELISK_HOME": "/b/home/bazelisk", "BAZELISK_BASE_URL": "https://github.com/bazelbuild/bazel/releases/download",
              "HOME": "/o/home", "PATH": "/b:/usr/local/bin:/usr/bin:/bin"}
+
+# A release of Bazel. Bazelisk runs more than that: an absolute path in .bazelversion names a program of the project as
+# "Bazel", and other words name forks and moving targets.
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(rc[0-9]+)?")
+
+
+def bazel_version(text):
+    """The Bazel release that the text of a .bazelversion names; anything else is refused."""
+    version = text.split("\n", 1)[0].strip()
+    if not VERSION.fullmatch(version):
+        raise ValueError(f".bazelversion has to name a release of Bazel as 1.2.3, not {version[:200]!r}")
+    return version
+
 
 # Runs inside the build container (no network). Prints one line `@@RUN@@ key=value ...`.
 BUILD = r"""
@@ -101,28 +132,47 @@ if [ $rc = 0 ]; then
   fi
 fi
 echo "@@RUN@@ rc=$rc t0=$t0 t1=$t1 peak=$(cat /tmp/peak 2>/dev/null || echo 0)"
-[ $rc = 0 ] || { echo "@@LOG@@"; tail -n 25 /tmp/log; }
+[ $rc = 0 ] || { echo "@@LOG@@"; tail -c 16384 /tmp/log | tail -n 25; }
 """
 
 # Runs in a container that runs none of the project's code: hashes of what came out, and of Bazel.
 HASH = r"""
 cd /p || exit 3
 python3 -I -c '
-import hashlib, json, os
-def digest(path):
+import hashlib, json, os, stat, sys
+most, many = int(sys.argv[1]), int(sys.argv[2])
+def digest(path, size):
     h = hashlib.sha256()
     with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
+        while size > 0:
+            block = f.read(min(size, 1 << 20))
+            if not block:
+                break
             h.update(block)
+            size -= len(block)
     return h.hexdigest()
-found = {}
-for folder, _, names in os.walk("files") if os.path.exists("complete") else []:
-    for name in names:
-        path = os.path.join(folder, name)
-        if os.path.isfile(path):
-            found[os.path.relpath(path, "files")] = [os.path.getsize(path), digest(path)]
-print("@@FILES@@ " + json.dumps(found))
-'
+def refuse(why):
+    print("@@REFUSED@@ " + why)
+    print("@@FILES@@ {}")
+def walk():
+    if os.path.islink("files"):
+        return refuse("the product folder is a link")
+    paths, total = [], 0
+    for folder, folders, names in os.walk("files") if os.path.exists("complete") else []:
+        for name in folders + names:
+            path = os.path.join(folder, name)
+            st = os.lstat(path)
+            if stat.S_ISDIR(st.st_mode):
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                return refuse("the product holds a link or a special file, which a build does not leave")
+            paths.append((path, st.st_size))
+            total += st.st_size
+            if total > most or len(paths) > many:
+                return refuse("the product is larger than %d bytes or %d files" % (most, many))
+    print("@@FILES@@ " + json.dumps({os.path.relpath(p, "files"): [s, digest(p, s)] for p, s in paths}))
+walk()
+' "$1" "$2"
 echo "@@BAZEL@@ $(cat /b/bazel $(find /b/home/bazelisk -type f -name 'bazel*' -size +1M 2>/dev/null | sort) | sha256sum | cut -d' ' -f1)"
 """
 
@@ -178,8 +228,8 @@ def validate(doc):
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", p["name"]) or p["name"] in names:
             raise ValueError(f"{p['name']}: the name must be lower case, plain and unique")
         names.add(p["name"])
-        if not re.fullmatch(r"[0-9a-f]{40}", p["commit"]):
-            raise ValueError(f"{p['name']}: commit must be 40 hex digits, not a branch")
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", p["commit"]):
+            raise ValueError(f"{p['name']}: commit must be 40 hex digits (64 in a repository with SHA-256 names), not a branch")
         if not ADDRESS.fullmatch(p["address"]):
             raise ValueError(f"{p['name']}: address must be a plain https address of a repository")
         if not p["targets"]:
@@ -190,6 +240,11 @@ def validate(doc):
             if not isinstance(target, list) or not target or not all(re.fullmatch(r"//[A-Za-z0-9_/.-]*:?[A-Za-z0-9_.+-]*", t) for t in target):
                 raise ValueError(f"{p['name']}: {target} has to be a list of Bazel labels")
     return doc["projects"]
+
+
+def git_init(commit):
+    """The arguments of git that make an empty repository which can hold COMMIT: a name of 64 digits is a SHA-256 one."""
+    return "init -q --object-format=sha256 ." if len(commit) == 64 else "init -q ."
 
 
 def build_info_commit(text):
@@ -260,7 +315,7 @@ def result_line(project, commit, target, compiler, package, runs, differing=None
 
 def table(lines):
     """The Markdown table of docs/partners.md from the lines of a results file."""
-    rows = ["| project | target | exit | seconds (run 1, 2) | peak memory | size | same bytes twice | compiler |",
+    rows = ["| project | target | exit | seconds (run 1, 2) | peak memory | size | same bytes twice | compiler offered |",
             "|---|---|---|---|---|---|---|---|"]
     for d in lines:
         peak = max(d["peak_memory_bytes"]) / 2**30
@@ -274,6 +329,53 @@ def table(lines):
         rows.append(f"| {d['project']} | `{d['target']}` | {d['exit'][0]}, {d['exit'][1]} | "
                     f"{d['seconds'][0]:.0f}, {d['seconds'][1]:.0f} | {peak:.1f} GiB | {size} | {same} | `{d['compiler_sha256'][:12]}` |")
     return "\n".join(rows) + "\n"
+
+
+class Member(tarfile.TarInfo):
+    """A member whose headers are not larger than headers need to be: tarfile keeps in memory all that they say. A
+    sparse member, whose map of holes has no limit of its own, is refused: no package holds one."""
+
+    def _proc_member(self, tar):
+        extended = (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK)
+        if self.type == tarfile.GNUTYPE_SPARSE:
+            raise ValueError("the package has a sparse member")
+        if self.type in extended:
+            if self.size > MAX_HEADER:
+                raise ValueError(f"the package has an extended header of {self.size} bytes")
+            tar.header_bytes = getattr(tar, "header_bytes", 0) + self.size
+            if self.type == tarfile.XGLTYPE:
+                tar.global_bytes = getattr(tar, "global_bytes", 0) + self.size
+            if tar.header_bytes > MAX_HEADERS or getattr(tar, "global_bytes", 0) > MAX_GLOBAL:
+                raise ValueError("the package has too many bytes of extended headers")
+        return super()._proc_member(tar)
+
+    def _proc_gnusparse_10(self, *args):
+        raise ValueError("the package has a sparse member")
+
+
+class Counted:
+    """A stream that ends in an error after `room` bytes."""
+
+    def __init__(self, stream, room):
+        self.stream, self.room = stream, room
+
+    def read(self, size=-1):
+        data = self.stream.read(size)
+        self.room -= len(data)
+        if self.room < 0:
+            raise ValueError("the package is too large when it is unpacked")
+        return data
+
+
+def unpacked(raw):
+    """The bytes of a package without its compression, told by its first bytes."""
+    start = raw.read(6)
+    raw.seek(0)
+    for magic, opened in ((b"\x1f\x8b", lambda: gzip.GzipFile(fileobj=raw)), (b"\xfd7zXZ\x00", lambda: lzma.LZMAFile(raw)),
+                          (b"BZh", lambda: bz2.BZ2File(raw))):
+        if start.startswith(magic):
+            return opened()
+    return raw
 
 
 def check_member(m):
@@ -295,16 +397,43 @@ def check_member(m):
 def repack(src, dst):
     """Reads a package (.tar.gz, .tar.xz, ...) as a stream and writes a plain tar of it to dst, refusing unsafe members.
     Returns the number of members."""
-    count = 0
-    with tarfile.open(src, mode="r|*") as tin, tarfile.open(fileobj=dst, mode="w|", format=tarfile.PAX_FORMAT) as tout:
+    count = size = 0
+    with open(src, "rb") as raw, \
+            tarfile.open(fileobj=Counted(unpacked(raw), MAX_PACKAGE), mode="r|", tarinfo=Member) as tin, \
+            tarfile.open(fileobj=dst, mode="w|", format=tarfile.PAX_FORMAT) as tout:
         for m in tin:
             check_member(m)
+            size += m.size  # a sparse member is written out with its whole length
+            if size > MAX_PACKAGE or count >= MAX_MEMBERS:
+                raise ValueError("the package is too large when it is unpacked, or has too many members")
             m.uid = m.gid = 1000
             m.uname = m.gname = ""
             m.mode &= 0o755
             tout.addfile(m, tin.extractfile(m) if m.isreg() else None)
             count += 1
     return count
+
+
+def capture(command, stdin=None):
+    """Runs command; (exit status, the end of its standard output, the end of its standard error). No more than twice
+    MAX_OUTPUT of each is held at any time: a project's code can write without end."""
+    proc = subprocess.Popen(command, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    ends = [bytearray(), bytearray()]
+
+    def drain(pipe, end):
+        with pipe:
+            for block in iter(lambda: pipe.read1(1 << 16), b""):
+                end += block
+                if len(end) > 2 * MAX_OUTPUT:
+                    del end[:-MAX_OUTPUT]
+
+    readers = [threading.Thread(target=drain, args=(p, e), daemon=True) for p, e in zip((proc.stdout, proc.stderr), ends)]
+    for t in readers:
+        t.start()
+    for t in readers:
+        t.join()
+    code = proc.wait()
+    return (code, *(bytes(e[-MAX_OUTPUT:]).decode(errors="replace").replace("\r\n", "\n") for e in ends))
 
 
 class Docker:
@@ -314,10 +443,10 @@ class Docker:
             raise ValueError('--docker may not start with ssh: use "docker -H ssh://host" (ssh would run half of a script on the host)')
 
     def run(self, args, stdin=None, check=True):
-        p = subprocess.run(self.command + args, stdin=stdin, capture_output=True, text=True, errors="replace")
-        if check and p.returncode:
-            raise RuntimeError(f"docker {' '.join(args[:6])} ... failed ({p.returncode}): {(p.stdout + p.stderr)[-800:]}")
-        return p.stdout + p.stderr
+        code, out, err = capture(self.command + args, stdin)
+        if check and code:
+            raise RuntimeError(f"docker {' '.join(args[:6])} ... failed ({code}): {(out + err)[-800:]}")
+        return out + err
 
     def volume(self, name):
         self.run(["volume", "create", name])
@@ -335,8 +464,10 @@ class Docker:
             args += ["-v", f"{vol}:{path}{':ro' if ro else ''}"]
         return args
 
-    def box(self, mounts, script, network=False, env=None, limits=False, stdin=None, check=True, argv=()):
-        args = self.args(mounts, network, env, limits, stdin) + [self.image, "bash", "-c", script, "box"] + list(argv)
+    def box(self, mounts, script, network=False, env=None, limits=False, stdin=None, check=True, argv=(), seconds=None):
+        # the deadline is kept inside the container: ending the docker command would leave the container running
+        deadline = ["timeout", "-s", "KILL", str(seconds)] if seconds else []
+        args = self.args(mounts, network, env, limits, stdin) + [self.image, *deadline, "bash", "-c", script, "box"] + list(argv)
         return self.run(args, stdin=stdin, check=check)
 
     def unpack(self, volume, package):
@@ -430,25 +561,36 @@ def main(argv):
                             d.volume(x)
                             made.append(x)
                         d.box([(vol[i]["w"], "/w", False)],
-                              f"mkdir -p /w/{n} && cd /w/{n} && {git} init -q . && {git} remote add origin {shlex.quote(p['address'])} && "
-                              f"{git} fetch -q --depth 1 origin {p['commit']} && {git} checkout -q FETCH_HEAD && rm -rf .git && {link}",
+                              f"mkdir -p /w/{n} && cd /w/{n} && {git} {git_init(p['commit'])} && {git} remote add origin {shlex.quote(p['address'])} && "
+                              f"{git} fetch -q --depth 1 origin {p['commit']} && {git} checkout -q FETCH_HEAD && rm -rf .git .bazeliskrc && {link}",
                               network=True)
                         if ti == 0 and i == 1:
                             # Bazelisk fetches the Bazel that .bazelversion names (the file is only read; the project's tools/bazel is never run),
                             # into a volume that every build mounts read-only.
+                            try:
+                                version = bazel_version(d.box([(vol[i]["w"], "/w", True)], f"cat /w/{n}/.bazelversion", check=False))
+                            except ValueError as e:
+                                print(f"{n}: not built: {e}", file=sys.stderr)
+                                status = max(status, 1)
+                                break
+                            # the environment wins over every file of the project, in each later call too
+                            bazel_env = BAZEL_ENV | {"USE_BAZEL_VERSION": version}
                             d.box([(v["b"], "/b", False), (shared["dl"], "/d", True), (vol[i]["w"], "/w", True)],
-                                  f"cp /d/bazel /b/bazel && cd /w/{n} && /b/bazel --version", network=True, env=BAZEL_ENV | {"HOME": "/tmp"})
+                                  f"cp /d/bazel /b/bazel && cd /w/{n} && /b/bazel --version", network=True, env=bazel_env | {"HOME": "/tmp"})
                         mounts = [(vol[i]["w"], "/w", False), (shared["tree"], "/t", True), (v["b"], "/b", True), (vol[i]["c"], "/c", False),
                                   (vol[i]["o"], "/o", False), (vol[i]["p"], "/p", False)]
-                        env = BAZEL_ENV | {"MODULE_FLAG": module_flag(p), "NAME": n, "ROOT": "run",
+                        env = bazel_env | {"MODULE_FLAG": module_flag(p), "NAME": n, "ROOT": "run",
                                            "LABELS": " ".join(target), "OUTPUTS": " + ".join(target), "JOBS": a.cpus,
                                            "MEM": int(float(a.memory.rstrip("g")) * 1000 * 0.9)}
                         # network on: evaluates the project's MODULE.bazel and repository rules, which can run programs (see the top)
                         args = " ".join(filter(None, [module_flag(p), *target]))
                         d.box(mounts, f'mkdir -p /o/home && cd /w/{n} && bazel --output_user_root=/o/run fetch {args} '
-                                      "--repository_cache=/c/repo 2>&1 | tail -3", network=True, env=BAZEL_ENV, check=False)
+                                      "--repository_cache=/c/repo 2>&1 | tail -3", network=True, env=bazel_env, check=False)
                         run = run_line(d.box(mounts, BUILD, env=env, limits=True, check=False))
-                        files, bazel = hashes(d.box([(vol[i]["p"], "/p", True), (v["b"], "/b", True)], HASH, check=False))
+                        said = d.box([(vol[i]["p"], "/p", True), (v["b"], "/b", True)], HASH, limits=True, check=False,
+                                     argv=(str(MAX_PRODUCT), str(MAX_PRODUCT_FILES)), seconds=READ_SECONDS)
+                        files, bazel = hashes(said)
+                        refused = next((l[len("@@REFUSED@@ "):] for l in said.splitlines() if l.startswith("@@REFUSED@@ ")), None)
                         for k in ("w", "c", "o"):
                             d.run(["volume", "rm", "-f", vol[i][k]], check=False)
                             made.remove(vol[i][k])
@@ -457,15 +599,17 @@ def main(argv):
                             run["size"], run["sum"] = product(files)
                         elif run["rc"] == 0:
                             run["rc"] = 70
-                            run["log"] = "bazel exited 0 but did not leave every output file of " + " ".join(target)
+                            run["log"] = refused or "bazel exited 0 but did not leave every output file of " + " ".join(target)
                         runs.append(run)
                         if run["rc"]:
                             print(f"{n} {' '.join(target)} run {i}: exit {run['rc']}\n{run['log']}", file=sys.stderr)
+                    if len(runs) < 2:  # the project was refused
+                        break
                     differing = None
                     if runs[0]["sum"] and runs[1]["sum"] and differing_files(runs[0]["files"], runs[1]["files"]):
                         one, two = runs[0]["files"], runs[1]["files"]
                         paths = differing_files(one, two)
-                        o = d.box([(vol[1]["p"], "/p1", True), (vol[2]["p"], "/p2", True)], CMP, argv=paths, check=False)
+                        o = d.box([(vol[1]["p"], "/p1", True), (vol[2]["p"], "/p2", True)], CMP, argv=paths, limits=True, check=False, seconds=READ_SECONDS)
                         print(f"{n} {' '.join(target)}: these output files differ: {', '.join(paths)}", file=sys.stderr)
                         try:
                             count, first = parse_cmp(o)

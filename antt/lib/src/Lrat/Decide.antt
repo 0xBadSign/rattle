@@ -1,0 +1,82 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Decide equality of two Boolean functions of two inputs. Each row on
+-- which they agree excludes one assignment from the counterexamples.
+from std.Binary use Bin, b0, b1, b2
+from std.Bool use Bool, beq, cond, false, false≢true, not, true, true≢false
+from std.List use [], ◌∷◌
+from std.Lrat use
+    Clause, Denied, Formula, Proof, Sat, Valuation, add, finish, sign_eq, sound, verify
+from std.Path use refl, ◌≡◌
+
+abbrev pub Function : Type 0
+Function = Bool → Bool → Bool
+
+abbrev x : Bin
+x = b1 b0
+
+abbrev y : Bin
+y = b2 b0
+
+abbrev inputs : Bool → Bool → Valuation
+inputs a b b0 = false
+inputs a b (b1 i) = a
+inputs a b (b2 i) = b
+
+abbrev exclude : Bool → Bool → Clause
+exclude a b = [ (x, not a), (y, not b) ]
+
+abbrev row : Function → Function → Bin → Bool → Bool → Formula → Formula
+row f g i a b db = cond (beq (f a b) (g a b)) ((i, exclude a b) ∷ db) db
+
+abbrev counterexample : Function → Function → Formula
+counterexample f g =
+    row f g x false false
+      (row f g y false true (row f g (b1 x) true false (row f g (b2 x) true true [])))
+
+-- Resolve the two rows for each value of x on y, then resolve on x.
+abbrev proof : Proof
+proof =
+    add (b1 y) [ (x, true) ] [ x, y ]
+      (add (b2 y) [ (x, false) ] [ b1 x, b2 x ] (finish [ b1 y, b2 y ]))
+
+abbrev pub agrees : Function → Function → Bool
+agrees f g = verify (counterexample f g) proof
+
+forced : (a b : Bool) → ¬ (a ≡ not b) → a ≡ b
+forced true true h = refl
+forced false false h = refl
+forced true false h = absurd (h refl)
+forced false true h = absurd (h refl)
+
+mod _ (f g : Function) (a b : Bool) (ne : ¬ (f a b ≡ g a b)) where
+  keep : (i : Bin) (s t : Bool) (db : Formula)
+      → Sat (inputs a b) db
+      → Sat (inputs a b) (row f g i s t db)
+  keep i s t db h = go (beq (f s t) (g s t)) refl
+    where
+      disagree : Denied (inputs a b) (exclude s t) → ¬ (beq (f s t) (g s t) ≡ true)
+      disagree d e = ne (rw (forced a s d.0, forced b t d.1.0) (sign_eq (f s t) (g s t) e))
+
+      go : (u : Bool)
+          → beq (f s t) (g s t) ≡ u
+          → Sat (inputs a b) (cond u ((i, exclude s t) ∷ db) db)
+      go false e = h
+      go true e = (λ d. disagree d e, h)
+
+  witness : Sat (inputs a b) (counterexample f g)
+  witness =
+      keep x false false _
+        (keep y false true _ (keep (b1 x) true false _ (keep (b2 x) true true [] tt)))
+
+stable : (a b : Bool) → ¬ ¬ (a ≡ b) → a ≡ b
+stable true true h = refl
+stable false false h = refl
+stable true false h = absurd (h true≢false)
+stable false true h = absurd (h false≢true)
+
+pub decide : (f g : Function) → agrees f g ≡ true → (a b : Bool) → f a b ≡ g a b
+decide f g h a b =
+    stable (f a b) (g a b)
+      λ ne. sound (counterexample f g) proof h (inputs a b) (witness f g a b ne)

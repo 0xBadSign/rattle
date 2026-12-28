@@ -38,6 +38,7 @@ mod shares;
 mod stacks;
 mod term;
 mod threads;
+mod values;
 
 pub use check::check;
 pub use check::editor::{Documents, documents, serve};

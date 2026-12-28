@@ -6,7 +6,10 @@ import json
 import re
 from pathlib import Path
 
-from proposals import require, unique
+if __package__:
+    from .proposals import require, unique
+else:
+    from proposals import require, unique
 
 ROOT = Path(__file__).resolve().parents[2] / 'rattle/examples/algoveri'
 # Ordered (task, verus_nl.txt) pairs from the revision in algoveri/NOTICE.md.

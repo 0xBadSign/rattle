@@ -5,6 +5,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import subprocess
 import tempfile
@@ -12,9 +13,18 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from threading import Event
 
-from algoveri_tasks import DESCRIPTIONS, answer, corpus, package, question
-from proposals import HEADER, identity, report, require, unique
+if __package__:
+    from .algoveri_chat import MODEL_TIMEOUT
+    from .algoveri_tasks import DESCRIPTIONS, answer, corpus, package, question
+    from .proposals import HEADER, identity, report, require, unique
+else:
+    from algoveri_chat import MODEL_TIMEOUT
+    from algoveri_tasks import DESCRIPTIONS, answer, corpus, package, question
+    from proposals import HEADER, identity, report, require, unique
+
+RESULTS = {'proved', 'termination', 'proof file', 'source', 'loop', 'postcondition', 'safety', 'other obligation'}
 
 
 def isolated():
@@ -107,14 +117,40 @@ def feedback(name, goals, errors):
     return reason, '\n'.join(details)[:12000]
 
 
+def bundle_digest(root):
+    """Hash the tree mounted at /model without loading large weights into memory."""
+    digest = hashlib.sha256()
+    for path in sorted(root.iterdir()):
+        digest.update(os.fsencode(path.name) + b'\0')
+        if path.is_symlink():
+            digest.update(b'link\0' + os.fsencode(os.readlink(path)) + b'\0')
+        elif path.is_dir():
+            digest.update(b'dir\0' + bundle_digest(path))
+        else:
+            require(path.is_file(), 'unexpected local bundle entry')
+            content = hashlib.sha256()
+            with path.open('rb') as source:
+                while chunk := source.read(1024 * 1024):
+                    content.update(chunk)
+            digest.update(b'file\0' + content.digest())
+    return digest.digest()
+
+
 def completion(args, prompt):
+    timeout = getattr(args, 'model_timeout', MODEL_TIMEOUT)
     if args.local:
         cmd = [*isolated(), '--ro-bind', args.local.resolve(), '/model', '--chdir', '/tmp', '/model/run']
     else:
         # A trusted transport, NOT model-generated commands. No language tools in the model session.
-        cmd = [Path(__file__).with_name('algoveri_chat.py').resolve(), args.transport, args.model]
+        cmd = [Path(__file__).with_name('algoveri_chat.py').resolve(), args.transport, args.model, str(timeout)]
     with tempfile.TemporaryDirectory() as tmp:
-        raw = subprocess.check_output(cmd, cwd=tmp, input=prompt.encode(), timeout=600)
+        try:
+            raw = subprocess.check_output(cmd, cwd=tmp, input=prompt.encode(), timeout=timeout + 30,
+                                          stderr=subprocess.DEVNULL)
+        except subprocess.CalledProcessError as exc:
+            if not args.local and exc.returncode == 124:
+                raise subprocess.TimeoutExpired('model', timeout) from None
+            raise
     response = json.loads(raw, object_pairs_hook=unique)
     require(response['model'] == args.model, 'unexpected model')
     require(isinstance(response['answer'], str), 'missing completion text')
@@ -123,43 +159,141 @@ def completion(args, prompt):
     return response
 
 
-def trial(args, crates, name, description, log):
+def revision(turn, reply, message):
+    return f"\n\nAttempt {turn}:\n{reply}\n\nChecker:\n{message}\nSend a complete revision."
+
+
+def inputs(args, crates, name, description):
     files = package(crates, name, args.grind)
     base = identity({k: v.encode() for k, v in files.items()})
-    prompt = '' if args.grind else question(files, name, description)
-    for turn in range(1, 2 if args.grind else args.rounds + 1):
+    return files, base, None if args.grind else question(files, name, description)
+
+
+def trial(args, crates, name, description, log, checkpoint=None, stopped=None):
+    if checkpoint is None:
+        files, base, prompt = inputs(args, crates, name, description)
+        start_turn = 1
+    else:
+        files, base, prompt, start_turn = checkpoint
+    for turn in range(start_turn, 2 if args.grind else args.rounds + 1):
+        if stopped is not None and stopped.is_set():
+            return 'interrupted'
         entry = {'task': name, 'round': turn, 'snapshot': base, 'input_tokens': 0, 'output_tokens': 0}
         start = time.monotonic()
-        if args.grind:
-            reason, message = feedback(name, *grind(args.kit, files, name))
-        else:
-            result = completion(args, prompt)
-            entry.update(input_tokens=result['input_tokens'], output_tokens=result['output_tokens'],
-                         model_seconds=round(time.monotonic() - start, 3), answer=result['answer'],
-                         prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest())
-            try:
-                submitted = answer(files, name, result['answer'])
-            except ValueError as exc:
-                reason, message = 'response format or edit policy', str(exc)
-            else:
-                try:
-                    reason, message = feedback(name, *prove(args.kit, submitted))
-                except subprocess.TimeoutExpired as exc:
-                    reason, message = 'proof timeout', f'Checking this answer exceeded {exc.timeout} seconds.'
-            if reason != 'proved':
-                prompt += f"\n\nAttempt {turn}:\n{result['answer']}\n\nChecker:\n{message}\nSend a complete revision."
+        try:
+            reason, message = attempt(args, name, files, prompt, entry, start)
+        except subprocess.TimeoutExpired as exc:
+            raise subprocess.TimeoutExpired(f'{name} round {turn}', exc.timeout) from None
+        except (OSError, RuntimeError, ValueError, LookupError, TypeError, OverflowError, subprocess.SubprocessError) as exc:
+            # Neither child diagnostics nor exception messages are public.
+            raise RuntimeError(f'{name} round {turn}: {type(exc).__name__}') from None
         entry.update(result=reason, feedback=message, seconds=round(time.monotonic() - start, 3))
         print(json.dumps(entry, ensure_ascii=False), file=log, flush=True)
         if reason == 'proved':
             break
+        if not args.grind:
+            prompt += revision(turn, entry['answer'], message)
     return reason
+
+
+def attempt(args, name, files, prompt, entry, start):
+    if args.grind:
+        return feedback(name, *grind(args.kit, files, name))
+    result = completion(args, prompt)
+    entry.update(input_tokens=result['input_tokens'], output_tokens=result['output_tokens'],
+                 model_seconds=round(time.monotonic() - start, 3), answer=result['answer'],
+                 prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest())
+    try:
+        submitted = answer(files, name, result['answer'])
+    except ValueError as exc:
+        return 'response format or edit policy', str(exc)
+    try:
+        return feedback(name, *prove(args.kit, submitted))
+    except subprocess.TimeoutExpired as exc:
+        return 'proof timeout', f'Checking this answer exceeded {exc.timeout} seconds.'
+
+
+def read_log(path):
+    with path.open('rb') as log:
+        for turn, line in enumerate(log, 1):
+            require(line.endswith(b'\n'), f'{path.name} round {turn}: incomplete line')
+            try:
+                row = json.loads(line.decode(), object_pairs_hook=unique)
+            except ValueError:
+                raise ValueError(f'{path.name} round {turn}: invalid JSON') from None
+            require(isinstance(row, dict), f'{path.name} round {turn}: expected an object')
+            yield row
+
+
+def replay(args, crates, name, description, path):
+    files, base, prompt = inputs(args, crates, name, description)
+    results = RESULTS if args.grind else RESULTS | {'proof timeout', 'response format or edit policy'}
+    limit = 1 if args.grind else args.rounds
+    turn, proved = 0, False
+    for turn, row in enumerate(read_log(path), 1):
+        where = f'{name} round {turn}'
+        require(not proved, f'{where}: row after proved')
+        require(turn <= limit and type(row.get('round')) is int and row['round'] == turn, f'{where}: invalid round')
+        require(row.get('task') == name, f'{where}: task mismatch')
+        require(row.get('snapshot') == base, f'{where}: snapshot mismatch')
+        require(isinstance(row.get('result'), str) and row['result'] in results, f'{where}: invalid result')
+        proved = row['result'] == 'proved'
+        require(isinstance(row.get('feedback'), str) and (row['feedback'] == '') == proved, f'{where}: invalid feedback')
+        for key in ('input_tokens', 'output_tokens'):
+            require(type(row.get(key)) is int and row[key] >= 0, f'{where}: invalid {key}')
+        for key in ('seconds',) if args.grind else ('seconds', 'model_seconds'):
+            value = row.get(key)
+            require(type(value) in (int, float) and 0 <= value < math.inf, f'{where}: invalid {key}')
+        if args.grind:
+            require(not {'prompt_sha256', 'answer', 'model_seconds'}.intersection(row)
+                    and row['input_tokens'] == row['output_tokens'] == 0, f'{where}: unexpected model data')
+        else:
+            require(isinstance(row.get('answer'), str), f'{where}: invalid answer')
+            require(row.get('prompt_sha256') == hashlib.sha256(prompt.encode()).hexdigest(),
+                    f'{where}: prompt_sha256 mismatch')
+            prompt += revision(turn, row['answer'], row['feedback'])
+    if not proved and turn < limit:
+        return files, base, prompt, turn + 1
+    return None
+
+
+def resume(args, metadata, crates, descriptions):
+    require(not os.path.lexists(args.out / 'summary.json'), 'run already finished')
+    path = args.out / 'run.json'
+    require(path.is_file() and not path.is_symlink(), 'resume requires an existing run.json')
+    saved = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique)
+    require(isinstance(saved, dict), 'invalid run.json')
+    resumes = saved.pop('resumes', 0)
+    require(type(resumes) is int and resumes >= 0, 'invalid resumes in run.json')
+    if not args.grind:
+        saved.setdefault('model_timeout', MODEL_TIMEOUT)
+    for key, value in metadata.items():
+        require(key in saved and type(saved[key]) is type(value) and saved[key] == value, f'run.json mismatch: {key}')
+    require(saved == metadata, 'unexpected fields in run.json')
+    # Validate the whole directory before submitting any work or changing the metadata.
+    previous = {}
+    for path in args.out.iterdir():
+        if not path.name.endswith('.jsonl'):
+            continue
+        name = path.stem
+        require(name in metadata['tasks'] and path.is_file() and not path.is_symlink(), 'unexpected task log')
+        previous[name] = replay(args, crates, name, descriptions.get(name), path)
+    metadata['resumes'] = resumes + 1
+    return previous
+
+
+def write_json(path, data):
+    with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent, delete=False) as tmp:
+        json.dump(data, tmp, indent=2)
+        tmp.write('\n')
+    os.replace(tmp.name, path)
 
 
 def summary(folder, names):
     totals = Counter()
     failed = Counter()
     for name in names:
-        rows = [json.loads(s) for s in (folder / f'{name}.jsonl').read_text(encoding='utf-8').splitlines()]
+        rows = list(read_log(folder / f'{name}.jsonl'))
         totals['attempts'] += len(rows)
         for row in rows:
             for key in ('input_tokens', 'output_tokens', 'seconds'):
@@ -175,28 +309,55 @@ def summary(folder, names):
 
 
 def run(args):
+    import fcntl  # Linux, like bwrap. Hold the directory across atomic run.json replacements.
+
     crates, names, descriptions = corpus(args.data)
     if args.tasks:
         require(len(set(args.tasks)) == len(args.tasks) and set(args.tasks) <= set(names), 'unknown or duplicate task')
         names = args.tasks
+    if not args.resume:
+        args.out.mkdir(mode=0o700)
+    require(args.out.is_dir(), 'resume requires an existing output directory')
+    directory = os.open(args.out, os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        execute(args, crates, names, descriptions)
+    finally:
+        os.close(directory)
+
+
+def execute(args, crates, names, descriptions):
     start = time.monotonic()
-    args.out.mkdir(mode=0o700)
     metadata = {'kit': (args.kit / 'VERSION').read_text().splitlines()[:2], 'tasks': names,
                 'mode': args.transport or ('grind' if args.grind else 'offline'), 'model': args.model,
                 'rounds': 1 if args.grind else args.rounds, 'jobs': args.jobs}
     if not args.grind:
         metadata['descriptions_sha256'] = DESCRIPTIONS
+        metadata['model_timeout'] = args.model_timeout
     if args.transport:
         metadata['reasoning_effort'] = 'high'
-    (args.out / 'run.json').write_text(json.dumps(metadata, indent=2) + '\n')
+    if args.local:
+        metadata['local_bundle_sha256'] = bundle_digest(args.local).hex()
+    previous = resume(args, metadata, crates, descriptions) if args.resume else {}
+    metadata.setdefault('resumes', 0)
+    write_json(args.out / 'run.json', metadata)
+    stopped = Event()
 
     def one(name):
-        with (args.out / f'{name}.jsonl').open('x', encoding='utf-8') as log:
-            result = trial(args, crates, name, descriptions.get(name), log)
+        # A worker can pick up the next task before the main thread cancels pending jobs.
+        if stopped.is_set():
+            return
+        mode = 'a' if name in previous else 'x'
+        try:
+            with (args.out / f'{name}.jsonl').open(mode, encoding='utf-8', newline='\n') as log:
+                result = trial(args, crates, name, descriptions.get(name), log, previous.get(name), stopped)
+        except Exception:
+            stopped.set()
+            raise
         print(name, result, flush=True)
 
     with ThreadPoolExecutor(args.jobs) as pool:
-        jobs = [pool.submit(one, n) for n in names]
+        jobs = [pool.submit(one, n) for n in names if n not in previous or previous[n] is not None]
         try:
             for job in as_completed(jobs):
                 job.result()
@@ -204,20 +365,24 @@ def run(args):
             for job in jobs:
                 job.cancel()
     report_card = summary(args.out, names)
-    report_card['wall_seconds'] = round(time.monotonic() - start, 3)
-    (args.out / 'summary.json').write_text(json.dumps(report_card, indent=2) + '\n')
+    report_card.update(resumes=metadata['resumes'], wall_seconds=round(time.monotonic() - start, 3),
+                       wall_seconds_scope='last invocation')
+    write_json(args.out / 'summary.json', report_card)
     print(json.dumps(report_card))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--kit', type=Path, required=True)
-    parser.add_argument('--out', type=Path, required=True, help='new directory for the private attempt logs')
+    parser.add_argument('--out', type=Path, required=True, help='private attempt directory (new unless --resume)')
+    parser.add_argument('--resume', action='store_true', help='verify and continue an interrupted run')
     arm = parser.add_mutually_exclusive_group(required=True)
     arm.add_argument('--grind', action='store_true', help='reference code, explicit grind, no model')
     arm.add_argument('--local', type=Path, help='offline bundle containing run and weights')
     arm.add_argument('--transport', choices=('omp', 'codex'), help='opt in to a hosted text-only model')
     parser.add_argument('--model')
+    parser.add_argument('--model-timeout', type=int, metavar='SECONDS',
+                        help=f'model timeout for --transport or --local (default {MODEL_TIMEOUT}, plus 30 s for wrapper)')
     parser.add_argument('--data', type=Path, help='pinned upstream algoveri_data folder')
     parser.add_argument('--rounds', type=int, choices=range(1, 16), default=15)
     parser.add_argument('--jobs', type=int, default=1)
@@ -225,10 +390,16 @@ def main():
     args = parser.parse_args()
     if args.jobs < 1 or (not args.grind and not (args.model and args.data)):
         parser.error('positive --jobs required; model runs require --model and --data')
-    if args.grind and (args.model or args.data):
+    if args.grind and (args.model or args.data or args.model_timeout is not None):
         parser.error('no model inputs in a control run')
+    if args.model_timeout is None:
+        args.model_timeout = MODEL_TIMEOUT
+    elif args.model_timeout < 1:
+        parser.error('--model-timeout must be positive')
     try:
         run(args)
+    except subprocess.TimeoutExpired as exc:
+        parser.exit(1, f'no score: {exc.cmd} timed out after {exc.timeout} seconds\n')
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
         parser.exit(1, f'no score: {error}\n')
 
