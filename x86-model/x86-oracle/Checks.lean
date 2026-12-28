@@ -113,7 +113,14 @@ def dotProductNumbers (vectors : List String) : Except String Nat := do
 #guard dotProductNumbers [] matches .ok 56
 #guard dotProductNumbers ("1f80" :: List.replicate 16 "0") matches .ok 136
 
-/-! Only some EVEX instructions leave the processor a choice between whole outcomes. -/
+/-! The x87 state comes back as it was given, and each register keeps its number wherever the top is. -/
+
+#guard [0x037F00000000, 0x1F7F00FF7F7F, 0x0C4000A5B8BF].all fun words =>
+  let values := words :: (List.range 8).map (· + 0xABCD0000000000000000)
+  x87Numbers (x87Of values) == values
+
+/-! CVTPI2PS from memory may use the MMX unit or not. Else only some EVEX instructions leave the processor a choice
+between whole outcomes. -/
 
 def chooses (code : List Byte) : Option Bool :=
   let d := dialect (registers (.replicate 16 0#64) 2#64 .avx512 []) (cpu .intel)
@@ -122,6 +129,9 @@ def chooses (code : List Byte) : Option Bool :=
 -- VMOVAPS zmm0{k1}, [rax], and with VEX VMOVAPS xmm0, [rax].
 #guard chooses [0x62#8, 0xF1#8, 0x7C#8, 0x49#8, 0x28#8, 0x00#8] == some true
 #guard chooses [0xC5#8, 0xF8#8, 0x28#8, 0x00#8] == some false
+-- CVTPI2PS xmm0, [rax], and CVTSI2SS xmm0, [rax].
+#guard chooses [0x0F#8, 0x2A#8, 0x00#8] == some true
+#guard chooses [0xF3#8, 0x0F#8, 0x2A#8, 0x00#8] == some false
 
 /-! An estimate may be what the processor gave, if that is within the bound of the manual, and else only the exact one. -/
 

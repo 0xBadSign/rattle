@@ -36,7 +36,9 @@ CODE, WINDOW, WORDS, EDGE = 0x20000000, 0x20010FF0, 10, 16  # EDGE is where in t
 NAMES += [f"[{WINDOW + 8 * n:#x}]" for n in range(WORDS)] + ["rip"]
 # What a case may have of vectors, by how many numbers that is: MXCSR, the registers, and with AVX-512 the masks.
 AVX, AVX512 = 1 + 16, 1 + 32 + 8
+WITH_MMX = AVX + 1 + 8  # and the x87 state: one number for the status, the registers in use and the control, and then these
 VECTOR_NAMES = {0: [], AVX: ["mxcsr", *(f"ymm{n}" for n in range(16))],
+                WITH_MMX: ["mxcsr", *(f"ymm{n}" for n in range(16)), "x87", *(f"mm{n}" for n in range(8))],
                 AVX512: ["mxcsr", *(f"zmm{n}" for n in range(32)), *(f"k{n}" for n in range(8))]}
 # Where a jump may land: around the instruction, or in a page that only an offset of 32 bits or a full address reaches.
 # cpu.c needs PAD bytes there and after the instruction.
@@ -697,14 +699,14 @@ class Encoding:
         return self.kind + "_" + (self.escape.hex() if self.escape else f"map{self.first >> 8}")
 
     def __str__(self):
-        written = {"sse": "SSE", "evex": f"EVEX.{128 << self.long}"}.get(self.kind, f"VEX.{128 << self.long}")
+        written = {"mmx": "MMX", "sse": "SSE"}.get(self.kind) or f"{'EVEX' if self.kind == 'evex' else 'VEX'}.{128 << self.long}"
         parts = [f"{self.first:X}", written, self.prefix.upper()]
         parts += [f"W{self.w}"] * (self.w != "-") + [f"/{self.digit}"] * (self.digit is not None)
         return " ".join(parts + [{"r": "register", "m": "memory", "-": ""}[self.place]]).strip()
 
 
-# These are not tried: MASKMOVQ and MASKMOVDQU.
-LEFT_OUT = {0xFF7: "the model can do it in too many ways"}
+# MASKMOVQ and MASKMOVDQU: no operand names their memory, which is at RDI.
+AT_RDI = 0xFF7
 # Estimates of 1 / x and 1 / sqrt(x), for which the manual only bounds the error. The model gets the processor's result.
 ESTIMATES = (0xF52, 0xF53, 0xF384C, 0xF384D, 0xF384E, 0xF384F, 0x64C, 0x64D, 0x64E, 0x64F)
 SCATTERS = range(0xF38A0, 0xF38A4)
@@ -713,21 +715,19 @@ FROM_GENERAL = (0xF2A, 0xF6E, 0xF7B, 0xFC4, 0xF387A, 0xF387B, 0xF387C, 0xF3A20, 
 # What may have no cases, by the reason. Intel's manual lets a scalar instruction with VEX.L set do anything, and AMD's has
 # VPERMQ and VPERMPD only with W set, so the model does not decode these.
 SCALAR = (0xF10, 0xF11, 0xF2A, 0xF2C, 0xF2D, 0xF51, 0xF58, 0xF59, 0xF5A, 0xF5C, 0xF5D, 0xF5E, 0xF5F, 0xFC2)
-MMX = (0xF2C, 0xF2D, 0xF6E, 0xF6F, 0xF70, 0xF7E, 0xF7F, 0xFC4, 0xFC5, 0xFD7, 0xFE7)
 NO_CASES = {
-    "it uses the MMX registers": lambda e: e.kind == "sse" and (e.first in MMX and e.prefix == "np"
-                                                                or e.first == 0xFD6 and e.prefix in ("F3", "F2")),
     "the model does not decode it": lambda e: e.kind == "vex" and e.long and (
         e.first in SCALAR and e.prefix in ("F3", "F2") or e.first in (0xF2E, 0xF2F) or e.first in (0xF3A00, 0xF3A01) and e.w == "0"),
     "it asks for more than registers and memory": lambda e: e.first in (0x7F6, 0x7F8)}  # other registers of the system
 # PCMPESTRM and PCMPESTRI with VEX: AMD's processors may take the lengths from 32 bits although W is set.
 LENGTH_OPEN = (0xF3A60, 0xF3A61)
 NO_AVX512 = "no masks or 512-bit registers are compared, since the processor has no AVX-512 or the system does not enable it"
-# As in Main.lean. A candidate without an answer for any other reason than the first three is a difference.
-OUTSIDE, ON_MMX = "it reaches memory outside the window", "it uses the MMX registers"
+# As in Main.lean. A candidate without an answer for any other reason than the first two is a difference.
+OUTSIDE = "it reaches memory outside the window"
 OTHER_STATE, MORE_OPEN = "it asks for more than registers and memory", "one instruction leaves more open than flags"
-VECTOR_FORMS = ["sse_0f", "sse_0f38", "sse_0f3a", "mask_0f", "mask_0f3a", "vex_0f", "vex_0f38", "vex_0f3a",
-                "vex_map5", "vex_map6", "vex_map7", "evex_0f", "evex_0f38", "evex_0f3a", "evex_map5", "evex_map6"]
+VECTOR_FORMS = ["mmx_0f", "mmx_0f38", "mmx_0f3a", "sse_0f", "sse_0f38", "sse_0f3a", "mask_0f", "mask_0f3a",
+                "vex_0f", "vex_0f38", "vex_0f3a", "vex_map5", "vex_map6", "vex_map7",
+                "evex_0f", "evex_0f38", "evex_0f3a", "evex_map5", "evex_map6"]
 
 
 def float_number(size):
@@ -763,6 +763,20 @@ def control():
     return masks | rnd.randrange(4) << 13 | (rnd.random() < .2) << 6 | (rnd.random() < .2) << 15 | rnd.getrandbits(6)
 
 
+def x87_state():
+    """The x87 state that an MMX instruction finds, and whether an exception waits there, for which it raises #MF. The top
+    of the stack, the registers in use, the rounding and the precision are any, since MMX has to set or to keep them."""
+    masked, raised = 0x3F, rnd.getrandbits(6) if rnd.random() < .5 else 0
+    if rnd.random() < .1:
+        masked = rnd.getrandbits(6)
+    waits = raised & ~masked & 0x3F != 0
+    conditions = rnd.getrandbits(3) << 8 | rnd.getrandbits(1) << 14
+    status = raised | rnd.getrandbits(1) << 6 | waits * 0x8080 | conditions | rnd.randrange(8) << 11
+    control = masked | 0x40 | rnd.choice([0, 2, 3]) << 8 | rnd.randrange(4) << 10 | rnd.getrandbits(1) << 12
+    in_use = rnd.choice([0, 0xFF, rnd.getrandbits(8)])
+    return [control << 32 | in_use << 16 | status] + [rnd.getrandbits(16) << 64 | vector(64) for _ in range(8)], waits
+
+
 def gathered(e, regs, vectors, w, mask, apart):
     """ModRM without the register field and SIB for a gather or scatter, the numbers of the base and the index, and whether
     each lane has an address in the window. With VEX it has unless the index register is also `mask`, which picks lanes by
@@ -789,10 +803,18 @@ def candidate(e, count, amd=False):
     """A case with `count` numbers of vectors for the encoding `e`, perhaps one that is no instruction or reaches other
     memory, and whether it is known to stay in the window: a whole vector would fit there, whatever the operand is. AMD's
     manual lets a scatter store lanes that overlap in any order, so with `amd` none do. The code ends with four bytes that
-    may be too many, since only the model knows here whether the instruction has a constant, or two as EXTRQ does."""
+    may be too many, since only the model knows here whether the instruction has a constant, or two as EXTRQ does. A case for
+    MMX has the x87 state in place of what AVX-512 has."""
+    if e.kind == "mmx":
+        count = WITH_MMX
     wide = count == AVX512
     regs, size = registers(), 512 if wide else 256
     vectors = [control()] + [rnd.getrandbits(size) for _ in range(32 if wide else 16)]
+    if e.kind == "mmx":
+        x87, waits = x87_state()
+        vectors += x87
+        if waits:
+            vectors[0] = 0x1F80  # Windows does not say whether an exception is from x87 or SSE
     vectors += [number(64) for _ in range(count - len(vectors))]
     opcode = bytes([(e.first + rnd.randrange(e.count)) & 0xFF])
     evex, some = e.kind == "evex", 32 if e.kind == "evex" else 16  # how many registers it can name
@@ -826,6 +848,8 @@ def candidate(e, count, amd=False):
         if amd and evex and e.first in FROM_GENERAL and number_of_rm & 15 == 4:
             number_of_rm += 1
         extended = (number_of_rm >> 4) << 1 | number_of_rm >> 3 & 1
+        if e.first == AT_RDI:
+            regs[NAMES.index("rdi")] = WINDOW + rnd.randint(0, 8 * WORDS - 16)
     reg = rnd.randrange(some) if e.digit is None else e.digit
     if e.modrm is not None:
         reg = e.modrm >> 3 & 7
@@ -835,7 +859,7 @@ def candidate(e, count, amd=False):
         if not e.gathers or n not in (index, third):
             vectors[1 + n] = vector(size)
     prefix = ["np", "66", "F3", "F2"].index(e.prefix)
-    if e.kind == "sse":
+    if e.kind in ("mmx", "sse"):
         rex = w << 3 | reg >> 3 << 2 | extended
         start = {"66": b"\x66", "F3": b"\xF3", "F2": b"\xF2"}.get(e.prefix, b"")
         start += (bytes([0x40 | rex]) if rex or rnd.random() < .1 else b"") + e.escape
@@ -882,8 +906,7 @@ def vector_cases(oracle, name, cpuid, forms, count, seed, vectors):
         raise HarnessError(f"no form has the encodings of {', '.join(sorted(unknown))}")
     left = [e for e in every
             if e.form() in forms and (e.kind not in ("mask", "evex") or vectors == AVX512)]
-    missing = [(e, 0, LEFT_OUT[e.first]) for e in left if e.first in LEFT_OUT]
-    left = [e for e in left if e.first not in LEFT_OUT]
+    missing = []
     rnd.seed(f"{seed}/vectors/" + "/".join(forms))
     got, why = {e: [] for e in left}, {e: {} for e in left}  # the reasons, the last one last
     for turn in range(40):
@@ -901,7 +924,7 @@ def vector_cases(oracle, name, cpuid, forms, count, seed, vectors):
         tried = [x for x in tried if x[1].code]
         for (e, c, inside), m in zip(tried, on_model(oracle, name, cpuid, [c for _, c, _ in tried]), strict=True):
             if isinstance(m, str):
-                if (m == OUTSIDE and not inside or m in (ON_MMX, OTHER_STATE)
+                if (m == OUTSIDE and not inside or m == OTHER_STATE
                         or m == MORE_OPEN and e.kind == "vex" and e.first in LENGTH_OPEN):
                     why[e][m] = True
                 elif len(got[e]) < count:
@@ -1101,8 +1124,8 @@ def report_missing(missing, count):
     """Prints the encodings with fewer cases than `count`, and how many have none although they should."""
     if not missing:
         return 0
-    lost = [(e, why) for e, n, why in missing if not n and e.first not in LEFT_OUT
-            and not any(reason in why and may(e) for reason, may in NO_CASES.items())]
+    lost = [(e, why) for e, n, why in missing
+            if not n and not any(reason in why and may(e) for reason, may in NO_CASES.items())]
     for e, why in lost:
         print(f"DIFFERENCE in {e.form()}: {e} has no case\n  no case: {why}")
     print(f"{len(missing)} encodings of vector instructions have fewer than {count} cases:")

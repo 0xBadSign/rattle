@@ -8,8 +8,10 @@ import X86.Decode.Encodable
 R15 M0 .. M9` in hexadecimal: the bytes of the instructions with a dot between two of them, where the last may jump to
 (which only `cpu.c` needs), RFLAGS, the registers in the order of their numbers, and 80 bytes of memory from `window` on
 as ten little-endian numbers. MXCSR and the lower 256 bits of 16 vector registers may follow, as `X V0 .. V15`, or MXCSR,
-all 32 vector registers of 512 bits and the 8 masks, as `X V0 .. V31 K0 .. K7`. For an estimate `=` may follow, with the
-register that the real processor gave.
+all 32 vector registers of 512 bits and the 8 masks, as `X V0 .. V31 K0 .. K7`. For MMX the x87 state follows V15, as
+`S P0 .. P7`: the status word, above it 16 bits with one for each register in use, and above them the control word, and
+then all 80 bits of the registers, by number and not from the top on. For an estimate `=` may follow, with the register
+that the real processor gave.
 
 The argument says what the model is held to, as `Evidence` does. A vendor (`intel`, `amd`) means its
 manual, which leaves some flags open. A chip (`zen3`) means that chip as `Chip/Standing` and `Chip/Results`
@@ -28,8 +30,8 @@ processor choose between whole outcomes, there is such a line for each, with ` |
 `x86-oracle rules` prints a line `COUNT TEXT` for each line of the opcode maps, in order: how many opcodes it has,
 and the opcodes with what selects the line.
 `x86-oracle encodings VENDOR CPUID` prints `RULE FIRST COUNT ENCODING PREFIX W LENGTH DIGIT MODRM PLACE SCALE ELEMENT`
-for each way to encode a vector instruction with SSE, VEX or EVEX that the processor has the features for. `x86-oracle
-length VENDOR CPUID` reads code and prints how long its first instruction is, or 0. -/
+for each way to encode a vector instruction with MMX, SSE, VEX or EVEX that the processor has the features for.
+`x86-oracle length VENDOR CPUID` reads code and prints how long its first instruction is, or 0. -/
 
 open X86
 
@@ -91,39 +93,54 @@ def window : Loc := List.range' 0x20010FF0 80
 /-- How many numbers of 64 bits the window is. -/
 def windowWords : Nat := window.length / 8
 
-/-- The vector registers that a case has: none, those of AVX, or those of AVX-512 with its masks. -/
-inductive Vectors | none | avx | avx512
+/-- The vector registers that a case has: none, those of AVX, those and the x87 registers, which MMX uses, or those of
+AVX-512 with its masks. -/
+inductive Vectors | none | avx | mmx | avx512
   deriving DecidableEq
 
 def Vectors.registers : Vectors → Nat
   | .none => 0
-  | .avx => 16
+  | .avx | .mmx => 16
   | .avx512 => 32
 
-/-- How many numbers describe them, with MXCSR and the masks. -/
+/-- How many numbers describe them, with MXCSR, the x87 state and the masks. -/
 def Vectors.count : Vectors → Nat
   | .none => 0
   | .avx => 1 + 16
+  | .mmx => 1 + 16 + 1 + 8
   | .avx512 => 1 + 32 + 8
 
+/-- The x87 state from the words, that is status, registers in use and control, and the registers. -/
+def x87Of (values : List Nat) : X87 :=
+  let words := Bits.ofNat 48 (values.headD 0)
+  { (X87.initial.withShortTags (words.slice 16 8)) with
+    status := .ofBits (words.slice 0 16), control := .ofBits (words.slice 32 16)
+    reg := .ofFn fun n => Bits.ofNat 80 ((values.drop (1 + n.toNat)).headD 0) }
+
+/-- As `x87Of` reads it. -/
+def x87Numbers (x : X87) : List Nat :=
+  (x.control.toBits ++ (0#8 ++ x.shortTags) ++ x.statusWord).toNat ::
+    (List.range 8).map fun n => (x.reg.get (Bits.ofNat 3 n)).toNat
+
 /-- User code in 64-bit mode, where the system has enabled SSE, AVX and, if the case has it, AVX-512. `values` is
-MXCSR, the vector registers and the masks, or empty. -/
+MXCSR, the vector registers and the x87 state or the masks, or empty. -/
 def registers (gpr : List (Bits 64)) (rflags : Bits 64) (vectors : Vectors) (values : List Nat) : Regs :=
   let data := Segment.flatData (.ofBits 0x2B#16) ring3
+  let masks := if vectors = .avx512 then values.drop (1 + vectors.registers) else []
   { gpr := gpr.zipIdx.foldl (fun t x => t.set (.ofNumber x.2) x.1) (.const 0#64)
     vec := ((values.drop 1).take vectors.registers).zipIdx.foldl (fun t x => t.set (Bits.ofNat 5 x.2) (Bits.ofNat 512 x.1))
       (.const 0#512)
-    mask := (values.drop (1 + vectors.registers)).zipIdx.foldl (fun t x => t.set ⟨Bits.ofNat 3 x.2⟩ (Bits.ofNat 64 x.1))
+    mask := masks.zipIdx.foldl (fun t x => t.set ⟨Bits.ofNat 3 x.2⟩ (Bits.ofNat 64 x.1))
       (.const 0#64)
     rip := Bits.ofNat 64 codeStart, flags := .ofBits rflags
     systemFlags := .ofBits 0x202#64
     mxcsr := (values.head?.map fun x => .ofBits (Bits.ofNat 32 x)).getD .initial, pkru := 0#32, ssp := 0#64
-    x87 := .initial, tiles := .initial
+    x87 := (if vectors = .mmx then x87Of (values.drop (1 + vectors.registers)) else .initial), tiles := .initial
     cs := .flatCode64 (.ofBits 0x33#16) ring3
     ss := data, ds := data, es := data, fs := data, gs := data
     ldtr := .empty (.null ring0), tr := ⟨⟨.null ring0, ⟨0#64, 0xFFFF#32⟩, 0x8B#16⟩, .b32⟩
     gdtr := ⟨0#64, 0#16⟩, idtr := ⟨0#64, 0#16⟩, cpl := ring3
-    cr0 := .ofBits 0x80000013#64, cr2 := 0#64, cr3 := .ofBits 0#64
+    cr0 := .ofBits 0x80000033#64, cr2 := 0#64, cr3 := .ofBits 0#64
     cr4 := .ofBits 0x40620#64, cr8 := 0#4, xcr0 := (if vectors = .avx512 then (Xcr0.ofBits 0xE7#64).get rfl else (Xcr0.ofBits 7#64).get rfl)
     efer := .known 0x500#64, debug := .initial, xss := 0#64
     xfd := 0#64, xfdErr := 0#64, pkrs := 0#32, uintr := .initial, virt := .initial
@@ -142,8 +159,8 @@ def aboutPieces : Choice → Bool
   | .linesTranslatedApart | .pagesTranslatedTwice | .partOrderFree | .partialStoreOnFault | .repeatedLoads
   | .upperHalfApart | .wideStoreHalvesApart | .vmovddupReadsLess | .laterLanesTried
   | .unselectedLaneTranslated | .maskedTriedWhole | .maskedMadeWhole | .maskedRangeFirst | .maskedStoreProbesEnds
-  | .maskedFaultAnywhere | .scatterOverlapReorders | .wideStoresRepeat
-  | .gatherElementTears => true
+  | .maskedFaultAnywhere | .maskmovChecksAll | .maskmovHalvesChecked | .maskmovUpperFirst
+  | .scatterOverlapReorders | .wideStoresRepeat | .gatherElementTears => true
   | _ => false
 
 /-- What is there at the end: the vector of the exception, if there is one, the registers and the memory. -/
@@ -247,7 +264,8 @@ def numbers (r : Regs) (m : Contents) (vectors : Vectors) : List Nat :=
     ++ [r.rip.toNat] ++ (if vectors = .none then [] else [r.mxcsr.toBits.toNat])
     ++ ((List.range vectors.registers).map fun n =>
       let whole := (r.vec.get (Bits.ofNat 5 n)).toNat
-      if vectors = .avx then whole % 2 ^ 256 else whole)
+      if vectors = .avx512 then whole else whole % 2 ^ 256)
+    ++ (if vectors = .mmx then x87Numbers r.x87 else [])
     ++ if vectors = .avx512 then (List.range 8).map fun n => (r.mask.get ⟨Bits.ofNat 3 n⟩).toNat else []
 
 /-! ## The rules that a case reaches
@@ -318,6 +336,16 @@ def ruleOf (d : Decode.Dialect) (code : List Byte) : Option (Nat × Nat) := do
 def firstOpcode (rule : Nat × Nat) : Nat :=
   (Decode.lines[rule.1]?.map (·.first)).getD 0
 
+/-- Whether `v` has an operand in an MMX register, or is EMMS. Where a line also has a form with 66, the one without a
+prefix is on MMX registers. -/
+def usesMmx (l : Decode.Line) (v : Decode.Variant) : Bool :=
+  let has (p : Decode.MandatoryPrefix) (x : Decode.Variant) :=
+    x.encoding == .legacy && x.conditions.contains (.mandatory p)
+  has .np v && (l.variants.any (has .p66) || [0x0F2A, 0x0F2C, 0x0F2D, 0x0F6E, 0x0F6F, 0x0F70, 0x0F77, 0x0F7E, 0x0F7F,
+      0x0FC4, 0x0FC5, 0x0FD7, 0x0FE7, 0x0FF7].contains l.first)
+    || has .p66 v && [0x0F2A, 0x0F2C, 0x0F2D].contains l.first
+    || (has .pF3 v || has .pF2 v) && l.first == 0x0FD6
+
 /-- The bits of an element, if the rule is a dot product, DPPS or DPPD. Each element may be any NaN among its inputs. -/
 def dotProduct (rule : Nat × Nat) : Option Nat :=
   [(0x0F3A40, 32), (0x0F3A41, 64)].lookup (firstOpcode rule)
@@ -347,13 +375,17 @@ def dialect (r : Regs) (cpu : CpuModel) : Decode.Dialect :=
 def encodingOf (d : Decode.Dialect) (code : List Byte) : Option Insn.Encoding :=
   (feed (Decode.Head.parse d Decode.maxLength .empty) code).map (·.1.encoding)
 
-/-- Whether the manual lets a processor choose between whole outcomes. It does so for some instructions with EVEX. An
-aligned move whose mask has no lane may fault or not if its operand is misaligned. VFIXUPIMM may treat its exceptions as
-masked. VREDUCE and VSCALEF may flag one more or less in MXCSR. -/
+/-- Whether the manual lets a processor choose between whole outcomes. CVTPI2PS and CVTPI2PD from memory may use the MMX
+unit or not, which shows in the x87 state. The others are instructions with EVEX. An aligned move whose mask has no lane
+may fault or not if its operand is misaligned. VFIXUPIMM may treat its exceptions as masked. VREDUCE and VSCALEF may
+flag one more or less in MXCSR. -/
 def choosesOutcome (d : Decode.Dialect) (rule : Nat × Nat) (code : List Byte) : Bool :=
-  encodingOf d code == some .evex &&
+  match encodingOf d code with
+  | some .legacy => firstOpcode rule == 0x0F2A && Decode.lines[rule.1]?.any fun l => l.variants.any (usesMmx l)
+  | some .evex =>
     [0x0F28, 0x0F29, 0x0F6F, 0x0F7F, 0x0F3A54, 0x0F3A55, 0x0F3A56, 0x0F3A57, 0x0F382C, 0x0F382D, 0x62C,
       0x62D].contains (firstOpcode rule)
+  | _ => false
 
 /-- Whether the results of the rule are 16-bit floats that can overflow or underflow. Conversions with FP16 share opcodes
 with those to other formats, and the prefix or W tells them apart. -/
@@ -498,16 +530,16 @@ def runAll (h : Held) (code : List (Nat × List Byte)) (given : Option Nat) (cod
       runAll h code given codeEnd n (merged (done ++ next.flatten))
 
 /-- An answer that all these outcomes have together. -/
-def together (vectors : Bool) (all : List Path) : Except String String := do
+def together (vectors : Vectors) (all : List Path) : Except String String := do
   let exception :: others := all.map (·.exception) | .error "no outcome"
   if others.any (· != exception) then .error "it may raise an exception or not"
-  if vectors && all.any (·.regs.x87.inUse.get 0#3) then .error "it uses the MMX registers"
+  if vectors matches .avx | .avx512 && all.any (·.regs.x87.inUse.get 0#3) then .error "it uses the MMX registers"
   let first :: more := all.map (·.numbers) | .error "no outcome"
   let both := more.foldl (·.zipWith (· &&& ·) ·) first
   let either := more.foldl (·.zipWith (· ||| ·) ·) first
   let rules := (all.flatMap (·.rules)).eraseDups.map fun (rule, opcode) => s!"{rule}.{opcode}"
   -- An element that is a mix of two is neither of them, so here is each outcome too.
-  let outcomes := match vectors, all.findSome? (·.rules.findSome? openElement) with
+  let outcomes := match vectors != .none, all.findSome? (·.rules.findSome? openElement) with
     | true, some bits => toString bits :: (first :: more).flatten.map hex
     | _, _ => []
   return " ".intercalate (",".intercalate rules :: (exception.map toString).getD "none" :: (both ++ either).map hex ++ outcomes)
@@ -520,8 +552,8 @@ def answer (h : Held) (line : String) : Except String String := do
     | some ('=' :: register) => (parseHex (.ofList register), rest.dropLast)
     | _ => (none, rest)
   let some (flags :: state) := rest.mapM parseHex | .error "a number cannot be read"
-  let some kind := [Vectors.none, .avx, .avx512].find? fun v => state.length == 16 + windowWords + v.count
-    | .error s!"not 16 registers, {windowWords} numbers of memory, and none, 17 or 41 of vectors"
+  let some kind := [Vectors.none, .avx, .mmx, .avx512].find? fun v => state.length == 16 + windowWords + v.count
+    | .error s!"not 16 registers, {windowWords} numbers of memory, and none, 17, 26 or 41 of vectors"
   let (gpr, more) := state.splitAt 16
   let (memory, vectors) := more.splitAt windowWords
   let start := Path.of none (registers (gpr.map (Bits.ofNat 64)) (Bits.ofNat 64 flags) kind vectors) (filled (memory.map (Bits.ofNat 64))) [] kind
@@ -532,8 +564,8 @@ def answer (h : Held) (line : String) : Except String String := do
       (ruleOf d one).any (choosesOutcome d · one)
     | _ => false
   -- Each outcome is an answer of its own then.
-  if chooses then return " | ".intercalate (← all.mapM fun o => together (!vectors.isEmpty) [o])
-  together (!vectors.isEmpty) all
+  if chooses then return " | ".intercalate (← all.mapM fun o => together kind [o])
+  together kind all
 
 /-- `LEAF.SUBLEAF.EAX.EBX.ECX.EDX` with commas between, in hexadecimal. -/
 def parseLeaves (s : String) : Option Leaves :=
@@ -546,12 +578,9 @@ def masks : List Feature := [.avx512f, .avx512bw, .avx512dq]
 def tilesOrApx : List Feature :=
   [.amxTile, .amxInt8, .amxBf16, .amxFp16, .amxComplex, .amxFp8, .amxAvx512, .amxMovrs, .apxNciNddNf]
 
-/-- The lengths of vectors that `v` has in 64-bit mode, if `cpu` has the features. A form on MMX registers has none: it
-has no prefix, on a line that also has a form with 66. Nor does what works on tiles or needs APX: `registers` has that
-state disabled, whatever the system does. -/
+/-- The lengths of vectors that `v` has in 64-bit mode, if `cpu` has the features. What works on tiles or needs APX has
+none: `registers` has that state disabled, whatever the system does. -/
 def vectorLengths (cpu : CpuModel) (l : Decode.Line) (v : Decode.Variant) : List Insn.Length :=
-  let has66 := l.variants.any fun x => x.encoding == .legacy && x.conditions.contains (.mandatory .p66)
-  let onMmx := v.encoding == .legacy && v.conditions.contains (.mandatory .np) && has66
   let known (length : Insn.Length) := v.conditions.all fun
     | .has f => cpu.has f && !tilesOrApx.contains f
     | .hasUnless512 f => length matches .v512 || cpu.has f
@@ -562,7 +591,7 @@ def vectorLengths (cpu : CpuModel) (l : Decode.Line) (v : Decode.Variant) : List
     | .not64 | .apx | .rex2 => false
     | _ => true
   -- Map 4 is all of APX.
-  if onMmx || l.first / 256 == 4 then [] else
+  if l.first / 256 == 4 then [] else
     ((v.conditions.findSome? fun | .lengthIn x => some x | _ => none).getD []).filter known
 
 /-- What a displacement of one byte counts, and the bytes of an element if the operand can be a broadcast one. -/
@@ -572,12 +601,14 @@ def displacements (length : Insn.Length) (v : Decode.Variant) : List String :=
       ((Decode.DecodeM.broadcastBytes v.tuple).map toString).getD "-"]
 
 def encodings (cpu : CpuModel) : List String :=
-  Decode.lines.zipIdx.flatMap fun (l, n) => l.variants.flatMap fun v =>
+  -- An MMX form that needs one of two features is two variants, which are the same here.
+  Decode.lines.zipIdx.flatMap fun (l, n) => List.eraseDups <| l.variants.flatMap fun v =>
     (vectorLengths cpu l v).map fun length =>
       let pick (f : Decode.When → Option String) := (v.conditions.findSome? f).getD "-"
       let onMasks := v.encoding == .vex && masks.any fun f => v.conditions.contains (.has f)
       " ".intercalate ([toString n, conditionText.hexNat l.first, toString l.count,
-        if onMasks then "mask" else match v.encoding with | .legacy => "sse" | .vex => "vex" | .evex => "evex",
+        if onMasks then "mask" else if usesMmx l v then "mmx" else
+          match v.encoding with | .legacy => "sse" | .vex => "vex" | .evex => "evex",
         pick fun | .mandatory .np => some "np" | .mandatory .p66 => some "66" | .mandatory .pF3 => some "F3"
                  | .mandatory .pF2 => some "F2" | _ => none,
         pick fun | .w .w0 | .w .size32 => some "0" | .w .w1 | .w .size64 => some "1" | _ => none,

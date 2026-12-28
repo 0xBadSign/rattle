@@ -84,7 +84,8 @@ Four more forms have several of these instructions in a row, picked at random, a
 | `row_call` | a call, code after it, and the code that it calls, which returns |
 
 SSE and VEX instructions have six forms, by how they are encoded: `sse_0f`, `sse_0f38`, `sse_0f3a`, `vex_0f`, `vex_0f38`
-and `vex_0f3a`, for the opcode maps 0F, 0F 38 and 0F 3A. Those with EVEX are `evex_0f`, `evex_0f38` and `evex_0f3a`, and
+and `vex_0f3a`, for the opcode maps 0F, 0F 38 and 0F 3A. Those with an MMX register, and EMMS, are `mmx_0f`, `mmx_0f38`
+and `mmx_0f3a`. Those with EVEX are `evex_0f`, `evex_0f38` and `evex_0f3a`, and
 `evex_map5` and `evex_map6` for FP16 and AVX10.2. See [Vectors](#vectors).
 
 Each of these up to `idiv` but `imul_rr` also has its operand in memory, with an `m` in place of an `r`, or before the
@@ -125,17 +126,25 @@ the case is made.
 
 ## Vectors
 
-These cases are not written by hand. `x86-oracle encodings` lists each way to encode an instruction with SSE, VEX or EVEX
-in the opcode maps, by prefix, W, vector length and digit, if CPUID reports its features. The forms `mask_` are the VEX
-instructions that work on the masks of AVX-512. `compare.py` fills in the opcode, registers or memory, and a constant.
-There are at least 8 cases for each encoding, or one for each 50 of `--count`. That includes BMI, AES, SHA and the like,
-as far as they are written that way.
+These cases are not written by hand. `x86-oracle encodings` lists each way to encode an instruction with MMX, SSE, VEX or
+EVEX in the opcode maps, by prefix, W, vector length and digit, if CPUID reports its features. The forms `mask_` are the
+VEX instructions that work on the masks of AVX-512. `compare.py` fills in the opcode, registers or memory, and a
+constant. There are at least 8 cases for each encoding, or one for each 50 of `--count`. That includes BMI, AES, SHA and
+the like, as far as they are written that way.
 
 A case has MXCSR, all 32 vector registers of 512 bits and the 8 masks, and these are compared too. So an SSE instruction
 has to keep the bits above 128, and one with VEX to clear them. Without AVX-512 it is the lower 256 bits of 16
 registers, and the report says so. The lanes have 8 to 64 bits, often with a number at an edge: zeros, denormals,
 infinities, NaNs, or numbers near 1 that round. MXCSR has any rounding, DAZ, FTZ, flags that are already set, and at
 times an exception unmasked, which then raises #XM. A misaligned operand of an SSE instruction raises #GP.
+
+An MMX instruction works on the low 64 bits of the x87 registers. So its cases have these in place of the state of
+AVX-512: all 80 bits of each, which are in use, the status word with the top of the stack, and the control word. The
+instruction has to set the 16 bits above its result, mark all registers as in use or, for EMMS, none, and reset the top.
+Some cases have an x87 exception that waits, for which it raises #MF. CVTPI2PS and CVTPI2PD from memory may do all that or
+not by the manual.
+
+MASKMOVQ and MASKMOVDQU store at RDI, which then is an address in the 80 bytes.
 
 With EVEX a case may also have a mask, which zeroes the other lanes or keeps them, one element of memory for all
 lanes, a rounding mode of its own, registers 16 to 31, and a displacement of one byte that counts whole operands or
@@ -147,7 +156,7 @@ The model says how long an instruction is and whether it stays in the registers 
 A case that is left out for that could hide a bug, so an operand that has to stay inside is compared even if the model
 says that it does not. That is one of a gather, or one where a whole vector would fit in the window. The report ends
 with the encodings that have too few cases, and why. One without any case counts as a difference, unless it is among
-those that `NO_CASES` in `compare.py` expects or `LEFT_OUT` does not try. A line that is not in the opcode maps at all
+those that `NO_CASES` in `compare.py` expects. A line that is not in the opcode maps at all
 is not noticed.
 
 Only three kinds of instructions may leave a part of a vector open (`open: registers or memory`). A dot product may
@@ -175,7 +184,7 @@ out, and so is one with the prefix 66: AMD then cuts RIP to 16 bits, where no pr
 atomic can't be seen either, since nothing else uses the memory. The model starts from the decoded bytes, and each
 address is its own translation, so its fetch and its page walks are not reached.
 
-Of vectors, that is MMX, AMX, APX, and MASKMOVDQU, which the model can do in too many ways to try. No case has vectors
+Of vectors, that is AMX and APX. Nor are x87 instructions, or the pointers to the last one of these. No case has vectors
 in a row of instructions, an operand relative to RIP with a vector, or bit 17 of MXCSR, which only AMD has. FP16 has run
 on Granite Rapids, but AVX10.2 on no processor yet. Some of what that adds has no answer from the model where its manual
 leaves a choice, and would count as a difference there.
