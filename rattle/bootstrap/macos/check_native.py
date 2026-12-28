@@ -76,6 +76,18 @@ def check_null_input(compiler, folder):
                     '--output', output, source], cwd=folder, check=True, timeout=30)
             if not output.stat().st_size:
                 raise SystemExit(f'empty interface for {source} on {target}')
+    # A named pipe can give different bytes on a second open. It must still be refused.
+    pipe = folder / 'named.rt'
+    os.mkfifo(pipe)
+    output = folder / 'named.interface'
+    with sp.Popen(['/bin/sh', '-c', 'echo "// source" > "$1"', 'writer', pipe]) as writer:
+        try:
+            run = sp.run([compiler, 'interface', '--crate-name', 'empty', '--output', output, pipe],
+                         cwd=folder, capture_output=True, text=True, timeout=30)
+            if writer.wait(timeout=5) or run.returncode != 4 or output.exists() or 'pipe or a device' not in run.stderr:
+                raise SystemExit(f'named pipe: writer={writer.returncode}, exit={run.returncode}, {run.stderr!r}')
+        finally:
+            writer.kill()
     print('null input OK', flush=True)
 
 
