@@ -146,7 +146,19 @@ A different `sha256` doesn't mean a different project.
 
 ## Names
 
-A crate is known by its name alone, so two crates in one program can't share one ([`rules.bzl`](../rattle/bazel/rules.bzl) has a TODO on it). With packages this would hurt soon. Until crates have ids, a package's name has no underscore, and its crates are named after it: `http`, or `http_` and more. So the part before the first underscore says whose crate it is, and two packages with different names don't clash. A package or crate can't take the name of one of the seven crates that come with `std` (`core`, `os`, `access`, `global`, `alloc`, `heap`, `std`); optional crates in `library/` (`arena`, `bump`, `gpu`, `half`) stay free to use, and `rules.bzl` stops a build if one of them meets a package crate of the same name in one program. A clash with a crate of your own program is an error, as it is today.
+A crate is known by its name alone, so two crates in one program can't share one ([`rules.bzl`](../rattle/bazel/rules.bzl) has a TODO on it). Until crates have ids, we recommend naming a package's crates after it: `http`, or `http_` and more. A crate may have another name, such as `csr` in a package `rattle_graph`.
+
+It isn't a rule, because too many packages don't follow it. Of 3,379 packages in one index, apenugon counted 1,455 (43%) with a crate named otherwise. In a registry in Bazel's format, about 50 of 120 modules had no library named after the module ([#706](https://github.com/rattle-foundation/rattle/issues/706)).
+
+One rule stays: a package or crate can't take the name of one of the seven crates that come with `std` (`core`, `os`, `access`, `global`, `alloc`, `heap`, `std`). The optional crates in `library/` (`arena`, `bump`, `gpu`, `half`) stay free to use, and `rules.bzl` stops a build if one of them meets a package crate of the same name in one program.
+
+So two packages may bring crates of one name. apenugon found 330 crate names in more than one of those packages, and no dependency tree with two of a name, though such a tree could hardly have been published. Aureliolo found a package and one that it depends on which both had a crate `keys`, and no program that used both. Refusing the pair would have stopped programs that work. Instead:
+
+- `rules.bzl` already stops a build in which two crates of one name meet, and names both targets.
+- `cargo rattle add` warns when two packages bring a crate of the same name. It names both packages and who asked for them, and still adds the package.
+- `add` prints the crate names that differ from the package's name, so that nobody gets a `json` without being told.
+
+The cost is that a clash shows when somebody adds or builds, and not when a package is published. A program that needs both crates of one name can't have them until crates have ids. A clash with a crate of your own program is an error, as it is today.
 
 ## Finding packages
 
@@ -205,7 +217,7 @@ One lesson from GitHub: the archives that it makes for a tag have no promise of 
 To settle here:
 
 - Is it right that a package can't bring foreign code at first? The sockets of #69's stage B1 call the kernel, so they might have to stay in this repository for longer.
-- Is the rule on names good enough until crates have ids?
+- How soon do crates need ids? Until then, a program can't use two crates of one name together.
 - Libraries of AnTT alone, such as the HTTP grammar of #155, need an `antt_library` and a `rattle_logic` in place of a `rattle_library`. Should they be in the first version?
 
 Can wait:
@@ -222,3 +234,4 @@ Can wait:
 - 2026-12-21: names that follow Rust: `cargo rattle` (the program `cargo-rattle`), `Rattle.json`, `crates.bzl`, and the name of the package index.
 - 2026-12-19: step 2 takes a `.zip` with one folder, as above.
 - 2026-12-27: each `requires` says which project it means, with `from` (#706). The code still has the old form.
+- 2026-12-28: naming crates after the package is a recommendation and no longer a rule, and only the names of the seven crates of `std` are reserved (#706). This change is text only: `crates.bzl`, `cargo rattle publish` and the index's validator still require the prefix. The seven names are reserved in the code since #893, and the warning and the printed names of `add` are in `main` since #888.
