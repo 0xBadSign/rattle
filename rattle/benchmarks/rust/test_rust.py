@@ -103,6 +103,10 @@ class Inputs(unittest.TestCase):
             self.assertEqual(len(scan), 8 + width * height)
             self.assertLess(scan[8], 36)
             self.assertGreaterEqual(scan[8 + width * (height // 2) + width // 8], 220)
+            audio = (Path(tmp) / "fft.in").read_bytes()
+            self.assertEqual(len(audio), 512 * 16 + 2048)
+            self.assertEqual(struct.unpack_from("<dd", audio), (1.0, 0.0))
+            self.assertGreater(max(struct.unpack_from("<1024h", audio, 8192)), 10000)
 
 
 class Pinning(unittest.TestCase):

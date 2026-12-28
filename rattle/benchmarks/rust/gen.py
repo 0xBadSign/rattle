@@ -209,3 +209,16 @@ with open(os.path.join(out, "sobel.in"), "wb") as f:
             ink = width // 5 <= x < width * 4 // 5 and height // 5 <= y < height * 4 // 5 and y % 24 < 4
             row[x] = (220 if page and not ink else 20) + (row[x] & 15)
         f.write(row)
+
+r = random.Random(26)
+with open(os.path.join(out, "fft.in"), "wb") as f:
+    for i in range(512):
+        angle = -2 * math.pi * i / 1024
+        f.write(struct.pack("<dd", math.cos(angle), math.sin(angle)))
+    for _ in range(S(512)):
+        k = r.randrange(10, 251)
+        samples = []
+        for i in range(1024):
+            phase = 2 * math.pi * k * i / 1024
+            samples.append(round(12000 * math.sin(phase) + 4000 * math.sin(2 * phase)))
+        f.write(struct.pack("<1024h", *samples))
