@@ -79,3 +79,27 @@ The slot bindings, stack clearance and library behavior still need their
 own justification. The comparison alone says nothing about the rest of
 the image or which code runs. The halfword table in #717 is outside these
 two byte-table placements.
+
+### From a file slice to a returning call
+
+Given a matching slice, `install` models placing the same bytes in the
+instruction and data views at a supplied PC. It packs the 55 instruction
+words once. `install_io` establishes the `LoadedIO` premise and preserves the
+values read through both import slots. The caller shows that the slots
+are disjoint from the slice. `install_read` and `install_write` then apply
+the existing success and error contracts.
+
+`entryFits` requires four-byte PC alignment and room for all 220 bytes. For
+reads it also checks that the entire requested output range fits and misses
+the slice, even if the call will cap the count. An empty range may start
+inside the slice. The remaining stack, slot and library exclusions are
+premises. Code and memory are separate in the model. The caller still has
+to justify the actual mapping and permissions, register values, callee
+identity and host behavior. This does not establish a property of dyld.
+
+The placement probe starts with empty code and distinct synthetic import
+pointers. At each site it checks six counts, including both sides of the
+cap. Each count gets simulated replies for zero and for errors 60, 107
+and 108. Counts above one also get a short result of one, with a byte
+written for a read. The probe tests the instruction paths. It does not
+check the simulated replies against the host contract.

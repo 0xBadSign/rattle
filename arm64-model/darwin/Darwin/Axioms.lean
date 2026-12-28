@@ -14,6 +14,7 @@ import Darwin.StartupSearch
 import Darwin.ReadSearch
 import Darwin.WriteSearch
 import Darwin.Write.Examples
+import Darwin.Write.Install
 
 /-! Build-failing axiom and layering check over its imported closure, modeled on
 `win-model/win-user/lean/WinUser/Axioms.lean`.
