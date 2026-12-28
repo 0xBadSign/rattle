@@ -12,11 +12,12 @@ A separate Lean 4 library (`Darwin`) inside `arm64-model/` specifying macOS Appl
   Imports `A64` (`A64.run`, `A64.loaded`, `A64.Returns`), never `A64Test`.
 - `Darwin/Checks.lean` — named satisfiability witnesses and counter-witness refutations.
 - `Darwin/Startup.lean` — the first six instructions at two image offsets, under the supplied entry states.
+- [File sum](FILE-SUM.md) — a two-byte replay from image entry to the exit request.
 - [Exit](EXIT.md) — transfer to the C exit service, conditional status and native probe.
 - [Write stub](WRITE.md) — entry, success and error paths, the linked bytes and examples.
 - `Darwin/Axioms.lean` — build-failing gate scanning non-internal-detail `Darwin.*` theorems,
   definitions, opaques, and axioms in its imported environment (`Darwin.Signature`, `Darwin.Rows`,
-  `Darwin.Call`, `Darwin.Checks`, `Darwin.Read`, `Darwin.Exit`, `Darwin.Startup`, `Darwin.Write.*`) to ensure only Lean's core axioms (`propext`,
+  `Darwin.Call`, `Darwin.Checks`, `Darwin.Read`, `Darwin.Exit`, `Darwin.Startup`, `Darwin.FileSum`, `Darwin.Write.*`) to ensure only Lean's core axioms (`propext`,
   `Classical.choice`, `Quot.sound`) are used and no `axiom` is declared. A declaration that is
   `private`, or whose name is not under `Darwin`, is not scanned itself: a `sorry` in it is caught
   only when a scanned declaration depends on it. It also checks the imports of loaded `A64.*`
