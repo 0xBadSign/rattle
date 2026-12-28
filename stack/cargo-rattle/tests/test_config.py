@@ -199,7 +199,7 @@ class ConfigTests(unittest.TestCase):
         self.config(self.dir, '[alias]\nb = ["toolchain", "default", "a&calc"]\n')
         err = self.run_in("b", code=1)[1]
         self.assertIn("cargo rattle toolchain ...", err)
-        self.assertNotIn("calc", err)
+        self.assertNotIn("&calc", err)  # with the `&`: the folder of the test has a random name, once "tmpcalcfqxq"
 
     def test_a_project_alias_is_held_to_its_rules_through_an_alias_of_yours(self):
         self.config(self.home, '[alias]\nt = "toolchain"\np = "publish --submit"\n')
