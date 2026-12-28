@@ -14,7 +14,9 @@ $ cargo rattle build            # build, with no proofs (also: check, clean)
 $ cargo rattle prove            # prove the package's contracts, with the compiler package's proof kit (Linux only)
 $ cargo rattle pack [FOLDER]    # make NAME-VERSION.zip; print its sha256
 $ cargo rattle add URL          # download, check sha256, write the dependency entry
-$ cargo rattle add NAME[@VERSION] # write the entry that the index has for a package
+$ cargo rattle add NAME[@VERSION]    # write the entry that the index has for a package
+$ cargo rattle add ADDRESS[@VERSION] # look up a package by its `from` address in the index
+$ cargo rattle audit [FOLDER]        # check locked packages against the index for yanks and hash drift
 $ cargo rattle remove NAME...    # take dependencies out of Rattle.json, as cargo remove does
 $ cargo rattle add --path DIR   # use a package's folder, in place of the entry of that name,
                                 # and add the folders that its `packages` name by path
@@ -658,7 +660,7 @@ sees whether the proof notices.
 ## Add
 
 `cargo rattle add` writes one entry into the `packages` of `Rattle.json` in the current
-folder (it makes the file if there is none). It takes either of two things.
+folder (it makes the file if there is none). It takes one of three things.
 
 - **A URL** (`https://` or `file:///`): it downloads the archive, takes its sha256, reads
   the manifest inside, and writes the entry for that package and version.
@@ -670,6 +672,13 @@ folder (it makes the file if there is none). It takes either of two things.
   package that the index lacks, a version it lacks, and a package with every version yanked
   are refused, and nothing is written. If the record has `requires`, a note names them and
   `cargo rattle update` adds what is missing.
+- **An address** from an index, `ADDRESS` or `ADDRESS@VERSION` (any argument with a `/`
+  that does not start with `https://` or `file:///`): for a remote index it looks up the
+  short name by `from` in `search.json` (and verifies that the version's own record carries
+  that `from`); for a folder index it reads the package files directly. If more than one
+  name has that address, none is added and they are listed. After a `moved` record,
+  `OLD_ADDRESS@VERSION` works on a folder index, while a remote index's `search.json` holds
+  only each package's newest `from`.
 
 ```console
 $ cargo rattle add flac_codec --index maraca
