@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Tests of how build_rattle.py builds libantt_facade.dylib. They need no Rattle compiler."""
+"""Tests of how build_rattle.py builds libantt_facade.dylib, and of its errors. They need no Rattle compiler."""
 
 import json
 import os
@@ -80,6 +80,22 @@ class Facade(unittest.TestCase):
                 made.append(out.read_bytes())
             self.assertFalse(os.fsencode(temp) in made[0], "the library names its folder")
             self.assertTrue(made[0] == made[1], "two folders gave two libraries: compare `otool -l` and `strings -a` of them")
+
+
+class OlderCompiler(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "the compiler is a shell script")
+    def test_a_compiler_that_takes_no_target_is_named_with_the_flag_that_helps(self):
+        with tempfile.TemporaryDirectory() as temp:
+            compiler = Path(temp) / "rattle"
+            compiler.write_text("#!/bin/sh\necho 'error: only `build` and `verdict` take an ARM64 `--target`' >&2\nexit 1\n", encoding="utf-8")
+            compiler.chmod(0o755)
+            command = [sys.executable, "-B", build.__file__, "check-crate", str(compiler), "library/core", str(Path(temp) / "out")]
+            run = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 1)
+            self.assertIn("--older-compiler", run.stderr)
+            self.assertNotIn("Traceback", run.stderr)
+            run = subprocess.run([*command, "--older-compiler"], capture_output=True, text=True)
+            self.assertIn("interface failed for library/core", run.stderr)
 
 
 if __name__ == "__main__":

@@ -23,7 +23,6 @@
   "//tests/programs/linux/unclaimed:unclaimed*": "the test makes Linux's own system calls, such as clock_nanosleep and sched_getattr",
   "//library/std/tests/system/dns:messages*": "the test names the loopback interface `lo`, and macOS calls it `lo0`",
   "//tests/library/io:many_readers*": "macOS has no limit on address space, so `ulimit -v` fails",
-  "//tests/library/io:extensions*": "the test expects Linux's device number for /dev/null",
   "//tests/library/paths:tree*": "the test creates a file whose name isn't UTF-8, which APFS refuses",
   "//tests/buffer_lists/offsets:offsets*": "macOS has no flags for one read or write, such as RWF_DSYNC",
   "//tests/library/pointers/heap:reclaimed*": "macOS has no limit on address space, so `ulimit -v` fails",

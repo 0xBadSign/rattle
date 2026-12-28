@@ -7651,7 +7651,8 @@ class Build:
             if crate.package.source != "path":
                 continue
             file = self.out / (name + ".lints")
-            key = self.key([name], ["lint"])
+            # the target's flags are in the key, since they choose the files and the `cfg` that the warnings are about
+            key = self.key([name], ["lint"] + self.target_flags())
             kept = read_regular(file, _LINTS_MOST) if self.is_fresh(file.name, key, [file]) else None
             denied = False
             if kept is not None:
@@ -7659,15 +7660,18 @@ class Build:
             else:
                 status, _, said = self.run(
                     [str(self.compiler.exe), "lint", "--crate-name", name]
-                    # the step reads the text alone, and takes an ARM64 target only for the steps that make code
-                    + ([] if self.compiler.system == "macOS" else self.target_flags())
-                    + self.project.feature_flags([name]) + ["--output", self.path(file), self.path(crate.root)])
+                    + self.target_flags() + self.project.feature_flags([name])
+                    + ["--output", self.path(file), self.path(crate.root)])
                 denied = any(m.group(1) == "error" for m in _LINT.finditer(said))
                 if status == 0:
                     self.remember(file.name, key, [file])
                 elif not denied:  # an older compiler, or a file that it cannot read: the crate itself checks
                     print("note: `rattle lint` could not run on `%s`, so none of its warnings are shown: %s"
                           % (name, (said.strip().splitlines() or ["it said nothing"])[0]), file=sys.stderr)
+                    # `lint` of a compiler from before this one takes no ARM64 `--target`, and `deny` has to look.
+                    if wanted == "deny" and self.compiler.foreign:
+                        print("error: `--warnings deny` can't tell whether `%s` has a warning" % name, file=sys.stderr)
+                        ok = False
                     continue
             found += sum(m.group(1) == "warning" for m in _LINT.finditer(said))
             if denied or wanted == "deny" or not self.quiet:

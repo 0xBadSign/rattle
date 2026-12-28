@@ -100,7 +100,7 @@ def script_steps():
         PY + ["-m", "unittest", "discover", "-s", "tools/contracts", "-p", "test_*.py"])
     add("tests-packages", "scripts", "unit tests of the package runner and the weekly summary",
         PY + ["-m", "unittest", "discover", "-s", "tools/packages", "-p", "test_*.py"])
-    add("tests-library", "scripts", "unit tests of the comparison with Rust's library", PY + ["-m", "unittest", "discover", "-s", "tools/library", "-p", "test_*.py"])
+    add("tests-library", "scripts", "unit tests of the comparison with Rust's library, and the names that std uses inside", PY + ["-m", "unittest", "discover", "-s", "tools/library", "-p", "test_*.py"])
     add("tests-bazel-words", "scripts", "unit tests of the words that Starlark and Python read alike",
         PY + ["-m", "unittest", "discover", "-s", "rattle/bazel", "-p", "test_*.py"])
     add("tests-cargo-rattle", "scripts", "unit tests of cargo-rattle",

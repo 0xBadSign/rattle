@@ -52,6 +52,12 @@ reproducibility for that configuration. It cannot establish compiler correctness
 Use a fresh worktree for independent builds since the builder shares a Cargo
 workspace and the generated logic tables within one checkout.
 
+To build with a `rattle` from before this tree, use `build_rattle.py build-rattle
+RATTLE FOLDER --older-compiler`. Such a compiler takes no `--target arm64-macos`
+where it reads source, so what it makes has Linux's error numbers in its own
+messages, and other bytes than the compiler that CI makes. Let the result build
+the tree once more to get those.
+
 `check_native.py` checks that `--print compiler-path` resolves a symlink to
 the compiler. To run the separate [refusal tests](../../tests/unproved/refusals.sh),
 put GNU `realpath` on `PATH`. They use `realpath -s`, which macOS lacks.
@@ -93,9 +99,14 @@ build/hello
 ```
 
 Use the whole-program `build` command above for ARM64. The low-level
-`object`, `imports` and `link` commands implement the x86-64 pipeline. In this
-revision they can accept an ARM64 target and emit the wrong format. A separate
-driver change rejects those requests and checks the target of `arm64-link`.
+`object`, `imports` and `link` commands implement the x86-64 pipeline, and
+refuse an ARM64 target. `arm64-link` makes an ARM64 program: for Linux with
+`--target aarch64-linux`, and for macOS with `arm64-macos`, but also with
+`x86_64-linux` or no `--target`. It refuses `x86_64-windows`. Give each step of
+one program the same `--target`. `build` refuses a crate that is already built
+for another target; [REFERENCE.md](../../docs/REFERENCE.md) has the exceptions.
+A file of MIR doesn't say which target it was made for, so `arm64-link` takes a
+mix in silence, and the program then has the values of both.
 
 ## The stack of a function that C calls
 
@@ -129,7 +140,17 @@ allows what that system's `pthread_getspecific`, `pthread_setspecific` and `mmap
 
 ## Numbers that Linux and Darwin give differently
 
-A program for this port is written for Linux: it calls `std::os::linux`, with Linux's numbers, structures and error
+Built with `--unproved`, a program has macOS's numbers where Rust's `std` has them: in `raw_os_error`, `custom_flags`,
+`ExitStatusExt`, `dev` and `rdev`. `cfg` and `std::env::consts` say macOS too, so a program or a crate such as `libc` that
+picks a number by them is right for all that Rust's `std` has too. What only Rattle's `std` has, such as `std::os::linux`,
+`os::unproved` and `io::Errno`, takes Linux's numbers. [NUMBERS.md](NUMBERS.md) lists the places that are known.
+
+A program built with `--unproved` has macOS's numbers: `raw_os_error()` is 63 for a name that is too long, and `consts::OS`
+is "macos". A program with a proof is made with the `std` that is proved, x86-64 Linux's: there they are 36 and "linux".
+Proving `std` for macOS would end this, and is a project of its own. No contract of `std` says anything about a program that is
+built with `--unproved` for a Mac.
+
+Below that edge, `std` and `std::os::linux` have Linux's numbers, structures and error
 numbers. `rattle/compiler/backend/arm64/src/runtime.rt` turns each call into Darwin's, and `darwin.rt` lists which
 call becomes which import of `libSystem`. Each row says the Linux value, the Darwin value and where the change is
 made. "Not reachable" means that the call has no entry in `lookup_syscall`, so it answers ENOSYS and no number
@@ -142,14 +163,14 @@ except where a test is named. On a Mac, `python3 rattle/bootstrap/macos/check_na
 | `lseek` origin SET, CUR, END | 0, 1, 2 | 0, 1, 2 | none needed |
 | `lseek` origin DATA, HOLE | 3, 4 | 4, 3 | `CallKind::Lseek`, from `darwin_value(Whence)`. Test `seek_data_and_seek_hole_change_places`, and `tests/syscall_verify` on a Mac |
 | Signal number of `kill` | BUS 7, USR1 10, USR2 12, STKFLT 16, CHLD 17, CONT 18, STOP 19, TSTP 20, URG 23, IO 29, PWR 30, SYS 31 | BUS 10, USR1 30, USR2 31, (none), CHLD 20, CONT 19, STOP 17, TSTP 18, URG 16, IO 23, (none), SYS 12 | `CallKind::Kill`, from `darwin_value(Signal)`. STKFLT and PWR give EINVAL. 1 to 6, 8, 9, 11, 13 to 15, 21, 22, 24 to 28 are the same |
-| Signal number in the word of `wait4` | as above | as above | `CallKind::Wait4`, from `darwin_value(WaitSignal)`, the row above read backwards. Darwin's EMT 7 and INFO 29 become 64, which has no name. The rest of the word is the same. Test `a_signal_that_wait4_gives_keeps_its_name_too`, and `tests/process` on a Mac |
+| Signal number in the word of `wait4` | as above | as above | `CallKind::Wait4`, from `darwin_value(WaitSignal)`, the row above read backwards. Linux has no EMT and INFO, so they become their own number plus 64, 71 and 93, which is no signal of Linux. The rest of the word is the same. Test `a_signal_that_wait4_gives_keeps_its_name_too`, and `tests/process` on a Mac |
 | `wait4` options | NOHANG 1, UNTRACED 2, CONTINUED 8 | 1, 2, 0x10 | 1 and 2 pass, and the word may be null. Any other option, and a buffer for what the child used, give ENOSYS |
 | `rt_sigaction` | the default action is 32 zero bytes | | Only what `Command` uses: the default action. With no new one and no old one it answers as Linux does. Anything else gives ENOSYS |
 | `rt_sigprocmask` | BLOCK 0, UNBLOCK 1, SETMASK 2, a mask of 64 signals | BLOCK 1, UNBLOCK 2, SETMASK 3, a mask of 32 | `CallKind::Sigprocmask`, each bit moved by `translate_mask`, from `darwin_value(Signal)` on the way in and `darwin_value(WaitSignal)` for the old mask. A signal that the other system lacks is dropped: STKFLT, PWR and the real-time signals, EMT and INFO. The mask is the thread's, through `pthread_sigmask`. Test `a_signal_mask_is_translated_on_the_way_in_and_on_the_way_out`, and `tests/process/src/calls.rt` on a Mac |
 | `close_range` | CLOEXEC 4 | (no such call) | `CallKind::CloseRange` sets FD_CLOEXEC on each open descriptor in the range, from the kernel's list (`proc_pidinfo`). Other flags give ENOSYS. Where a sandbox refuses the list (EPERM), `Command` marks 3 to 4095 |
 | Clock of `clock_gettime` | REALTIME 0, MONOTONIC 1, PROCESS_CPUTIME_ID 2, THREAD_CPUTIME_ID 3, MONOTONIC_RAW 4, REALTIME_COARSE 5, MONOTONIC_COARSE 6, BOOTTIME 7 | 0, 6, 12, 16, 4, 0, 6, 6 | `CallKind::Clock`, from `darwin_value(Clock)`. A Linux clock of 8 or more gives EINVAL, since Darwin's 8 is another clock |
-| Error numbers | Linux's | Darwin's 1 to 107 | `map_errno` and `LINUX_ERRORS`, in `runtime.rt`. All 107 were compared by name; 18 Darwin errors have no Linux name and become the nearest (EPROCLIM to EAGAIN, EFTYPE to EINVAL, ENOATTR to ENODATA, ENOPOLICY to ENOSYS, and so on). Only this direction exists: no call takes an error number as an argument. SO_ERROR is mapped the same way |
-| `open` flags | CREAT 0x40, EXCL 0x80, NOCTTY 0x100, TRUNC 0x200, APPEND 0x400, NONBLOCK 0x800, DSYNC 0x1000, DIRECTORY 0x10000, NOFOLLOW 0x20000, CLOEXEC 0x80000, SYNC 0x101000 | CREAT 0x200, EXCL 0x800, NOCTTY 0x20000, TRUNC 0x400, APPEND 0x8, NONBLOCK 0x4, DSYNC 0x400000, DIRECTORY 0x100000, NOFOLLOW 0x100, CLOEXEC 0x1000000, SYNC 0x80 | `emit_openat_body`. Access mode 0, 1, 2 is the same. A flag that Darwin has no use for (PATH, TMPFILE, NOATIME, DIRECT, ASYNC) is dropped without a word, and TMPFILE's directory bit then opens a directory |
+| Error numbers | Linux's | Darwin's 1 to 107 | `map_errno`, from the table in `library/std/src/os/darwin.rt`, which the backend compiles too. All 107 were compared by name. An error that Linux has too under another number keeps Linux's number; EOPNOTSUPP 102 and ENOTSUP 45 are both 95 there. The 19 that Linux has no name for (67, 72 to 76, 79 to 83, 85 to 88, 93, 103, 106 and 107) become their own number plus 1024, `ONLY_DARWINS`. These numbers may still change before 1.0. Only this direction exists: no call takes an error number as an argument. SO_ERROR is mapped the same way |
+| `open` flags | CREAT 0x40, EXCL 0x80, NOCTTY 0x100, TRUNC 0x200, APPEND 0x400, NONBLOCK 0x800, DSYNC 0x1000, DIRECTORY 0x10000, NOFOLLOW 0x20000, CLOEXEC 0x80000, SYNC 0x101000 | CREAT 0x200, EXCL 0x800, NOCTTY 0x20000, TRUNC 0x400, APPEND 0x8, NONBLOCK 0x4, DSYNC 0x400000, DIRECTORY 0x100000, NOFOLLOW 0x100, CLOEXEC 0x1000000, SYNC 0x80 | `emit_openat_body`, from `OPEN_FLAGS` in the same file. Access mode 0, 1, 2 is the same. A flag that Darwin has no use for (PATH, TMPFILE, NOATIME, DIRECT, ASYNC) is dropped without a word, and TMPFILE's directory bit then opens a directory |
 | `fcntl` | DUPFD 0, GETFD 1, SETFD 2, GETFL 3, DUPFD_CLOEXEC 1030 | 0, 1, 2, 3, 67 | One name for each (`fcntl_dupfd_cloexec`, ...). The flags that GETFL gives are turned back to Linux's. SETFL has no name: not reachable |
 | Record locks of `fcntl` | GETLK 5, SETLK 6, SETLKW 7, OFD_GETLK 36, OFD_SETLK 37, OFD_SETLKW 38. RDLCK 0, WRLCK 1, UNLCK 2 | 7, 8, 9, 92, 90, 91. RDLCK 1, WRLCK 3, UNLCK 2 | `CallKind::RecordLock`, one name for each (`fcntl_ofd_setlk`, ...). `emit_record_lock` moves the fields of `struct flock`, and back for GETLK if a lock is in the way. An unknown kind or whence, and a process number with an OFD lock, reach Darwin as the kind 0, so that it gives EINVAL, and still EBADF first. OFD_GETLK with UNLCK gives EINVAL too: Linux tells the file's own locks then, and Darwin another's. Test `tests/record_locks` on a Mac, with a second process. Darwin itself differs in four things that stay, seen on macOS 26.5.2: `flock` and these locks are in each other's way, also on one descriptor, so a program that has `flock` on a file and waits for a record lock of it waits for ever, where Linux keeps the two apart; a pipe or a socket gives EBADF; a range before the start of the file, given from its end, is not refused while the file has no lock; and GETLK gives the length of a lock that ends at the last offset, where Linux gives 0 |
 | `AT_FDCWD`, `AT_REMOVEDIR`, `AT_SYMLINK_NOFOLLOW`, `AT_SYMLINK_FOLLOW` | -100, 0x200, 0x100, 0x400 | -2, 0x80, 0x20, 0x40 | `fix_dirfd`, `Unlinkat`, `Newfstatat`, `Linkat`, `Utimensat`. `AT_EMPTY_PATH` (0x1000) has no Darwin flag: 0x1000 is unassigned in Darwin's public `AT_` block, between `AT_SYMLINK_NOFOLLOW_ANY` 0x800 and `AT_RESOLVE_BENEATH` 0x2000. For `Utimensat` the flag alone does not decide where the call goes: the pathname does. A pathname with something in it is resolved, flag or no flag. An empty one with the flag reaches the descriptor's own file through `futimens`, or, beside `AT_FDCWD`, the working directory -- which Darwin's `namei` cannot be asked for by an empty name, so it is spelled `.`, as this tree's Windows port spells it in `library/std/src/os/windows/files/control.rt`. An empty one without the flag answers ENOENT, made here and before the descriptor is read, since Linux raises it in `do_getname` before the descriptor is looked at at all, while Darwin's `nameiat` reads the descriptor first and would say ENOTDIR or EBADF. `Newfstatat` and `statx` decide the same way, through `fstat`, but leave an empty name without the flag to Darwin. `Utimensat` also refuses a flag that is neither of the two Linux allows, and refuses it before the path is resolved, where Darwin drops it without a word. Test `tests/syscall_verify` on a Mac |

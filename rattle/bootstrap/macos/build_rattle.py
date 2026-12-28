@@ -31,10 +31,15 @@ sys.path.insert(0, str(MACOS_DIR))
 import generate_sources as gs  # noqa: E402
 
 LIBRARY_CRATES = "core,os,access,heap,global,alloc,std"
+TARGET = "arm64-macos"
 
 
 def crate_name(crate: str) -> str:
     return re.split(r"[/:]", crate)[-1]
+
+
+class OlderCompiler(RuntimeError):
+    pass
 
 
 def run_step(
@@ -58,7 +63,7 @@ def run_step(
         str(out_file),
     ]
     if crate == "compiler/cli":
-        cmd += ["--env", "cli/RATTLE_HOST_TARGET=arm64-macos"]
+        cmd += ["--env", f"cli/RATTLE_HOST_TARGET={TARGET}"]
     if deps is not None:
         for d in deps:
             dn = crate_name(d)
@@ -71,6 +76,11 @@ def run_step(
     cmd += extra_args
     res = subprocess.run(cmd, cwd=RATTLE_DIR, capture_output=True, text=True)
     if res.returncode != 0:
+        if "--target" in extra_args and "take an ARM64 `--target`" in res.stderr:
+            raise OlderCompiler(
+                f"{compiler} is from before this tree: its `{step}` takes no `--target {TARGET}`. "
+                "`build-rattle` and `check-crate` build with it if you add `--older-compiler`."
+            )
         raise RuntimeError(
             f"{step} failed for {crate} (rc={res.returncode}):\n"
             f"CMD: {' '.join(cmd)}\n"
@@ -86,12 +96,18 @@ def compile_graph(
     jobs: int = 8,
     skip_existing: bool = False,
     source_root: Callable[[str], Path] = gs.crate_root,
+    target: str | None = TARGET,
 ) -> list[str]:
-    """Compile interface, codegen-interface, and mir for `target_crate` and all its deps."""
+    """Compile interface, codegen-interface, and mir for `target_crate` and all its deps.
+
+    `target` is None for a compiler that is older than this tree: it takes an ARM64 `--target` for no step that reads source.
+    What it makes has x86-64 Linux's numbers in `std`, and only its error messages show them.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     crates = gs.all_crates(target_crate)
     dep_map = {c: gs.deps_of(c) for c in crates}
     root_map = {c: str(source_root(c)) for c in crates}
+    flags = ["--target", target] if target else []
 
     # Build interfaces in topological waves (so every crate's deps finish before it starts)
     done_iface: set[str] = set()
@@ -112,7 +128,7 @@ def compile_graph(
                 out_dir,
                 c,
                 "interface",
-                ["--codegen-output", str(ciface), root_map[c]],
+                [*flags, "--codegen-output", str(ciface), root_map[c]],
                 dep_map[c],
             )
             return c
@@ -122,7 +138,7 @@ def compile_graph(
             mir_file = out_dir / f"{cname}.mir"
             if skip_existing and mir_file.exists():
                 return c
-            run_step(compiler, out_dir, c, "mir", [root_map[c]], dep_map[c])
+            run_step(compiler, out_dir, c, "mir", [*flags, root_map[c]], dep_map[c])
             return c
 
         wave = 0
@@ -314,7 +330,7 @@ def link_stage(
     main_crate: str,
     out_bin: Path,
     foreign_dylib: str | None = None,
-    target: str = "arm64-macos",
+    target: str = TARGET,
 ) -> Path:
     mir_files = [str(stage_dir / f"{crate_name(c)}.mir") for c in crates]
     cmd = [
@@ -359,8 +375,9 @@ def build_rattle_stage(
     jobs: int,
     dylib_source: Path | None = None,
     skip_existing: bool = False,
+    target: str | None = TARGET,
 ) -> tuple[Path, Path]:
-    crates = compile_graph(compiler, "compiler/cli/rattle", stage_dir, jobs=jobs, skip_existing=skip_existing)
+    crates = compile_graph(compiler, "compiler/cli/rattle", stage_dir, jobs=jobs, skip_existing=skip_existing, target=target)
 
     # Generate antt.shims from compiler/antt
     antt_deps = gs.deps_of("compiler/antt")
@@ -369,7 +386,7 @@ def build_rattle_stage(
         stage_dir,
         "compiler/antt",
         "shims",
-        [str(gs.crate_root("compiler/antt"))],
+        [*(["--target", target] if target else []), str(gs.crate_root("compiler/antt"))],
         antt_deps,
     )
     print(f"[shims] generated {shims_file} ({shims_file.stat().st_size:,} bytes)", flush=True)
@@ -409,6 +426,9 @@ def main() -> None:
     p_stage.add_argument("-j", "--jobs", type=int, default=8)
     p_stage.add_argument("--dylib", type=Path, default=None)
     p_stage.add_argument("--skip-existing", action="store_true")
+    for p in (p_check, p_stage):
+        p.add_argument("--older-compiler", action="store_true",
+                       help="COMPILER is from before `interface` took `--target arm64-macos`, so leave that out")
 
     p_facade = sub.add_parser("facade", help="Build only libantt_facade.dylib from an antt.shims file")
     p_facade.add_argument("shims", type=Path)
@@ -430,6 +450,7 @@ def main() -> None:
             args.out_dir.resolve(),
             jobs=args.jobs,
             skip_existing=args.skip_existing,
+            target=None if args.older_compiler else TARGET,
         )
     elif args.cmd == "build-rattle":
         build_rattle_stage(
@@ -438,6 +459,7 @@ def main() -> None:
             jobs=args.jobs,
             dylib_source=args.dylib.resolve() if args.dylib else None,
             skip_existing=args.skip_existing,
+            target=None if args.older_compiler else TARGET,
         )
     elif args.cmd == "facade":
         build_facade_dylib(args.shims.resolve(), args.out_dylib.resolve())
@@ -486,4 +508,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except OlderCompiler as error:
+        sys.exit(f"error: {error}")

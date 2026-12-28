@@ -25,6 +25,7 @@ use crate::darwin::{
     LIBSYSTEM_IMPORTS, MOST_BUFFERS, MOST_BYTES, NO_SUCH_NUMBER,
 };
 use crate::linux_runtime::emit_spawn_dynamic;
+use crate::numbers::*;
 use crate::runtime::{
     emit_create_locals_key, emit_export_trampoline, emit_foreign_adapter, emit_forget_locals, emit_import_pointer,
     emit_limit, emit_limit_in_stack, emit_offer_limit, emit_syscall, emit_take_limit, foreign_adapter_frame, MOVED_BYTES,
@@ -259,8 +260,8 @@ fn a_signal_that_wait4_gives_keeps_its_name_too() {
     }
     assert_eq!(darwin_value(Translated::WaitSignal, 0), 0);
     // Linux's 7 is SIGBUS and its 29 SIGIO.
-    assert_eq!(darwin_value(Translated::WaitSignal, 7), NO_SUCH_NUMBER); // SIGEMT
-    assert_eq!(darwin_value(Translated::WaitSignal, 29), NO_SUCH_NUMBER); // SIGINFO
+    assert_eq!(darwin_value(Translated::WaitSignal, 7), 71); // SIGEMT
+    assert_eq!(darwin_value(Translated::WaitSignal, 29), 93); // SIGINFO
 }
 
 /// The calls that tell or set the time. Darwin numbers its clocks otherwise, its timeval is not
@@ -1847,4 +1848,77 @@ fn only_a_constant_with_one_pointer_is_a_function_pointer() {
     assert!(found(&[pointer(), Constant::Static(id, 0)]).is_none());
     assert!(found(&[unit()]).is_none());
     assert!(only_function(&Constant::Aggregate(Ty::Unit, 0, Constants::from_bytes(&[1, 2]))).is_none());
+}
+
+/// Every number of 17 bits, of both signs, and the ends and each power of two of the rest.
+fn numbers_to_try() -> Vec<i32> {
+    let mut numbers = Vec::new();
+    for number in -65536..65536 { numbers.push(number); }
+    for bit in 16..32 {
+        let power = (1u32 << bit).cast_signed();
+        for number in [power.wrapping_sub(1), power, power.wrapping_add(1), power.wrapping_neg()] { numbers.push(number); }
+    }
+    numbers
+}
+
+#[test]
+fn std_gets_back_each_error_of_macos_and_only_those() {
+    let mut given = HashSet::new();
+    for darwin in 1..LAST_ERROR + 1 {
+        let linux = linux_error(darwin) as i32;
+        // Linux has one number for ENOTSUP (45) and EOPNOTSUPP (102).
+        assert_eq!(given.insert(linux), darwin != 102);
+        assert_eq!(darwin_error(linux), Some(if darwin == 102 { 45 } else { darwin as i32 }));
+    }
+    assert_eq!((1..LAST_ERROR + 1).filter(|darwin| linux_error(*darwin) > ONLY_DARWINS).count(), 19);
+    for number in numbers_to_try() {
+        // The runtime gives a number that macOS has no name for yet as one above those of its last error.
+        let is_later = number > (ONLY_DARWINS + LAST_ERROR) as i32;
+        assert_eq!(darwin_error(number).is_some(), is_later || given.contains(&number));
+        if is_later { assert_eq!(linux_error(darwin_error(number).unwrap() as u32), number as u32); }
+        let is_error = number > 0 && number <= LAST_ERROR as i32;
+        match named_in_linux(number) {
+            Some(linux) => assert!(is_error && linux < 134 && linux_error(number as u32) == linux as u32),
+            None => assert!(!is_error || linux_error(number as u32) == number as u32 + ONLY_DARWINS),
+        }
+        if number > LAST_ERROR as i32 { assert_eq!(linux_error(number as u32), number as u32 + ONLY_DARWINS); }
+    }
+}
+
+#[test]
+fn a_wait_word_is_macos_own_again() {
+    for linux in 0..256 { assert!(darwin_signal(linux) <= NO_SIGNAL || linux > NO_SIGNAL); }
+    for darwin in 1..32 { assert_eq!(signal_of_child(linux_signal(darwin)), darwin); }
+    for word in 0..0x2_0000 {
+        let now = darwin_wait_word(word);
+        let (low, high) = (word & 0x7f, word >> 8 & 0xff);
+        if word == 0xffff {
+            assert_eq!(now, 0x137f);
+        } else if low == 0 {
+            assert_eq!(now, word);
+        } else if low == 0x7f {
+            assert_eq!(now, word & !0xff00 | (signal_of_child(high as u32) as i32) << 8);
+        } else {
+            assert_eq!(now, word & !0x7f | signal_of_child(low as u32) as i32);
+        }
+    }
+}
+
+#[test]
+fn the_open_flags_come_back() {
+    // Each choice of the flags that both have, with each access mode.
+    for chosen in 0..1u32 << 11 {
+        let (mut linux, mut darwin) = (0, 0);
+        for (i, (theirs, ours)) in OPEN_FLAGS.into_iter().enumerate() {
+            if chosen >> i & 1 == 1 { linux |= theirs; darwin |= ours; }
+        }
+        for mode in 0..4 { assert_eq!(linux_open_flags(darwin | mode), Some(linux)); }
+    }
+    let mut all: u32 = 3;
+    for (_, darwin) in OPEN_FLAGS { assert_eq!(all & darwin, 0); all |= darwin; }
+    // Any other bit is refused, alone and beside all the others.
+    for bit in 0..32 {
+        let flag = 1u32 << bit;
+        if all & flag == 0 { assert!(linux_open_flags(flag).is_none() && linux_open_flags(all | flag).is_none()); }
+    }
 }
