@@ -606,8 +606,9 @@ The logic has two: `Prim.Axiom.lem` (excluded middle) and `Prim.Axiom.ac` (choic
 Each must be a list of names the logic knows, with no duplicates. If crate C depends on crate D that
 lists an axiom, C must also list it (as Bazel's `proofs.bzl` requires). `prove` passes each axiom as
 `--axiom NAME` to the compiler steps and copies any `NAME.verdict.axioms` sidecar beside the proved
-program. A verdict that accepted an axiom is `proved-up-to` in `status`,
-never plain `proved`. The `prove-finished` JSON line has `"axioms"` when any were accepted.
+program. A listed axiom counts as accepted even if no proof in the crate uses it: a verdict that
+accepted an axiom is `proved-up-to` in `status`, never plain `proved`, and the `prove-finished` JSON
+line has `"axioms"` whenever any were listed.
 Programs that call foreign code, and Windows (nothing models it), are refused too. A crate of the library other
 than `core`, `os`, `access`, `global`, `alloc`, `heap` and `std` is not in the kit.
 

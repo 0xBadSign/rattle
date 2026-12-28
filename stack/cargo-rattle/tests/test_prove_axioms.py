@@ -157,6 +157,23 @@ class AxiomPropagation(ProveBase):
         self.prove_refused(pkg, "the crate `app` needs `lib`, which accepts `Prim.Axiom.ac`")
         self.assertEqual(self.exec.calls, [])
 
+    def test_transitive_dep_direct_check_on_top_crate(self):
+        """Calling _axioms_problem directly on `app` catches an axiom from transitive dep `base`."""
+        pkg = self.package(self.work / "p", {
+            "base": ("lib", ["std"], {}),
+            "mid": ("lib", ["base"], {}),
+            "app": ("bin", ["mid"], {}),
+        })
+        data = json.loads((pkg / "Rattle.json").read_text(encoding="utf-8"))
+        data["crates"]["base"]["axioms"] = ["Prim.Axiom.lem"]
+        write(pkg / "Rattle.json", json.dumps(data))
+        project = cargo_rattle.load_project(
+            cargo_rattle.argparse.Namespace(manifest_path=str(pkg / "Rattle.json"))
+        )
+        problem = cargo_rattle._axioms_problem(project.crates, "app")
+        self.assertIsNotNone(problem)
+        self.assertIn("the crate `app` needs `base`, which accepts `Prim.Axiom.lem`", problem)
+
     def test_propagation_ok_when_parent_lists_it(self):
         pkg = self.package(self.work / "p", {
             "lib": ("lib", ["std"], {}),
@@ -382,8 +399,20 @@ class AxiomSidecar(ProveBase):
 class AxiomStatus(ProveBase):
     """Status and status --json mark functions proved-up-to, include axiom in up_to."""
 
+    PURE_APP = (
+        "#[total]\n"
+        "fn answer() -> u8\n"
+        "    ensures { result \u2261 1 }\n"
+        "{\n"
+        "    1\n"
+        "}\n"
+        "fn main() {\n"
+        "    let _ = answer();\n"
+        "}\n"
+    )
+
     def test_status_shows_proved_up_to(self):
-        from test_status import Writer, write_package, APP
+        from test_status import Writer, write_package
         folder = self.work / "pkg"
         folder.mkdir()
         self.exec = Writer()
@@ -391,24 +420,24 @@ class AxiomStatus(ProveBase):
         patcher.start()
         self.addCleanup(patcher.stop)
         write_package(folder, {"app": {"path": ".", "deps": ["std"], "axioms": ["Prim.Axiom.lem"]}},
-                      {"src/main.rt": APP})
+                      {"src/main.rt": self.PURE_APP})
         code, _, err = self.prove(folder)
         self.assertEqual(code, 0, err)
         code, out, err = run_cargo_rattle("status", "--manifest-path", str(folder / "Rattle.json"),
                                           "--compiler", str(self.compiler), "--json")
         self.assertEqual(code, 0, err)
         report = json.loads(out)
+        self.assertEqual(report["assumptions"], [])
         self.assertEqual(report["summary"]["proved"], 0)
-        self.assertGreater(report["summary"]["proved-up-to"], 0)
-        for c in report["crates"]:
-            for f in c["functions"]:
-                if f["state"] == "proved-up-to":
-                    self.assertIn("Prim.Axiom.lem", f["up_to"])
+        self.assertEqual(report["summary"]["proved-up-to"], 1)
+        answer_fn = next(f for c in report["crates"] for f in c["functions"] if f["name"] == "app::answer")
+        self.assertEqual(answer_fn["state"], "proved-up-to")
+        self.assertEqual(answer_fn["up_to"], ["Prim.Axiom.lem"])
         self.assertIn("axioms", report)
         self.assertIn("Prim.Axiom.lem", [a["name"] for a in report["axioms"]])
 
     def test_status_text_and_lines_name_axioms(self):
-        from test_status import Writer, write_package, APP
+        from test_status import Writer, write_package
         folder = self.work / "pkg"
         folder.mkdir()
         self.exec = Writer()
@@ -416,13 +445,14 @@ class AxiomStatus(ProveBase):
         patcher.start()
         self.addCleanup(patcher.stop)
         write_package(folder, {"app": {"path": ".", "deps": ["std"], "axioms": ["Prim.Axiom.lem"]}},
-                      {"src/main.rt": APP})
+                      {"src/main.rt": self.PURE_APP})
         code, _, err = self.prove(folder)
         self.assertEqual(code, 0, err)
         code, out, err = run_cargo_rattle("status", "--manifest-path", str(folder / "Rattle.json"),
                                           "--compiler", str(self.compiler))
         self.assertEqual(code, 0, err)
-        self.assertIn("Prim.Axiom.lem", out)
+        self.assertIn("proved-up-to", out)
+        self.assertIn("up to Prim.Axiom.lem", out)
         self.assertIn("accepted logic axioms", out)
 
     def test_status_blocks_on_missing_dep_axiom(self):
