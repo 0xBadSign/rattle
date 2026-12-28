@@ -44,8 +44,10 @@ An unchanged signal can refuse an edit even when there are no patches.
 The host reconciles the live field with its rendered default, skips
 matching values to keep the caret, and lets the IME finish composing
 before replacing a draft. A refused radio edit restores the group's
-choice over the whole form, or the whole tree for a radio in no form.
-Ordinary inputs keep their existing behavior.
+choice wherever its radios are: the whole tree is searched, and a radio
+counts when it has the same form owner and name, so one in another
+fieldset and one that a `form` attribute attaches from outside the form
+are both restored. Ordinary inputs keep their existing behavior.
 
 ## Where the work happens
 

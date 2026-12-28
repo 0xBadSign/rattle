@@ -465,9 +465,29 @@ function controlled_profile(host, wasm) {
         ]]),
         ui_event: () => put([false, false, []]),
     });
-    const [before, after] = host.firstChild.elements;
+    // `form.elements` holds the fieldsets too, so take the radios themselves.
+    const [before, after] = host.firstChild.querySelectorAll('input[type="radio"]');
     after.click();
     check(!after.checked && before.checked, "a refused radio edit restored the whole group");
+    stop();
+
+    // A radio can belong to a form from outside it (`form="f"`), and a browser
+    // unchecks it with the rest of the group. The restored choice sits there.
+    stop = mount(host, {
+        memory, ui_bytes: () => 0, ui_stop() {},
+        ui_start: () => put(["form", {id: "f"}, [["input", {...radio, value: "inside"}, []]]]),
+        ui_event: () => put([false, false, []]),
+    });
+    const group = host.firstChild;
+    const outside = document.createElement("input");
+    for (const [name, value] of Object.entries({"data-ui-field": "", type: "radio",
+                                               name: "group", value: "outside", checked: "", form: "f"})) {
+        outside.setAttribute(name, value);
+    }
+    host.appendChild(outside);
+    check(outside.form === group && outside.checked, "the radio outside the form is in its group");
+    group.firstChild.click();
+    check(!group.firstChild.checked && outside.checked, "a refused radio edit restored the outer radio");
     stop();
 }
 
