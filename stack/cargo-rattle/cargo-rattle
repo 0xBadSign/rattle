@@ -675,12 +675,25 @@ def add_from_index(args):
     """`add NAME` and `add NAME@VERSION`: the entry is the index's record of the version,
     the newest one that is not yanked when none is named. The url and sha256 are the
     record's, so nothing is downloaded; `vendor` and the build check the archive against
-    that sha256."""
+    that sha256.
+
+    An argument that is neither a name nor a URL, but has a `/`, is a package ADDRESS
+    (rfcs/0000-package-index.md, line 70): the index is searched for the package that keeps
+    that address, and `add` then runs for its short name. search.json for a remote index is
+    not trusted, so the record itself is checked to carry that `from` before anything is
+    written."""
     name, at, wanted = args.url.partition("@")
-    if not _INDEX_NAME.fullmatch(name) or (at and not _VERS.fullmatch(wanted)):
-        die("add takes the archive's URL (https:// or file:///), or a package name from "
-            "the index, like `tiny` or `tiny@0.1.0`, not %r" % args.url)
-    file = read_package(IndexSource(args.index), name)
+    index = IndexSource(args.index)
+    if _INDEX_NAME.fullmatch(name) and (not at or _VERS.fullmatch(wanted)):
+        address = None
+    elif (not at or _VERS.fullmatch(wanted)) and address_problem(name) is None:
+        address = name
+        name = _address_name(index, address, wanted)
+    else:
+        die("add takes the archive's URL (https:// or file:///), a package name from "
+            "the index, like `tiny` or `tiny@0.1.0`, or an address like "
+            "`github.com/someone/tiny`, not %r" % args.url)
+    file = read_package(index, name)
     if file is None:
         raise Refusal("add-unknown", "the index has no package %s (`cargo rattle search` "
                       "looks for one)" % q(name))
@@ -700,6 +713,13 @@ def add_from_index(args):
             raise Refusal("add-yanked", "every version of %s is yanked or unreadable; name "
                           "one with %s@VERSION if you must" % (name, name))
         record = _release(file, max(usable, key=_number))
+    # The record that is added has to carry the address that found it, when there is one.
+    if address is not None:
+        if type(record) is not dict or record.get("from") != address:
+            vers = record.get("vers") if type(record) is dict else None
+            raise Refusal("add-unknown", "the index lists no package whose %s %s record is at "
+                          "the address %s, though the index points there"
+                          % (name, q(vers), q(address, 100)))
     entry = _record_entry(record, name)
     requires = _record_requires(record, name)
     old = write_program_entry(name, entry)
@@ -6389,6 +6409,44 @@ def _usable(file, vers):
         and _release(file, vers) is not None and vers not in file.yanked
 
 
+def _address_name(index, addr, wanted):
+    """The short name of the package that the index keeps at package address `addr`, for
+    `cargo rattle add ADDRESS` (rfcs/0000-package-index.md, line 70), or a Refusal that says
+    why there is none. `wanted` is the version the caller named with `@VERSION` (or "").
+
+    A local folder index is read package file by package file; a remote index is read through
+    `search.json` (`read_listing`), whose `from` is only a lead -- the record itself is checked
+    in `add_from_index` before anything is written. `wanted`, when given, is resolved against
+    the chosen version's own `from`, so a package that moved keeps working under the address a
+    version before its `moved` record carried."""
+    matches = []
+    if index.local:
+        for name in index.names() or []:
+            file = read_package(index, name)
+            if file is None:
+                continue
+            if wanted:
+                record = _release(file, wanted)
+                if record is not None and record.get("from") == addr:
+                    matches.append(name)
+            elif file.address == addr:
+                matches.append(name)
+    else:
+        for item in read_listing(index):
+            if item.get("from") == addr:
+                matches.append(item["name"])
+    matches = sorted(set(matches))
+    if not matches:
+        raise Refusal("add-unknown", "no package of the index is at the address %s (a name "
+                      "with no `/` is looked up by name; `cargo rattle search` looks for "
+                      "one)" % q(addr, 100))
+    if len(matches) > 1:
+        raise Refusal("add-ambiguous", "more than one package is at the address %s (%s); "
+                      "`add` cannot tell which one to add, so add it by its name instead"
+                      % (q(addr, 100), ", ".join(matches)))
+    return matches[0]
+
+
 class _Resolver:
     """Chooses the version of every package that `update` ends with.
 
@@ -6889,8 +6947,17 @@ def _listing_entry(item, where):
             or type(item.get("description")) is not str or type(item.get("yanked")) is not bool:
         raise Refusal("search-invalid", "%s has an entry that is not {\"name\", \"version\", "
                       "\"description\", \"yanked\"} of the right forms: %s" % (where, q(item, 80)))
-    return {"name": item["name"], "version": item["version"], "yanked": item["yanked"],
-            "description": _search_text(item["description"])}
+    entry = {"name": item["name"], "version": item["version"], "yanked": item["yanked"],
+             "description": _search_text(item["description"])}
+    # `from` is the package address (rfcs/0000-package-index.md, line 70): `add ADDRESS`
+    # uses it to find the package. search.json is not trusted, so an entry with no `from`,
+    # or one whose `from` is not a valid address, simply has none -- it is not matched by an
+    # address, and `search` shows it as it did before `from` was read.
+    if "from" in item:
+        addr = item["from"]
+        if type(addr) is str and not address_problem(addr):
+            entry["from"] = addr
+    return entry
 
 
 def read_listing(index):
@@ -6907,9 +6974,14 @@ def read_listing(index):
             open_ = [v for v in versions if v not in file.yanked]
             shown = max(open_ or versions, key=_number)
             description = file.versions[shown].get("description", "")
-            listing.append({"name": name, "version": shown, "yanked": not open_,
-                            "description": _search_text(description) if type(description) is str
-                            else ""})
+            entry = {"name": name, "version": shown, "yanked": not open_,
+                     "description": _search_text(description) if type(description) is str
+                     else ""}
+            # The package address of the folder index (rfcs/0000-package-index.md, line 70):
+            # `add ADDRESS` reads this instead of search.json, which a folder has none of.
+            if file.address is not None:
+                entry["from"] = file.address
+            listing.append(entry)
         return listing
     address = search_address(index.where)
     data = fetch(address, MOST_SEARCH, missing_ok=True)
