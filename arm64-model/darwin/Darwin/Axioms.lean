@@ -9,6 +9,7 @@ import Darwin.Read
 import Darwin.Exit
 import Darwin.Startup
 import Darwin.FileSum
+import Darwin.Interrupted
 import Darwin.EntryPath
 import Darwin.StartupSearch
 import Darwin.ReadSearch
