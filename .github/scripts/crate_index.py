@@ -13,6 +13,11 @@ and never extracts it, and `Download` fetches one, with the network behind two f
 Today nothing calls this program (no workflow does). It will decide what a bot merges, so every refusal has a stable code (`--explain`
 prints them all with the rule that gives each) and hostile input is refused with a reason and never ends in a traceback.
 
+Note on `from`: `commit`, `folder` and `repository_id` are not yet implemented here, so `check` and `archive` do not
+verify `from` against the upstream repository yet — any syntactically valid `from` address passes as long as it stays
+consistent for the package name and matches `requires`. Do not open a live index on that `ok` until repository
+verification lands.
+
   crate_index.py check OLD NEW --author ID [--approved ID]... [--approved-login ID=LOGIN]... [--recent-new-names N]
                           [--author-login LOGIN] [--json]
       V1 to V3 for one pull request, and the host of V4 and `requires` for a new version. OLD and NEW are index
@@ -23,8 +28,8 @@ prints them all with the rule that gives each) and hostile input is refused with
       history and its open pull requests); it is required when the change adds a new name.
   crate_index.py lint INDEX
       Check a whole index folder on its own: every package file, the names, and the names against each other.
-  crate_index.py build MANIFEST --url URL --sha256 HEX --size BYTES --license SPDX [--description TEXT]
-                                   [--repository URL]
+  crate_index.py build MANIFEST --url URL --sha256 HEX --size BYTES --license SPDX [--from ADDRESS]
+                                   [--description TEXT] [--repository URL]
       Print the index line (with its final newline) of the version that the archive's manifest describes.
   crate_index.py archive NAME RECORD (--file ZIP | --download --index MAIN) [--number N --head SHA] [--json]
       V4 to V6 for one `version` record of the package NAME (RECORD is a file with its one line). With --file the
@@ -1138,9 +1143,21 @@ def lint(tree):
     for name, state in sorted(names.items()):
         for record in state.versions.values():
             where = "packages/%s/%s.json version %s" % (name[:2], name, record["vers"])
-            for dep, vers in record["requires"].items():
+            for dep, want in record["requires"].items():
+                if type(want) is str:
+                    vers, want_from = want, None
+                else:
+                    vers, want_from = want["version"], want["from"]
                 if dep not in names or vers not in names[dep].versions:
                     raise refuse("requires-unknown", "%s: `requires` asks for %s of %s, which the index does not have" % (where, q(vers), q(dep)))
+                if want_from is not None:
+                    target_from = names[dep].versions[vers].get("from")
+                    if target_from is None:
+                        raise refuse("from-mismatch", "%s: `requires` asks for %s of %s from %s, but that version has no `from` address in the index" % (
+                            where, q(vers), q(dep), q(want_from)))
+                    if target_from != want_from:
+                        raise refuse("from-mismatch", "%s: `requires` asks for %s of %s from %s, but the index lists it from %s" % (
+                            where, q(vers), q(dep), q(want_from), q(target_from)))
     keys = {}
     for other in list(reserved) + sorted(names):
         key = confusable_key(other)
@@ -2134,6 +2151,7 @@ def main(argv=None):
     p.add_argument("--sha256", required=True)
     p.add_argument("--size", type=_number, required=True)
     p.add_argument("--license", required=True)
+    p.add_argument("--from", dest="from_address")
     p.add_argument("--description")
     p.add_argument("--repository")
     args = parser.parse_args(argv)
@@ -2156,7 +2174,7 @@ def main(argv=None):
             except UnicodeDecodeError:
                 raise refuse("utf8", "the manifest is not UTF-8") from None
             line = build_version(read_manifest(text), url=args.url, sha256=args.sha256, size=args.size, license=args.license,
-                                 description=args.description, repository=args.repository)
+                                 from_address=args.from_address, description=args.description, repository=args.repository)
             sys.stdout.buffer.write(line)
             sys.stdout.buffer.flush()
             return 0

@@ -204,7 +204,8 @@ class Vectors(unittest.TestCase):
 class Builder(unittest.TestCase):
     def build(self, vector):
         text = vector["manifest_text"] if "manifest_text" in vector else json.dumps(vector["manifest"])
-        return B.build_version(B.read_manifest(text), **vector["args"])
+        args = {("from_address" if k == "from" else k): v for k, v in vector["args"].items()}
+        return B.build_version(B.read_manifest(text), **args)
 
     def test_every_build_vector(self):
         for vector in BUILDS:
@@ -2728,6 +2729,60 @@ class Rfc723FromAndRequires(unittest.TestCase):
         with self.assertRaises(B.Stop) as caught:
             B.check_record(record, "http", "test")
         self.assertEqual(caught.exception.code, "requires-form")
+
+    def test_lint_accepts_and_checks_object_form_requires(self):
+        """Whole-index `lint()` handles object-form `requires` without TypeError and enforces `from` match."""
+        ascii_ok = (
+            '{"t":"owners","github":[{"id":1000001,"login":"someone"}]}\n'
+            '{"t":"version","vers":"0.2.0","from":"github.com/someone/ascii","url":"https://github.com/someone/ascii/releases/download/v0.2.0/ascii-0.2.0.zip","sha256":"' + "1" * 64 + '","size":9120,"crates":["ascii"],"requires":{},"license":"Apache-2.0"}\n'
+        ).encode("utf-8")
+        http_with_obj_req = (
+            '{"t":"owners","github":[{"id":1000001,"login":"someone"}]}\n'
+            '{"t":"version","vers":"0.2.0","from":"github.com/someone/http","url":"https://github.com/someone/http/releases/download/v0.2.0/http-0.2.0.zip","sha256":"' + "2" * 64 + '","size":50000,"crates":["http"],"requires":{"ascii":{"version":"0.2.0","from":"github.com/someone/ascii"}},"license":"Apache-2.0"}\n'
+        ).encode("utf-8")
+        good_tree = dict(VALID)
+        good_tree["packages/as/ascii.json"] = ascii_ok
+        good_tree["packages/ht/http.json"] = http_with_obj_req
+        verdict = B.lint(B.MemTree(good_tree))
+        self.assertEqual(verdict.status, "ok")
+
+        # Mismatched target `from` in lint() -> refused with from-mismatch
+        bad_tree = dict(good_tree)
+        bad_tree["packages/as/ascii.json"] = ascii_ok.replace(b"github.com/someone/ascii", b"github.com/other/ascii")
+        with self.assertRaises(B.Stop) as caught:
+            B.lint(B.MemTree(bad_tree))
+        self.assertEqual(caught.exception.code, "from-mismatch")
+
+        # Missing target `from` (legacy record) in lint() -> refused with from-mismatch
+        legacy_tree = dict(VALID)
+        legacy_tree["packages/ht/http.json"] = http_with_obj_req
+        with self.assertRaises(B.Stop) as caught2:
+            B.lint(B.MemTree(legacy_tree))
+        self.assertEqual(caught2.exception.code, "from-mismatch")
+
+    def test_build_cli_from_option(self):
+        """`crate_index.py build --from ADDRESS` writes a valid record carrying `from`."""
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "Rattle.json"
+            manifest.write_text(json.dumps({
+                "name": "http",
+                "version": "0.1.0",
+                "crates": {"http": {"path": "."}},
+                "requires": {"ascii": {"version": "0.2.0", "from": "github.com/someone/ascii"}},
+            }), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(HERE / "crate_index.py"), "build", str(manifest),
+                 "--from", "github.com/someone/http",
+                 "--url", "https://github.com/someone/http/releases/download/v0.1.0/http-0.1.0.zip",
+                 "--sha256", "2" * 64,
+                 "--size", "48211",
+                 "--license", "Apache-2.0"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            rec = B.parse_line(proc.stdout.rstrip("\n").encode("utf-8"), "http", "cli")
+            self.assertEqual(rec["from"], "github.com/someone/http")
+            self.assertEqual(rec["requires"]["ascii"], {"version": "0.2.0", "from": "github.com/someone/ascii"})
 
 
 if __name__ == "__main__":
