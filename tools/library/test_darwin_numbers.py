@@ -34,7 +34,7 @@ ERRORS = """
     ECONNRESET 54 104, ENOBUFS 55 105, EISCONN 56 106, ENOTCONN 57 107, ESHUTDOWN 58 108, ETOOMANYREFS 59 109,
     ETIMEDOUT 60 110, ECONNREFUSED 61 111, ELOOP 62 40, ENAMETOOLONG 63 36, EHOSTDOWN 64 112, EHOSTUNREACH 65 113,
     ENOTEMPTY 66 39, EPROCLIM 67 -, EUSERS 68 87, EDQUOT 69 122, ESTALE 70 116, EREMOTE 71 66, EBADRPC 72 -,
-    ERPCMISMATCH 73 -, EPROGUNAVAIL 74 -, EPROGMISMATCH 75 -, EPROCUNAVAIL 76 -, ENOLCK 77 37, ENOSYS 78 38, EFTYPE 79 -,
+    ERPCMISMATCH 73 -, EPROGUNAVAIL 74 -, EPROGMISMATCH 75 -, EPROCUNAVAIL 76 -, ENOLCK 77 37, ENOSYS 78 38, EFTYPE 79 134,
     EAUTH 80 -, ENEEDAUTH 81 -, EPWROFF 82 -, EDEVERR 83 -, EOVERFLOW 84 75, EBADEXEC 85 -, EBADARCH 86 -, ESHLIBVERS 87 -,
     EBADMACHO 88 -, ECANCELED 89 125, EIDRM 90 43, ENOMSG 91 42, EILSEQ 92 84, ENOATTR 93 -, EBADMSG 94 74, EMULTIHOP 95 72,
     ENODATA 96 61, ENOLINK 97 67, ENOSR 98 63, ENOSTR 99 60, EPROTO 100 71, ETIME 101 62, EOPNOTSUPP 102 95,
@@ -106,6 +106,8 @@ class DarwinNumbers(unittest.TestCase):
             for name, darwin, linux in numbers(text):
                 with self.subTest(name):
                     # A Python that is older than a name lacks it.
+                    if LINUX and name == "EFTYPE" and not hasattr(system, name):
+                        self.skipTest("this Python lacks Linux EFTYPE (added in Linux 7.2)")
                     if hasattr(system, name):
                         ours = darwin if MAC else linux | 0x1000 if name == "O_SYNC" else linux
                         self.assertEqual(getattr(system, name), ours)
