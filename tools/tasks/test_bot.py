@@ -356,6 +356,15 @@ class Teams(World):
             self.assertNotIn("bob", self.holder(n))
             self.assertIn(word, self.says(n)[-1])
 
+    def test_too_many_paths_are_refused_and_not_cut_off(self):
+        n = self.led()
+        paths = [f"stack/a/{i}.rs" for i in range(31)]
+        self.send(n, "bob", "/join the tests | files: " + ", ".join(paths))
+        self.assertEqual(self.holder(n), ["alice"])
+        self.assertIn("at most 30 paths", self.says(n)[-1])
+        self.send(n, "bob", "/join the tests | files: " + ", ".join(paths[:30]))
+        self.assertEqual(self.state(n)["team"][0]["paths"], paths[:30])
+
     def test_joining_again_changes_the_part_and_tells_nobody(self):
         n = self.led("bob")
         before = len(self.says(n))
@@ -436,6 +445,44 @@ class Teams(World):
             self.new().handle_event(event)
         self.sweep()
         self.assertEqual((self.holder(n), self.state(n)["holder"]), (["bob"], "bob"))
+
+    def halfway(self, event, method, path):
+        """The run stops at the request `path`, and the same command runs again."""
+        self.g.fail(method, path)
+        with self.assertRaises(api.ApiError):
+            self.new().handle_event(event)
+        self.new().handle_event(event)
+
+    def test_a_release_or_leave_that_stopped_before_the_status_is_finished(self):
+        for word in ("/release", "/leave"):
+            n = self.led("bob", "carol")
+            self.halfway(self.g.say(n, "alice", word), "PATCH", r"/issues/comments/")
+            self.assertEqual(self.holder(n), ["bob", "carol"])
+            self.assertEqual((self.state(n)["holder"], self.team(n)), ("bob", [("carol", "part of carol")]))
+
+    def test_passing_the_lead_twice_is_no_refusal(self):
+        n = self.led("bob")
+        before = len(self.says(n))
+        self.halfway(self.g.say(n, "alice", "/assign @bob"), "POST", r"/reactions$")
+        self.assertEqual((self.state(n)["holder"], self.team(n)), ("bob", [("alice", "")]))
+        self.assertEqual(len(self.says(n)), before)
+
+    def test_a_member_who_leads_and_gives_the_task_to_somebody_outside_the_team_leaves(self):
+        n = self.task()
+        self.send(n, "maint", "/claim", assoc="MEMBER")
+        helpers = [f"h{i}" for i in range(CFG["team_helpers"])]
+        for who in helpers:
+            self.send(n, who, f"/join part of {who}")
+        self.g.say(n, "carol", "hello")
+        self.send(n, "maint", "/assign @carol", assoc="MEMBER")
+        self.assertEqual((self.state(n)["holder"], [w for w, _ in self.team(n)]), ("carol", helpers))
+        self.assertEqual(sorted(self.holder(n)), sorted(["carol"] + helpers))
+
+    def test_a_helper_who_leads_by_hand_and_claims_keeps_the_team(self):
+        n = self.led("bob", "carol")
+        self.g.issues[n]["assignees"].remove("alice")
+        self.send(n, "bob", "/claim")
+        self.assertEqual((self.state(n)["holder"], self.state(n)["part"], self.team(n)), ("bob", "part of bob", [("carol", "part of carol")]))
 
     def test_the_holder_passes_the_lead_to_a_helper_and_to_nobody_else(self):
         n = self.led("bob")

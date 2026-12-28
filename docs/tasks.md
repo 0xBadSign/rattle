@@ -28,7 +28,7 @@ Write one on the first line of a comment. `@rustbot claim` and the like work too
 | `/join the tests` | Work on a task that somebody holds, on the part you name. See [Working as a team](#working-as-a-team). |
 | `/leave` | End your part. |
 | `/remove @name` | The holder or a member takes a helper off. |
-| `/release` | Give it back. The holder or a member may. With helpers on it, the first of them leads instead. |
+| `/release` | Give it back. The holder or a member may. If the holder has helpers, the first of them leads instead. A member's `/release` frees the task for everybody. |
 | `/assign @name` | A member gives it to someone, replacing the holder. The holder can pass it to a helper, and stays on as one. |
 | `/split` | Makes sub-issues, see below. |
 
@@ -41,7 +41,7 @@ A task has one holder, who leads, and up to four helpers. Each of them takes a p
     /join the tests
     /join the tests | files: tests/http/, docs/http.md
 
-You join at once, and the bot tells the holder. Its comment on the issue lists everybody with their part, their files and their pull request, so look there before you start. If your files are in somebody else's part, in another task or in an open pull request, the answer says so.
+You join at once, and the bot tells the holder. Its comment on the issue lists everybody with their part, their files and their pull request, so look there before you start. If your files are in somebody else's part, in another task or in an open pull request, the answer says so. A later `/claim` on another task looks only at the `Files:` line of yours, so add files there that it doesn't name yet.
 
 `/join` with other words changes your part. The holder can name their own part the same way. In a pull request for a part, write `Part of #N`, so that merging it doesn't close the issue; the last one says `Fixes #N`.
 

@@ -92,8 +92,10 @@ def parse_share(arg):
         key, _, value = f.partition(":")
         if key.strip().lower() != "files":
             return None, [], f"I do not know the field `{defang(key, 20)}`; after your part comes only `files:`"
-        files += split_paths(value)
-    return part, files[:MAX_FILES], None
+        files += split_paths(value, MAX_FILES + 1)
+    if len(files) > MAX_FILES:
+        return None, [], f"name at most {MAX_FILES} paths, where a whole folder is one"
+    return part, files, None
 
 
 def target_login(arg):
@@ -156,13 +158,13 @@ def clean_path(raw):
     return p
 
 
-def split_paths(value):
+def split_paths(value, most=MAX_FILES):
     out = []
     for raw in re.split(r"[,\s]+", value):
         p = clean_path(raw)
         if p and p not in out:
             out.append(p)
-    return out[:MAX_FILES]
+    return out[:most]
 
 
 def parse_files(body):

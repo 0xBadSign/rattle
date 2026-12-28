@@ -259,7 +259,12 @@ class Bot:
         state, _ = self.state_of(comments)
         holder = self.holder_of(v, state)
         if holder == who:
-            keep = state if state and state.get("holder") == who else rules.new_state(who, self.now(), lease)
+            if state and state.get("holder") == who:
+                keep = state
+            elif rules.team(state):              # somebody took the old holder off by hand: the team stays
+                keep = rules.led_by(state, who, self.now(), lease)
+            else:
+                keep = rules.new_state(who, self.now(), lease)
             self.write_state(n, comments, {**keep, "lease": lease, "files": bool(v["files"])})
             return None
         if rules.entry(state, who) and who in v["assignees"]:
@@ -314,6 +319,8 @@ class Bot:
             return None                          # a run that stopped before its reaction has passed the task on already
         if not holder:
             raise Refusal(f"@{who} nobody holds #{n}, so there is nothing to release.")
+        if holder != who and state and state.get("holder") == who:      # a run that stopped before it wrote who leads
+            return self.next_leads(n, comments, state, holder, bool(v["files"]), c["id"])
         if holder != who and rules.entry(state, who):
             return self.do_leave(raw, comments, c, cmd, member)
         if holder != who and not member:
@@ -378,7 +385,7 @@ class Bot:
         who, n = c["user"]["login"], raw["number"]
         v = free.view(raw, self.cfg)
         state, _ = self.state_of(comments)
-        if self.holder_of(v, state) == who:
+        if who in (self.holder_of(v, state), (state or {}).get("holder")):
             return self.do_release(raw, comments, c, cmd, member)
         if not rules.entry(state, who):
             raise Refusal(f"@{who} you are not on #{n}, so there is nothing to leave.")
@@ -409,6 +416,8 @@ class Bot:
         v = free.view(raw, self.cfg)
         target = rules.target_login(cmd.arg)
         state, _ = self.state_of(comments)
+        if state and state.get("passed") == c["id"]:
+            return None                          # done already, and whoever asked may lead no longer
         helper = next((h["who"] for h in rules.team(state) if target and h["who"].lower() == target.lower() and h["who"] in v["assignees"]), None)
         leads = self.holder_of(v, state) == who
         if not member and not (leads and helper):
@@ -418,7 +427,7 @@ class Bot:
         self.refuse_if_closed(v, who)
         self.refuse_if_tracking(v, who)
         if rules.team(state):
-            self.hand_over(n, comments, state, helper or target, leads, bool(v["files"]))
+            self.hand_over(n, comments, state, helper or target, leads and bool(helper), bool(v["files"]), c["id"])
         else:
             self.give(n, comments, target, self.cfg["lease_days"], files=bool(v["files"]))
         return None
