@@ -2267,6 +2267,7 @@ MOST_LICENSE = 128
 MOST_REQUIRES = 32
 MOST_DIGITS = 18
 MOST_JSON_DEPTH = 6
+MOST_ID = (1 << 53) - 1  # the largest GitHub id (same exact-JSON bound as GitHub owner ids)
 MOST_MANIFEST = 1 << 20
 MOST_MANIFEST_DEPTH = 16
 MOST_ENTRIES = 10_000  # V5
@@ -2640,11 +2641,74 @@ def _crate_ok(crate, name):
                                and _CRATE_TAIL.fullmatch(crate[len(prefix) + 1:]) is not None)
 
 
+def _folder(value, field):
+    """A relative repository folder path: 1 to 200 characters, no leading or trailing `/`, no empty/./.. segments,
+    only safe path characters [A-Za-z0-9._~-]."""
+    text = _string(value, field)
+    if not 1 <= len(text) <= 200:
+        raise Refusal("folder-form", "`%s` has %d characters, and has to have 1 to 200" % (field, len(text)))
+    if text.startswith("/") or text.endswith("/"):
+        raise Refusal("folder-form", "`%s` starts or ends with a slash" % field)
+    if "\\" in text:
+        raise Refusal("folder-form", "`%s` has a backslash" % field)
+    parts = text.split("/")
+    for part in parts:
+        if not part or part == "." or part == "..":
+            raise Refusal("folder-form", "`%s` has an empty, `.` or `..` part" % field)
+        if not re.fullmatch(r"[A-Za-z0-9._~-]+", part):
+            raise Refusal("folder-form", "`%s` has characters outside [A-Za-z0-9._~-]" % field)
+    return text
+
+
+def _repository_id(value, field):
+    """A positive whole number from 1 to MOST_ID (same exact-JSON bound as GitHub owner ids), not a bool."""
+    if type(value) is bool or type(value) is not int:
+        raise Refusal("repository-id-form", "`%s` has to be a whole number" % field)
+    if value < 1 or value > MOST_ID:
+        raise Refusal("repository-id-form", "`%s` is %d, and has to be from 1 to %d" % (field, value, MOST_ID))
+    return value
+
+
+def _folder_from(folder, from_address):
+    """Check that `folder` is a subfolder of the repository path in `from_address`.
+    `from_address` is the repository's address followed by `folder` in lowercase. On `github.com`
+    both owner and repository stay in front of `folder` (at least 3 slashes remaining); on other
+    hosts at least the host and repository segment stay in front (at least 2 slashes remaining)."""
+    suffix = "/" + folder.lower()
+    if not from_address.lower().endswith(suffix):
+        return False
+    host = from_address.split("/", 1)[0]
+    remaining_slashes = from_address.count("/") - folder.count("/")
+    min_slashes = 3 if host == "github.com" else 2
+    if remaining_slashes < min_slashes:
+        return False
+    return True
+
+
 def check_version_record(record, name):
     """The fields of a `version` record, by the rules of the validator."""
     _vers(record["vers"], "vers")
     if "from" in record:
         _address(record["from"], "from")
+    # V1 form checks for commit, folder, repository_id (RFC 0000)
+    if "commit" in record:
+        commit = _string(record["commit"], "commit")
+        if not _COMMIT.fullmatch(commit):
+            raise Refusal("commit-form", "`commit` is %s, and has to be 40 or 64 lowercase hex digits" % q(commit))
+        if "from" not in record:
+            raise Refusal("commit-form", "`commit` requires `from` but `from` is missing")
+    if "folder" in record:
+        _folder(record["folder"], "folder")
+        if "from" not in record:
+            raise Refusal("folder-form", "`folder` requires `from` but `from` is missing")
+        if "commit" not in record:
+            raise Refusal("folder-form", "`folder` requires `commit` but `commit` is missing")
+        if not _folder_from(record["folder"], record["from"]):
+            raise Refusal("folder-form", "`folder` %s is not a subfolder of the repository path in `from`" % q(record["folder"]))
+    if "repository_id" in record:
+        _repository_id(record["repository_id"], "repository_id")
+        if "from" not in record:
+            raise Refusal("repository-id-form", "`repository_id` requires `from` but `from` is missing")
     _url(record["url"], "url")
     sha = _string(record["sha256"], "sha256")
     if not _SHA256.fullmatch(sha):
@@ -2719,10 +2783,10 @@ def read_manifest(text):
 
 
 def build_version(manifest, *, url, sha256, size, license, description=None,
-                  repository=None):
+                  repository=None, from_address=None, commit=None, folder=None, repository_id=None):
     """The record of one version, from what the archive's manifest says and what
     the author gives. It is checked before it is returned, so that this program
-    cannot write a line that the validator refuses."""
+    cannot write a line that the validator refuses. Keys are in exact RFC 0000 order."""
     if type(manifest) is not dict:
         raise Refusal("manifest-form", "the manifest is not a JSON object")
     for key in manifest:
@@ -2742,9 +2806,22 @@ def build_version(manifest, *, url, sha256, size, license, description=None,
     if type(crates) is not dict or not crates:
         raise Refusal("manifest-form",
                       "`crates` of the manifest has to be an object with at least one crate")
-    record = {"t": "version", "vers": manifest["version"], "url": url,
-              "sha256": sha256, "size": size, "crates": sorted(crates),
-              "requires": manifest.get("requires", {})}
+    # Build record with keys in exact RFC 0000 order:
+    # t, vers, from, commit, folder, repository_id, url, sha256, size, crates, requires, rattle, description, license, repository
+    record = {"t": "version", "vers": manifest["version"]}
+    if from_address is not None:
+        record["from"] = from_address
+    if commit is not None:
+        record["commit"] = commit
+    if folder is not None:
+        record["folder"] = folder
+    if repository_id is not None:
+        record["repository_id"] = repository_id
+    record["url"] = url
+    record["sha256"] = sha256
+    record["size"] = size
+    record["crates"] = sorted(crates)
+    record["requires"] = manifest.get("requires", {})
     if type(record["requires"]) is dict:
         record["requires"] = {k: record["requires"][k] for k in sorted(record["requires"])}
     if "rattle" in manifest:
@@ -3253,6 +3330,7 @@ class PackageFile:
         self.yank_reasons = {}
         self.address = None
         self.moved_from = set()  # addresses a `moved` record left, which `to` continues
+        self.repository_id = None  # the latest repository_id under the current address
         if not data.endswith(b"\n"):
             raise Refusal("index-invalid", "%s does not end in a newline" % package_path(name))
         for number, raw in enumerate(data.split(b"\n")[:-1], 1):
@@ -3288,6 +3366,10 @@ class PackageFile:
                                   "every later version keeps the same address)"
                                   % (where, name, q(self.address)))
                 self.versions[record.get("vers")] = record
+                # RFC 0000: track repository_id for each version
+                if ("repository_id" in record and type(record["repository_id"]) is int
+                        and 1 <= record["repository_id"] <= MOST_ID):
+                    self.repository_id = record["repository_id"]
             elif kind == "yank":
                 vers = record.get("vers")
                 self.yanked.add(vers)
@@ -3322,6 +3404,8 @@ class PackageFile:
                 self.moved_from.add(old)
                 # The records before it stay as they are; later versions carry `to`.
                 self.address = new
+                # RFC 0000: moving changes the address, so repository_id resets.
+                self.repository_id = None
 
     def owner_ids(self):
         return {it.get("id") for it in self.owners if type(it) is dict}
@@ -3794,11 +3878,14 @@ def refuse_other_packages(manifest, reserved):
                                   "of the RFC for packages lands" % (key, q(crate), q(dep)))
 
 
-def plan_publish(index, archive, manifest, *, url, license, description, repository, who):
+def plan_publish(index, archive, manifest, *, url, license, description, repository, who,
+                from_address=None, commit=None, folder=None, repository_id=None):
     """Check a new version against the rules of the index and make its change."""
     name, vers = manifest["name"], manifest["version"]
     record = build_version(manifest, url=url, sha256=archive["sha256"], size=archive["size"],
-                           license=license, description=description, repository=repository)
+                           license=license, description=description, repository=repository,
+                           from_address=from_address, commit=commit, folder=folder,
+                           repository_id=repository_id)
     notes = []
     checked = ["the record is valid, and is the one that the validator builds from the "
                "manifest in the archive",
@@ -3836,6 +3923,26 @@ def plan_publish(index, archive, manifest, *, url, license, description, reposit
                           "version never changes: publish a new version number"
                           % (name, vers))
         _must_own(package, name, who, notes, checked)
+        # RFC 0000: once a package has a `from` address, every later version keeps it
+        # unless a `moved` record moved the package first.
+        if package.address is not None:
+            if from_address is None:
+                raise Refusal("from-mismatch", "the package already has `from` address %s, "
+                              "and every later version keeps the same address: publish again "
+                              "with --from %s" % (q(package.address), q(package.address)))
+            if from_address != package.address:
+                raise Refusal("from-mismatch", "`from` is %s, but the package's address is "
+                              "%s (one name in an index belongs to one address). To change it, "
+                              "first publish a `moved` record" % (q(from_address), q(package.address)))
+        if package.repository_id is not None:
+            if repository_id is None:
+                notes.append("the previous version of %s had `repository_id` %d, and you "
+                             "omitted it: the bot will hold the pull request for a maintainer"
+                             % (name, package.repository_id))
+            elif repository_id != package.repository_id:
+                notes.append("`repository_id` is %d, but the previous version had %d: the bot "
+                             "will hold the pull request for a maintainer to review the change"
+                             % (repository_id, package.repository_id))
         checked.append("%s %s is not in the index yet" % (name, vers))
     for dep, want in record["requires"].items():
         req_vers, req_from = _require_parts(want)
@@ -4039,7 +4146,11 @@ def cmd_publish(args):
     archive = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
     plan = plan_publish(IndexSource(args.index), archive, manifest, url=url, license=license,
                         description=description, repository=repository,
-                        who=identity(args.owner))
+                        who=identity(args.owner),
+                        from_address=getattr(args, "from_address", None),
+                        commit=getattr(args, "commit", None),
+                        folder=getattr(args, "folder", None),
+                        repository_id=getattr(args, "repository_id", None))
     if from_url:
         plan.checked.append("the url serves this archive (it was downloaded from there)")
     elif args.submit:
@@ -7069,6 +7180,16 @@ def _limit(text):
         number = 0
     if not 1 <= number <= MOST_LIMIT:
         raise argparse.ArgumentTypeError("has to be a number from 1 to %d" % MOST_LIMIT)
+    return number
+
+
+def _repo_id_arg(text):
+    """Parse a --repository-id value: a positive decimal integer up to MOST_ID."""
+    if not re.fullmatch(r"[0-9]+", text):
+        raise argparse.ArgumentTypeError("%r is not a whole number" % text)
+    number = int(text)
+    if not 1 <= number <= MOST_ID:
+        raise argparse.ArgumentTypeError("has to be a number from 1 to %d" % MOST_ID)
     return number
 
 
@@ -21575,6 +21696,14 @@ def main():
                    "`license` in rattle.toml)")
     p.add_argument("--description", help="at most 280 characters (default: rattle.toml)")
     p.add_argument("--repository", help="an https:// URL (default: rattle.toml)")
+    p.add_argument("--from", dest="from_address", metavar="ADDRESS",
+                   help="canonical project address, like github.com/someone/http (RFC 0000)")
+    p.add_argument("--commit", metavar="HEX",
+                   help="40 or 64 lowercase hex git commit for this version")
+    p.add_argument("--folder", metavar="PATH",
+                   help="relative folder inside the repository, when not at its root")
+    p.add_argument("--repository-id", type=_repo_id_arg, metavar="ID",
+                   help="host numeric repository id (positive integer)")
     _index_flags(p)
     p.set_defaults(fn=lambda a: run_refusals(cmd_publish, a))
 
