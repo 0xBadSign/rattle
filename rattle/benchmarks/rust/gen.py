@@ -75,3 +75,14 @@ with open(os.path.join(out, "json_query.in"), "wb") as f:
             items.append("{" + (size + "," + state if j % 2 else state + "," + size) + "}")
         reply = '{"label":"batch \\"%d\\"","data":{"downloads":[%s]}}\n' % (i, ",".join(items))
         f.write(reply.encode("ascii"))
+
+r = random.Random(11)
+with open(os.path.join(out, "http_headers.in"), "wb") as f:
+    for i in range(S(400_000)):
+        method = r.choice(["GET", "HEAD", "OPTIONS"])
+        host = r.choice(["api", "static", "www", "shop"]) + ".example"
+        field = "Host: " + host if i % 2 else "hOsT:\t" + host.upper() + " "
+        headers = [field, "Accept: */*", "User-Agent: client/1"]
+        r.shuffle(headers)
+        request = f"{method} /items/{i} HTTP/1.1\r\n" + "\r\n".join(headers) + "\r\n\r\n"
+        f.write(request.encode("ascii"))
