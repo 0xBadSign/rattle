@@ -202,7 +202,7 @@ pub(crate) fn place_homes(homes: &mut [Home], by_rank: bool, start: u64) -> u64 
 }
 
 /// Where a function uses a home. Its statements are counted in the order in which they are emitted.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Uses {
     /// The first and the last statement that uses it. `first` is `u64::MAX` if none does.
     first: u64,
@@ -218,7 +218,7 @@ struct Uses {
 const UNUSED: Uses = Uses { first: u64::MAX, last: 0, body: 0, around: 0, is_set_first: false };
 
 /// The first and the last statement of a loop, and the loop around it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct LoopAt {
     top: u64,
     end: u64,
@@ -244,7 +244,7 @@ fn outermost_loop(loops: &[LoopAt], statement: u64, after: u64) -> Option<LoopAt
 }
 
 /// Homes of up to this many bytes in all keep their own places, since sharing takes a second pass.
-const MOST_UNSHARED: u64 = 256;
+const MOST_UNSHARED: u64 = 192;
 
 /// Lets homes of the same size share a place if no statement needs both, and places them as `place_homes` does.
 ///
@@ -3067,7 +3067,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                         self.b.bind(done);
                     }
                 }
-                // `emit_body` has these.
+                // `emit_statements` has these.
                 Statement::WithStorage(..)
                 | Statement::WithWitness(..)
                 | Statement::Cond(..)
@@ -3314,7 +3314,7 @@ fn function_code(
     // depths are set here, in one place.
     let is_sharing = noted.is_worth_sharing;
     let mut cursor = place_homes(&mut homes, optimizes, 64);
-    let is_large = cursor > MOST_UNSHARED;
+    let is_large = cursor.saturating_sub(64) > MOST_UNSHARED;
     if is_sharing {
         let mut shared = homes.clone();
         let end = share_homes(&mut shared, &noted.uses, &noted.loops, optimizes, 64);
@@ -3432,6 +3432,13 @@ fn function_code(
         noted.loops = std::mem::take(&mut ctx.loops);
         noted.is_worth_sharing = true;
         return Ok(ctx.b);
+    }
+    if is_sharing {
+        // The places are right only for the statements that the first pass counted.
+        let uses: Vec<Uses> = ctx.uses.iter().map(|uses| uses.get()).collect();
+        if uses != noted.uses || ctx.loops != noted.loops {
+            return Err(unsupported("arm64: the second pass over a function has other statements than the first"));
+        }
     }
     // An await point after a statement that aborts has no code, and nothing can stop there to resume.
     let unreached: Vec<usize> = ctx.resume_labels.iter().copied().filter(|&l| !ctx.b.is_bound(l)).collect();
