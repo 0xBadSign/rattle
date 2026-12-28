@@ -41,6 +41,9 @@
 //tests/dialect/discriminant_above_i64:discriminant_above_i64.baseline_test | records a lookup gotcha where Rattle differs from rustc (#22), fails until the behavior matches | red
 //tests/dialect/discriminant_above_i64:discriminant_above_i64_interpreter_test | records a lookup gotcha where Rattle differs from rustc (#22), fails until the behavior matches | red
 //tests/dialect/discriminant_above_i64:discriminant_above_i64_test | records a lookup gotcha where Rattle differs from rustc (#22), fails until the behavior matches | red
+//tests/dialect/drop_lookup:drop_lookup.baseline_test | records a lookup gotcha where Rattle differs from rustc (#22), fails until the behavior matches | red
+//tests/dialect/drop_lookup:drop_lookup_interpreter_test | records a lookup gotcha where Rattle differs from rustc (#22), fails until the behavior matches | red
+//tests/dialect/drop_lookup:drop_lookup_test | records a lookup gotcha where Rattle differs from rustc (#22), fails until the behavior matches | red
 //tests/dialect/dyn_binding_lookup:dyn_binding_lookup.baseline_test | records a lookup gotcha where Rattle differs from rustc (#22), fails until the behavior matches | red
 //tests/dialect/dyn_binding_lookup:dyn_binding_lookup_interpreter_test | records a lookup gotcha where Rattle differs from rustc (#22), fails until the behavior matches | red
 //tests/dialect/dyn_binding_lookup:dyn_binding_lookup_test | records a lookup gotcha where Rattle differs from rustc (#22), fails until the behavior matches | red
