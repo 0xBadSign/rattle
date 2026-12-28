@@ -12718,6 +12718,7 @@ class Prove:
         status, out_text, err_text = ended
         text = out_text, err_text
         if status != 0:
+            text = _once_each(out_text), _once_each(err_text)
             self.print_text(text)
             if status == _STEP_LIMIT:
                 raise Refused("the %s met one of the compiler's limits (see what it says above, which names "
@@ -14995,6 +14996,19 @@ def _errors_cut(texts):
     found = sum(int(n) for t in texts for n in re.findall(r"^found (\d+) errors?\b", t, re.M))
     printed = sum(_parse_block(lines)["severity"] == "error" for t in texts for lines in _blocks_of(t)[0])
     return (found, printed) if found > printed else None
+
+
+def _once_each(text):
+    """A step's text with an error that stands twice in a row, word for word, said once, and the compiler's count
+    one less for it: the compiler reads a part of some contracts twice and says both times what is wrong there."""
+    parts = text.split("\n\n")
+    kept = [p for i, p in enumerate(parts) if not (i and p == parts[i - 1] and p.startswith("error"))]
+    gone = len(parts) - len(kept)
+    if not gone:
+        return text
+    return re.sub(r"^found (\d+) errors?\b",
+                  lambda m: "found %d error%s" % (int(m[1]) - gone, "" if int(m[1]) - gone == 1 else "s"),
+                  "\n\n".join(kept), flags=re.M)
 
 
 def _unfold_closed(status, out_text, err_text, function, goal_name):
