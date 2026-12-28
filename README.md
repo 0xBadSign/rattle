@@ -332,6 +332,14 @@ See [Rattle's related work](rattle/RELATED_WORK.md), [AnTT's sources](antt/docs/
 
 </details>
 
+## Supported by
+
+[Latchkey](https://latchkey.dev/open-source?utm_source=oss-badge) gives this project free CI minutes through its open source program.
+
+<a href="https://latchkey.dev/open-source?utm_source=oss-badge">
+  <img src="https://raw.githubusercontent.com/latchkey-dev/badges/main/latchkey-open-source-badge.png" alt="Latchkey Open Source Program" height="28">
+</a>
+
 ## License
 
 [Apache 2.0](LICENSE), copyright 2026 Anthropic PBC and the contributors of this project and of its predecessors; [NOTICE](NOTICE) says more, except where a folder's `NOTICE` or license file says otherwise.
