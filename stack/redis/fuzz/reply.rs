@@ -94,7 +94,8 @@ pub extern "C" fn LLVMFuzzerTestOneInput(data: *const u8, size: usize) -> i32 {
     };
     let (whole, whole_failed) = read(input, input.len(), limits);
     // Bytes cut into any pieces give the same values, and the same error.
-    assert_eq!(read(input, usize::from(*piece), limits), (whole.clone(), whole_failed));
+    // Compared as they print, so that a `nan` is equal to itself.
+    assert_eq!(format!("{:?}", read(input, usize::from(*piece), limits)), format!("{:?}", (&whole, whole_failed)));
     // Every value is within the limits of the reply it came in.
     let (mut longest_bulk, mut longest_line) = (0, 0);
     for value in &whole {
@@ -105,7 +106,9 @@ pub extern "C" fn LLVMFuzzerTestOneInput(data: *const u8, size: usize) -> i32 {
         longest(value, &mut longest_bulk, &mut longest_line);
     }
     assert!(longest_bulk <= limits.max_bulk);
-    assert!(longest_line <= limits.max_line);
+    // A line that is not UTF-8 is decoded with a replacement character, of three
+    // bytes, for a bad byte: its text can be that much longer than on the wire.
+    assert!(longest_line <= 3 * limits.max_line);
     // A command is an array of bulk strings, and the reader reads it back as its arguments.
     let width = 1 + usize::from(*bulk) % 7;
     let args: Vec<&[u8]> = input.chunks(width).take(8).collect();
