@@ -68,6 +68,20 @@ def evex (map prefixAndW opcode : Byte) (more : List Byte := []) : List Byte :=
 #guard [evex 5 0 0x5A, evex 5 1 0x5B, evex 5 0 0x7D, evex 6 1 0x13, evex 1 0 0x58, evex 2 1 0x98].all fun code =>
   [Vendor.amd, .intel].all fun v => flagsMore v code == some false
 
+/-- What MXCSR may be after #XM from `code`, if zmm0 has `x` in each element of 32 bits and `mxcsr` leaves an exception
+unmasked. -/
+def flagged (code : List Byte) (mxcsr x : Nat) : Except String (List Nat) := do
+  let all := (List.range 16).foldl (fun all k => all ||| x <<< (32 * k)) 0
+  let start := .of none (registers (.replicate 16 0#64) 2#64 .avx512 [mxcsr, all]) memory [] .avx512
+  let paths ← runOne { cpus := [cpu .intel], profile := Vendor.intel.profile } code none start
+  return (paths.filter (·.exception == some 19)).map (·.regs.mxcsr.toBits.toNat)
+
+-- Underflow is unmasked, and VCVTPS2PH ymm1, zmm0, 0 gets 2 ^ -20 + 2 ^ -30, which only a denormal result has to round.
+-- It flags UE, and PE or not.
+#guard (flagged (evex 3 1 0x1D [0#8]) 0x1780 0x35802000) matches .ok [0x1790, 0x17B0]
+-- Overflow is unmasked, and VADDPH zmm0, zmm0, zmm0 overflows in all 32 elements. It flags OE, and PE or not.
+#guard (flagged [0x62#8, 0xF5#8, 0x7C#8, 0x48#8, 0x58#8, 0xC0#8] 0x1B80 0x7BFF7BFF) matches .ok [0x1B88, 0x1BA8]
+
 /-! An instruction may start again, if it can also end. -/
 
 /-- How many endings an instruction has that takes RAX from `n` to one of `next n`, and ends where that is `none`. -/

@@ -172,6 +172,8 @@ def outcomes (p : Profile) (before : Regs) (torn : Bool) (ways : Nat) (m : Conte
     if d matches .nonTemporalLoadsReorder then return ← outcomes p before torn ways m (k (!(p d).admits false))
     -- A processor may round an estimate that others give exactly. The model still allows the exact one then.
     if d matches .estimateOnlyBounded then return ← outcomes p before torn ways m (k ((p d).admits true))
+    -- Any of the lanes may flag what they would if masked. All that this adds is PE, so none and all give every outcome.
+    if d matches .halfFaultFlagsFree then return ← outcomes p before torn ways m (k (if (p d).admits torn then torn else !torn))
     if aboutPieces d then return ← outcomes p before torn ways m (k (if (p d).admits torn then torn else !torn))
     let taken := (p d).admits true && !(d matches .free _ && (p d).admits false)
     let ways := if taken && (p d).admits false then ways / 2 else ways
