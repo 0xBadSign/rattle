@@ -7,7 +7,7 @@
 
 use super::{answers, exchange, router, status, streams};
 use crate::asynch::{drain, Gate};
-use crate::{accept_connections, discard, AsyncConfig, Call, Drain, Handler, Patience, Server, Shared, Stopper};
+use crate::{accept_connections, discard, AsyncConfig, Call, Drain, Handler, Next, Patience, Server, Shared, Stopper};
 use crate::{DRAIN_TIME, IDLE_TICK, MAX_BODY, MAX_CONNECTIONS, MAX_DRAIN, MAX_DRAINS, MAX_REQUESTS};
 use http::response::Response;
 use http::router::Router;
@@ -194,9 +194,9 @@ fn accept_all(server: &Server, streams: Vec<TcpStream>, last: &dyn Fn(&Shared)) 
             io::Error::other("the script is done")
         })
     };
-    fn spawn(job: Box<dyn FnOnce() + Send>) -> io::Result<()> {
+    fn spawn(job: Box<dyn FnOnce() + Send>) -> io::Result<Next> {
         std::thread::spawn(job);
-        Ok(())
+        Ok(Next::Accept)
     }
     let patience = Patience { wait: Duration::ZERO, failures: 5 };
     let started = Instant::now();
