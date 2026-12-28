@@ -20,6 +20,8 @@
 //!
 //! - `sched_getaffinity` — whole words, and the sizes that Linux refuses.
 //!
+//! - `fsync`, `fdatasync` — a file and a folder are flushed, and what has nothing to flush is refused.
+//!
 //! The lseek test creates a 1 MB sparse file (ftruncate, one byte at the end)
 //! so that SEEK_DATA from 0 must skip the hole and SEEK_HOLE from 0 must land
 //! at 0.  Darwin has SEEK_DATA=4 and SEEK_HOLE=3 (Linux: 3 and 4).  If the
@@ -984,6 +986,50 @@ fn check_affinity() -> Result<(), u8> {
     Ok(())
 }
 
+/// `/dev/null` tells whether the port asks the disk too: Darwin's `fsync` answers 0 for it, and only `F_FULLFSYNC`
+/// refuses it, as Linux does.
+#[unconfined]
+fn check_flush() -> Result<(), u8> {
+    let path = b"syscall_verify_flush\0";
+    let _ = linux::unlink(path);
+    let file = linux::open(path, O_RW_CE, 0o600);
+    if file < 0 || linux::write(file as u32, b"abcd") != 4 {
+        eprintln!("FAIL: could not make {path:?} (open answered {file})");
+        return Err(150);
+    }
+    let reading = linux::open(path, 0, 0);
+    let folder = linux::open(b".\0", 0, 0);
+    let null = linux::open(b"/dev/null\0", 2, 0);
+    let mut fds = [0u8; 8];
+    if reading < 0 || folder < 0 || null < 0 || linux::pipe(&mut fds) != 0 {
+        let _ = linux::unlink(path);
+        eprintln!("FAIL: could not open what is to be flushed ({reading}, {folder}, {null})");
+        return Err(151);
+    }
+    let pipe = fds[4] as u32 | (fds[5] as u32) << 8 | (fds[6] as u32) << 16 | (fds[7] as u32) << 24;
+    let mut wrong = 0;
+    for (what, fd, wanted) in [
+        ("a file", file as u32, 0),
+        ("a file that is open to read", reading as u32, 0),
+        ("a folder", folder as u32, 0),
+        ("a pipe", pipe, -22),
+        ("/dev/null", null as u32, -22),
+        ("a closed descriptor", 1000, -9),
+    ] {
+        let (all, data) = (linux::fsync(fd), linux::fdatasync(fd));
+        if all != wanted || data != wanted {
+            eprintln!("FAIL: flush of {what}: fsync={all} fdatasync={data}, wanted {wanted}");
+            wrong += 1;
+        }
+    }
+    let _ = linux::unlink(path);
+    if wrong != 0 {
+        return Err(152);
+    }
+    println!("PASS: fsync and fdatasync flush files and folders and refuse the rest");
+    Ok(())
+}
+
 #[unconfined]
 fn main() -> ExitCode {
     if let Err(code) = check_getcwd() {
@@ -1035,6 +1081,9 @@ fn main() -> ExitCode {
         return ExitCode::from(code);
     }
     if let Err(code) = check_affinity() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_flush() {
         return ExitCode::from(code);
     }
     println!("syscall_verify ok");
