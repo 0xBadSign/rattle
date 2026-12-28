@@ -954,9 +954,10 @@ fn check_refused_flags_of_descriptors() -> Result<(), u8> {
     Ok(())
 }
 
-/// Linux gives the processors as whole words of 64 bits, and leaves what is after them alone. A size that isn't a
-/// multiple of 8 is EINVAL, even where it has room for each processor. (A machine with more than 64 of them, which
-/// this check doesn't expect, refuses 8 bytes as well.)
+/// Linux gives the processors as whole words of 64 bits. It may write more words than they need, with zeros in them;
+/// the port writes one, and leaves what is after it alone. A size that isn't a multiple of 8 is EINVAL, even where it
+/// has room for each processor. (A machine with more than 64 of them, which this check doesn't expect, refuses 8 bytes
+/// as well.)
 #[unconfined]
 fn check_affinity() -> Result<(), u8> {
     let mut mask: [u8; 24] = [0xAA; 24];

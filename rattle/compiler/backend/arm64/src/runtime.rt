@@ -2503,12 +2503,96 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             b.emit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
+        CallKind::RecordLock(command, of_file) => emit_record_lock(&mut b, command, of_file),
         CallKind::Enosys => {
             answer_enosys(&mut b);
         }
     }
     b.resolve_labels();
     b
+}
+
+/// `fcntl` with a `struct flock`. Linux's has the kind (16 bits), whence (16), start at 8, length at 16 and process at
+/// 24. Darwin's has start, length, process at 16, kind at 20 and whence at 22. Linux numbers the kinds read 0, write 1
+/// and unlock 2, and Darwin 1, 3 and 2.
+///
+/// Linux looks at the descriptor first, then at the pointer and then at the struct. Darwin does too, so what only Linux
+/// refuses goes there as the kind 0, which Darwin has not, and a null pointer as it is.
+#[partial]
+fn emit_record_lock(b: &mut CodeBuf, command: u32, of_file: bool) {
+    let asks = command == F_GETLK || command == F_OFD_GETLK;
+    let call = b.new_label();
+    let done = b.new_label();
+    // The variadic argument at SP, the frame at 16, Darwin's struct at 32 and the caller's pointer at 56.
+    b.emit(sub_imm(SP, SP, 64));
+    b.emit(stp_off(FP, LR, SP, 2));
+    b.emit(str_uoff(Width::B64, X2, SP, 7));
+    b.emit(str_uoff(Width::B64, X2, SP, 0));
+    b.cbz(X2, call);
+
+    b.emit(ldr_uoff(Width::B16, X9, X2, 0));
+    b.emit(ldr_uoff(Width::B32, X12, X2, 6));
+    b.emit(movz(X10, 0x2D, 0)); // two bits for each kind: 1, 3, 2
+    translate_lock_kind(b);
+    // Asked with an unlock, `F_GETLK` is refused by Linux, and `F_OFD_GETLK` gives the file's own locks. Darwin gives
+    // those of others for both, so both are refused.
+    b.emit(cmp_imm(X9, if asks { 1 } else { 2 }));
+    b.emit(csel(X10, X10, XZR, Cond::Ls));
+    // Darwin doesn't look at whence if the file has no lock.
+    b.emit(ldr_uoff(Width::B16, X9, X2, 1));
+    b.emit(str_uoff(Width::B16, X9, SP, 27));
+    b.emit(cmp_imm(X9, 2));
+    b.emit(csel(X10, X10, XZR, Cond::Ls));
+    if of_file {
+        // Linux refuses a process number here, and Darwin doesn't look at it.
+        b.emit(cmp_imm(X12, 0));
+        b.emit(csel(X10, X10, XZR, Cond::Eq));
+    }
+    b.emit(str_uoff(Width::B16, X10, SP, 26));
+    b.emit(str_uoff(Width::B32, X12, SP, 12));
+    b.emit(ldr_uoff(Width::B64, X9, X2, 1));
+    b.emit(str_uoff(Width::B64, X9, SP, 4));
+    b.emit(ldr_uoff(Width::B64, X9, X2, 2));
+    b.emit(str_uoff(Width::B64, X9, SP, 5));
+    b.emit(add_imm(X9, SP, 32));
+    b.emit(str_uoff(Width::B64, X9, SP, 0));
+
+    b.bind(call);
+    b.emit(movz(X1, command, 0));
+    b.call_import(IMP_FCNTL);
+    check_int_error(b);
+    if asks {
+        b.cbnz(X0, done);
+        b.emit(ldr_uoff(Width::B64, X2, SP, 7));
+        b.emit(ldr_uoff(Width::B16, X9, SP, 26));
+        b.emit(movz(X10, 0x60, 0)); // and back: 0, 2, 1 for 1, 2, 3
+        translate_lock_kind(b);
+        b.emit(str_uoff(Width::B16, X10, X2, 0));
+        // If no lock is in the way, Linux writes the kind only.
+        b.emit(cmp_imm(X10, 2));
+        b.b_cond(Cond::Eq, done);
+        b.emit(ldr_uoff(Width::B16, X9, SP, 27));
+        b.emit(str_uoff(Width::B16, X9, X2, 1));
+        b.emit(ldr_uoff(Width::B64, X9, SP, 4));
+        b.emit(str_uoff(Width::B64, X9, X2, 1));
+        b.emit(ldr_uoff(Width::B64, X9, SP, 5));
+        b.emit(str_uoff(Width::B64, X9, X2, 2));
+        b.emit(ldr_uoff(Width::B32, X9, SP, 12));
+        b.emit(str_uoff(Width::B32, X9, X2, 6));
+    }
+    b.bind(done);
+    b.emit(ldp_off(FP, LR, SP, 2));
+    b.emit(add_imm(SP, SP, 64));
+    b.emit(RET);
+}
+
+/// X10 holds two bits for each kind of lock, and then those of the kind in X9. It uses X11.
+#[partial]
+fn translate_lock_kind(b: &mut CodeBuf) {
+    b.emit(lsl_imm(X11, X9, 1));
+    b.emit(lsrv(X10, X10, X11));
+    b.emit(movz(X11, 3, 0));
+    b.emit(and_reg(X10, X10, X11));
 }
 
 // ---- LC_MAIN Entrypoint (`Start`)
