@@ -8307,19 +8307,41 @@ def _compiler_in(folder):
     """The Compiler that `folder` holds, or None."""
     exe = Path(folder) / compiler_names()[0]
     std = Path(os.environ.get("RATTLE_STD") or (Path(folder) / "std"))
-    if exe.is_file() and (std / "std.rti").is_file():
+    # Not `Path.is_file()`, for the reason written in `_compiler_exe`.
+    if os.path.isfile(exe) and os.path.isfile(std / "std.rti"):
         return Compiler(exe, std)
     return None
+
+
+def _named_problem(folder):
+    """Why `_compiler_in` finds no compiler in `folder`: the part that is absent or cannot be reached.
+
+    Not `_compiler_problem`, which is about a package that is to be kept: it does not look at
+    $RATTLE_STD, and it refuses a `rattle` that is not executable, which a build reports itself.
+    """
+    name, elsewhere = compiler_names()[0], os.environ.get("RATTLE_STD")
+    exe, std = folder / name, Path(elsewhere or folder / "std")
+    no_exe, no_std = not os.path.isfile(exe), not os.path.isfile(std / "std.rti")
+    # A folder before the part in it, which may itself be a link into a folder that refuses.
+    for path in ((folder, exe) if no_exe else ()) + ((std, std / "std.rti") if no_std else ()):
+        why = _unreachable(path, inside=())
+        if why is not None:
+            return why
+    if elsewhere and not no_exe:
+        return "$RATTLE_STD names %s, which has no `std.rti`" % visible(elsewhere)
+    if no_exe and no_std and not elsewhere:
+        return "it has no `%s` and no `std/std.rti`" % name
+    return "it has no `%s`" % (name if no_exe else "std/std.rti")
 
 
 def _named_compiler(text, where):
     """The compiler that a --compiler option or $RATTLE_COMPILER names: its folder, or its program."""
     path = Path(text)
-    folder = path.parent if path.is_file() else path
+    folder = path.parent if os.path.isfile(path) else path
     found = _compiler_in(folder)
     if found is None:
-        die("%s names %s, which has no `%s` and no `std/std.rti` (the folder of a compiler package)"
-            % (where, folder, compiler_names()[0]))
+        die("%s names %s, which cannot be used as the folder of a compiler package: %s"
+            % (where, visible(folder), _named_problem(folder)))
     return found
 
 
@@ -21349,8 +21371,8 @@ def _too_many_links(folder):
     return False
 
 
-def _unsearchable(folder):
-    """The outermost folder on the way to `folder` and its `std/` that exists and cannot be searched.
+def _unsearchable(folder, inside=("std",)):
+    """The outermost folder on the way to `folder` and to `inside` it that exists and cannot be searched.
 
     Answers `(folder_that_refuses, named_as)`, or `(None, None)`. `named_as` is the path as it was
     given, and only when a link was followed to reach the refusal.
@@ -21376,7 +21398,7 @@ def _unsearchable(folder):
     On Windows this finds nothing: `os.access` there does not look at `X_OK`.
     """
     walked = folder if folder.is_absolute() else Path.cwd() / folder
-    at, rest = Path(walked.anchor), list(walked.parts[1:]) + ["std"]
+    at, rest = Path(walked.anchor), list(walked.parts[1:]) + list(inside)
     links, named_as = 0, None
     while rest:
         part = rest.pop(0)
@@ -21408,6 +21430,19 @@ def _unsearchable(folder):
     return None, None
 
 
+def _unreachable(folder, inside=("std",)):
+    """Why `folder`, or what is `inside` it, cannot be reached, as a sentence, or None."""
+    for path in (folder, *(folder / part for part in inside)):
+        if _too_many_links(path):
+            return "`%s` is reached through more links than this system will follow" % visible(path)
+    shut, named_as = _unsearchable(folder, inside)
+    if shut is not None and named_as is not None:
+        return "`%s` leads to `%s`, which cannot be searched" % (visible(named_as), visible(shut))
+    if shut is not None:
+        return "`%s` cannot be searched, so what it holds cannot be read" % visible(shut)
+    return None
+
+
 def _compiler_problem(folder):
     """Why `folder` cannot be used as a compiler package, or None.
 
@@ -21428,14 +21463,9 @@ def _compiler_problem(folder):
     exe = _compiler_exe(folder)
     has_std = os.path.isfile(folder / "std" / "std.rti")
     if exe is None or not has_std:
-        for path in (folder, folder / "std"):
-            if _too_many_links(path):
-                return "`%s` is reached through more links than this system will follow" % visible(path)
-        shut, named_as = _unsearchable(folder)
-        if shut is not None and named_as is not None:
-            return "`%s` leads to `%s`, which cannot be searched" % (visible(named_as), visible(shut))
-        if shut is not None:
-            return "`%s` cannot be searched, so what it holds cannot be read" % visible(shut)
+        why = _unreachable(folder)
+        if why is not None:
+            return why
     if exe is None and not has_std:
         return "it has no `rattle` and no `std/std.rti`"
     if exe is None:
