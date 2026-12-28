@@ -763,7 +763,6 @@ files:
   - {"path": "rattle/compiler/syntax/specs/ItemText.antt", "change": "edited", "why": "After `impl`, `dyn`, `:`, `+` and `?` a name is a bound, never a clause, in an item cut out of a body (#129)"}
   - {"path": "rattle/compiler/syntax/src/parser/item_text.rt", "change": "edited", "why": "`BeforeBound`: after `impl`, `dyn`, `:`, `+` and `?` a name is a bound (#129)"}
   - {"path": "rattle/compiler/syntax/lemmas/Grammar/Types.antt", "change": "edited", "why": "The bounds are the first one and a loop over `+ bound`, as the parser reads them (#129)"}
-  - {"path": "rattle/compiler/syntax/proofs/Answers/View/Items.antt", "change": "edited", "why": "Answer the fourth get(3) goal of Attribute::of, which #1057 added and no proof run had seen"}
   - {"path": "rattle/compiler/driver/src/scope.rt", "change": "edited", "why": "Tell the resolver whether the build is for Windows (#886)"}
   - {"path": "rattle/compiler/syntax/proofs/Answers/Parser/Types.antt", "change": "edited", "why": "Answers for `more_bounds`, and for the two lexer tests that `at_plus_bound` uses (#129)"}
   - {"path": "rattle/compiler/syntax/src/parser/tasks.rt", "change": "edited", "why": "`MoreBounds` runs `more_bounds` (#129)"}
@@ -1964,3 +1963,29 @@ files:
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`cargo rattle check` gives `rattle lint` the crates that a crate depends on (#215); what `repr(C)` and `repr(packed)` accept (#229); `read_volatile` is supported (#886)"}
   - {"path": "antt/crates/antt-core/src/lib.rs", "change": "edited", "why": "Refuse a leading plus in a size, as `antt check` does"}
   - {"path": "antt/crates/antt-core/tests/core/honest.rs", "change": "edited", "why": "Test that the three size options refuse a leading plus and still take plain sizes"}
+  - {"path": "rattle/compiler/proving/prover/src/headers.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/proving/statements/src/functions/dangling.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/resolve/src/collect/checks.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/resolve/src/collect/crates.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/resolve/src/headers/asm_function.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/resolve/src/headers/impls.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/resolve/src/headers/traits.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/resolve/src/macros/helpers.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/resolve/src/resolver/forms.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/resolve/src/scope/bound.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/resolve/src/scope/generics.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/resolve/src/scope/path/arguments.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/syntax/lemmas/Grammar/Items/Prefixes.antt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/syntax/lemmas/Loops.antt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/syntax/lemmas/Views.antt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/syntax/proofs/Invariants.antt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/syntax/proofs/Invariants/Parser/Items.antt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/syntax/specs/Ast.antt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/syntax/specs/Internal/Meaning.antt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/syntax/specs/Internal/Roles.antt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/syntax/specs/Tags/Form.antt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/syntax/src/form.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/syntax/src/view/macros.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/syntax/src/view/types.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/compiler/syntax/tests/src/patterns.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
+  - {"path": "rattle/third_party/rustfmt/tools/format/src/rules.rt", "change": "edited", "why": "Parse associated const arguments, path and token attributes, and `impl !` (#6)"}
