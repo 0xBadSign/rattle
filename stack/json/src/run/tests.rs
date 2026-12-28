@@ -4,7 +4,7 @@
 use super::words;
 
 /// How far a run of text that needs no escape goes, one byte at a time: the
-/// answer that `decode` and `encode` have to get.
+/// answer that `encode` has to get.
 fn one_at_a_time(bytes: &[u8]) -> usize {
     let mut len = 0;
     while let Some(&next) = bytes.get(len) {

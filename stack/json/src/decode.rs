@@ -201,22 +201,17 @@ impl Reader<'_> {
                 }
                 0..=0x1f => return self.refuse("control character in string"),
                 _ => {
-                    // Copy a run at once, and find its end eight bytes at a
-                    // time where the bytes allow it. Only ASCII bytes can stop
-                    // a run, so both ends are UTF-8 boundaries in the original
-                    // &str. The byte here is already known not to stop it, so
-                    // a run is never empty and this always moves on.
+                    // Copy a run at once. Only ASCII bytes can stop it, so
+                    // both ends are UTF-8 boundaries in the original &str.
                     let start = self.at;
-                    let bytes = self.bytes;
-                    let mut end = start + crate::scan::words(&bytes[start..]);
-                    while let Some(&next) = bytes.get(end) {
+                    self.at += 1;
+                    while let Some(next) = self.peek() {
                         if matches!(next, b'"' | b'\\' | 0..=0x1f) {
                             break;
                         }
-                        end += 1;
+                        self.at += 1;
                     }
-                    self.at = end;
-                    out.push_str(&self.text[start..end]);
+                    out.push_str(&self.text[start..self.at]);
                 }
             }
         }

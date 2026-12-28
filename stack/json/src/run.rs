@@ -1,9 +1,9 @@
 //! Where a run of text that needs no escape ends.
 //!
-//! Owns: the word-at-a-time scan that `decode` and `encode` both make, so
-//! that one copy of it decides where a run stops.
+//! Owns: the word-at-a-time scan that `encode` makes, so that one place
+//! decides where a run stops.
 //! Never absorbs: what happens at the byte that ends the run, which is
-//! `string`'s in `decode.rs` and `quote`'s in `encode.rs`.
+//! `quote`'s in `encode.rs`.
 //!
 //! A byte ends a run when it is `"`, `\` or below 0x20. Each of the three is
 //! ASCII, so a run that stops on one starts and ends at a character boundary

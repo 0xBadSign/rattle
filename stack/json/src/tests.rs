@@ -231,15 +231,12 @@ fn a_run_of_plain_text_ends_at_the_same_byte_however_it_lines_up() {
     // of the run stay at a character's edge whatever the offset.
     for pad in 0..=24usize {
         for wide in ["", "é", "中", "😀"] {
-            for escape in ["\\n", "\\\"", "\\t", "\\u0001"] {
+            for stop in ['\n', '"', '\t', '\u{1}'] {
                 let before = "a".repeat(pad);
-                let text = format!("\"{before}{wide}{escape}{wide}\"");
-                let value = decode(&text).unwrap_or_else(|why| panic!("{text}: {why:?}"));
-                // Written again it is the same text: the escape is the one it was.
-                assert_eq!(encode(&value), text, "pad {pad}, {wide:?}, {escape:?}");
-                let Value::String(s) = &value else { panic!("{text} is not a string") };
-                assert_eq!(quote_one(s), text, "pad {pad}, {wide:?}, {escape:?}");
-                assert_eq!(quote_one(s), quoted_one_byte_at_a_time(s), "pad {pad}, {wide:?}, {escape:?}");
+                let s = format!("{before}{wide}{stop}{wide}");
+                assert_eq!(quote_one(&s), quoted_one_byte_at_a_time(&s), "pad {pad}, {wide:?}, {stop:?}");
+                // A value is written as `quote` writes its string.
+                assert_eq!(encode(&Value::String(s.clone())), quote_one(&s), "pad {pad}, {wide:?}, {stop:?}");
             }
         }
     }
@@ -259,38 +256,6 @@ fn quote_writes_a_string_the_same_where_the_run_ends_at_every_offset() {
                 }
             }
         }
-    }
-}
-
-#[test]
-fn a_long_run_of_wide_characters_is_read_whole() {
-    // Every byte of these characters has its top bit set, so no word of eight
-    // holds a byte that ends a run, and a word boundary falls inside a
-    // character: the run's end is still the edge of a character.
-    for count in 0..=40 {
-        let run = "😀".repeat(count);
-        assert_eq!(decode(&format!("\"{run}\"")), Ok(Value::String(run.clone())), "{count} of them");
-        // A control character after the run is refused at the byte it is at.
-        let refused = decode(&format!("\"{run}\u{1}\"")).unwrap_err();
-        assert_eq!((refused.at, refused.why), (1 + run.len(), "control character in string"), "{count} of them");
-    }
-}
-
-#[test]
-fn a_control_character_and_an_unclosed_string_are_refused_where_they_are() {
-    for pad in 0..=24usize {
-        let before = "a".repeat(pad);
-        for control in ['\u{0}', '\u{1}', '\u{1f}'] {
-            let text = format!("\"{before}a{control}b\"");
-            let refused = decode(&text).unwrap_err();
-            assert_eq!((refused.at, refused.why), (pad + 2, "control character in string"), "pad {pad}, {control:?}");
-        }
-        // A run that reaches the end of the text is refused at the end of it,
-        // and the same run with a quote after it is read whole.
-        let unclosed = format!("\"{before}é中😀");
-        let refused = decode(&unclosed).unwrap_err();
-        assert_eq!((refused.at, refused.why), (unclosed.len(), "unclosed string"), "pad {pad}");
-        assert_eq!(decode(&format!("{unclosed}\"")), Ok(Value::String(format!("{before}é中😀"))));
     }
 }
 

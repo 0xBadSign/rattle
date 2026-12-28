@@ -91,7 +91,7 @@ pub fn quote(s: &str, out: &mut String) {
     // a character's edge.
     let mut run = 0;
     loop {
-        let mut at = run + crate::scan::words(&bytes[run..]);
+        let mut at = run + crate::run::words(&bytes[run..]);
         while let Some(&byte) = bytes.get(at) {
             if matches!(byte, b'"' | b'\\' | 0..=0x1f) {
                 break;
