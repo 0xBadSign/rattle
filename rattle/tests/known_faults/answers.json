@@ -3,8 +3,8 @@
   "program": "001",
   "documented": "In either dialect, a call can pick another method, mostly since our library has other methods and impls than the usual one, and no type is unsized. The dialect's README lists [those gotchas](../tests/dialect/README.md#gotchas-in-lookup).",
   "rustc": "status 0",
-  "today": "differs",
-  "ours": "status 1"
+  "today": "as rustc",
+  "ours": "status 0"
  },
  {
   "program": "002",
@@ -38,8 +38,8 @@
   "program": "007",
   "documented": "If nothing decides the type of `f()?`, it is `()` and not `!`.",
   "rustc": "status 2",
-  "today": "differs",
-  "ours": "status 1"
+  "today": "as rustc",
+  "ours": "status 2"
  },
  {
   "program": "008",
@@ -115,8 +115,8 @@
   "program": "022",
   "documented": "On a `Box<F>` or a `&mut F`, `Future::poll` runs in place of `F`'s own `poll`.",
   "rustc": "status 1",
-  "today": "differs",
-  "ours": "status 2"
+  "today": "as rustc",
+  "ours": "status 1"
  },
  {
   "program": "024",
@@ -242,8 +242,8 @@
   "documented": "A `.rs` file that was written for an older edition gets [most of the newest one's rules](../tests/dialect/README.md#older-editions), such as what a closure captures, what an array's `into_iter()` gives and what an `$e:expr` matches, and those for when temporaries are dropped unless the build names its edition. A macro's temporaries follow its caller's edition.",
   "edition": "2018",
   "rustc": "status 12",
-  "today": "differs",
-  "ours": "status 21"
+  "today": "as rustc",
+  "ours": "status 12"
  },
  {
   "program": "050",

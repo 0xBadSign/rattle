@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check  # noqa: E402
@@ -43,6 +44,17 @@ class Tests(unittest.TestCase):
         bad["projects"][0]["commit"] = "main"
         with self.assertRaisesRegex(ValueError, "40 hex"):
             check.validate(bad)
+
+    def test_a_commit_with_a_sha256_name(self):
+        for length, valid in ((39, False), (40, True), (41, False), (63, False), (64, True), (65, False)):
+            project = dict(GOOD["projects"][0], commit="a" * length)
+            with self.subTest(length=length):
+                if valid:
+                    self.assertEqual(check.validate({"projects": [project]}), [project])
+                    self.assertEqual("--object-format=sha256" in check.git_init(project["commit"]), length == 64)
+                else:
+                    with self.assertRaisesRegex(ValueError, "40 hex"):
+                        check.validate({"projects": [project]})
 
     def test_a_label_with_a_space_is_refused(self):
         bad = json.loads(json.dumps(GOOD))
@@ -219,6 +231,8 @@ if args[:1] == ["run"] and "tar" in args and "x" in args:
 script = next((a for a in args if "\n" in a or a.startswith(("sha256sum", "cat "))), "")
 if script.startswith("sha256sum"):
     print("k" * 64 + "  file")
+elif script.startswith("cat /w"):
+    print(os.environ.get("FAKE_VERSION", "7.4.1"))
 elif script.startswith("cat /p"):
     print("commit `" + "b" * 40 + "`")
 elif "@@RUN@@" in script:
@@ -239,16 +253,18 @@ elif "@@COUNT@@" in script:
 class TwoBuilds(unittest.TestCase):
     """Runs main() against a fake docker that only records its arguments: what do the two builds share?"""
 
-    def run_main(self, keep=False, layout="third_party", targets=None):
+    def run_main(self, keep=False, layout="third_party", targets=None, projects=None):
         with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             (t / "fake.py").write_text(FAKE, encoding="utf-8")
             members = [("rattle-x86_64-linux", "dir", None), ("rattle-x86_64-linux/rattle", "file", b"x")]
             pkg = t / "p.tar.gz"
             pkg.write_bytes(archive("w:gz", members))
-            project = dict(GOOD["projects"][0], layout=layout)
-            project["targets"] = targets or project["targets"]
-            (t / "list.json").write_text(json.dumps({"projects": [project]}), encoding="utf-8")
+            if projects is None:
+                project = dict(GOOD["projects"][0], layout=layout)
+                project["targets"] = targets or project["targets"]
+                projects = [project]
+            (t / "list.json").write_text(json.dumps({"projects": projects}), encoding="utf-8")
             log = t / "log.jsonl"
             os.environ["FAKE_LOG"] = str(log)
             py = sys.executable.replace("\\", "/")
@@ -259,6 +275,22 @@ class TwoBuilds(unittest.TestCase):
             self.results = [json.loads(l) for l in (t / "o.jsonl").read_text(encoding="utf-8").splitlines()]
             return status, [json.loads(l) for l in log.read_text(encoding="utf-8").splitlines()], err.getvalue()
 
+    def test_both_builds_fetch_the_partner_pin(self):
+        # One target per Git object format, in the same run. RattleSQL uses SHA-256.
+        with open(check.HERE / "projects.json", encoding="utf-8") as f:
+            projects = check.validate(json.load(f))
+        by_length = {len(p["commit"]): dict(p, targets=p["targets"][:1]) for p in projects}
+        status, calls, err = self.run_main(projects=list(by_length.values()))
+        self.assertEqual(status, 0, err)
+        for length, p in by_length.items():
+            scripts = [arg for call in calls for arg in call if f"remote add origin {p['address']} " in arg]
+            self.assertEqual(len(scripts), 2, p["name"])
+            for script in scripts:
+                self.assertEqual("--object-format=sha256" in script, length == 64, script)
+                self.assertIn(f"fetch -q --depth 1 origin {p['commit']} ", script)
+        self.assertCountEqual([(r["project"], r["commit"]) for r in self.results],
+                              [(p["name"], p["commit"]) for p in by_length.values()])
+
     def test_the_outputs_of_every_label_are_asked_for(self):
         _, calls, _ = self.run_main(targets=[["//:a", "//:b"]])
         builds = [c for c in calls if check.BUILD in c]
@@ -266,6 +298,29 @@ class TwoBuilds(unittest.TestCase):
         for call in builds:
             self.assertIn("LABELS=//:a //:b", call)
             self.assertIn("OUTPUTS=//:a + //:b", call)
+
+    def test_only_a_release_number_names_bazel(self):
+        for said in ("/w/bob/x", "../x", "latest", "fork/7.0.0", "7.x", "7.4.1 /x", "\n7.4.1", "cat: .bazelversion: No such file"):
+            with self.subTest(said=said):
+                os.environ["FAKE_VERSION"] = said
+                try:
+                    status, calls, err = self.run_main()
+                finally:
+                    del os.environ["FAKE_VERSION"]
+                self.assertEqual(status, 1)
+                self.assertIn("not built", err)
+                self.assertFalse([c for c in calls if check.BUILD in c or any("/b/bazel" in a for a in c)])
+
+    def test_every_call_of_bazel_gets_the_release_that_was_read(self):
+        _, calls, _ = self.run_main()
+        bazels = [c for c in calls if check.BUILD in c or any("/b/bazel --version" in a or " fetch //" in a for a in c)]
+        self.assertGreaterEqual(len(bazels), 5)
+        for call in bazels:
+            self.assertIn("USE_BAZEL_VERSION=7.4.1", call)
+        checkouts = [a for c in calls for a in c if "git -c core.hooksPath" in a and "/w/" in a]
+        self.assertTrue(checkouts)
+        for script in checkouts:
+            self.assertIn(".bazeliskrc", script)
 
     def test_a_renamed_output_file_fails_the_run(self):
         os.environ["FAKE_RENAME"] = "1"
@@ -334,7 +389,7 @@ class TwoBuilds(unittest.TestCase):
 
 
 # A bazel that knows two labels: //:a gives one file, //:b a folder and a link to a file.
-BAZEL = r"""#!/bin/bash
+BAZEL = r"""#!/usr/bin/env bash
 case " $* " in
   *" info "*) echo "$EX" ;;
   *" cquery "*) for a in "$@"; do [ "$a" = "//:a + //:b" ] && printf 'out/a\nout/tree\nout/link\n' && exit 0; done; exit 1 ;;
@@ -366,7 +421,27 @@ class Scripts(unittest.TestCase):
     def build(self, to):
         script = check.BUILD.replace("/w/", f"{self.t}/w/").replace("/o/", f"{self.t}/o/").replace("/p/", f"{self.t}/{to}/")
         self.assertIn("@@RUN@@ rc=0", self.bash(script))
-        return check.hashes(self.bash("mkdir -p $EX/../" + to + "\n" + check.HASH.replace("cd /p ", f"cd {self.t}/{to} ")))[0]
+        return check.hashes(self.hashed(to))[0]
+
+    def hashed(self, to, most=check.MAX_PRODUCT, many=check.MAX_PRODUCT_FILES):
+        script = "mkdir -p $EX/../" + to + "\n" + check.HASH.replace("cd /p ", f"cd {self.t}/{to} ")
+        return self.bash(script, str(most), str(many))
+
+    def test_a_product_that_is_too_large_is_not_read(self):
+        self.build("p1")
+        with open(self.t / "p1/files/out/a", "r+b") as f:
+            f.truncate(1 << 40)  # sparse: a terabyte that takes no disk
+        said = self.hashed("p1", most=1 << 20)
+        self.assertIn("@@REFUSED@@ the product is larger", said)
+        self.assertEqual(check.hashes(said)[0], {})
+
+    def test_a_link_in_the_product_is_not_followed(self):
+        self.build("p1")
+        os.remove(self.t / "p1/files/out/a")
+        os.symlink("/dev/zero", self.t / "p1/files/out/a")
+        said = self.hashed("p1")
+        self.assertIn("@@REFUSED@@", said)
+        self.assertEqual(check.hashes(said)[0], {})
 
     def test_every_output_of_every_label_is_the_product(self):
         files = self.build("p1")
@@ -437,6 +512,88 @@ def repacked(mode, members):
         out = io.BytesIO()
         check.repack(str(path), out)
     return tarfile.open(fileobj=io.BytesIO(out.getvalue()))
+
+
+class Limits(unittest.TestCase):
+    def pack(self, members, form=tarfile.PAX_FORMAT, pax=None):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        path = Path(d.name) / "p"
+        with tarfile.open(path, "w:gz", format=form) as t:
+            for name, data in members:
+                m = tarfile.TarInfo(name)
+                m.size = len(data)
+                m.pax_headers = pax or {}
+                t.addfile(m, io.BytesIO(data))
+        return str(path)
+
+    def test_a_package_that_unpacks_to_too_much_is_refused(self):
+        path = self.pack([("rattle-x86_64-linux/a", bytes(1 << 20))])
+        with mock.patch.object(check, "MAX_PACKAGE", 1 << 19), self.assertRaisesRegex(ValueError, "too large"):
+            check.repack(path, io.BytesIO())
+
+    def test_too_many_members_are_refused(self):
+        path = self.pack([("rattle-x86_64-linux/%d" % i, b"") for i in range(4)])
+        with mock.patch.object(check, "MAX_MEMBERS", 3), self.assertRaisesRegex(ValueError, "too many"):
+            check.repack(path, io.BytesIO())
+
+    def test_a_large_extended_header_is_refused_before_it_is_read(self):
+        path = self.pack([("rattle-x86_64-linux/a", b"x")], pax={"comment": "c" * (check.MAX_HEADER + 1)})
+        with self.assertRaisesRegex(ValueError, "extended header"):
+            check.repack(path, io.BytesIO())
+
+    def test_headers_that_add_up_are_refused(self):
+        path = self.pack([("rattle-x86_64-linux/%d" % i, b"x") for i in range(4)], pax={"comment": "c" * 1000})
+        with mock.patch.object(check, "MAX_HEADERS", 3000), self.assertRaisesRegex(ValueError, "too many bytes"):
+            check.repack(path, io.BytesIO())
+
+    def test_a_large_global_header_is_refused(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        path = str(Path(d.name) / "p")
+        with tarfile.open(path, "w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": "c" * check.MAX_GLOBAL}) as t:
+            t.addfile(tarfile.TarInfo("rattle-x86_64-linux/a"))
+        with self.assertRaisesRegex(ValueError, "too many bytes"):
+            check.repack(path, io.BytesIO())
+
+    def test_a_sparse_member_is_refused(self):
+        old = self.pack_one(tarfile.GNU_FORMAT, type=tarfile.GNUTYPE_SPARSE)
+        new = self.pack_one(tarfile.PAX_FORMAT, pax_headers={"GNU.sparse.major": "1", "GNU.sparse.minor": "0"}, data=b"1\n0\n0\n")
+        for path in (old, new):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "sparse member"):
+                check.repack(path, io.BytesIO())
+
+    def pack_one(self, form, type=tarfile.REGTYPE, pax_headers=None, data=b""):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        path = str(Path(d.name) / "p")
+        with tarfile.open(path, "w:gz", format=form) as t:
+            m = tarfile.TarInfo("rattle-x86_64-linux/a")
+            m.type, m.pax_headers = type, pax_headers or {}
+            m.size = len(data.ljust(512, b"\0")) if data else 0
+            t.addfile(m, io.BytesIO(data.ljust(512, b"\0")) if data else None)
+        return path
+
+    def test_of_a_long_output_only_the_end_is_kept(self):
+        code = "import sys; sys.stdout.write('x' * 3000000 + 'END'); sys.stderr.write('y' * 3000000)"
+        with mock.patch.object(check, "MAX_OUTPUT", 1000):
+            status, out, err = check.capture([sys.executable, "-c", code])
+        self.assertEqual((status, len(out), out[-3:], len(err)), (0, 1000, "END", 1000))
+
+    def test_hashing_and_comparing_have_a_deadline_and_limits(self):
+        os.environ["FAKE_DIFFER"] = "1"
+        try:
+            _, calls, _ = TwoBuilds("test_the_outputs_of_every_label_are_asked_for").run_main()
+        finally:
+            del os.environ["FAKE_DIFFER"]
+        for script in (check.HASH, check.CMP):
+            mine = [c for c in calls if script in c]
+            self.assertTrue(mine)
+            for call in mine:
+                self.assertIn("timeout", call)
+                at = call.index("timeout")
+                self.assertEqual(call[at:at + 5], ["timeout", "-s", "KILL", str(check.READ_SECONDS), "bash"])
+                self.assertIn("--memory", call)
 
 
 class Packages(unittest.TestCase):

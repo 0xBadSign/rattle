@@ -35,11 +35,24 @@ ORDER_BAD = "      - id: ask\n        env:\n          GH_TOKEN: ${{ github.token
 
 
 CONTROLS = [
+    (CI + "proof_reuse.py", "plan.affected_crates(dirty, graph)", "dirty",
+     "test_proof_reuse", "test_transitive_package_reaches_suite_and_other_workspace"),
+    (CI + "proof_reuse.py", "2 * option(\"optimize_too\")", "option(\"optimize_too\")",
+     "test_proof_reuse", "test_bazel_variants_and_globs"),
     # --- plan.py: the mounts' source must select the AnTT proofs job
-    (CI + "plan.py", '"lib": bool(self.antt_lib or self.mounts or self.postgres or self.full),', '"lib": bool(self.antt_lib or self.postgres or self.full),',
+    (CI + "plan.py", '"lib": bool(self.antt_lib or self.mounts or self.postgres or self.spec_checks or self.full),', '"lib": bool(self.antt_lib or self.postgres or self.spec_checks or self.full),',
      "test_plan", "test_the_reference_mounts_and_their_source_select_the_library_check_only"),
+    # --- plan.py: the everyday spec-checks project must select it too, and the job must check it with no axiom
+    (CI + "plan.py", '"lib": bool(self.antt_lib or self.mounts or self.postgres or self.spec_checks or self.full),', '"lib": bool(self.antt_lib or self.mounts or self.postgres or self.full),',
+     "test_plan", ("test_the_everyday_spec_checks_select_the_library_check_and_no_antt_test",
+                   "test_the_everyday_spec_checks_rule_and_the_unread_rule_meet_without_taking_from_each_other",
+                   "test_a_green_ci_ok_needs_the_everyday_spec_checks_checked_never_a_silent_skip")),
+    (WF, '          ./target/release/antt check --no-cache ../rattle/benchmarks/everyday/spec-checks/src\n', '',
+     "test_plan", "test_the_antt_job_checks_the_everyday_spec_checks_with_the_checker_it_built"),
+    (WF, '          if got != ("accepted", [], []):\n', '          if False:\n',
+     "test_plan", "test_the_antt_job_checks_the_everyday_spec_checks_with_the_checker_it_built"),
     # --- plan.py: the PostgreSQL crate must select it too, for the framing proof, and the job must check that proof
-    (CI + "plan.py", '"lib": bool(self.antt_lib or self.mounts or self.postgres or self.full),', '"lib": bool(self.antt_lib or self.mounts or self.full),',
+    (CI + "plan.py", '"lib": bool(self.antt_lib or self.mounts or self.postgres or self.spec_checks or self.full),', '"lib": bool(self.antt_lib or self.mounts or self.spec_checks or self.full),',
      "test_plan", ("test_the_postgres_crate_selects_the_library_check_and_no_antt_test",
                    "test_a_green_ci_ok_needs_the_framing_proof_checked_never_a_silent_skip",
                    "test_the_postgres_rule_and_the_quiet_stack_rule_meet_without_taking_from_each_other")),
@@ -82,7 +95,8 @@ CONTROLS = [
     ('tools/ci/compiler.py', 'run.get("head_branch") != "main" or run.get("head_repository_id") != run.get("repository_id")', 'False',
      'test_compiler', 'test_an_artifact_of_a_pull_request_or_a_fork_is_not_main'),
     ('tools/ci/compiler.py', '(info.get("event"), info.get("path"), info.get("head_branch"), info.get("status"), info.get("conclusion")) != ("push", PUBLISHER, "main", "completed", "success")', 'False',
-     'test_compiler', 'test_a_run_that_is_not_a_successful_push_of_the_publishing_workflow_of_this_repository_is_not_main'),
+     'test_compiler', ('test_a_run_that_is_not_a_successful_push_of_the_publishing_workflow_of_this_repository_is_not_main',
+                       'test_a_pull_request_an_expired_binary_and_a_sum_from_another_run_do_not_count')),
     ('tools/ci/compiler.py', '(info.get("head_repository") or {}).get("full_name") != repo', 'False',
      'test_compiler', 'test_a_run_that_is_not_a_successful_push_of_the_publishing_workflow_of_this_repository_is_not_main'),
     ('tools/ci/compiler.py', 'if m and not other.get("expired"):', 'if m:',
@@ -116,6 +130,9 @@ CONTROLS = [
      "test_steps", ("test_a_folder_of_tests_that_nobody_runs_is_found", "test_a_workflow_that_only_names_the_folder_does_not_run_its_tests")),
     (CI + "steps.py", 'r"test_[\\w-]*\\.py", workflows)', 'r"", workflows)',
      "test_steps", "test_a_workflow_that_only_names_the_folder_does_not_run_its_tests"),
+    # --- a step that needs GNU's tools is passed over elsewhere, never on Linux, where CI runs it
+    (CI + "steps.py", '    if sys.platform == "linux":\n        return None\n    others', '    others', "test_steps",
+     "test_a_step_for_gnu_tools_names_the_ones_that_another_system_lacks"),
     # --- gate.py: the one required check
     # A required job that was skipped passes.
     (CI + "gate.py", "        elif job in required and result != PASSED:", "        elif job in required and result == \"failure\":",
@@ -191,7 +208,8 @@ CONTROLS = [
      "test_unread", ("test_a_file_of_a_package_that_the_change_deletes_is_not_unread",)),
     (CI + "plan.py", "        if why:\n            self.docs = True\n            return self.note(path, \"rattle, \" + why)\n", "",
      "test_plan", ("test_a_new_folder_with_no_build_file_under_rattle_selects_no_bazel_target",
-                   "test_the_target_of_a_link_and_a_file_of_a_deleted_package_are_selected")),
+                   "test_the_target_of_a_link_and_a_file_of_a_deleted_package_are_selected",
+                   "test_the_everyday_spec_checks_rule_and_the_unread_rule_meet_without_taking_from_each_other")),
     (CI + "bazel_select.py", "            changed.remove(path)\n", "            pass\n",
      "test_bazel_select", "test_a_new_folder_with_no_build_file_reaches_nothing_and_says_so"),
     # --- stack_scope.py
@@ -624,14 +642,17 @@ CONTROLS = [
     # A large workspace takes every shard, and the targets of the small ones are left out.
     (CI + "bazel_select.py", "min(room - later, math.ceil(total / budget))", "min(room, math.ceil(total / budget))",
      "test_bazel_select", ("test_a_large_workspace_leaves_a_shard_for_each_small_one",
-                           "test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last")),
+                           "test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last",
+                           "test_the_shards_of_a_pull_request_hold_the_proofs_of_every_workspace")),
     # Only Rattle keeps shards back for the workspaces after it: one in the middle takes them, and the last is left out.
     (CI + "bazel_select.py", "min(room - later, math.ceil(total / budget))",
      "min(room - later if ws == reach.RATTLE else room, math.ceil(total / budget))",
-     "test_bazel_select", "test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last"),
+     "test_bazel_select", ("test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last",
+                           "test_the_shards_of_a_pull_request_hold_the_proofs_of_every_workspace")),
     # The heavy shard is not counted in the cap of the shards.
     (CI + "bazel_select.py", "max(0, cap_kind - len(first))", "cap_kind",
-     "test_bazel_select", "test_the_heavy_ones_are_one_shard_of_their_own_with_a_limit_of_their_own_and_it_comes_first"),
+     "test_bazel_select", ("test_the_heavy_ones_are_one_shard_of_their_own_with_a_limit_of_their_own_and_it_comes_first",
+                           "test_the_shards_of_a_pull_request_hold_the_proofs_of_every_workspace")),
     # A test that is only built counts as done.
     (CI + "bazel_select.py", '("testSummary",) if kind == "tests" else ("testSummary", "targetCompleted")', '("testSummary", "targetCompleted")',
      "test_bazel_select", "test_a_test_that_is_only_built_is_not_done"),
@@ -709,7 +730,8 @@ CONTROLS = [
     (CI + "gate.py", '        elif job in required and result != PASSED:', '        elif job in required and result not in (PASSED, "skipped"):',
      "test_plan", ("test_a_green_ci_ok_needs_the_compiler_built_from_a_change_to_the_core_never_a_silent_skip",
                   "test_a_skipped_tests_or_proofs_job_is_red_also_when_the_other_kind_is_all_there_is",
-                  "test_a_green_ci_ok_needs_the_framing_proof_checked_never_a_silent_skip")),
+                  "test_a_green_ci_ok_needs_the_framing_proof_checked_never_a_silent_skip",
+                  "test_a_green_ci_ok_needs_the_everyday_spec_checks_checked_never_a_silent_skip")),
     # The Lean models are never required.
     (CI + "plan.py", '    if plan["lean"] and event != "merge_group":', '    if False:',
      "test_plan", "test_a_model_change_requires_the_lean_job"),
@@ -729,7 +751,8 @@ CONTROLS = [
     # What does not fit a shard is dropped without a word.
     (CI + "bazel_select.py", "            else:\n                left.append((ws, l))\n", "            else:\n                pass\n",
      "test_bazel_select", ("test_the_summary_names_what_was_left_out", "test_what_does_not_fit_is_left_out_and_never_dropped_silently",
-                           "test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last")),
+                           "test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last",
+                           "test_the_shards_of_a_pull_request_hold_the_proofs_of_every_workspace")),
     # A target that was never timed is free, so one shard takes everything.
     (CI + "bazel_select.py", '    return float(timings.get("defaults", {}).get(kind, DEFAULT_SECONDS[kind]))', "    return 0.0",
      "test_bazel_select", ("test_a_target_that_was_never_timed_is_not_free", "test_the_longest_measured_prefix_wins",
@@ -737,7 +760,8 @@ CONTROLS = [
                            "test_a_large_workspace_leaves_a_shard_for_each_small_one",
                            "test_a_workspace_in_the_middle_that_wants_several_shards_leaves_one_for_the_last",
                            "test_the_time_of_a_target_itself_wins_over_its_package",
-                           "test_the_slowest_tests_never_meet_in_one_shard")),
+                           "test_the_slowest_tests_never_meet_in_one_shard",
+                           "test_the_shards_of_a_pull_request_hold_the_proofs_of_every_workspace")),
     # The proofs of the compiler are run as plain tests.
     (CI + "bazel_select.py", "                tests += [(ws, l) for l in labels if l not in proved]", "                tests += [(ws, l) for l in labels]",
      "test_bazel_select", ("test_the_members_of_the_proved_set_are_proofs_not_tests", "test_a_change_to_a_build_input_selects_everything",
@@ -824,6 +848,9 @@ CONTROLS = [
     (".github/workflows/windows-package.yml", "          exit 0  # else", "          # else",
      "test_windows_package_workflow", "test_the_planted_faults_do_not_fail_the_step_that_plants_them"),
     # --- lean.py
+    # a second Lean version anywhere beside the comparison with the other model goes unseen
+    (".github/actions/lean/action.yml", "arm64-model/crosscheck/dmoracle/*", "arm64-model/crosscheck/*", "test_lean",
+     "test_the_action_leaves_out_only_the_folder_with_the_other_projects_lean"),
     (CI + "lean.py", "    if want != have:", "    if False:", "test_lean", "test_another_installed_version_stops_before_lake_runs"),
     # --- workflow_rules.py: the new rules
     (CI + "workflow_rules.py", "            if writes and not (cond and guarded(cond.group(1))):", "            if False:",
@@ -839,12 +866,111 @@ CONTROLS = [
      "test_bootstrap_crates", "test_a_small_graph_with_a_cycle_a_named_target_and_shared_crates"),
     ("rattle/bootstrap/steps.sh", "count = split(line, words)", "count = 1; words[1] = line",
      "test_bootstrap_crates", "test_a_small_graph_with_a_cycle_a_named_target_and_shared_crates"),
+    # --- the tests of another package: left out unless `-p` names it, and said
+    ("stack/cargo-rattle/cargo-rattle", "        return package is not self.project.package and package.name not in", "        return False and package.name not in",
+     "test_prove", ("test_they_are_left_out_and_said", "test_the_json_line_names_them", "test_a_macro_call_is_said_without_a_count",
+                    "test_a_test_under_another_spelling_is_said_too")),
+    ("stack/cargo-rattle/cargo-rattle", "                self.tests_left.append({", "                str({",
+     "test_prove", ("test_they_are_left_out_and_said", "test_the_json_line_names_them", "test_a_macro_call_is_said_without_a_count",
+                    "test_a_test_under_another_spelling_is_said_too")),
+    ("stack/cargo-rattle/cargo-rattle", "        self.check_named_packages(order)\n", "",
+     "test_prove", "test_a_name_that_is_not_in_the_proof_is_refused"),
+    # --- a test by a path or from a `cfg_attr` is a test too: left out of another package, it is said
+    ("stack/cargo-rattle/cargo-rattle", "                fn.is_test = any(map(_makes_a_test, outer))\n", '                fn.is_test = "test" in names\n',
+     "test_prove", "test_a_test_under_another_spelling_is_said_too"),
+    # --- import-bazel takes what Bazel builds from this root, and names a link that it does not follow
+    ("stack/cargo-rattle/cargo-rattle", "not in ignored)\n", "not in ())\n",
+     "test_import_bazel", "test_only_what_bazel_builds_from_this_root_is_imported"),
+    ("stack/cargo-rattle/cargo-rattle", '_BAZEL_ROOTS = ("MODULE.bazel", "REPO.bazel", ', '_BAZEL_ROOTS = ("MODULE.bazel", ',
+     "test_import_bazel", "test_only_what_bazel_builds_from_this_root_is_imported"),
+    ("stack/cargo-rattle/cargo-rattle", '                die("%s is inside the Bazel project at', '                str("%s is inside the Bazel project at',
+     "test_import_bazel", "test_only_what_bazel_builds_from_this_root_is_imported"),
+    ("stack/cargo-rattle/cargo-rattle", '                say("Skipping", "%s: a link to a folder is not followed"', '                str("%s: a link to a folder is not followed"',
+     "test_import_bazel", "test_no_links_out_of_the_project_even_for_a_missing_destination"),
+    # --- import-bazel names what it leaves out below another project and below `target`
+    ("stack/cargo-rattle/cargo-rattle", '            say("Skipping", "%s: another Bazel project starts here" % here)\n', "",
+     "test_import_bazel", "test_program_library_and_proofs_stay_where_they_are"),
+    ("stack/cargo-rattle/cargo-rattle", 'os.walk(here / "target", onerror', 'os.walk(here / "target" / "none", onerror',
+     "test_import_bazel", "test_a_package_in_a_folder_called_target_is_named"),
+    # --- tests that a macro makes are not counted, and that is said
+    ("stack/cargo-rattle/cargo-rattle", "                scan.item_calls += 1\n", "                pass\n",
+     "test_prove_json", "test_tests_that_a_macro_makes_are_not_passed_over_in_silence"),
+    # --- two test files of one name took the note on tests that did not run with them
+    ("stack/cargo-rattle/cargo-rattle", "        files = _integration_list(project.package.folder)  #", "        files = _integration_files(project.package.folder).items()  #",
+     "test_prove_json", "test_two_test_files_of_one_name_are_both_counted"),
+    # --- `prove --fill` that is stopped: proofs/ back, no trial left running, and what a killed run left is named
+    ("stack/cargo-rattle/cargo-rattle", "    with _stop_unwinds():", "    with contextlib.nullcontext():",
+     "test_fill", "test_a_signal_in_the_proof_after_the_search_puts_every_byte_back"),
+    ("stack/cargo-rattle/cargo-rattle", "preexec=_die_with_parent())  # no trial", "preexec=None)  # no trial",
+     "test_fill", "test_a_stopped_search_leaves_no_trial_running"),
+    ("stack/cargo-rattle/cargo-rattle", "        _fill_leftovers(job.project.folder)\n", "",
+     "test_fill", "test_the_next_run_names_what_a_killed_one_left"),
+    # --- proof_controls.py: an answer in the report is used although what it rests on has changed since, or during the run
+    ("stack/proof_controls.py", 'if row.get("state") != state:', "if False:",
+     "test_proof_controls", "test_an_old_answer_is_used_only_if_nothing_under_it_has_changed"),
+    ("stack/proof_controls.py", "            if prover.state(args.look_again) != state:", "            if False:",
+     "test_proof_controls", "test_a_crate_that_changes_during_the_run_gets_no_answer"),
+    # what the second look may not say: an open change counts as caught, or isn't counted
+    ("stack/proof_controls.py", '    return "open", reasons[0]', '    return "forbidden", reasons[0]',
+     "test_proof_controls.JudgingGoals", ("test_the_recorded_refusals_of_cargo_rattle", "test_only_values_that_the_kernel_checked_count",
+                                          "test_what_a_hand_proof_said_before_it_went_is_heard", "test_only_an_ensures_is_the_contract",
+                                          "test_a_function_that_knows_more_than_code_and_contracts_is_open",
+                                          "test_a_function_of_which_the_proofs_say_more_than_answers_is_open",
+                                          "test_another_error_in_the_same_refusal_leaves_it_open")),
+    ("stack/proof_controls.py", 'sum(r["look"] == "open" for r in looked)', 'sum(r["look"] == "forbidden" for r in looked)',
+     "test_proof_controls.Judging", "test_the_table_counts_each_verdict"),
+    # a goal counts as false although the kernel checked no values, or although it rests on more than the contract
+    ("stack/proof_controls.py", 'the goal does not follow\\. ((?:Take `.*?: t|T)he hypotheses hold, and the goal fails\\b.*)")', '.*?(the goal fails\\b.*)")',
+     "test_proof_controls.JudgingGoals", "test_only_values_that_the_kernel_checked_count"),
+    ("stack/proof_controls.py", "ENSURES.fullmatch(goal) and not", "not",
+     "test_proof_controls", ("test_only_an_ensures_is_the_contract", "test_the_recorded_refusals_of_cargo_rattle")),
+    ("stack/proof_controls.py", "|smaller|init|preserved|by_hand)(?:-clause-|$)", "|init)(?:-clause-|$)",
+     "test_proof_controls", "test_only_an_ensures_is_the_contract"),
+    ("stack/proof_controls.py", "(?:ends|effects|always|finite|settled|bounded)(?:-|$)", "(?:ends)(?:-|$)",
+     "test_proof_controls", "test_only_an_ensures_is_the_contract"),
+    ("stack/proof_controls.py", "all(PLAIN.fullmatch(x.strip()) and", "all(True and",
+     "test_proof_controls", ("test_the_recorded_refusals_of_cargo_rattle", "test_a_function_that_knows_more_than_code_and_contracts_is_open")),
+    ("stack/proof_controls.py", " and not by_hand(proofs, m.group(1)):", ":",
+     "test_proof_controls.JudgingGoals", "test_a_function_of_which_the_proofs_say_more_than_answers_is_open"),
+    ("stack/proof_controls.py", 'not (has_operators and " ensures : " in x)', "True",
+     "test_proof_controls", "test_no_call_counts_where_a_crate_has_operators_of_its_own"),
+    ("stack/proof_controls.py", "judge_goals(step.text, told, before, has_operators)", "judge_goals(step.text, told, {}, has_operators)",
+     "test_proof_controls", "test_what_the_proofs_state_by_hand_leaves_it_open"),
+    ("stack/proof_controls.py", "if forbidden and all(FUNCTION_GOALS.match(p) for p in parts):", "if forbidden:",
+     "test_proof_controls", "test_another_error_in_the_same_refusal_leaves_it_open"),
+    ("stack/proof_controls.py", "return word if word and is_one and", "return word if word and",
+     "test_proof_controls", "test_only_a_whole_answer_speaks_of_its_goal"),
+    # a proof that only holds over a cache, without the check of its types, or that never ended, is an answer
+    ("stack/proof_controls.py", 'failed = prover.from_nothing(root, folder / "clean", threads, proofs)', "failed = None",
+     "test_proof_controls", "test_only_a_proof_from_nothing_with_every_step_is_allowed"),
+    ("stack/proof_controls.py", '("typing", lambda: self.typing(clean, threads))', '("typing", lambda: Step(0, "", 0))',
+     "test_proof_controls", ("test_only_a_proof_from_nothing_with_every_step_is_allowed", "test_each_change_that_is_noticed_gets_an_answer")),
+    ("stack/proof_controls.py", "10 * self.first, contracts, proofs=proofs)", "10 * self.first, None, proofs=proofs)",
+     "test_proof_controls", "test_only_a_proof_from_nothing_with_every_step_is_allowed"),
+    ("stack/proof_controls.py", "            if prover.crate.unproved:", "            if False:",
+     "test_proof_controls", "test_a_crate_with_an_unproved_module_allows_nothing"),
+    ("stack/proof_controls.py", "        if step.status != 1:\n            return answer", "        if False:\n            return answer",
+     "test_proof_controls", "test_a_proof_that_stops_says_nothing"),
+    # an invariant is taken away with the proofs, or the crate's own proofs are changed and not a copy
+    ("stack/proof_controls.py", "if name is None or KEPT.match(name):", "if name is None:",
+     "test_proof_controls", "test_an_error_takes_only_from_the_proofs"),
+    ("stack/proof_controls.py", "take_away(step.text, own, proofs, prover.crate.name)", "take_away(step.text, own, own, prover.crate.name)",
+     "test_proof_controls", ("test_the_contract_decides", "test_what_proves_an_allowed_change_is_kept",
+                             "test_only_a_proof_from_nothing_with_every_step_is_allowed", "test_a_proof_that_stops_says_nothing",
+                             "test_a_crate_with_an_unproved_module_allows_nothing", "test_contracts_that_the_change_reaches_are_made_again",
+                             "test_what_the_proofs_state_by_hand_leaves_it_open",
+                             "test_no_call_counts_where_a_crate_has_operators_of_its_own")),
+    # what is kept lacks the proofs that show it, and --only counts the changes that were asked for
+    ("stack/proof_controls.py", 'if p.suffix in (".rt", ".antt"))', 'if p.suffix == ".rt")',
+     "test_proof_controls", "test_what_proves_an_allowed_change_is_kept"),
+    ("stack/proof_controls.py", "        for c in changes:\n            number += 1", "        for c in changes:\n            number += c.kind in kinds",
+     "test_proof_controls", ("test_one_change_can_be_asked_for", "test_what_proves_an_allowed_change_is_kept")),
     # --- a proof file whose name the compiler can't take, and a word for it with a second equals sign
     ("stack/cargo-rattle/cargo-rattle", '    if any("=" in part for part in below):', "    if False:",
      "test_proof_file_names", ("test_the_rule", "test_prove_refuses_it_in_a_library_below_the_program_before_any_step", "test_check_and_watch_refuse_it_and_build_does_not_read_it",
                                "test_status_counts_no_proof_with_such_a_file", "test_pack_and_the_reading_of_an_archive_refuse_it",
                                "test_the_index_has_the_same_rule")),
-    ("stack/cargo-rattle/cargo-rattle", '                        refuse_proof_file("the crate `%s`" % crate.name, path.relative_to(crate.folder).as_posix())', "                        pass",
+    ("stack/cargo-rattle/cargo-rattle", '                        refuse_proof_file("the crate `%s`" % crate.name, where)', "                        pass",
      "test_proof_file_names", ("test_prove_refuses_it_in_a_library_below_the_program_before_any_step", "test_a_line_end_in_a_name_is_refused_and_shown_in_quotes")),
     ("stack/cargo-rattle/cargo-rattle", '                        refuse_proof_file("the crate `%s`" % crate.name, rel[1:])', "                        pass",
      "test_proof_file_names", "test_check_and_watch_refuse_it_and_build_does_not_read_it"),
@@ -874,7 +1000,7 @@ CONTROLS = [
     # --- the modules that a recheck lets a crate leave out of its proof are those of its BUILD.bazel
     ("stack/cargo-rattle/cargo-rattle", '("alloc-unproved", "object-unproved", "vec-unproved")', '("alloc-unproved", "object-unproved", "vec-unproved", "more-unproved")',
      "test_prove_recheck", "test_each_crate_may_leave_out_what_its_build_file_leaves_out"),
-    ("stack/cargo-rattle/cargo-rattle", '"object-unproved", "slice-disjoint-unproved"),', '"object-unproved"),',
+    ("stack/cargo-rattle/cargo-rattle", '"ptr-unproved",\n                             "slice-disjoint-unproved"),', '"ptr-unproved"),',
      "test_prove_recheck", "test_each_crate_may_leave_out_what_its_build_file_leaves_out"),
     # --- the lock file of watch: a link is followed
     ("stack/cargo-rattle/cargo-rattle", '    if is_link(path):\n        die("%s is a link, and this command locks', '    if False:\n        die("%s is a link, and this command locks',
@@ -890,6 +1016,13 @@ CONTROLS = [
                                 "test_a_project_cannot_name_an_index_on_another_computer")),
     ("stack/cargo-rattle/cargo-rattle", "                if is_other_computer(index):", "                if False:",
      "test_network_addresses", "test_a_project_cannot_name_an_index_on_another_computer"),
+    # --- two default indexes that differ, and a link in the index folder that a project chose
+    ('stack/cargo-rattle/cargo-rattle', '    if by_default and config["conflict"] is not None and _takes_from_an_index(args):', '    if False:',
+     'test_config', ('test_nothing_is_asked_of_either_index_and_both_are_named', 'test_a_known_index_and_a_project_that_only_names_another_are_two')),
+    ('stack/cargo-rattle/cargo-rattle', '            if not _same_index(here, there) and not (name == other and here is None):', '            if name != other:',
+     'test_config', ('test_nothing_is_asked_of_either_index_and_both_are_named', 'test_one_index_under_two_names_or_under_one_is_no_conflict')),
+    ('stack/cargo-rattle/cargo-rattle', '        if is_other_computer(target) or links > 40:', '        if links > 40:',
+     'test_config', 'test_an_index_of_a_project_reads_nothing_through_a_link_to_another_computer'),
     # --- stack/cargo-rattle: `cargo rattle doctor` (the pull request 282, and what was mended on top of it)
     ("stack/cargo-rattle/cargo-rattle", '    if _platform.machine().lower() not in ("x86_64", "amd64"):\n        return "skip", "AVX2", "not an x86 processor", None\n', '',
      'test_doctor_real', 'test_an_arm_processor_is_not_asked'),
@@ -903,7 +1036,7 @@ CONTROLS = [
      'test_doctor_real', 'test_no_home_folder'),
     ("stack/cargo-rattle/cargo-rattle", '    except (OSError, RuntimeError) as e:\n        return "error", "Toolchain"', '    except RuntimeError as e:\n        return "error", "Toolchain"',
      'test_doctor_real', 'test_the_toolchain_line_when_the_folder_is_gone'),
-    ("stack/cargo-rattle/cargo-rattle", '        return ("error", "Proof kit", str(e).replace(', '        return ("warning", "Proof kit", str(e).replace(',
+    ("stack/cargo-rattle/cargo-rattle", '        return ("error", "Proof kit", unprefixed(str(e)),', '        return ("warning", "Proof kit", unprefixed(str(e)),',
      'test_doctor test_doctor_real', ('test_kit_missing', 'test_a_kit_made_for_another_compiler_is_an_error', 'test_a_kit_with_garbage_in_it')),
     ("stack/cargo-rattle/cargo-rattle", '    if not (done.stdout + done.stderr).strip():\n        return "error", "Compiler runs", "exit 0, but it printed nothing", again\n', '',
      'test_doctor_real', 'test_a_compiler_that_prints_nothing'),
@@ -951,7 +1084,7 @@ CONTROLS = [
     ('stack/cargo-rattle/cargo-rattle', 'self.color = want == "always" or (want == "auto" and self.clear and "NO_COLOR" not in os.environ)', 'self.color = want == "always" or (want == "auto" and "NO_COLOR" not in os.environ)',
      'test_check_watch', ('test_without_a_terminal_there_are_no_colors_and_no_clearing', 'test_a_dumb_terminal_gets_no_escape_sequences_even_if_it_is_a_terminal')),
     ('stack/cargo-rattle/cargo-rattle', '            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)', '            pass',
-     'test_check_watch', 'test_a_second_watch_in_the_same_package_is_refused_and_a_first_that_ended_leaves_no_lock'),
+     'test_check_watch', ('test_a_second_watch_in_the_same_package_is_refused_and_a_first_that_ended_leaves_no_lock', 'test_a_file_system_without_locks_is_not_said_to_have_another_watch')),
     ('stack/cargo-rattle/cargo-rattle', 'room = max(0, self.height() - 1 - len(head) - len(foot) - 2)', 'room = 10 ** 6',
      'test_check_watch', 'test_the_screen_is_never_higher_than_the_terminal'),
     ('stack/cargo-rattle/cargo-rattle', 'self.out.write("\\x1b[H" + "".join(l + "\\x1b[K\\n" for l in lines) + "\\x1b[J")', 'self.out.write("\\x1b[H\\x1b[2J" + "\\n".join(lines) + "\\n")',
@@ -982,10 +1115,12 @@ CONTROLS = [
      'test_known_indexes', 'test_a_project_may_name_a_new_index_but_not_point_a_known_name_elsewhere'),
     ("stack/cargo-rattle/cargo-rattle", 'if source is not None and not _is_on_release_page(source):', 'if False:',
      'test_toolchain', ('test_a_pin_with_a_url_that_is_not_our_release_page_downloads_nothing_and_says_the_command',
-                        'test_a_pin_that_leaves_our_release_page_by_dots_downloads_nothing')),
+                        'test_a_pin_that_leaves_our_release_page_by_dots_downloads_nothing',
+                        'test_the_command_that_is_shown_does_not_make_the_toolchain_the_default',
+                        'test_a_url_with_a_query_is_quoted_so_that_every_shell_takes_it')),
     ("stack/cargo-rattle/cargo-rattle", 'return url.startswith(RELEASES + "/") and "%" not in path and not {".", ".."} & set(re.split(r"[/?#;]", path))', 'return url.startswith(RELEASES + "/")',
      'test_toolchain', 'test_a_pin_that_leaves_our_release_page_by_dots_downloads_nothing'),
-    ("stack/cargo-rattle/cargo-rattle", '            if not self.unchecked:\n                feats += ["--checks", name]\n', '            if False:\n                feats += ["--checks", name]\n',
+    ("stack/cargo-rattle/cargo-rattle", '            if not self.unchecked and self.has_checks:\n                feats += ["--checks", name]\n', '            if False:\n                feats += ["--checks", name]\n',
      'test_build', 'test_the_steps_of_a_library_check_as_build_does'),
     ("stack/cargo-rattle/cargo-rattle", 'print(UNCHECKED_NOTE if self.unchecked else PLAIN_DIALECT_NOTE, file=sys.stderr)', 'print(PLAIN_DIALECT_NOTE, file=sys.stderr)',
      'test_build', 'test_an_unchecked_build_never_says_that_it_checks'),
@@ -1061,7 +1196,7 @@ CONTROLS = [
     ('stack/cargo-rattle/cargo-rattle', '_BB_RUNS_MOST = 4 ', '_BB_RUNS_MOST = 400 ',
      'test_broken_by', 'test_only_a_few_different_calls_are_built'),
     ('stack/cargo-rattle/cargo-rattle', '        if _BBParser(message, env).top() is not False:\n            return None', '        if _BBParser(message, env).top() is not True:\n            return None',
-     'test_broken_by', ('test_a_goal_has_its_values_by_name_and_the_line_that_human_prints', 'test_the_values_are_the_users_names_in_the_order_of_the_parameters')),
+     'test_broken_by', ('test_a_claim_about_a_parameter_that_is_said_with_its_path_is_computed', 'test_a_field_of_a_parameter_called_args_is_not_taken_for_another_parameter', 'test_a_goal_about_a_parameter_behind_a_reference_is_computed', 'test_a_goal_has_its_values_by_name_and_the_line_that_human_prints', 'test_a_name_that_a_macro_gives_is_kept_with_its_mark', 'test_the_values_are_the_users_names_in_the_order_of_the_parameters')),
     ('stack/cargo-rattle/cargo-rattle', '            where = a + 1\n            if _BLOCK_PLACE.match', '            where = a + 1\n            if False and _BLOCK_PLACE.match',
      'test_broken_by', 'test_a_line_stands_under_the_place_of_the_function_and_the_compilers_text_is_kept'),
     ('stack/cargo-rattle/cargo-rattle', '        if entry["caveat"]:\n            text += " (%s)" % entry["caveat"]', '        if False:\n            pass',
@@ -1070,6 +1205,20 @@ CONTROLS = [
      'test_broken_by', ('test_a_clause_that_cannot_be_computed_is_not_called_false', 'test_a_clause_that_holds_for_the_run_says_that_the_values_are_no_run_of_the_program', 'test_if_a_clause_always_held_a_wrong_run_would_be_called_right')),
     ('stack/cargo-rattle/cargo-rattle', '    if len(parts) == 2 and parts[0].startswith("loop-") and not parts[1].endswith("-initial"):', '    if len(parts) == 2 and parts[0].startswith("loop-"):',
      'test_broken_by', 'test_names_that_have_no_name_of_the_users_are_dropped'),
+    ('stack/cargo-rattle/cargo-rattle', '    checked = next(filter(None, (_bb_checked(note, groups) for note in notes)), None)', '    checked = None',
+     'test_broken_by', ('test_a_claim_about_a_parameter_that_is_said_with_its_path_is_computed', 'test_a_field_of_a_parameter_called_args_is_not_taken_for_another_parameter', 'test_the_compilers_own_line_is_read_for_lists_options_floats_and_structs', 'test_the_group_of_a_value_goes_by_the_tactics_own_term', 'test_the_values_that_the_compiler_says_are_taken_as_they_are')),
+    ('stack/cargo-rattle/cargo-rattle', '    return parts + [text[start:].strip()] if depth == 0 else []', '    return parts + [text[start:].strip()]',
+     'test_broken_by', 'test_the_values_that_the_compiler_says_are_taken_as_they_are'),
+    ('stack/cargo-rattle/cargo-rattle', '        known = groups.get(_BB_PART.sub("", name))\n', '        known = None\n',
+     'test_broken_by', 'test_the_group_of_a_value_goes_by_the_tactics_own_term'),
+    ('stack/cargo-rattle/cargo-rattle', '        for name in {rest, path}:\n', '        for name in {rest}:\n',
+     'test_broken_by', 'test_the_group_of_a_value_goes_by_the_tactics_own_term'),
+    ('stack/cargo-rattle/cargo-rattle', '                path = name\n', '                pass\n',
+     'test_broken_by', 'test_a_claim_about_a_parameter_that_is_said_with_its_path_is_computed'),
+    ('stack/cargo-rattle/cargo-rattle', '        if any(g == "arg" and "!" in n for _, n, g, _ in values):\n            return None', '        if False:\n            return None',
+     'test_broken_by', 'test_nothing_is_run_on_the_value_of_a_parameter_that_a_macro_names'),
+    ('stack/cargo-rattle/cargo-rattle', ' and path not in terms and name in terms:', ':',
+     'test_broken_by', 'test_a_field_of_a_parameter_called_args_is_not_taken_for_another_parameter'),
 
     # A link that another link's path goes through is not kept.
     ('tools/ci/unread.py', '                        steps.add(head)\n', '                        pass\n',
@@ -1201,7 +1350,8 @@ CONTROLS = [
      "test_a_difference_stays_red_among_chunks_that_were_only_untrusted"),
     # a program that rustc refused turns the night red every night
     (CI + "free_night.py", "        if status == 2 and compared_in(got) and", "        if False and", "test_free_night",
-     "test_a_program_that_rustc_refuses_is_told_and_not_red_but_a_slow_build_is"),
+     ("test_a_program_that_rustc_refuses_is_told_and_not_red_but_a_slow_build_is",
+      "test_a_seed_rustc_refused_is_not_missing_from_the_interpreter_sample")),
     # the folders are kept in the order of their names as text: seed-10 before seed-2
     (CI + "free_night.py", 'key=lambda p: int(p.name.split("-")[1]))', "key=lambda p: p.name)", "test_free_night",
      "test_a_fault_that_hits_every_program_keeps_only_the_first_few"),
@@ -1211,12 +1361,14 @@ CONTROLS = [
     # a difference does not make the night red
     (CI + "free_night.py", 'or kinds["differs"] > 0 or kinds["crashed"] > 0', 'or kinds["crashed"] > 0', "test_free_night",
      ("test_a_difference_is_red_names_its_seeds_and_keeps_no_program", "test_every_level_that_run_py_can_name_is_read_and_counted")),
-    # a level that run.py names with a space or with another word than `baseline` is not read: the night counts nothing for it
-    (CI + "free_night.py", 'LINE = re.compile(r"^\\s+(\\S.*?)\\s+(same|differs|crashed|refused|slow|generator)\\s+(\\d+)\\s*$", re.M)',
-     'LINE = re.compile(r"^\\s+(baseline|-O3)\\s+(\\w+)\\s+(\\d+)\\s*$", re.M)',
+    # the interpreter starts again with the first seed of every chunk
+    (CI + "free_night.py", '"--interp-offset", str(offset)', '"--interp-offset", "0"',
+     "test_free_night", "test_the_command_that_the_shard_gives_run_py_is_one_that_run_py_takes"),
+    # a level that run.py names with a space is not read: the night counts nothing for it
+    (CI + "free_night.py", 'default|--baseline|-O3(?: --whole-program)?|interp|rustc', 'default|--baseline|-O3|interp|rustc',
      "test_free_night", "test_every_level_that_run_py_can_name_is_read_and_counted"),
     # the kind is the first word after the level, and a level with a space gives the wrong word
-    (CI + "free_night.py", 'if key.rsplit(" ", 1)[1] in ("same", "differs"))', 'if key.split()[1] in ("same", "differs"))',
+    (CI + "free_night.py", 'and key.rsplit(" ", 1)[1] in ("same", "differs"))', 'and key.split()[1] in ("same", "differs"))',
      "test_free_night", "test_every_level_that_run_py_can_name_is_read_and_counted"),
     (CI + "free_night.py", 'kinds[key.rsplit(" ", 1)[1]] += n', "kinds[key.split()[1]] += n",
      "test_free_night", "test_every_level_that_run_py_can_name_is_read_and_counted"),
@@ -1435,6 +1587,47 @@ CONTROLS = [
      "test_windows_package_workflow", "test_a_step_that_was_not_tried_is_said_on_the_last_line_and_never_fails_the_weekly_run"),
     (".github/scripts/windows_package_test.ps1", 'but not tried: $(', 'and: $(',
      "test_windows_package_workflow", "test_a_step_that_was_not_tried_is_said_on_the_last_line_and_never_fails_the_weekly_run"),
+    # two steps at once: what each made is noted when its own compiler has ended, and there has to be room for both
+    ("stack/cargo-rattle/cargo-rattle",
+     '                self.note_made(first[3])\n'
+     '                result.append((ended, None))\n'
+     '            except BaseException as e:  # told on the main thread\n'
+     '                result.append((None, e))\n'
+     '\n'
+     '        thread = threading.Thread(target=work)\n'
+     '        thread.start()\n'
+     '        try:\n'
+     '            started.wait()\n'
+     '            other_command, other_argv, other_kept = self.start_step(second[0], second[1])\n'
+     '            other = _prove_exec(other_command, second[1], self.env(), second[2])\n'
+     '            self.note_made(second[3])\n'
+     '        finally:\n'
+     '            thread.join()\n',
+     '                result.append((ended, None))\n'
+     '            except BaseException as e:  # told on the main thread\n'
+     '                result.append((None, e))\n'
+     '\n'
+     '        thread = threading.Thread(target=work)\n'
+     '        thread.start()\n'
+     '        try:\n'
+     '            started.wait()\n'
+     '            other_command, other_argv, other_kept = self.start_step(second[0], second[1])\n'
+     '            other = _prove_exec(other_command, second[1], self.env(), second[2])\n'
+     '            self.note_made(second[3])\n'
+     '        finally:\n'
+     '            thread.join()\n'
+     '        self.note_made(first[3])\n',
+     'test_prove', 'test_what_a_step_made_is_noted_before_the_other_one_ends'),
+    ("stack/cargo-rattle/cargo-rattle",
+     '            self.note_made(second[3])\n'
+     '        finally:\n'
+     '            thread.join()\n',
+     '        finally:\n'
+     '            thread.join()\n'
+     '        self.note_made(second[3])\n',
+     'test_prove', 'test_what_a_step_made_is_noted_before_the_other_one_ends'),
+    ("stack/cargo-rattle/cargo-rattle", '    return _default_threads() >= 2 and left is not None and left >= _TWO_STEPS_MEMORY', '    return True',
+     'test_prove', 'test_room_needs_two_processors_and_memory'),
     # --- stack/cargo-rattle: what a verdict says, and the programs that are started by their full path
     ("stack/cargo-rattle/cargo-rattle", 'subprocess.run([system_program("taskkill.exe"), "/PID", str(proc.pid), "/T", "/F"], capture_output=True)',
      'subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)',
@@ -1445,7 +1638,12 @@ CONTROLS = [
      'test_check_watch', 'test_a_count_that_has_functions_up_to_assumptions_says_so'),
     ("stack/cargo-rattle/cargo-rattle", '_prove_json_end(job, wants_json, "proved", 0, assumed=job.assumed, may_lack', '_prove_json_end(job, wants_json, "proved", 0, may_lack',
      'test_prove_json', 'test_a_proof_of_a_program_with_foreign_functions_says_that_it_rests_on_them'),
-    ("stack/cargo-rattle/cargo-rattle", '        if os.path.isfile(candidate):  # not `candidate.is_file()`', '        if candidate.is_file():  # not `candidate.is_file()`',
+    # Stop searching PATH on a permission error. Path.is_file() no longer raises it on Python 3.14.
+    ("stack/cargo-rattle/cargo-rattle", "        if os.path.isfile(candidate):",
+     "        try:\n            regular = stat.S_ISREG(candidate.stat().st_mode)\n"
+     "        except PermissionError:\n            return None\n"
+     "        except OSError:\n            continue\n"
+     "        if regular:",
      'test_which_unreadable', 'test_a_folder_that_cannot_be_searched_is_passed_over'),
     ("stack/cargo-rattle/cargo-rattle", '            refuse_foreign_target(doomed, "cargo rattle clean")', '            pass',
      'test_delete_only_ours', ('test_a_debug_folder_of_the_person_without_our_sign_is_not_deleted', 'test_clean_of_a_named_folder_with_a_file_of_the_person_deletes_nothing',
@@ -1478,13 +1676,18 @@ CONTROLS = [
      'test_delete_only_ours', ('test_a_debug_folder_of_the_person_without_our_sign_is_not_deleted', 'test_clean_release_of_a_named_folder_with_a_release_folder_of_the_person_deletes_nothing',
                                'test_a_release_folder_that_cargo_made_is_not_deleted')),
     # shards that all ended well and left no result make a green night
-    (CI + "free_night.py", ', red or "skipped" not in results', ', red', "test_free_night", "test_no_shard_without_a_reason_is_red"),
+    (CI + "free_night.py", ', not gave_way', ', red', "test_free_night", "test_no_shard_without_a_reason_is_red"),
     # the rows of the twenty parts land on one file, and one part is all that the week reads
     (".github/workflows/nightly-packages.yml", 'path: ${{ runner.temp }}/rows-${{ matrix.index }}.jsonl\n', 'path: ${{ runner.temp }}/rows.jsonl\n',
      "test_free_packages", "test_the_rows_of_every_part_reach_the_report_under_a_name_of_their_own"),
-    # a part with no package asks tar for an empty archive, which it refuses
+    # a part with no package starts Docker for nothing
     ("tools/packages/crater.py", "    if not entries:", "    if False:",
      "test_crater", "test_a_part_with_no_package_starts_no_container_and_leaves_an_empty_file"),
+    # --- the stream into a volume is the same on every system, and an unpacking that failed is no volume
+    ("tools/packages/crater.py", "format=tarfile.GNU_FORMAT", "format=tarfile.PAX_FORMAT", "test_crater",
+     "test_the_package_goes_in_through_a_pipe_and_no_host_path_is_mounted"),
+    ("tools/packages/crater.py", "    if unpack.returncode != 0:\n", "    if False:\n", "test_crater",
+     "test_an_unpacking_that_fails_is_told"),
     # --- the launcher makes everything below it ignore Ctrl+C, as a null handler does
     ("stack/cargo-rattle/windows/launcher.rs", "SetConsoleCtrlHandler(Some(stay), 1);", "SetConsoleCtrlHandler(None, 1);",
      "test_windows_ctrl_c", "test_the_launcher_never_asks_windows_to_ignore_ctrl_c"),
@@ -1499,7 +1702,7 @@ CONTROLS = [
     ("stack/cargo-rattle/cargo-rattle", "os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)", "os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644)",
      "test_prove_lock_pipe", "test_prove_does_not_wait_for_a_pipe_in_the_place_of_its_lock"),
     # --- the toolchain that a project names becomes the default of every other
-    ("stack/cargo-rattle/cargo-rattle", "args.force, may_be_default=args.name is not None)", "args.force)",
+    ("stack/cargo-rattle/cargo-rattle", "may_be_default=args.name is not None and not args.no_default)", "may_be_default=not args.no_default)",
      "test_toolchain", "test_it_is_used_in_the_project_and_is_no_default"),
     # --- a server that sends a byte now and then holds the command for ever
     ("stack/cargo-rattle/cargo-rattle", "    asking.join(_ANSWER_SECONDS)", "    asking.join()",
@@ -1576,6 +1779,11 @@ CONTROLS = [
     ("stack/cargo-rattle/cargo-rattle", "                if not _lock_alone(self.outer_lock):\n                    raise BlockingIOError\n", "                if False:\n                    raise BlockingIOError\n",
      "test_prove_two_runs", ("test_a_home_whose_file_system_has_no_locks_keeps_nobody_from_proving", "test_a_second_run_is_refused_also_once_the_lock_file_is_gone",
       "test_clean_takes_no_folder_from_a_proof")),
+    # --- only a lock that somebody else holds is told as one: any other error of the lock is told as what it is
+    ("stack/cargo-rattle/cargo-rattle", "            except BlockingIOError:\n                self.lock.close()\n", "            except OSError:\n                self.lock.close()\n",
+     "test_prove_two_runs", "test_a_target_folder_that_cannot_be_locked_is_not_said_to_be_in_use"),
+    ("stack/cargo-rattle/cargo-rattle", "        if not isinstance(e, PermissionError if os.name == \"nt\" else BlockingIOError):", "        if False:",
+     "test_check_watch", "test_a_file_system_without_locks_is_not_said_to_have_another_watch"),
     # --- where the numbers of a file name are not those of the open file, the run rests on the second lock, and without one it says how to go on
     ("stack/cargo-rattle/cargo-rattle", "                self.names_unreliable = True\n                return\n", "                return\n",
      "test_prove_two_runs", ("test_a_file_system_with_other_numbers_for_the_name_rests_on_the_second_lock", "test_a_run_that_rests_on_the_second_lock_keeps_another_run_out")),
@@ -1588,18 +1796,20 @@ CONTROLS = [
     # --- `prove` gives a crate the crates that `build` gives it: the crates of its kind first, then its deps, each once
     ('stack/cargo-rattle/cargo-rattle', 'for name in (at, place):', 'for name in (at,):', 'test_project_links', ('test_folders_of_links_that_change_places_give_another_hash', 'test_folders_that_link_to_each_other_are_walked_once', 'test_links_that_change_places_give_another_hash')),
     ('stack/cargo-rattle/cargo-rattle', 'while at.as_posix() not in told:', 'while at.as_posix() != ".":', 'test_project_links', 'test_a_deep_folder_is_looked_at_once'),
-    ('.github/scripts/contracts.py', 'CLAUSES = ORDERED + ("canceled", "panics_only_if", "spec", "total_if")', 'CLAUSES = ORDERED', 'test_contracts', ('test_a_clause_under_another_name_is_a_row', 'test_a_weakening_in_each_form_is_risky')),
+    ('.github/scripts/contracts.py', 'CLAUSES = ORDERED + ("canceled", "panics_only_if", "spec", "total_if")', 'CLAUSES = ORDERED', 'test_contracts', ('test_a_clause_under_another_name_is_a_row', 'test_a_weakening_in_each_form_is_risky', 'test_a_function_that_only_moved_or_was_renamed_is_still_no_row', 'test_one_function_that_left_explains_only_one_that_turned_up')),
     ('.github/scripts/contracts.py', 'return toks[i][0] in CLAUSES and (after in ("{", "*") or is_word(after[:1] or " "))', 'return toks[i][0] in CLAUSES', 'test_contracts', 'test_the_words_of_clauses_in_other_places_say_nothing'),
-    ('.github/scripts/contracts.py', 'marks = result.items.setdefault("scope " + qualified("the whole file"), {})', 'marks = pending', 'test_contracts', ('test_a_mark_or_a_ghost_does_not_leave_with_its_file', 'test_a_weakening_in_each_form_is_risky')),
+    ('.github/scripts/contracts.py', 'marks = result.items.setdefault("scope " + qualified("the whole file"), {})', 'marks = pending', 'test_contracts', ('test_a_mark_or_a_ghost_does_not_leave_with_its_file', 'test_a_weakening_in_each_form_is_risky', 'test_total_cannot_cover_a_changed_condition_a_lost_clause_or_an_inherited_default')),
     ('.github/scripts/contracts.py', '        if o and n and o[0] != n[0]:\n            before, after = first_difference(list(o[0]), list(n[0]))', '        if False:\n            before, after = first_difference(list(o[0]), list(n[0]))', 'test_contracts', ('test_a_ghost_with_a_plain_value_is_compared_as_a_note', 'test_a_weakening_in_each_form_is_risky')),
     ('.github/scripts/contracts.py', '        elif o and not n and (key[1], o[0]) not in moved_ghosts:', '        elif False:', 'test_contracts', ('test_a_mark_or_a_ghost_does_not_leave_with_its_file', 'test_a_weakening_in_each_form_is_risky')),
     ('.github/scripts/contracts.py', '                self.links.append(path)  #', '                pass  #', 'test_contracts', 'test_a_symbolic_link_is_not_read'),
-    ('.github/scripts/contracts.py', '                if hits or row.path.endswith(READ_SPECS):', '                if hits:', 'test_contracts', 'test_what_the_compiler_itself_reads_needs_no_citation'),
+    ('.github/scripts/contracts.py', '    sigs_old = Counter(moved_signature(v[0]) for v in gone.values())', '    sigs_old = Counter(moved_signature(v[0]) for v in old.fns.values())', 'test_contracts', ('test_each_new_function_is_a_row_though_an_old_one_that_stays_looks_the_same',)),
+    ('.github/scripts/contracts.py', '            sigs_old[moved_signature(fn)] -= 1  # each function', '            pass  # each function', 'test_contracts', ('test_one_function_that_left_explains_only_one_that_turned_up',)),
+    ('.github/scripts/contracts.py', '                if hits or (crate, row.subject) in missed or row.path.endswith(READ_SPECS):', '                if hits or (crate, row.subject) in missed:', 'test_contracts', 'test_what_the_compiler_itself_reads_needs_no_citation'),
     ('.github/scripts/contracts.py', '        if any(sum(1 for a, c in group if c is it) >= MAX_ATOMS', '        if False and any(sum(1 for a, c in group if c is it) >= MAX_ATOMS', 'test_contracts', 'test_a_weakening_in_each_form_is_risky'),
     ('.github/scripts/contracts.py', '        if kind.rstrip("*") not in ORDERED and len(rows) == first and len(olds)', '        if False and kind.rstrip("*") not in ORDERED and len(rows) == first and len(olds)', 'test_contracts', 'test_a_clause_under_another_name_is_a_row'),
     ('.github/scripts/contracts.py', 'elif key[1].startswith("scope ") and set(fn.marks) & STRONG_MARKS:', 'elif False:', 'test_contracts', 'test_a_mark_or_a_ghost_does_not_leave_with_its_file'),
     ('.github/scripts/contracts.py', '            while j < n and (starts_clause(toks, j) or other_clause(toks, j)):\n                kind = toks[j][0]', '            while j < n and toks[j][0] in ORDERED:\n                kind = toks[j][0]', 'test_contracts', ('test_a_clause_under_another_name_is_a_row', 'test_a_weakening_in_each_form_is_risky',
-      'test_a_ghost_clause_first_in_the_list', 'test_the_clauses_after_a_ghost_or_a_for_clause_are_read')),
+      'test_a_ghost_clause_first_in_the_list', 'test_the_clauses_after_a_ghost_or_a_for_clause_are_read', 'test_a_function_that_only_moved_or_was_renamed_is_still_no_row', 'test_one_function_that_left_explains_only_one_that_turned_up')),
     ('.github/scripts/contracts.py', '                    elif toks[m][0] == ">" and toks[m - 1][0] not in ("-", "="):', '                    elif toks[m][0] == ">":', 'test_contracts', 'test_a_weakening_in_each_form_is_risky'),
     ('.github/scripts/contracts.py', '            elif k < n and toks[k][0] == "=":  # `ghost x = value;`', '            elif False:  # `ghost x = value;`', 'test_contracts', 'test_a_ghost_with_a_plain_value_is_compared_as_a_note'),
     ('.github/scripts/contracts.py', '        if movable[(name, toks)] > 0:\n            movable[(name, toks)] -= 1\n            continue', '        if any(n == name for (n, _) in movable):\n            continue', 'test_contracts', ('test_a_moved_axiom_shows_nothing_unless_it_says_something_else', 'test_an_allowed_axiom_with_another_statement_is_a_new_axiom', 'test_an_axiom_named_as_one_of_another_crate_is_added')),
@@ -1626,20 +1836,74 @@ CONTROLS = [
     ("stack/cargo-rattle/cargo-rattle", '        parts.append("sha256 %s %s" % (facts["exe"], facts["std"]))\n', '        parts.append("sha256 %s %s" % ("", facts["std"]))\n',
      'test_compiler_identity', ('test_a_compiler_of_the_same_path_size_and_time_but_other_bytes_builds_again',)),
     ("stack/cargo-rattle/cargo-rattle", '        parts.append("sha256 %s %s" % (facts["exe"], facts["std"]))\n', '        parts.append("sha256 %s %s" % (facts["exe"], ""))\n',
-     'test_compiler_identity', ('test_a_library_of_the_same_path_size_and_time_but_other_bytes_builds_again',)),
+     'test_compiler_identity', ('test_a_library_of_the_same_path_size_and_time_but_other_bytes_builds_again', 'test_each_other_file_of_std_that_changes_alone_builds_again')),
+    ("stack/cargo-rattle/cargo-rattle", '        return sorted(path for path in std.iterdir() if path.is_file())\n', '        return sorted(path for path in std.iterdir() if path.name == "std.rti")\n',
+     'test_compiler_identity', ('test_each_other_file_of_std_that_changes_alone_builds_again', 'test_the_sums_are_kept_for_an_old_compiler_and_read_anew_when_it_changes')),
     ("stack/cargo-rattle/cargo-rattle", '        if key[3] == 0 or max(key[1:3]) >= time.time_ns() - _COMPILER_FACTS_AGE_NS:\n', '        if key[3] == 0:\n',
      'test_compiler_identity', ('test_a_compiler_that_tells_another_version_or_commit_builds_again', 'test_a_young_compiler_is_not_kept')),
     ("stack/cargo-rattle/cargo-rattle", 'and data["keys"] == keys\n', 'and True\n',
      'test_compiler_identity', ('test_the_sums_are_kept_for_an_old_compiler_and_read_anew_when_it_changes',)),
     ("stack/cargo-rattle/cargo-rattle", '    facts = {"version": _compiler_version(exe)}\n', '    facts = {"version": ""}\n',
      'test_compiler_identity', ('test_a_compiler_that_tells_another_version_or_commit_builds_again',)),
+    # --- a file in specs/, lemmas/ or proofs/ that is no .antt file is left out and said once, and a source is no such file
+    ("stack/cargo-rattle/cargo-rattle", '                        if name.endswith(_PROVE_SOURCES):  # crates.bzl takes it as a source, and it is no proof\n', '                        if True:  # crates.bzl takes it as a source, and it is no proof\n',
+     "test_prove_strays", ("test_a_hidden_file_is_named_and_the_litter_of_a_file_manager_is_not", "test_a_name_that_is_close_to_a_module_has_a_hint_and_comes_first", "test_a_name_with_control_characters_is_shown_as_text", "test_a_note_changes_no_input_that_status_and_the_cache_compare", "test_a_note_in_specs_and_proofs_is_left_out_and_said_once_with_its_name", "test_at_most_five_names_then_and_n_more", "test_json_has_a_line_of_its_own_for_what_was_left_out", "test_json_names_at_most_fifty_and_counts_all", "test_names_that_differ_only_in_case_are_refused", "test_only_litter_gives_no_line", "test_two_crates_with_notes_give_one_line_for_the_run")),
+    ("stack/cargo-rattle/cargo-rattle", '        self.tell_left_out()\n', '',
+     "test_prove_strays", ("test_a_folder_that_is_named_like_a_module_is_said_not_to_be_one", "test_a_hidden_file_is_named_and_the_litter_of_a_file_manager_is_not", "test_a_name_that_is_close_to_a_module_has_a_hint_and_comes_first", "test_a_name_with_control_characters_is_shown_as_text", "test_a_note_in_specs_and_proofs_is_left_out_and_said_once_with_its_name", "test_at_most_five_names_then_and_n_more", "test_json_has_a_line_of_its_own_for_what_was_left_out", "test_json_names_at_most_fifty_and_counts_all", "test_two_crates_with_notes_give_one_line_for_the_run")),
+    ("stack/cargo-rattle/cargo-rattle", '    if ".antt" in name.lower():\n        return "not read: a module\'s name ends in exactly .antt"', '    if False:\n        return "not read: a module\'s name ends in exactly .antt"',
+     "test_prove_strays", ("test_a_name_that_is_close_to_a_module_has_a_hint_and_comes_first", "test_json_has_a_line_of_its_own_for_what_was_left_out")),
+    ("stack/cargo-rattle/cargo-rattle", 'ordered = sorted(strays, key=lambda item: (item[1] is None, item[0]))', 'ordered = sorted(strays, key=lambda item: item[0])',
+     "test_prove_strays", "test_a_name_that_is_close_to_a_module_has_a_hint_and_comes_first"),
+    ("stack/cargo-rattle/cargo-rattle", '_PROVE_STRAY_NAMES = 5 ', '_PROVE_STRAY_NAMES = 50 ',
+     "test_prove_strays", "test_at_most_five_names_then_and_n_more"),
+    ("stack/cargo-rattle/cargo-rattle", '    if name.lower() in _PROVE_LITTER:\n            return\n', '    if False:\n            return\n',
+     "test_prove_strays", ("test_a_hidden_file_is_named_and_the_litter_of_a_file_manager_is_not", "test_only_litter_gives_no_line")),
+    ("stack/cargo-rattle/cargo-rattle", '                    if folded.setdefault(taken, where) != where:', '                    if False:',
+     "test_prove_strays", ("test_names_that_differ_only_in_case_are_refused", "test_two_modules_that_differ_only_in_case_are_refused")),
+    ("stack/cargo-rattle/cargo-rattle", '                        if folder != "src" and stray_hint(name, True):\n', '                        if False:\n',
+     "test_prove_strays", ("test_a_folder_that_is_named_like_a_module_is_said_not_to_be_one", "test_json_has_a_line_of_its_own_for_what_was_left_out")),
+    ("stack/cargo-rattle/cargo-rattle", 'self.strays.append((self.path(path) + ("/" if is_folder else ""), stray_hint(name, is_folder)))', 'self.strays.append((q(self.path(path)), stray_hint(name, is_folder)))',
+     "test_prove_strays", ("test_a_folder_that_is_named_like_a_module_is_said_not_to_be_one", "test_a_name_that_is_close_to_a_module_has_a_hint_and_comes_first", "test_a_note_in_specs_and_proofs_is_left_out_and_said_once_with_its_name", "test_json_has_a_line_of_its_own_for_what_was_left_out")),
+    ("stack/cargo-rattle/cargo-rattle", '            if self.json is not None:  # an editor or an agent reads only the stream on standard output', '            if False:',
+     "test_prove_strays", ("test_json_has_a_line_of_its_own_for_what_was_left_out", "test_json_names_at_most_fifty_and_counts_all")),
+    ("stack/cargo-rattle/cargo-rattle", "[:_PROVE_STRAY_JSON]]})", "[:5]]})",
+     "test_prove_strays", "test_json_names_at_most_fifty_and_counts_all"),
+    ("stack/cargo-rattle/cargo-rattle", '        if self.left_out:  # files that no step read', '        if False:  # files that no step read',
+     "test_prove_strays", "test_json_has_a_line_of_its_own_for_what_was_left_out"),
+    # --- the contract check writes one line of JSON for each row
+    (".github/scripts/contracts.py", '            fn.scopes = tuple(s[1] for s in scopes)\n', '            fn.scopes = ()\n',
+     "test_contracts", ("test_a_method_has_the_name_of_its_type",)),
+    (".github/scripts/contracts.py", '"rule": rule_of(self.kind), "risk": TIER_NAME[self.tier], "needs_reading": self.risky,', '"rule": rule_of(self.kind), "risk": TIER_NAME[self.tier], "needs_reading": True,',
+     "test_contracts", ("test_each_row_of_the_table_is_one_line_with_the_same_facts",)),
+    (".github/scripts/contracts.py", 'file=sys.stderr if wants_json else sys.stdout)', 'file=sys.stdout)',
+     "test_contracts", ("test_a_named_row_gives_status_0_and_the_same_lines", "test_a_row_of_a_build_file_has_no_function_and_a_row_from_the_base_says_so", "test_each_row_of_the_table_is_one_line_with_the_same_facts", "test_the_clause_the_kind_the_label_and_the_texts_are_given", "test_the_summary_still_gets_the_table")),
+    (".github/scripts/contracts.py", '"side": "base" if self.base_side else "head",', '"side": "head",',
+     "test_contracts", ("test_a_row_of_a_build_file_has_no_function_and_a_row_from_the_base_says_so",)),
+    (".github/scripts/contracts.py", '                text = printable(text)\n                if len(text) > JSON_TEXT:', '                if len(text) > JSON_TEXT:',
+     "test_contracts", ("test_hostile_text_stays_in_one_line_of_plain_json",)),
+    (".github/scripts/contracts.py", '                if len(text) > JSON_TEXT:\n', '                if False:\n',
+     "test_contracts", ("test_hostile_text_stays_in_one_line_of_plain_json",)),
+    (".github/scripts/contracts.py", '    if "for" in words:\n        at = words.index("for")', '    if False:\n        at = 0',
+     "test_contracts", ("test_function_parts",)),
+    (".github/scripts/contracts.py", '"verdict": "compared" if status in (0, 1) else "failed",', '"verdict": "compared",',
+     "test_contracts", ("test_an_unknown_revision_ends_in_a_line_that_says_failed",)),
+    # The check of the manual tests has to be started by the workflow, or nobody runs it.
+    (WF, '          python3 -B "$TOOLS/tools/ci/manual_tests.py" check --root rattle\n', "          true\n",
+     "test_workflow_rules", "test_a_change_to_a_build_file_is_checked_against_the_list_of_manual_tests"),
+    # A manual test that no pattern of the whole run reaches has to be in rattle/tests/manual-tests.txt with its reason.
+    (CI + "manual_tests.py", "    for label in sorted(found - set(rows)):", "    for label in sorted(set(rows) - set(rows)):",
+     "test_manual_tests", "test_a_new_manual_test_with_no_line_is_named"),
+    (CI + "manual_tests.py", "    for label in sorted(set(rows) - found):", "    for label in ():",
+     "test_manual_tests", "test_a_line_for_a_target_that_left_is_named"),
+    (CI + "manual_tests.py", "    if not found:", "    if False:",
+     "test_manual_tests", "test_an_empty_answer_is_a_broken_query_not_a_clean_tree"),
     # --- contracts.py: a line of a spec is filed under the definition that it is part of
     (".github/scripts/contracts.py", 'words[0] != "unfolding" or current is None', "True",
      "test_contracts", "test_an_unfolding_line_starts_no_definition"),
     (".github/scripts/contracts.py", 'return words[-1] == "mutual" and all(w in MODIFIERS or w == "pattern" for w in words[:-1])', 'return words == ["mutual"]',
      "test_contracts", ("test_a_marked_mutual_block_is_a_block_too", "test_no_line_of_a_block_without_a_known_definition_is_lost")),
     (".github/scripts/contracts.py", '            block["lines"].extend(words)  # the block\'s own `unfolding` line\n', '            current and items[current][1].extend(words)\n',
-     "test_contracts", ("test_the_lines_of_a_mutual_block_are_its_definitions_not_the_one_before", "test_no_line_of_a_block_without_a_known_definition_is_lost")),
+     "test_contracts", ("test_the_lines_of_a_mutual_block_are_its_definitions_not_the_one_before", "test_a_long_mutual_header_is_not_copied_without_end", "test_no_line_of_a_block_without_a_known_definition_is_lost")),
     (".github/scripts/contracts.py", "            if depth <= 0:\n", "            if True:\n",
      "test_contracts", "test_level_names_written_in_several_words"),
     (".github/scripts/contracts.py", '        if block and not block["members"]:  #', '        if block and not block["members"] and current is not None:  #',
@@ -1654,7 +1918,7 @@ CONTROLS = [
      "test_contracts", "test_a_definition_named_like_a_mark"),
     (".github/scripts/contracts.py", " or starts_signature(words)\n", "\n",
      "test_contracts", ("test_a_definition_with_no_keyword_is_an_item", "test_a_marked_mutual_block_is_a_block_too", "test_level_names_written_in_several_words",
-                        "test_the_definitions_under_a_mod_header_of_several_lines", "test_the_lines_of_a_mutual_block_are_its_definitions_not_the_one_before",
+                        "test_the_definitions_under_a_mod_header_of_several_lines", "test_the_lines_of_a_mutual_block_are_its_definitions_not_the_one_before", "test_a_long_mutual_header_is_not_copied_without_end",
                         "test_no_line_of_a_block_without_a_known_definition_is_lost")),
     # --- contracts.py: the clauses after `ghost NAME: {..}` and `for ".." {..}` are read
     (".github/scripts/contracts.py", "while j < n and (starts_clause(toks, j) or other_clause(toks, j)):", "while j < n and starts_clause(toks, j):",
@@ -1675,8 +1939,52 @@ CONTROLS = [
     (".github/scripts/no_secrets.py", "        more = scan_messages(span) + scan_wide_merges(span, base)\n", "        more = scan_wide_merges(span, base)\n",
      "test_no_secrets", "test_a_key_in_a_message_a_name_or_wide_letters_is_refused"),
     # --- devloop.sh: a lane run one at a time fails when a step in its middle fails
-    ("antt/devloop.sh", '    wait "$pid" || status=$?\n    LANE_STATUS[$1]=$status\n', '    wait "$pid" || true\n    LANE_STATUS[$1]=0\n',
+    ("antt/devloop.sh", '    unset "LANE_PID[$1]"\n    LANE_STATUS[$1]=$status\n', '    unset "LANE_PID[$1]"\n    LANE_STATUS[$1]=0\n',
      "test_serial_lane", ("test_a_step_that_fails_in_the_middle_of_a_lane_fails_the_lane", "test_the_status_of_the_failing_step_is_kept")),
+    ("antt/devloop.sh", '    LANE_PID[$1]=$!\n    wait "${LANE_PID[$1]}" || status=$?\n    unset "LANE_PID[$1]"\n', '    wait "$!" || status=$?\n',
+     "test_serial_lane", "test_a_run_that_is_ended_early_ends_the_lane_with_it"),
+    # --- contracts
+    ('.github/scripts/contracts.py', 'missed = {(crate, name) for crate, name, _ in changed[MAX_NAMES:]}', 'missed = set()', 'test_contracts.SearchLimits', 'test_a_definition_after_the_first_150_is_not_taken_for_uncited'),
+    ('.github/scripts/contracts.py', 'for name in names:  # reached at the last step', 'for name in []:  # reached at the last step', 'test_contracts.SearchLimits', 'test_a_chain_past_the_last_step_is_not_taken_for_uncited'),
+    ('.github/scripts/contracts.py', 'if len(files) > MAX_CITING_FILES or None in texts.values():', 'if False:', 'test_contracts.SearchLimits', 'test_too_many_citing_files_are_not_taken_for_none'),
+    ('.github/scripts/contracts.py', 'if room[0] < 0:', 'if False:', 'test_contracts.SearchLimits', 'test_names_that_write_out_to_too_much_are_refused_before_they_are_written'),
+    ('.github/scripts/contracts.py', 'if scanned[0] < 0:', 'if False:', 'test_contracts.SearchLimits', 'test_calls_inside_calls_are_refused'),
+    ('.github/scripts/contracts.py', 'if macros > MAX_MACRO_DEPTH:', 'if False:', 'test_contracts.SearchLimits', 'test_macros_inside_macros_are_refused'),
+    ('.github/scripts/contracts.py', 'if shared > MAX_SHARED:', 'if False:', 'test_contracts.SearchLimits', 'test_a_long_mutual_header_is_not_copied_without_end'),
+    ('.github/scripts/contracts.py', '    timer.start()\n', '', 'test_contracts.SearchLimits', 'test_a_run_that_takes_too_long_says_that_it_could_not_compare'),
+    ('.github/scripts/contracts.py', 'if len(bases) == 1:', 'if bases:', 'test_contracts.SeveralMergeBases', 'test_a_removal_that_one_merge_base_does_not_know_is_seen'),
+    ('.github/scripts/contracts.py', 'if m[1] != "_"}', '}', 'test_contracts.SearchLimits', 'test_an_anonymous_check_is_no_definition_that_somebody_could_cite'),
+    # --- what a tool reads or is sent
+    ('.github/scripts/crate_index.py', 'rb"):([\\x20-\\x7e\\t]*)")', 'rb"):[ \\t]*([\\x20-\\x7e\\t]*?)[ \\t]*")', 'test_crate_index.HeaderLines', 'test_a_long_run_of_spaces_costs_one_pass'),
+    ('docs/templates/project-yaml/check_project_yaml.py', 'return [shown(message) for message in _problems(templates, root)]', 'return _problems(templates, root)', 'test_project_yaml.OneLineEach', 'test_a_file_name_cannot_make_a_line_of_its_own'),
+    ('.github/scripts/prove_package.py', 'if stray is not None:', 'if False:', 'test_prove_package.Outside', 'test_a_member_or_a_link_that_leaves_the_folder_is_refused'),
+    ('tools/packages/crater.py', 'if downgrade or (self.allowed and not self.allowed(newurl)):', 'if downgrade:', 'test_crater.Redirects', 'test_a_redirect_to_another_host_is_not_followed'),
+    ('tools/sync/sync.py', '        write(shown(line))\n', '        write(line)\n', 'test_sync.Shown', 'test_a_name_of_theirs_cannot_change_what_the_terminal_shows'),
+    ('tools/sync/sync.py', 'tree_of_head, tree, "--"', 'tree_of_head, tree_of_head, "--"', 'test_sync.Shown', 'test_their_change_that_follows_our_move_into_tools_is_listed'),
+    ('tools/contracts/library.py', 'len(self.modules) > MOST_MODULES or ', '', 'test_library.Expansion', 'test_modules_that_double_on_each_level_are_refused'),
+    ('tools/contracts/library.py', 'if self.chars > MOST_CHARS:', 'if False:', 'test_library.Expansion', 'test_modules_that_double_on_each_level_are_refused'),
+    # --- the plan and what a run selects
+    ('tools/ci/plan.py', '    if graph is None:\n        # Without', '    if False:\n        # Without', 'test_plan.NoGraph', 'test_a_graph_that_cannot_be_read_makes_no_plan'),
+    ('tools/ci/stack_scope.py', 'len(node.targets) == 1 and getattr(node.targets[0], "id", None) == "CONTROLS"', 'any(getattr(t, "id", None) == "CONTROLS" for t in node.targets)', 'test_stack_scope.ChainedTargets', 'test_a_second_target_runs_everything'),
+    ('tools/ci/stack_scope.py', 'if old.body.index(lists_old[0]) != new.body.index(lists_new[0]):', 'if False:', 'test_stack_scope.ChainedTargets', 'test_a_list_that_moved_past_code_runs_everything'),
+    ('tools/proofs/reach.py', 'elif not PLAIN_PACKAGE.fullmatch(pkg):', 'elif False:', 'test_reach.NamesInQueries', 'test_a_package_whose_name_cannot_be_written_in_a_query_selects_everything'),
+    ('tools/proofs/run.py', '\'rm -f /work/pack; git archive --format=tar "$@" | tar -C /work/tree -xf -; \' % len(pack)', '"rm -f /work/pack; git archive --format=tar %s %s | tar -C /work/tree -xf -; " % (len(pack), head, " ".join(paths))', 'test_run.Staging', 'test_a_workspace_name_is_an_argument'),
+    # --- comparing a release, hooks, checking a partner's package
+    ('tools/release/compare_compiler.py', 'key = "/".join(parts).casefold()', 'key = "/".join(parts)', 'test_compare_compiler', 'test_a_second_member_that_unpacks_over_the_compiler_is_refused'),
+    ('tools/release/compare_compiler.py', 'if compressed.last > tar.offset:', 'if False:', 'test_compare_compiler', 'test_data_after_the_end_of_the_archive_is_refused'),
+    ('tools/release/compare_compiler.py', 'raise ValueError(f"archive has a link that does not stay beside', 'print(f"archive has a link that does not stay beside', 'test_compare_compiler', 'test_links_stay_beside_their_file'),
+    ('tools/hooks/pre-push', 'if [ "${RATTLE_HOOKS_TRUST:-}" != 1 ]; then\n    echo "pre-push: planted', 'if false; then\n    echo "pre-push: planted', 'test_hooks.ControlsAtPush', 'test_a_change_to_a_workflow_runs_nothing_until_you_trust_it'),
+    ('tools/partners/check.py', "fetch -q --depth 1 origin {p['commit']}", "fetch -q --depth 1 origin main", 'test_check.TwoBuilds', 'test_both_builds_fetch_the_partner_pin'),
+    ('tools/partners/check.py', 'if size > MAX_PACKAGE or count >= MAX_MEMBERS:', 'if size > MAX_PACKAGE:', 'test_check.Limits', 'test_too_many_members_are_refused'),
+    ('tools/partners/check.py', 'if self.size > MAX_HEADER:', 'if False:', 'test_check.Limits', 'test_a_large_extended_header_is_refused_before_it_is_read'),
+    ('tools/partners/check.py', 'if tar.header_bytes > MAX_HEADERS or getattr(tar, "global_bytes", 0) > MAX_GLOBAL:', 'if False:', 'test_check.Limits', ('test_headers_that_add_up_are_refused', 'test_a_large_global_header_is_refused')),
+    ('tools/partners/check.py', 'if self.type == tarfile.GNUTYPE_SPARSE:', 'if False:', 'test_check.Limits', 'test_a_sparse_member_is_refused'),
+    ('tools/partners/check.py', 'deadline = ["timeout", "-s", "KILL", str(seconds)] if seconds else []', 'deadline = []', 'test_check.Limits', 'test_hashing_and_comparing_have_a_deadline_and_limits'),
+    ('tools/partners/check.py', 'if len(commit) == 64 else', 'if len(commit) == 65 else', 'test_check.Tests', 'test_a_commit_with_a_sha256_name'),
+    ('tools/partners/check.py', '[0-9a-f]{40}|[0-9a-f]{64}"', '[0-9a-f]{40,64}"', 'test_check.Tests', 'test_a_commit_with_a_sha256_name'),
+    ('tools/partners/check.py', 'if not VERSION.fullmatch(version):', 'if False:', 'test_check.TwoBuilds', 'test_only_a_release_number_names_bazel'),
+    ('stack/deploy/live/gcp-iac.sh', '--entrypoint sh "$tofu_image" -c', '--entrypoint sh ghcr.io/opentofu/opentofu:1.10 -c', 'test_live_scripts', 'test_an_image_that_gets_a_token_is_named_by_its_digest'),
+    ('stack/deploy/live/gcp-iac.sh', 'tf init -lockfile=readonly -input=false', 'tf init -input=false', 'test_live_scripts', 'test_the_provider_is_the_one_of_the_lock_file'),
     # --- source_check.py and stage0.sh --check: what a build from source can't translate
     (CI + "source_check.py", "if status == 0 and not found:", "if not found:",
      "test_source_check", "test_a_script_that_failed_in_another_way_is_red"),
@@ -1713,12 +2021,51 @@ CONTROLS = [
      "test_source_check", "test_the_generated_crates_are_crates_of_the_build"),
     ("rattle/reference/stage0/stage0.sh", '{ echo "$refused" >&2; exit 1; }', '{ echo "$refused" >&2; }',
      "test_source_check", "test_the_check_fails_on_an_unlisted_refusal"),
+    # --- nightly-bench.yml: baseline upload guard, fail-closed restore, pin/report guards, bash pipefail default
+    (".github/workflows/nightly-bench.yml",
+     "      - if: ${{ steps.run.outputs.status == '0' && github.ref == 'refs/heads/main' }}\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          name: bench-baseline\n",
+     "      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          name: bench-baseline\n",
+     "test_nightly_bench_workflow", "test_baseline_is_uploaded_only_when_benchmarks_pass_on_main"),
+    (".github/workflows/nightly-bench.yml",
+     '          if [ "$state" = red ]; then exit 1; fi\n',
+     "",
+     "test_nightly_bench_workflow", "test_a_red_bench_night_makes_the_run_red_too"),
+    (".github/workflows/nightly-bench.yml",
+     "defaults:\n  run:\n    shell: bash\n",
+     "",
+     "test_nightly_bench_workflow", "test_defaults_sets_bash_shell_for_pipefail"),
+    (".github/workflows/nightly-bench.yml",
+     '          if [ "$PINNED" = true ]; then case " $RESULTS " in *" skipped "*) state=red;; esac; fi\n',
+     "",
+     "test_nightly_bench_workflow", "test_a_bench_night_with_a_skipped_job_is_red_when_a_compiler_is_pinned"),
+    (".github/workflows/nightly-bench.yml",
+     "              --jq '(.artifacts | length | tostring), (.artifacts[] | select((.expired | not) and .workflow_run.head_branch == \"main\" and .workflow_run.head_repository_id == .workflow_run.repository_id) | .workflow_run.id | tostring)')\n",
+     "              --jq '(.artifacts | length | tostring), (.artifacts[] | select((.expired | not) and .workflow_run.head_branch == \"main\" and .workflow_run.head_repository_id == .workflow_run.repository_id) | .workflow_run.id | tostring)' || echo 0)\n",
+     "test_nightly_bench_workflow", "test_baseline_download_fails_on_api_or_download_error"),
+    (".github/workflows/nightly-bench.yml",
+     '                gh run download "$id" --repo "$REPO" --name bench-baseline --dir "$RUNNER_TEMP/results"\n                test -f "$RUNNER_TEMP/results/baseline.json"\n                echo "Restored baseline from run $id." >> "$GITHUB_STEP_SUMMARY"\n                found="$id"\n                break\n',
+     '                if gh run download "$id" --repo "$REPO" --name bench-baseline --dir "$RUNNER_TEMP/results" 2>/dev/null; then\n                  echo "Restored baseline from run $id." >> "$GITHUB_STEP_SUMMARY"\n                  found="$id"\n                  break\n                fi\n',
+     "test_nightly_bench_workflow", "test_baseline_download_fails_on_api_or_download_error"),
+    (".github/workflows/nightly-bench.yml",
+     '            if [ "$count" -lt 100 ]; then\n',
+     '            if true; then\n',
+     "test_nightly_bench_workflow", "test_baseline_download_paginates_and_filters_to_main_nightly_bench"),
+    (".github/workflows/nightly-bench.yml",
+     '          elif [ "$rc" -eq 1 ] && [ ! -s "$err_file" ] && printf \'not pinned\\n\' | cmp -s - "$out_file"; then\n',
+     '          elif [ "$rc" -ne 0 ]; then\n',
+     "test_nightly_bench_workflow", ("test_broken_compiler_config_fails_pin_step_red",
+                                     "test_exit_1_with_traceback_or_unexpected_output_fails_pin_step_red")),
+    (".github/workflows/nightly-bench.yml",
+     '          if [ "$state" = green ] && [ "$PINNED" != true ]; then\n            echo "no compiler pinned: nothing ran, leaving any open issue untouched"\n            exit 0\n          fi\n',
+     "",
+     "test_nightly_bench_workflow", "test_unpinned_run_skips_without_closing_open_issue"),
 ]
 
 COPY = [CI.rstrip("/"), "rattle/reference/stage0/stage0.sh", "rattle/reference/antt-project.json", "rattle/reference/stage0/antt-project.json", "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", ".github/rulesets", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/bazel/step_cache.sh", "rattle/bazel/step_cache_test.sh", "rattle/bazel/test_step_cache.py", "rattle/tests/windows/build", "rattle/compiler/syntax/tests/roundtrip/BUILD.bazel",
-        "rattle/compiler/backend/abi/tables/listings/BUILD.bazel", "rattle/compiler/cli/source-hash/BUILD.bazel"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]
+        "rattle/compiler/backend/abi/tables/listings/BUILD.bazel", "rattle/compiler/cli/source-hash/BUILD.bazel", "stack/deploy/live", "tools/release", "tools/partners", "tools/contracts", "tools/sync", "tools/hooks", "docs/templates"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]
 
 
+COPY.append("stack/proof_controls.py")
 
 
 def apply(base, rel, old, new):
@@ -1730,7 +2077,7 @@ def apply(base, rel, old, new):
 
 
 RESULT = re.compile(r"^(FAIL|ERROR): (\w+) \(", re.M)
-SKIPPED = re.compile(r"^(\w+) \(.*\) \.\.\. skipped (.*)$", re.M)
+SKIPPED = re.compile(r"^(\w+) \(.*\)(?:\n[^\n]*)? \.\.\. skipped (.*)$", re.M)
 
 
 def run(control):
@@ -1749,7 +2096,9 @@ def run(control):
                 shutil.copy2(src, dst)
         (base / "docs" / "project").mkdir(parents=True, exist_ok=True)
         apply(base, rel, old, new)
-        where = next((base / d for d in (".github/scripts", "tools/packages", "rattle/bazel") if (base / d / f"{module}.py").is_file()), base / "tools" / "ci")
+        named = module.split()[0].split(".")[0]  # `test_x.Class` runs that class of test_x.py alone
+        dirs = (".github/scripts", "tools/packages", "rattle/bazel", "tools/proofs", "stack/deploy/live", "tools/release", "tools/partners", "tools/contracts")
+        where = next((base / d for d in dirs if (base / d / f"{named}.py").is_file()), base / "tools" / "ci")
         if rel.startswith("stack/cargo-rattle/"):
             where = base / "stack" / "cargo-rattle" / "tests"
         out = subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", *module.split()], cwd=where,
