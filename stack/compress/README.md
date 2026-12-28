@@ -58,4 +58,4 @@ Two libFuzzer targets, built with rustc and linked with the libFuzzer of clang (
 | `read` | any bytes as a DEFLATE stream, a gzip file and a zlib stream | no output is over the limit and the limit is exact; what is read, written and read again is the same |
 | `write` | any bytes as a body | each writer's output reads back as the body; gzip and zlib are its DEFLATE stream plus their framing; each checksum taken in two parts is the one of the whole |
 
-**None of these has run yet.**
+**First run:** AlxcBTW, on Linux at `8e5bb81b4` with clang 21, ten minutes each on one core: `read` 12,873,570 inputs, `write` 1,840,360 inputs, nothing found.

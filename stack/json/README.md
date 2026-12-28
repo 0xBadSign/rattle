@@ -140,4 +140,4 @@ One libFuzzer target, built with rustc and linked with the libFuzzer of clang (n
 |---|---|---|
 | `value` | any UTF-8 as a JSON body | a refusal names a byte of the text and not one past it; nesting stays within `MAX_DEPTH`; what is read, written and read again is the same value |
 
-**It has not run yet.**
+**First run:** AlxcBTW, on Linux at `8e5bb81b4` with clang 21, ten minutes each on one core: `value` 193,185,084 inputs, nothing found.

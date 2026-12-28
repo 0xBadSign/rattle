@@ -134,4 +134,4 @@ One libFuzzer target, built with rustc and linked with the libFuzzer of clang (n
 |---|---|---|
 | `cookie` | any bytes as the `Cookie` fields of a request | every pair that is kept has a name and takes at most `MAX_PAIR` bytes; the pairs written as one field and read again are the same, in the same order |
 
-**It has not run yet.**
+**First run:** AlxcBTW, on Linux at `8e5bb81b4` with clang 21, ten minutes each on one core: `cookie` 77,362,250 inputs, nothing found.

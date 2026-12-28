@@ -54,7 +54,13 @@ fn longest(value: &Value, bulk: &mut usize, line: &mut usize) {
         Value::BulkString(Some(bytes)) | Value::VerbatimString(bytes) | Value::BlobError(bytes) => {
             *bulk = (*bulk).max(bytes.len())
         }
-        Value::SimpleString(text) | Value::Error(text) | Value::BigNumber(text) => *line = (*line).max(text.len()),
+        Value::SimpleString(text) | Value::BigNumber(text) => *line = (*line).max(text.len()),
+        // An error that is not UTF-8 has U+FFFD, of three bytes, for what was
+        // wrong: it counts as the one byte of the line.
+        Value::Error(text) => {
+            let bytes = text.chars().map(|c| if c == char::REPLACEMENT_CHARACTER { 1 } else { c.len_utf8() }).sum();
+            *line = (*line).max(bytes)
+        }
         Value::Array(Some(items)) | Value::Set(items) | Value::Push(items) => {
             for item in items {
                 longest(item, bulk, line);
@@ -106,9 +112,7 @@ pub extern "C" fn LLVMFuzzerTestOneInput(data: *const u8, size: usize) -> i32 {
         longest(value, &mut longest_bulk, &mut longest_line);
     }
     assert!(longest_bulk <= limits.max_bulk);
-    // A line that is not UTF-8 is decoded with a replacement character, of three
-    // bytes, for a bad byte: its text can be that much longer than on the wire.
-    assert!(longest_line <= 3 * limits.max_line);
+    assert!(longest_line <= limits.max_line);
     // A command is an array of bulk strings, and the reader reads it back as its arguments.
     let width = 1 + usize::from(*bulk) % 7;
     let args: Vec<&[u8]> = input.chunks(width).take(8).collect();

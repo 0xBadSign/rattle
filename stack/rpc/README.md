@@ -186,4 +186,4 @@ Two libFuzzer targets, built with rustc and linked with the libFuzzer of clang (
 | `urlencoded` | any bytes as an `application/x-www-form-urlencoded` body | a body carries fields and no file, at most `MAX_PARTS`; an empty pair adds nothing; a bad percent escape refuses the whole body |
 | `multipart` | any bytes as a `multipart/form-data` body, with a boundary from the input | at most `MAX_PARTS` parts; a preamble before the first boundary changes nothing; the writer's boundary is in none of the form's content, and what it writes reads back as the same form |
 
-**None of these has run yet.**
+**First run:** AlxcBTW, on Linux at `8e5bb81b4` with clang 21, ten minutes each on one core: `urlencoded` 29,931,363 inputs, `multipart` 6,615,373 inputs, nothing found.

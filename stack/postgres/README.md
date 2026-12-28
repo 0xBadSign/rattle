@@ -304,4 +304,4 @@ One libFuzzer target, built with rustc and linked with the libFuzzer of clang (n
 |---|---|---|
 | `message` | any bytes as the messages of a server | bytes cut into any pieces give the same messages and the same error; the limit on a message body only refuses messages and never changes how one is read |
 
-**It has not run yet.**
+**First run:** AlxcBTW, on Linux at `8e5bb81b4` with clang 21, ten minutes each on one core: `message` 55,687,566 inputs, nothing found.
