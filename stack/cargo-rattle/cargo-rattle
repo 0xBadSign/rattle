@@ -8023,7 +8023,8 @@ _MOST_DIALECT_BYTES = 1 << 20
 # The compiler prints its own note about this on every build; ours says it once, so that one goes.
 _COMPILER_NOTE = re.compile(r"^note: this build checks no proof\b")
 _CONTRACT_LINT_NOTE = re.compile(r"^note: --lint-contracts found nothing to warn of", re.M)
-_CONTRACT_LINT_SUMMARY = re.compile(r"^\s*warning:\s+\d+\s+contract warnings?\.")
+_CONTRACT_LINT_SUMMARY = re.compile(r"^\s*(?:warning:\s+)?\d+\s+contract warnings?\.")
+_CONTRACT_LINT_HEAD = re.compile(r"^warning(?:\[[^\]\n]+\])?: ")
 # What `rattle lint` says of a warning, and of one that a `#[deny(..)]` makes an error: its name is at the end.
 _LINT = re.compile(r"^(warning|error): .* \[([a-z_]+)\]$", re.M)
 _LINTS_MOST = 8 << 20  # the most bytes of one crate's warnings that are read back
@@ -12446,6 +12447,8 @@ class KeptResults:
         crate = item["crate"]
         if crate.kind == "bin" or not (self.source or self.dest):
             return False
+        if self.job.warnings == "deny" and self.job.contract_lint_flags(item["own"]):
+            return False
         tests = not self.job.leaves_tests(crate)
         key = self.keys[crate.name] = self.key(item, tests)
         if self.source is None:
@@ -12807,11 +12810,12 @@ class Prove:
             err_text = "\n".join(ln for ln in err_text.splitlines() if not _CONTRACT_LINT_NOTE.match(ln))
             if err_text and not err_text.endswith("\n"):
                 err_text += "\n"
-        # Count warning blocks that are contract lint warnings (exclude the summary line)
+        # Count warning headers emitted by `rattle theorem --lint-contracts`
+        # (e.g. `warning[always_true]: ...`), excluding the trailing summary line.
         for line in err_text.splitlines():
             if _CONTRACT_LINT_SUMMARY.match(line):
                 continue
-            if re.match(r"^warning: ", line):
+            if _CONTRACT_LINT_HEAD.match(line):
                 self.contract_warnings += 1
         return out_text, err_text
 
@@ -13836,12 +13840,13 @@ class Prove:
             if self.unconfined:
                 parts.append("%d `#[unconfined]` function%s" % (self.unconfined, "" if self.unconfined == 1 else "s"))
             if self.without_contract:
-                parts.append("%d function%s without a contract" % (self.without_contract,
-                                                                    "" if self.without_contract == 1 else "s"))
+                if self.without_contract == 1:
+                    parts.append("1 function without a contract of its own")
+                else:
+                    parts.append("%d functions without a contract of their own" % self.without_contract)
             total = self.unconfined + self.without_contract
-            print("note: %s (no contract speaks for %s); `cargo rattle status` lists %s"
-                  % (" and ".join(parts), "them" if total != 1 else "it",
-                     "them" if total != 1 else "it"),
+            print("note: %s; `cargo rattle status` lists %s"
+                  % (" and ".join(parts), "them" if total != 1 else "it"),
                   file=sys.stderr)
 
 
@@ -14069,7 +14074,7 @@ class JsonReport:
 
     def finish(self, verdict, exit_status, message=None, assumed=None, may_lack=False, alone=None, tests_not_run=None,
                tests_not_proved=None, tests_may_be_more=False, taken=None, axioms=None,
-               contract_warnings=None, unconfined=None, without_contract=None):
+               contract_warnings=None, contract_lint_skipped=False, unconfined=None, without_contract=None):
         line = {"reason": "prove-finished", "verdict": verdict, "exit_status": exit_status,
                 "goals": self.goals, "errors": self.errors, "message": message}
         if axioms:  # the logic axioms that the proof accepted (see `status`)
@@ -14090,9 +14095,11 @@ class JsonReport:
             line["tests_not_proved"] = tests_not_proved
         if contract_warnings:  # contract warnings the compiler emitted (--lint-contracts)
             line["contract_warnings"] = contract_warnings
+        if contract_lint_skipped:  # older compiler rejected --lint-contracts
+            line["contract_lint_skipped"] = True
         if unconfined:  # functions marked #[unconfined]
             line["unconfined"] = unconfined
-        if without_contract:  # functions with no contract at all
+        if without_contract:  # functions with no contract of their own
             line["without_contract"] = without_contract
         if self.errors_found:  # the compiler printed only some: the lines above are not all there is
             line["errors_found"], line["errors_listed"] = self.errors_found, self.errors_listed
@@ -15191,7 +15198,8 @@ def _unconfined_and_no_contract(project):
 
 def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed=None, may_lack=False,
                     alone=None, tests_not_run=None, tests_not_proved=None, tests_may_be_more=False,
-                    axioms=None, contract_warnings=None, unconfined=None, without_contract=None):
+                    axioms=None, contract_warnings=None, contract_lint_skipped=False, unconfined=None,
+                    without_contract=None):
     """The last line of `--message-format json`, whatever way `prove` ended. A command that stopped before
     its steps (no proof kit, a bad setting) has no job to count with, and still says how it ended."""
     if not wants_json:
@@ -15200,7 +15208,8 @@ def _prove_json_end(job, wants_json, verdict, exit_status, message=None, assumed
     report.finish(verdict, exit_status, message, assumed=assumed, may_lack=may_lack, alone=alone,
                   tests_not_run=tests_not_run, tests_not_proved=tests_not_proved, tests_may_be_more=tests_may_be_more,
                   taken=sorted(job.kept.taken) if job is not None else None, axioms=axioms,
-                  contract_warnings=contract_warnings, unconfined=unconfined, without_contract=without_contract)
+                  contract_warnings=contract_warnings, contract_lint_skipped=contract_lint_skipped,
+                  unconfined=unconfined, without_contract=without_contract)
 
 
 def _prove_fill(args, job):
@@ -15426,7 +15435,8 @@ def cmd_prove(args):
             print("help: change the code, its contract or proofs/, then run `cargo rattle prove` again",
                   file=sys.stderr)
         _prove_json_end(job, wants_json, "refused", why.code,
-                        contract_warnings=(job.contract_warnings or None) if job is not None else None)
+                        contract_warnings=(job.contract_warnings or None) if job is not None else None,
+                        contract_lint_skipped=bool(job._no_lint_contracts) if job is not None else False)
         sys.exit(why.code)
     except StepTimedOut as why:
         _prove_json_end(job, wants_json, "timed_out", 1, str(why))
@@ -15446,6 +15456,7 @@ def cmd_prove(args):
                     alone=job.alone, tests_not_run=job.tests_not_run, tests_not_proved=job.tests_left,
                     tests_may_be_more=job.tests_may_be_more, axioms=job.axioms,
                     contract_warnings=job.contract_warnings or None,
+                    contract_lint_skipped=bool(job._no_lint_contracts),
                     unconfined=job.unconfined or None, without_contract=job.without_contract or None)
 
 

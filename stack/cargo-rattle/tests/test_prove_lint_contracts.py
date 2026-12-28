@@ -21,17 +21,20 @@ from test_prove import ProveBase, Exec
 class ContractLintBase(ProveBase):
     """Base class for contract lint tests: sets up the mock compiler with lint output."""
 
-    # The compiler's warning block for a weak contract (e.g. `requires { ⊥ }`)
+    # Exact format emitted by `rattle/compiler/cli/src/lints.rt` + `disk::warn`
     WEAK_WARNING = (
-        "warning: contract says nothing\n"
-        " --> src/lib.rt:1:1\n"
+        "warning[unmet_requires]: this `requires` clause of `half` can never hold\n"
+        " --> src/lib.rt:3:16\n"
         "  |\n"
-        "1 | fn f()\n"
-        "  | ^^^^^^\n"
+        "3 |     requires { \u22a5 }\n"
+        "  |                ^\n"
         "\n"
     )
-    # The summary line the compiler prints after N warnings
-    SUMMARY_LINE = "warning: 1 contract warning. They change nothing that is proved. To silence one: #[allow(NAME, reason = \"WHY\")] on the function\n"
+    # Exact summary line emitted by `lints.rt` (`disk::warn` adds no `warning:` prefix)
+    SUMMARY_LINE = (
+        "1 contract warning. They change nothing that is proved. "
+        "To silence one: #[allow(NAME, reason = \"WHY\")] on the function\n"
+    )
     # The note the compiler prints when there are 0 warnings
     NOTHING_NOTE = "note: --lint-contracts found nothing to warn of\n"
 
@@ -84,7 +87,7 @@ class TestWarningsWarn(ContractLintBase):
         status, out, err = self.prove(pkg)
         self.assertEqual(status, 0, err)
         self.assertIn("Proved", err)
-        self.assertIn("contract says nothing", err)
+        self.assertIn("warning[unmet_requires]:", err)
         # --lint-contracts was passed to the theorem step
         theorem_calls = [c for c, _ in self.exec.calls if c[1] == "theorem"]
         self.assertTrue(any("--lint-contracts" in c for c in theorem_calls))
@@ -95,7 +98,7 @@ class TestWarningsWarn(ContractLintBase):
         status, out, err = self.prove(pkg)
         self.assertEqual(status, 0, err)
         self.assertIn("Proved", err)
-        self.assertNotIn("contract says nothing", err)
+        self.assertNotIn("warning[unmet_requires]:", err)
         # the note is stripped from output
         self.assertNotIn("found nothing to warn of", err)
 
@@ -107,6 +110,7 @@ class TestWarningsWarn(ContractLintBase):
         lines = self.json_lines(out)
         error_lines = [ln for ln in lines if ln.get("reason") == "error" and ln.get("severity") == "warning"]
         self.assertEqual(len(error_lines), 1)
+        self.assertEqual(error_lines[0].get("code"), "unmet_requires")
         finished = self.finished_line(out)
         self.assertIsNotNone(finished)
         self.assertEqual(finished["verdict"], "proved")
@@ -179,6 +183,18 @@ class TestWarningsDeny(ContractLintBase):
         self.assertFalse((pkg / "target" / "prove" / "record.json").exists())
         self.assertFalse((pkg / "target" / "prove" / "bin" / "app").exists())
 
+    def test_deny_does_not_bypass_via_proved_cache(self):
+        kept = self.work / "kept"
+        pkg = self.library()
+        self.patch_exec(self.say_warnings)
+        # Keep the library under default --warnings warn (succeeds)
+        status, _, err = self.prove(pkg, "--keep-proved", str(kept))
+        self.assertEqual(status, 0, err)
+        # Now run with --proved and --warnings deny: must NOT bypass warning enforcement
+        status, _, err = self.prove(pkg, "--proved", str(kept), "--warnings", "deny")
+        self.assertEqual(status, 101, err)
+        self.assertNotIn("Proved", err)
+
     def test_deny_with_fine_contract_still_proves(self):
         pkg = self.library()
         self.patch_exec(self.say_nothing)
@@ -242,6 +258,22 @@ class TestOlderCompilerFallback(ContractLintBase):
         self.assertIn("Proved", err)
         self.assertIn("contract warnings are off", err)
 
+    def test_json_reports_contract_lint_skipped_on_older_compiler(self):
+        pkg = self.library()
+        original = self.exec.__call__
+
+        def fail_on_lint(command, cwd, env, what):
+            if command[1] == "theorem" and "--lint-contracts" in command:
+                return 1, "", "error: unknown option `--lint-contracts`\n"
+            return original(command, cwd, env, what)
+
+        self.patch_exec(fail_on_lint)
+        status, out, err = self.prove(pkg, "--message-format", "json")
+        self.assertEqual(status, 0, err)
+        finished = self.finished_line(out)
+        self.assertIsNotNone(finished)
+        self.assertTrue(finished.get("contract_lint_skipped"))
+
     def test_retries_with_lint_contracts_more(self):
         pkg = self.library()
         original = self.exec.__call__
@@ -274,7 +306,7 @@ class TestUnconfinedAndWithoutContract(ContractLintBase):
         self.assertIn("Proved", err)
         # Should show a note about unconfined and without-contract
         self.assertIn("unconfined", err.lower())
-        self.assertIn("without a contract", err.lower())
+        self.assertIn("without a contract of its own", err.lower())
         self.assertIn("cargo rattle status", err)
 
     def test_all_have_contracts_omits_note(self):
