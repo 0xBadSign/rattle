@@ -517,5 +517,34 @@ class AddAndUpdateResolverTests(unittest.TestCase):
             self.assertIn("github.com/other/ascii", msg)
 
 
+class TestAddressProtocolCase(unittest.TestCase):
+    """address_problem should recognise uppercase/lowercase protocol prefixes."""
+
+    def test_uppercase_protocol_prefix_refused(self):
+        mod = load_module()
+        # All uppercase
+        problem = mod.address_problem("HTTPS:github.com/someone/http")
+        self.assertIsNotNone(problem)
+        self.assertIn("protocol", problem.lower())
+        self.assertNotIn("port", problem.lower())
+
+        # All uppercase with HTTP
+        problem = mod.address_problem("HTTP:github.com/someone/http")
+        self.assertIsNotNone(problem)
+        self.assertIn("protocol", problem.lower())
+        self.assertNotIn("port", problem.lower())
+
+        # Mixed case
+        problem = mod.address_problem("Https:github.com/someone/http")
+        self.assertIsNotNone(problem)
+        self.assertIn("protocol", problem.lower())
+        self.assertNotIn("port", problem.lower())
+
+        problem = mod.address_problem("HtTP:github.com/someone/http")
+        self.assertIsNotNone(problem)
+        self.assertIn("protocol", problem.lower())
+        self.assertNotIn("port", problem.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2708,7 +2708,7 @@ def address_problem(text):
         return "is empty"
     if len(text) > MOST_ADDRESS:
         return "is longer than %d characters" % MOST_ADDRESS
-    if "://" in text or text.startswith("http:") or text.startswith("https:"):
+    if "://" in text or text.lower().startswith(("http:", "https:")):
         return "cannot include a protocol like `https://`"
     if "/" not in text:
         return "has to be a lowercase host name followed by `/` and a path"
