@@ -249,17 +249,21 @@ refuses 'the module `other` uses cargo rattle' 'mkdir other
 # addresses is addresses.json beside this script, which .github/scripts/test_crate_index.py and
 # stack/cargo-rattle/tests/test_rfc723_requires_from.py read too, so the three address validators
 # (crates.bzl, crate_index.py, cargo-rattle) cannot drift apart.
-again
+# Write the lists to files under $work first (not process substitution) so any Python or JSON
+# error stops the script under `set -e` instead of silently running zero iterations.
+python3 -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1], encoding="utf-8"))["valid"]))' "$here/addresses.json" > "$work/valid_addresses"
+python3 -c 'import json, sys; [print(json.dumps(it["address"]) + "\t" + it["refusal"]) for it in json.load(open(sys.argv[1], encoding="utf-8"))["invalid"]]' "$here/addresses.json" > "$work/invalid_addresses"
+[ -s "$work/valid_addresses" ] && [ -s "$work/invalid_addresses" ]
 while IFS= read -r addr; do
   again
   program from "\"$addr\""
   takes '@larger//larger:larger' bazel query @larger//...
-done < <(python3 -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1], encoding="utf-8"))["valid"]))' "$here/addresses.json")
+done < "$work/valid_addresses"
 # One line per vector: the address as a JSON string literal (quotes included) and the fixed text
 # the error has to contain.
 while IFS=$'\t' read -r json_addr refusal; do
   refuses "$refusal" "program from '$json_addr'"
-done < <(python3 -c 'import json, sys; [print(json.dumps(it["address"]) + "\t" + it["refusal"]) for it in json.load(open(sys.argv[1], encoding="utf-8"))["invalid"]]' "$here/addresses.json")
+done < "$work/invalid_addresses"
 
 # A valid `from` does not change the generated targets, and never reaches the lock file.
 again
