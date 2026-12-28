@@ -2016,3 +2016,4 @@ files:
   - {"path": "rattle/library/third_party/rust/std/src/macros.rt", "change": "edited", "why": "`dbg!` prints its place in front, as Rust's does (test added)"}
   - {"path": "rattle/library/std/src/lang/rust/borrow.rt", "change": "edited", "why": "A `Vec` is borrowed as a slice through its own methods, since `AsSlice` is for any allocator (#786)"}
   - {"path": "rattle/library/std/README.md", "change": "edited", "why": "`dbg!` prints its place now"}
+  - {"path": "rattle/docs/THREAT_MODEL.md", "change": "edited", "why": "Explain which guarantees apply to Apple silicon on macOS (#459)"}
