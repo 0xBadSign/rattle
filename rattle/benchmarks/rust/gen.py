@@ -222,3 +222,17 @@ with open(os.path.join(out, "fft.in"), "wb") as f:
             phase = 2 * math.pi * k * i / 1024
             samples.append(round(12000 * math.sin(phase) + 4000 * math.sin(2 * phase)))
         f.write(struct.pack("<1024h", *samples))
+
+r = random.Random(27)
+alphabet = "abcdefghijklmnopqrstuvwxy"
+dictionary = ["".join(r.choices(alphabet, k=r.randrange(5, 11))) for _ in range(S(80_000))]
+with open(os.path.join(out, "prefix_trie.in"), "wb") as f:
+    for word in dictionary:
+        f.write((word + "\n").encode("ascii"))
+    f.write(b"\n")
+    for i in range(S(30_000)):
+        word = r.choice(dictionary)
+        if i % 5 == 0:
+            word = word[:-1] + "z"
+        for end in range(1, len(word) + 1):
+            f.write((word[:end] + "\n").encode("ascii"))

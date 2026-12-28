@@ -107,6 +107,9 @@ class Inputs(unittest.TestCase):
             self.assertEqual(len(audio), 512 * 16 + 2048)
             self.assertEqual(struct.unpack_from("<dd", audio), (1.0, 0.0))
             self.assertGreater(max(struct.unpack_from("<1024h", audio, 8192)), 10000)
+            words, queries = (Path(tmp) / "prefix_trie.in").read_bytes().split(b"\n\n")
+            self.assertEqual(queries.splitlines()[-1], words[:-1] + b"z")
+            self.assertEqual([len(q) for q in queries.splitlines()], list(range(1, len(words) + 1)))
 
 
 class Pinning(unittest.TestCase):

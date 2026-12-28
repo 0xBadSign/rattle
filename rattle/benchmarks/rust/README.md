@@ -44,6 +44,7 @@ The default run also includes these programs. To run a subset, pass `--only csv_
 | `lu_solve` | A 480 by 480 strictly diagonally dominant resistance matrix and voltage vector | Weighted sum of mesh currents rounded to microamps |
 | `sobel` | A 2,400 by 3,200 grayscale scan with a page border, text bars and noise | Strong edge count and bounding box, excluding the outer pixel ring |
 | `fft` | 512 frames of 1,024 signed samples at 8,192 Hz with a shared twiddle table | Frame count and position weighted sum of peak frequencies in Hz |
+| `prefix_trie` | 80,000 dictionary entries and 30,000 sequences of typed prefixes | Query count, misses and sum of matching dictionary entries |
 
 For warm-ups and timed runs, every build of `par_sort` uses the first four CPUs in the sorted list of allowed CPUs, or all of them if fewer are available. Each other program uses just the first CPU. The run table reports the CPU count for `par_sort`. In `results.json`, `environment.program_cpus` lists the CPU IDs for each program. With `--no-pin` the runner leaves affinity unchanged and records `null` for each program.
 
