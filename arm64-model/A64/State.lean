@@ -1,4 +1,5 @@
 -- Copyright 2026 Liam Harris
+-- Copyright 2026 Open Rattle contributors
 -- SPDX-License-Identifier: Apache-2.0
 module
 
@@ -93,7 +94,7 @@ def readFloat (s : State) (bits : Nat) (r : Fin 32) : Nat := (s.vregs r).toNat %
 def writeFloat (s : State) (r : Fin 32) (x : Nat) : State :=
   { s with vregs := fun i => if i = r then BitVec.ofNat 128 x else s.vregs i }
 
--- Memory lemmas from A64Test.Memory, Copyright 2026 Open Rattle contributors.
+-- Memory lemmas from test/A64Test/Memory.lean at e753ae2385.
 /-- The byte at `b` after a store at `a`. -/
 theorem readByte_writeMem (s : State) (a w b : Word) :
     readByte (writeMem s a w) b =
