@@ -180,3 +180,38 @@ The result depends on the A64 semantics and those assumptions. It leaves
 the loader, signatures, symbol resolution, actual delivery of output,
 library failures, faults and concurrency outside the claim. Linking used
 `--unproved`. Source correspondence and compiler correctness remain open.
+
+## Searching for the next call
+
+`Darwin.StartupSearch.verdictBySearch` keeps the prefix check and the
+ordered list of six startup calls. It ignores the recorded counts.
+Each segment must reach a missing instruction in fewer than 32,768
+steps, and that state must match the expected call. The last segment
+must reach the checked read request. A wrong call, an undecodable
+instruction or exhaustion of the budget rejects the run.
+
+`search_spec` characterizes the accepted startup paths in both directions.
+`preserves_boot` shows that the old counts fit the budget and that every
+previously accepted startup reaches exactly the same state under search.
+For such startups, `same_after_boot` preserves both successes and failures
+for every input word and write plan.
+
+`search_sound` covers newly accepted runs too. Both verdicts use the
+same proof from the read request through the exit request. Only the
+relation describing how the program reached the first read differs.
+The model still fixes the image layout, import targets, host replies
+and the counts in the read and write sequences.
+
+Run the additional probe from `arm64-model` after checking the addition
+image hash above.
+
+```sh
+lake env lean --run darwin/probes/startup_search.lean good.bin
+```
+
+The probe moves the seventh instruction into padding in a copy of the
+image in memory. Branching there and back adds two steps. The original
+schedule fails on this copy. Search accepts both images with the same
+split write for 510 and the same exit status request. A changed prefix
+and an infinite loop both fail. The probe only interprets bytes in the
+model. It does not load or execute the modified image on the host.
