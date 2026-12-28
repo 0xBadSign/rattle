@@ -418,3 +418,29 @@ The probe reads images as data. It checks input 255 and 255, two
 inconsistent entry encodings and a synthetic missing store with its
 result already in model memory. Only the original addition and XOR
 fixtures are required.
+
+### Checking the load-command boundaries
+
+```
+lake env lean --run darwin/probes/commands.lean good.bin
+```
+
+`Darwin.Selected.Commands.checked_sound` adds a walk over the same
+bytes. Starting after the 32-byte header, the walk consumes exactly
+`ncmds` aligned command lengths and ends at the declared end of the
+commands, within the space before the code. Each segment command
+has room for its header. The walk checks this example's positions, a single LC_MAIN,
+no LC_UNIXTHREAD and one segment named `__TEXT`. The name must have
+zero padding. Any other segment starting with those six bytes and NUL
+counts as a duplicate even if later bytes differ. The preferred virtual address,
+file offset, size and initial protection agree with the modeled code
+window. The PC agrees with the entry offset in that mapping.
+
+The check leaves the actual load, slide and initial process state as
+assumptions. It does not validate every command, rule out overlapping
+segments or predict whether the system would accept a file. The probe
+treats the images as data. Its controls include a preceding command
+that covers the entry field, a second LC_MAIN, a second __TEXT, a short
+segment header and a final command extending into the code window.
+The probe runs the combined check on each original image at input
+65535. Acceptance of other inputs is not assumed.
