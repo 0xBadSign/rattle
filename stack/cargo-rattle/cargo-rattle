@@ -3239,6 +3239,7 @@ class PackageFile:
         self.owners = []
         self.versions = {}
         self.yanked = set()
+        self.yank_reasons = {}
         self.address = None
         self.moved_from = set()  # addresses a `moved` record left, which `to` continues
         if not data.endswith(b"\n"):
@@ -3278,8 +3279,12 @@ class PackageFile:
                 self.versions[record.get("vers")] = record
             elif kind == "yank":
                 self.yanked.add(record.get("vers"))
+                reason = record.get("reason")
+                if type(reason) is str:
+                    self.yank_reasons[record.get("vers")] = reason
             elif kind == "unyank":
                 self.yanked.discard(record.get("vers"))
+                self.yank_reasons.pop(record.get("vers"), None)
             elif kind == "moved":
                 old, new = record.get("from"), record.get("to")
                 if type(old) is not str or address_problem(old):
@@ -7050,6 +7055,73 @@ def _limit(text):
     if not 1 <= number <= MOST_LIMIT:
         raise argparse.ArgumentTypeError("has to be a number from 1 to %d" % MOST_LIMIT)
     return number
+
+
+# ---------------------------------------------------------------------------
+# audit: check packages against the index for yanked versions and hash mismatches.
+
+def cmd_audit(args):
+    """Check each non-path package of the program or workspace for yanked versions or
+    hash mismatches against the index."""
+    folder = Path(args.folder or ".")
+    found = locate(folder)
+    if found is not None:
+        ws = found[0]
+        data, packages = None, workspace_packages(ws)
+    else:
+        ws = None
+        data, manifest_path = _read_root_manifest(folder)
+        if not (folder / MANIFEST).is_file():
+            die("there is no %s in %s, and `audit` has nothing to check"
+                % (MANIFEST, folder))
+        packages = data.get("packages", {})
+        if type(packages) is not dict:
+            die("`packages` of %s has to be an object" % manifest_path)
+    index = IndexSource(args.index)
+    findings = []
+    notes = []
+    checked = 0
+    for name in sorted(packages):
+        entry = packages[name]
+        if type(entry) is not dict or "path" in entry:
+            continue
+        vers = entry.get("version")
+        if type(vers) is not str:
+            continue
+        if not _INDEX_NAME.fullmatch(name):
+            notes.append("cargo rattle: note: %s %s is not in the index (skipped)" % (visible(name), visible(vers)))
+            continue
+        file = read_package(index, name)
+        if file is None:
+            notes.append("cargo rattle: note: %s %s is not in the index (skipped)" % (name, visible(vers)))
+            continue
+        record = _release(file, vers)
+        if record is None:
+            notes.append("cargo rattle: note: %s %s is not in the index (skipped)" % (name, visible(vers)))
+            continue
+        checked += 1
+        lock_sha = entry.get("sha256")
+        index_sha = record.get("sha256")
+        if type(lock_sha) is str and type(index_sha) is str and lock_sha != index_sha:
+            findings.append(("HASH MISMATCH", name, vers, lock_sha, index_sha))
+        if vers in file.yanked:
+            reason = file.yank_reasons.get(vers, "")
+            findings.append(("YANKED", name, vers, reason))
+    for line in notes:
+        print(line)
+    if findings:
+        for finding in findings:
+            kind = finding[0]
+            if kind == "HASH MISMATCH":
+                _, name, vers, sha1, sha2 = finding
+                print("cargo rattle: HASH MISMATCH: %s %s\n  lock:    %s\n  index:   %s"
+                      % (name, vers, q(sha1, 80), q(sha2, 80)))
+            else:
+                _, name, vers, reason = finding
+                reason = _search_text(reason) if reason else ""
+                print("cargo rattle: YANKED: %s %s (reason: %s)" % (name, vers, q(reason, 280)))
+        sys.exit(1)
+    print("cargo rattle: audit clean (%d package%s checked)" % (checked, "" if checked == 1 else "s"))
 
 
 # ---------------------------------------------------------------------------
@@ -21558,6 +21630,16 @@ def main():
                         % MOST_LIMIT)
     _which_index(p, None)
     p.set_defaults(fn=lambda a: run_refusals(cmd_search, a))
+
+    p = sub.add_parser(
+        "audit", help="check packages against the index for yanked versions and hash mismatches",
+        description="Check each non-path package in `packages` of Rattle.json (or of a "
+                    "workspace's members) against the index: list any that are yanked "
+                    "(with the reason), and any whose sha256 in Rattle.json differs from "
+                    "the index's. Exit with 0 if clean, or 1 if any are found.")
+    p.add_argument("folder", nargs="?", help="a program or workspace folder (default: .)")
+    _which_index(p, None)
+    p.set_defaults(fn=lambda a: run_refusals(cmd_audit, a))
 
     p = sub.add_parser(
         "install", help="build a program of a Bazel module and install it",
