@@ -392,6 +392,184 @@ class MovedCommandTests(unittest.TestCase):
         self.assertIn(ascii_old, err)
         self.assertIn(ascii_new, err)
 
+    def test_update_prints_a_note_when_crossing_a_move(self):
+        self.write_index_file("http", [
+            owners_line(),
+            version_line("http", "0.1.0", OLD),
+            moved_line(OLD, NEW),
+            version_line("http", "0.1.1", NEW),
+        ])
+        self.program({"http": entry("http", "0.1.0")})
+        out, _ = self.run_command("update", "--index", str(self.index.folder))
+        self.assertIn("updating http 0.1.0 -> 0.1.1", out)
+        self.assertIn("note: http moved from", out)
+        self.assertIn(OLD, out)
+        self.assertIn(NEW, out)
+
+    def test_update_keeps_a_moved_dep_at_old_address_and_updates_unrelated_packages(self):
+        """When http 0.1.0 still requires ascii from its old address and ascii moved to a
+        new address with 0.1.1, `update` keeps ascii at 0.1.0, explains why, and still
+        updates unrelated json."""
+        ascii_old = "github.com/someone/ascii"
+        ascii_new = "github.com/neworg/ascii"
+        json_addr = "github.com/someone/json"
+        self.write_index_file("ascii", [
+            owners_line(),
+            version_line("ascii", "0.1.0", ascii_old),
+            moved_line(ascii_old, ascii_new),
+            version_line("ascii", "0.1.1", ascii_new),
+        ])
+        self.write_index_file("http", [
+            owners_line(),
+            version_line("http", "0.1.0", OLD, requires={
+                "ascii": {"version": "0.1.0", "from": ascii_old}}),
+        ])
+        self.write_index_file("json", [
+            owners_line(),
+            version_line("json", "0.1.0", json_addr),
+            version_line("json", "0.1.1", json_addr),
+        ])
+        self.program({
+            "http": entry("http", "0.1.0"),
+            "ascii": entry("ascii", "0.1.0"),
+            "json": entry("json", "0.1.0"),
+        })
+        out, _ = self.run_command("update", "--index", str(self.index.folder))
+        self.assertEqual(self.packages()["json"]["version"], "0.1.1")
+        self.assertEqual(self.packages()["ascii"]["version"], "0.1.0")
+        self.assertIn("updating json 0.1.0 -> 0.1.1", out)
+        self.assertIn("ascii stays at 0.1.0", out)
+        self.assertIn("http 0.1.0 requires it from", out)
+        self.assertIn(ascii_old, out)
+        self.assertIn(ascii_new, out)
+        self.assertNotIn("not within bounds", out)
+
+    def test_update_raises_a_moved_dep_to_newest_version_under_old_address(self):
+        """If ascii had 0.1.1 under the old address before moving to 0.1.2 at the new
+        address, `update` still raises ascii to 0.1.1 and explains why 0.1.2 was skipped."""
+        ascii_old = "github.com/someone/ascii"
+        ascii_new = "github.com/neworg/ascii"
+        self.write_index_file("ascii", [
+            owners_line(),
+            version_line("ascii", "0.1.0", ascii_old),
+            version_line("ascii", "0.1.1", ascii_old),
+            moved_line(ascii_old, ascii_new),
+            version_line("ascii", "0.1.2", ascii_new),
+        ])
+        self.write_index_file("http", [
+            owners_line(),
+            version_line("http", "0.1.0", OLD, requires={
+                "ascii": {"version": "0.1.0", "from": ascii_old}}),
+        ])
+        self.program({
+            "http": entry("http", "0.1.0"),
+            "ascii": entry("ascii", "0.1.0"),
+        })
+        out, _ = self.run_command("update", "--index", str(self.index.folder))
+        self.assertEqual(self.packages()["ascii"]["version"], "0.1.1")
+        self.assertIn("updating ascii 0.1.0 -> 0.1.1", out)
+        self.assertNotIn("note: ascii moved from", out)
+        self.assertIn("ascii stays at 0.1.1", out)
+        self.assertIn("latest: 0.1.2", out)
+
+    def test_update_precise_across_a_move_still_refuses_when_holder_names_old_address(self):
+        ascii_old = "github.com/someone/ascii"
+        ascii_new = "github.com/neworg/ascii"
+        self.write_index_file("ascii", [
+            owners_line(),
+            version_line("ascii", "0.1.0", ascii_old),
+            moved_line(ascii_old, ascii_new),
+            version_line("ascii", "0.1.1", ascii_new),
+        ])
+        self.write_index_file("http", [
+            owners_line(),
+            version_line("http", "0.1.0", OLD, requires={
+                "ascii": {"version": "0.1.0", "from": ascii_old}}),
+        ])
+        self.program({
+            "http": entry("http", "0.1.0"),
+            "ascii": entry("ascii", "0.1.0"),
+        })
+        _, err = self.run_command("update", "ascii", "--precise", "0.1.1",
+                                  "--index", str(self.index.folder), code=1)
+        self.assertIn("update-conflict", err)
+        self.assertIn(ascii_old, err)
+        self.assertIn(ascii_new, err)
+
+    def test_update_crosses_a_move_when_holder_also_updates_to_new_address(self):
+        """When http 0.1.1 switches its `requires` to ascii's new address, both update
+        together and the move note is printed."""
+        ascii_old = "github.com/someone/ascii"
+        ascii_new = "github.com/neworg/ascii"
+        self.write_index_file("ascii", [
+            owners_line(),
+            version_line("ascii", "0.1.0", ascii_old),
+            moved_line(ascii_old, ascii_new),
+            version_line("ascii", "0.1.1", ascii_new),
+        ])
+        self.write_index_file("http", [
+            owners_line(),
+            version_line("http", "0.1.0", OLD, requires={
+                "ascii": {"version": "0.1.0", "from": ascii_old}}),
+            version_line("http", "0.1.1", OLD, requires={
+                "ascii": {"version": "0.1.1", "from": ascii_new}}),
+        ])
+        self.program({
+            "http": entry("http", "0.1.0"),
+            "ascii": entry("ascii", "0.1.0"),
+        })
+        out, _ = self.run_command("update", "--index", str(self.index.folder))
+        self.assertEqual(self.packages()["http"]["version"], "0.1.1")
+        self.assertEqual(self.packages()["ascii"]["version"], "0.1.1")
+        self.assertIn("note: ascii moved from", out)
+
+    def test_update_keeps_a_moved_dep_when_program_itself_names_old_address(self):
+        ascii_old = "github.com/someone/ascii"
+        ascii_new = "github.com/neworg/ascii"
+        json_addr = "github.com/someone/json"
+        self.write_index_file("ascii", [
+            owners_line(),
+            version_line("ascii", "0.1.0", ascii_old),
+            moved_line(ascii_old, ascii_new),
+            version_line("ascii", "0.1.1", ascii_new),
+        ])
+        self.write_index_file("json", [
+            owners_line(),
+            version_line("json", "0.1.0", json_addr),
+            version_line("json", "0.1.1", json_addr),
+        ])
+        self.program(
+            {"ascii": entry("ascii", "0.1.0"), "json": entry("json", "0.1.0")},
+            requires={"ascii": {"version": "0.1.0", "from": ascii_old}},
+        )
+        out, _ = self.run_command("update", "--index", str(self.index.folder))
+        self.assertEqual(self.packages()["json"]["version"], "0.1.1")
+        self.assertEqual(self.packages()["ascii"]["version"], "0.1.0")
+        self.assertIn("the program requires it from", out)
+
+    def test_update_reports_both_move_hold_and_out_of_bounds_latest(self):
+        ascii_old = "github.com/someone/ascii"
+        ascii_new = "github.com/neworg/ascii"
+        self.write_index_file("ascii", [
+            owners_line(),
+            version_line("ascii", "0.1.0", ascii_old),
+            moved_line(ascii_old, ascii_new),
+            version_line("ascii", "0.1.1", ascii_new),
+            version_line("ascii", "0.2.0", ascii_new),
+        ])
+        self.write_index_file("http", [
+            owners_line(),
+            version_line("http", "0.1.0", OLD, requires={
+                "ascii": {"version": "0.1.0", "from": ascii_old}}),
+        ])
+        self.program({
+            "http": entry("http", "0.1.0"),
+            "ascii": entry("ascii", "0.1.0"),
+        })
+        out, _ = self.run_command("update", "--index", str(self.index.folder))
+        self.assertIn("latest: 0.1.1", out)
+        self.assertIn("latest: 0.2.0, which is not within bounds", out)
+
 
 if __name__ == "__main__":
     unittest.main()

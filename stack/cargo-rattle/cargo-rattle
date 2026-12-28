@@ -6414,6 +6414,7 @@ class _Resolver:
         self.excluded = set()
         self.added = set()
         self.unchecked_from = []
+        self.held_by_move = {}  # dep -> (who, old_addr, new_addr) when held at an older address across a move
 
     def newest(self, name):
         """Newest version that `name` may move to, within bounds (the current one if none)."""
@@ -6476,6 +6477,21 @@ class _Resolver:
                                     chosen[dep] = min(newer, key=_number)
                                     changed = True
                                     continue
+                            if dep in self.targets and dep not in self.pins \
+                                    and file is not None and want_from in file.moved_from \
+                                    and chosen[dep] != self.movable[dep] \
+                                    and any((v == self.movable[dep] or _usable(file, v))
+                                            and (dep, v) not in self.excluded
+                                            and _number(v) < _number(chosen[dep])
+                                            and version_satisfies(v, self.movable[dep]) is True
+                                            and version_satisfies(v, want) is True
+                                            and _release(file, v).get("from") == want_from
+                                            for v in file.versions):
+                                self.held_by_move[dep] = (who, want_from, rec_from)
+                                return (dep, chosen[dep]), (
+                                    "%s requires %s from %s, while the index lists %s %s under %s"
+                                    % (who, dep, q(want_from), dep, chosen[dep],
+                                       q(rec_from) if rec_from is not None else "no `from` address"))
                             return holder, (
                                 "%s requires %s from %s, while the index lists %s %s under %s"
                                 % (who, dep, q(want_from), dep, chosen[dep],
@@ -6720,15 +6736,37 @@ def plan_update(folder, index, names, precise, recursive):
         record = _release(known.package(name), vers)
         if name in movable:
             if vers != movable[name]:
+                old_rec = _release(known.package(name), movable[name])
+                old_from = old_rec.get("from") if old_rec is not None else None
+                new_from = record.get("from")
                 new_packages[name] = _record_entry(record, name)
                 lines.append("cargo rattle: updating %s %s -> %s" % (name, movable[name], vers))
+                if old_from is not None and new_from is not None and old_from != new_from:
+                    lines.append("cargo rattle: note: %s moved from %s to %s"
+                                 % (name, q(old_from), q(new_from)))
         else:
             new_packages[name] = _record_entry(record, name)
             lines.append("cargo rattle: adding %s %s" % (name, vers))
     for name in sorted(targets - pins.keys()):
         file = known.package(name)
         later = [v for v in file.versions if _usable(file, v) and _number(v) > _number(chosen[name])]
-        if later:
+        if not later:
+            continue
+        chosen_from = _release(file, chosen[name]).get("from")
+        held = resolver.held_by_move.get(name)
+        moved_later = [v for v in later if version_satisfies(v, chosen[name]) is True
+                       and _release(file, v).get("from") != chosen_from]
+        if held is not None and held[1] == chosen_from and moved_later:
+            who, old_addr, _ = held
+            newest_moved = max(moved_later, key=_number)
+            new_addr = _release(file, newest_moved).get("from") or file.address
+            lines.append("cargo rattle: %s stays at %s (%s requires it from %s; %s moved to %s, latest: %s)"
+                         % (name, chosen[name], who, q(old_addr), name, q(new_addr), newest_moved))
+            out_of_bounds = [v for v in later if version_satisfies(v, chosen[name]) is not True]
+            if out_of_bounds:
+                lines.append("cargo rattle: %s stays at %s (latest: %s, which is not within bounds)"
+                             % (name, chosen[name], max(out_of_bounds, key=_number)))
+        else:
             lines.append("cargo rattle: %s stays at %s (latest: %s, which is not within bounds)"
                          % (name, chosen[name], max(later, key=_number)))
     if not any(l.startswith(("cargo rattle: updating", "cargo rattle: adding")) for l in lines):
