@@ -156,6 +156,7 @@ In nine of the ten functions with `for` loops, only contract clauses stay open. 
 A contract is written before the prover runs on its function. After that it changes only if it says the wrong thing, never because it isn't proved, and each change is listed here with its reason:
 
 - No contract and no body has changed. After the first run, comments in five folders were made more exact: that only ASCII spaces part words (`count_words`), that only ASCII digits count (`has_digit`, `parse_number`), which years `day_of_year` takes, and that turning bytes round is right for all ASCII and not only for English letters (`reverse_text`).
+- Before any published run of the fourth batch, a review found that some right versions could overflow. `wrap_add`, `percent_of` and `cell_index` now work in `u64`, and the last two answer `None` for a result that does not fit. `column_sum` and `until_zero` answer `None` for a sum that does not fit. `matrix_times`, `add_to_all` and `scale` have a `requires` that rules the input out.
 
 To add a function, commit its two bodies, its contract in words and its example before you run `run.py`. Ask of the contract: which wrong answer would it allow? `run.py --only NAME --goals` then says what stays open.
 
