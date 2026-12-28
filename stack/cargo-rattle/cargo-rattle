@@ -12710,7 +12710,7 @@ class Prove:
             return
         import threading
         second_base_argv = second[0]
-        second_linted = (self._with_lint_flags(second_base_argv, lint), second[1], second[2], second[3])
+        second = (self._with_lint_flags(second_base_argv, lint), second[1], second[2], second[3])
         command, argv, kept = self.start_step(first[0], first[1])
         env, started, result = self.env(), threading.Event(), []
 
@@ -12727,9 +12727,9 @@ class Prove:
         thread.start()
         try:
             started.wait()
-            other_command, other_argv, other_kept = self.start_step(second_linted[0], second_linted[1])
-            other = _prove_exec(other_command, second_linted[1], self.env(), second_linted[2])
-            self.note_made(second_linted[3])
+            other_command, other_argv, other_kept = self.start_step(second[0], second[1])
+            other = _prove_exec(other_command, second[1], self.env(), second[2])
+            self.note_made(second[3])
         finally:
             thread.join()
         ended, error = result[0]
