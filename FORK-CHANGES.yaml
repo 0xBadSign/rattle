@@ -2043,3 +2043,16 @@ files:
   - {"path": "rattle/library/std/src/lang/rust/borrow.rt", "change": "edited", "why": "A `Vec` is borrowed as a slice through its own methods, since `AsSlice` is for any allocator (#786)"}
   - {"path": "rattle/library/std/README.md", "change": "edited", "why": "`dbg!` prints its place now"}
   - {"path": "rattle/docs/THREAT_MODEL.md", "change": "edited", "why": "Explain which guarantees apply to Apple silicon on macOS (#459)"}
+  - {"path": "rattle/library/heap/proofs/Calling/Run.antt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
+  - {"path": "rattle/library/heap/proofs/Heap/Owning.antt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
+  - {"path": "rattle/library/heap/proofs/Laws/Shapes.antt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
+  - {"path": "rattle/library/heap/proofs/Lent/Laws.antt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
+  - {"path": "rattle/library/heap/proofs/Lent/Run.antt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
+  - {"path": "rattle/library/heap/proofs/Local/Ends.antt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
+  - {"path": "rattle/library/heap/proofs/Local/Lifespan.antt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
+  - {"path": "rattle/library/heap/proofs/Local/Sweeping.antt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
+  - {"path": "rattle/library/heap/specs/Lent.antt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
+  - {"path": "rattle/library/heap/specs/State.antt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
+  - {"path": "rattle/library/heap/src/local/zeros.rt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
+  - {"path": "rattle/library/heap/src/run.rt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
+  - {"path": "rattle/library/third_party/mimalloc/heap/src/local.rt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
