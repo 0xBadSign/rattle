@@ -318,12 +318,16 @@ class OwnersRefusals(Case):
                      "owners-form")
         self.refused(self.owners("http", "--add", "=login", owner=SOMEONE),
                      "owners-form")
+        self.refused(self.owners("http", "--add", ("9" * 5000) + "=alice", owner=SOMEONE),
+                     "owners-form")
 
     def test_bad_remove_spec_is_refused(self):
         self.refused(self.owners("http", "--remove", "notanid", owner=SOMEONE),
                      "owners-form")
         self.refused(self.owners("http", "--remove", "0", owner=SOMEONE),
                      "owners-form", "from 1")
+        self.refused(self.owners("http", "--remove", "9" * 5000, owner=SOMEONE),
+                     "owners-form")
 
     def test_non_owner_attempting_change_is_refused(self):
         self.refused(self.owners("http", "--add", "1000003=alice", owner=ME, index=self.index),
