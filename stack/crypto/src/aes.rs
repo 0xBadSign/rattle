@@ -7,9 +7,10 @@
 //! 4 blocks is held as 8 words of 64 bits, word `b` holding bit `b` of each of the 64 state bytes. Every
 //! step is then a fixed list of AND, XOR and shifts on whole words, the same for any input.
 //!
-//! * **State layout.** Lane `16 * block + 4 * column + row` of a word is one byte of one block, the order
-//!   in which FIPS 197 section 3.4 reads the 16 input bytes. ShiftRows is then a fixed rearrangement of
-//!   the bits inside each group of 16 lanes, and MixColumns a rotation inside each group of 4.
+//! * **State layout.** Byte `4 * column + row` of block `block` (FIPS 197 section 3.4 reads the 16 input
+//!   bytes down the columns) is in lane `16 * row + 4 * column + block` of a word, so a row of the 4 states
+//!   is 16 lanes next to each other. ShiftRows is then a fixed rearrangement of the bits inside each group
+//!   of 16 lanes, and MixColumns takes the next row by a rotation of the whole word.
 //! * **SubBytes** (section 5.1.1) is the circuit of Boyar and Peralta for the S-box, 115 gates of AND and XOR
 //!   on all 64 lanes at once (ePrint 2009/191). No line of it can be read against the standard, so all of it
 //!   is: the proof and a test compare it with the S-box of the standard for each of the 256 bytes.
@@ -190,7 +191,7 @@ fn sub_bytes(q: &mut Planes) {
     q[7] = s0;
 }
 
-/// The lanes of row 0 (0 to 3) in every block: lane `16 * block + 4 * column + row`.
+/// Row 0 in all 4 columns of every block: the lane of a byte is `16 * row + 4 * column + block`.
 const ROW0: u64 = 0x0000_0000_0000_ffff;
 /// Row 1, columns 0 to 2, and column 3.
 const ROW1_STAY: u64 = 0x0000_0000_0fff_0000;
@@ -284,7 +285,7 @@ fn from_planes(q: &Planes) -> [u8; 64] {
     bytes
 }
 
-/// The value of the next row down inside each column (a rotation of every group of 4 lanes).
+/// The value of the next row down in the same column: the rows are 16 lanes apart, so this rotates the whole word.
 fn rotate_rows_1(x: u64) -> u64 {
     (x >> 16) | (x << 48)
 }

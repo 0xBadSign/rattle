@@ -153,7 +153,7 @@ fn sub_bytes(q: &mut Planes)
     q[7] = s0;
 }
 
-/// The lanes of row 0 (0 to 3) in every block: lane `16 * block + 4 * column + row`.
+/// Row 0 in all 4 columns of every block: the lane of a byte is `16 * row + 4 * column + block`.
 const ROW0: u64 = 0x0000_0000_0000_ffff;
 /// Row 1, columns 0 to 2, and column 3.
 const ROW1_STAY: u64 = 0x0000_0000_0fff_0000;
@@ -263,7 +263,7 @@ fn from_planes(q: &Planes) -> [u8; 64]
     bytes
 }
 
-/// The value of the next row down inside each column (a rotation of every group of 4 lanes).
+/// The value of the next row down in the same column: the rows are 16 lanes apart, so this rotates the whole word.
 #[total]
 fn rotate_rows_1(x: u64) -> u64
     ensures { result ≡ specs.rr1 x }
