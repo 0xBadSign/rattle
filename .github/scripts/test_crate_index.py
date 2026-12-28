@@ -2533,6 +2533,8 @@ class Rfc723FromAndRequires(unittest.TestCase):
         """The shared vectors of rattle/tests/packages/addresses.json, which rattle/bazel/crates.bzl,
         crate_index.py and cargo-rattle all have to accept and refuse, so the three cannot drift apart."""
         vectors = json.loads((HERE.parents[1] / "rattle" / "tests" / "packages" / "addresses.json").read_text(encoding="utf-8"))
+        self.assertTrue(vectors["valid"])
+        self.assertTrue(vectors["invalid"])
         for addr in vectors["valid"]:
             with self.subTest(addr=addr):
                 self.assertIsNone(B.from_address_problem(addr))

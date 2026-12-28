@@ -106,6 +106,8 @@ class AddressValidationTests(unittest.TestCase):
         """The shared vectors of rattle/tests/packages/addresses.json, which rattle/bazel/crates.bzl,
         crate_index.py and cargo-rattle all have to accept and refuse, so the three cannot drift apart."""
         vectors = json.loads((TESTS_DIR.parents[2] / "rattle" / "tests" / "packages" / "addresses.json").read_text(encoding="utf-8"))
+        self.assertTrue(vectors["valid"])
+        self.assertTrue(vectors["invalid"])
         for addr in vectors["valid"]:
             with self.subTest(addr=addr):
                 self.assertIsNone(self.mod.address_problem(addr))
