@@ -81,6 +81,7 @@ MOST_MANIFEST = 1 << 20  # bytes of a manifest that `build` reads
 MOST_MANIFEST_DEPTH = 16
 MOST_NEW_NAMES = 3  # new names an account may add in 24 hours (V2), counting its open pull requests
 MOST_REQUIRES = 32  # names in `requires`: each one is a file that the validator reads
+MOST_ADDRESS = 200  # characters of an address (host + path), rfcs/0000-packages.md#which-project-a-requires-means
 SHORTEST_NAME, LONGEST_NAME = 3, 64  # V2, in the index only
 
 # Every code: (rule, status, words). A reason says more (the file, the line, the field); the code and the rule are
@@ -149,6 +150,8 @@ CODES = {
     # What a version asks of the rest of the index (V3 for `requires`, V4 for the host: the parts of them that need no network).
     "requires-unknown": ("V3", "refuse", "a `requires` that names a package or a version that the index does not have"),
     "requires-yanked": ("V3", "refuse", "a `requires` that names a version that is yanked"),
+    "address-form": ("V1", "refuse", "`from` is not a valid address (host + path, lowercase)"),
+    "from-mismatch": ("V3", "refuse", "a `version` record or `requires` entry names an address that differs from the name's address"),
     "hosts-invalid": ("V4", "refuse", "hosts.txt is missing or is not one lowercase host name per line"),
     "url-host": ("V4", "refuse", "the host of `url` is not in hosts.txt"),
     # The builder (section 1: "The validator builds the record from [the manifest]").
@@ -162,7 +165,7 @@ STATUS_EXIT = {"ok": 0, "refuse": 1, "hold": 2}
 EXIT_UNREADABLE, EXIT_BUG = 3, 4
 
 OWNERS_KEYS = ["t", "github"]
-VERSION_KEYS = ["t", "vers", "url", "sha256", "size", "crates", "requires", "rattle", "description", "license", "repository"]
+VERSION_KEYS = ["t", "vers", "from", "url", "sha256", "size", "crates", "requires", "rattle", "description", "license", "repository"]
 VERSION_REQUIRED = ["t", "vers", "url", "sha256", "size", "crates", "requires", "license"]
 YANK_KEYS = ["t", "vers", "reason"]
 UNYANK_KEYS = ["t", "vers"]
@@ -179,6 +182,7 @@ _CRATE_TAIL = re.compile(r"[a-z0-9_]*")
 # unreserved characters of RFC 3986 and `/`, with `%XX` for any other byte. One spelling for one URL.
 _URL = re.compile(r"https://([a-z0-9.-]+)((?:/[A-Za-z0-9._~%-]*)*)")
 _ESCAPE = re.compile(r"%([0-9A-F]{2})")
+_ADDRESS_SEGMENT = re.compile(r"[a-z0-9._~-]+")
 _UNRESERVED = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 _PACKAGE_PATH = re.compile(r"packages/([^/]*)/([^/]*)")
 # Characters that no text of a record may have: controls, format controls (zero width, direction), line and
@@ -397,6 +401,50 @@ def _url_problem(text):
     return None
 
 
+def from_address_problem(text):
+    """Why this is not a valid project address (host + path, lowercase, rfcs/0000-packages.md), or None."""
+    if not text:
+        return "is empty"
+    if len(text) > MOST_ADDRESS:
+        return "is longer than %d characters" % MOST_ADDRESS
+    if "://" in text or text.lower().startswith(("http:", "https:")):
+        return "cannot include a protocol like `https://`"
+    if "/" not in text:
+        return "has to be a lowercase host name followed by `/` and a path"
+    host, path = text.split("/", 1)
+    if ":" in host:
+        return "cannot include a port in its host"
+    if not re.fullmatch(r"[a-z0-9.-]+", host):
+        return "has a host with characters that are not lowercase letters, digits, `.` or `-`"
+    labels = host.split(".")
+    if (len(labels) < 2 or len(host) > 253 or any(
+            not it or len(it) > 63 or it[0] == "-" or it[-1] == "-" for it in labels)):
+        return "has a host that is not a domain name with a dot in it"
+    if not labels[-1][0].isalpha():
+        return "has a host that looks like an IP address"
+    if path.endswith("/"):
+        return "has a path that ends in `/`"
+    parts = path.split("/")
+    for part in parts:
+        if not part or part in (".", ".."):
+            return "has a path with an empty, `.` or `..` part"
+        if not _ADDRESS_SEGMENT.fullmatch(part):
+            return ("has a path with characters that are not lowercase letters, "
+                    "digits, `-._~` or `/`")
+        if part.endswith(".git"):
+            return "has a path part that ends in `.git`"
+    return None
+
+
+def _address(value, field, where):
+    """A validated project address or a refusal (rfcs/0000-packages.md)."""
+    text = _string(value, field, where)
+    problem = from_address_problem(text)
+    if problem:
+        raise refuse("address-form", "%s: `%s` %s: %s" % (where, field, problem, q(text)))
+    return text
+
+
 def _license(value, where):
     text = _string(value, "license", where)
     if not 1 <= len(text) <= MOST_LICENSE or not _spdx(text):
@@ -527,8 +575,24 @@ def _requires(value, name, where):
             raise refuse("requires-form", "%s: `requires` names both %s and %s, which share the crate name %s" % (
                 where, q(seen[crate_key]), q(key), q(crate_key)))
         seen[crate_key] = key
-        if type(version) is not str or not _VERS.fullmatch(version):
-            raise refuse("requires-form", "%s: `requires` asks for %s of %s, and has to ask for a version like \"0.1.0\"" % (where, q(version), q(key)))
+        # RFC #723: legacy string form or new object form with `{"version", "from"}`
+        if type(version) is str:
+            # Legacy form: just a version string
+            if not _VERS.fullmatch(version):
+                raise refuse("requires-form", "%s: `requires` asks for %s of %s, and has to ask for a version like \"0.1.0\"" % (where, q(version), q(key)))
+        elif type(version) is dict:
+            # New RFC #723 object form: {"version": str, "from": str}
+            if set(version.keys()) != {"version", "from"}:
+                raise refuse("requires-form", "%s: `requires` entry for %s has to be a version string or an object with `version` and `from`" % (where, q(key)))
+            if list(version) != ["version", "from"]:
+                raise refuse("requires-form", "%s: `requires` entry for %s has to put `version` before `from`" % (where, q(key)))
+            if type(version["version"]) is not str or not _VERS.fullmatch(version["version"]):
+                raise refuse("requires-form", "%s: `requires` asks for %s of %s, and has to ask for a version like \"0.1.0\"" % (where, q(version["version"]), q(key)))
+            if type(version["from"]) is not str:
+                raise refuse("requires-form", "%s: `requires` entry for %s has a `from` that is not text" % (where, q(key)))
+            _address(version["from"], "from", where)
+        else:
+            raise refuse("requires-form", "%s: `requires` entry for %s has to be a version string or an object" % (where, q(key)))
     if list(value) != sorted(value):
         raise refuse("requires-form", "%s: `requires` has to be sorted by name" % where)
     return value
@@ -548,6 +612,8 @@ def check_record(value, name, where):
     elif kind == "version":
         _keys(value, VERSION_KEYS, VERSION_REQUIRED, where)
         _vers(value["vers"], "vers", where)
+        if "from" in value:
+            _address(value["from"], "from", where)
         _url(value["url"], "url", where)
         _sha256(value["sha256"], where)
         _whole_number(value["size"], LEAST_ARCHIVE, MOST_ARCHIVE, "size-range", "size", where)
@@ -589,6 +655,7 @@ class State:
         self.owners = []  # the latest `owners` list
         self.versions = {}  # vers -> its record
         self.yanked = set()
+        self.address = None  # the package's address, once any version sets it
 
     def add(self, record, where):
         kind = record["t"]
@@ -599,6 +666,17 @@ class State:
         elif kind == "version":
             if record["vers"] in self.versions:
                 raise refuse("version-duplicate", "%s: the version %s has a record already" % (where, q(record["vers"])))
+            # RFC #723 V3: once any version has `from`, every subsequent version must have the same `from`
+            if "from" in record:
+                if self.address is not None and record["from"] != self.address:
+                    raise refuse("from-mismatch", "%s: version %s has `from` %s, but the package's address is %s (one name in an index belongs to one address)" % (
+                        where, q(record["vers"]), q(record["from"]), q(self.address)))
+                self.address = record["from"]
+            else:
+                # A version without `from` is legal only if no previous version set an address
+                if self.address is not None:
+                    raise refuse("from-mismatch", "%s: version %s omits `from`, but the package's address is %s (one name in an index belongs to one address)" % (
+                        where, q(record["vers"]), q(self.address)))
             self.versions[record["vers"]] = record
         else:
             if record["vers"] not in self.versions:
@@ -846,8 +924,14 @@ def _check_host(record, hosts, where):
 
 def _check_requires(tree, record, where):
     """V3, `requires`: every package and version that a new `version` asks for is in the index (at main, `tree`), and not
-    yanked. So a requirement can only name what exists when it is merged, and no cycle can be made."""
-    for dep, vers in record["requires"].items():
+    yanked. So a requirement can only name what exists when it is merged, and no cycle can be made.
+    RFC #723: object-form `requires` entries also have to name the same `from` as the target package's record."""
+    for dep, want in record["requires"].items():
+        # Extract version and optional `from` from legacy or new form
+        if type(want) is str:
+            vers, want_from = want, None
+        else:
+            vers, want_from = want["version"], want.get("from")
         path = "packages/%s/%s.json" % (dep[:2], dep)
         if path not in tree.files:
             raise refuse("requires-unknown", "%s: `requires` names the package %s, which the index does not have" % (where, q(dep)))
@@ -861,6 +945,16 @@ def _check_requires(tree, record, where):
             raise refuse("requires-unknown", "%s: `requires` asks for %s of %s, which the index does not have" % (where, q(vers), q(dep)))
         if vers in state.yanked:
             raise refuse("requires-yanked", "%s: `requires` asks for %s of %s, which is yanked" % (where, q(vers), q(dep)))
+        # RFC #723: an addressed `requires` entry must match the target version's `from` address.
+        # Legacy records without `from` stay valid in the index, but no addressed `requires` can name them.
+        if want_from is not None:
+            target_from = state.versions[vers].get("from")
+            if target_from is None:
+                raise refuse("from-mismatch", "%s: `requires` asks for %s of %s from %s, but that version has no `from` address in the index" % (
+                    where, q(vers), q(dep), q(want_from)))
+            if target_from != want_from:
+                raise refuse("from-mismatch", "%s: `requires` asks for %s of %s from %s, but the index lists it from %s" % (
+                    where, q(vers), q(dep), q(want_from), q(target_from)))
 
 
 def _all_names(tree):
@@ -1094,7 +1188,7 @@ def read_manifest(text):
     return value
 
 
-def build_version(manifest, *, url, sha256, size, license, description=None, repository=None):
+def build_version(manifest, *, url, sha256, size, license, from_address=None, description=None, repository=None):
     """The index line (bytes, with its newline) of one version. `manifest` is what the archive's Rattle.json says,
     as crates.bzl reads it (its keys are name, version, crates and rattle, plus `requires`, which the RFC for
     packages adds in its step 3). The rest is what the author gives. The line is checked by the validator's own
@@ -1114,10 +1208,20 @@ def build_version(manifest, *, url, sha256, size, license, description=None, rep
     crates = manifest["crates"]
     if type(crates) is not dict or not crates:
         raise refuse("manifest-form", "`crates` of the manifest has to be an object with at least one crate")
-    record = {"t": "version", "vers": manifest["version"], "url": url, "sha256": sha256, "size": size,
-              "crates": sorted(crates), "requires": manifest.get("requires", {})}
+    record = {"t": "version", "vers": manifest["version"]}
+    if from_address is not None:
+        record["from"] = from_address
+    record.update({"url": url, "sha256": sha256, "size": size,
+                   "crates": sorted(crates), "requires": manifest.get("requires", {})})
     if type(record["requires"]) is dict:
-        record["requires"] = {key: record["requires"][key] for key in sorted(record["requires"])}
+        normalized_requires = {}
+        for key in sorted(record["requires"]):
+            entry = record["requires"][key]
+            if type(entry) is dict and set(entry.keys()) == {"version", "from"}:
+                normalized_requires[key] = {"version": entry["version"], "from": entry["from"]}
+            else:
+                normalized_requires[key] = entry
+        record["requires"] = normalized_requires
     if "rattle" in manifest:
         record["rattle"] = manifest["rattle"]
     if description is not None:
@@ -1541,7 +1645,7 @@ def check_manifest(manifest, name, vers, record):
         raise _no("manifest-identity", "the manifest is for %s %s, and the package is %s %s" % (
             q(manifest.get("name")), q(manifest.get("version")), q(name), q(vers)))
     built = build_version(manifest, url=record["url"], sha256=record["sha256"], size=record["size"], license=record["license"],
-                          description=record.get("description"), repository=record.get("repository"))
+                          from_address=record.get("from"), description=record.get("description"), repository=record.get("repository"))
     if built != line_bytes(record):
         different = _differences(loads(built[:-1].decode("utf-8")), record)
         raise _no("manifest-mismatch", "the record is not the one made from the manifest: %s differ" % ", ".join(q(it) for it in different))

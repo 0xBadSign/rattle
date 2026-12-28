@@ -437,6 +437,47 @@ class AddAndUpdateResolverTests(unittest.TestCase):
             self.assertIn("github.com/someone/ascii", proc.stdout + proc.stderr)
             self.assertIn("no `from` address", proc.stdout + proc.stderr)
 
+    def test_workspace_update_checks_member_from(self):
+        """@PrivacyOnion on PR #829: a workspace member asking for `ascii` from one address refuses when
+        the index lists `ascii` under another, and when two members ask for different `from`."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index = root / "index"
+            # Index lists ascii under github.com/other/ascii
+            write_index_pkg(index, "ascii", [
+                make_version_record("ascii", "0.2.0", from_addr="github.com/other/ascii", sha="1" * 64),
+            ])
+            # Two workspace members asking for ascii from different addresses
+            for member, addr in (("member1", "github.com/someone/ascii"), ("member2", "github.com/other/ascii")):
+                d = root / member
+                d.mkdir()
+                (d / "Rattle.json").write_text(
+                    json.dumps({
+                        "name": member,
+                        "version": "0.1.0",
+                        "requires": {"ascii": {"version": "0.2.0", "from": addr}},
+                        "crates": {member: {"path": "."}},
+                    }) + "\n",
+                    encoding="utf-8",
+                )
+            prog = root / "app"
+            prog.mkdir()
+            (prog / "Rattle.json").write_text(
+                json.dumps({
+                    "packages": {
+                        "member1": {"version": "0.1.0", "path": "../member1"},
+                        "member2": {"version": "0.1.0", "path": "../member2"},
+                    }
+                }) + "\n",
+                encoding="utf-8",
+            )
+            code, out, err = run_cli("update", "--index", str(index), cwd=prog)
+            self.assertNotEqual(code, 0)
+            msg = out + err
+            # Both members' requested addresses appear in the error
+            self.assertIn("github.com/someone/ascii", msg)
+            self.assertIn("github.com/other/ascii", msg)
+
 
 if __name__ == "__main__":
     unittest.main()
