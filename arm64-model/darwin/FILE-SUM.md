@@ -296,3 +296,31 @@ A synthetic writer restores the LF before the next request. The tail
 then passes, but the checker must still reject the earlier request with
 the wrong LF. Checking just the acknowledged bytes would miss this.
 All runs interpret bytes in the model.
+
+## Every positive write schedule
+
+For a four-byte line there are eight ways to acknowledge all the bytes
+with positive counts. Three examples can miss a bug. A program that
+fails on a reply of three passes the schedules `[4]`, `[1,2,1]` and
+`[1,1,1,1]`. It fails on `[3,1]` and `[1,3]`.
+
+`Darwin.WriteSearch.allPositive` searches up to the first write once.
+It takes the line length from the expected sum, then tries every ordered
+list of positive counts adding up to that length. The longest line has
+four bytes, including LF. `allPositive_iff` proves this check succeeds
+exactly when replay succeeds for every such list. By `allPositive_sound`,
+each list then has a trace with the full remaining request at every
+write and its own final state. The host still uses the same modeled
+reply function. Zero returns, errors and other host effects are outside
+this claim.
+
+Run with the same images as above.
+
+```sh
+lake env lean --run darwin/probes/positive_writes.lean good.bin mutant.bin
+```
+
+The probe checks both addition layouts and rejects the XOR image.
+It also changes the return path in the model to step onto a zero
+instruction word when the reply is three. It checks which two schedules
+fail and that the combined check rejects this image.
