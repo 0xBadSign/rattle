@@ -208,9 +208,19 @@ refuses 'again is a symbolic link' 'mv larger/again larger/moved; ln -s moved la
 # Names and versions
 refuses 'neither a crate of its package nor of Rattle' 'crate deps '\''["@evil//:x"]'\'
 refuses 'neither a crate of its package nor of Rattle' 'crate test_deps '\''["compiler"]'\'
-refuses 'has to be named `larger`' 'package crates '\''{"other": {"path": "."}}'\'
-refuses 'has to be named `larger`' 'package crates '\''{"larger2": {"path": "."}}'\'
-refuses 'has to be named `larger`' 'package crates '\''{"larger_/../../x": {"path": "."}}'\'
+# A package's crates do not need the package name as a prefix (RFC 0000 / #706).
+again
+package crates '{"other": {"path": ".", "deps": ["std"]}, "larger___again": {"path": "again", "deps": ["std", "other"]}}'
+takes '@larger//other:other' bazel query @larger//...
+takes '@larger//larger___again:larger___again' bazel query @larger//...
+refuses 'a name of lowercase letters, digits and underscores' 'package crates '\''{"larger_/../../x": {"path": "."}}'\'
+refuses 'a name of lowercase letters, digits and underscores' 'package crates '\''{"": {"path": "."}}'\'
+refuses 'a name of lowercase letters, digits and underscores' 'package crates '\''{"_other": {"path": "."}}'\'
+refuses 'a name of lowercase letters, digits and underscores' 'package crates '\''{"2other": {"path": "."}}'\'
+refuses 'a name of lowercase letters, digits and underscores' 'package crates '\''{"Other": {"path": "."}}'\'
+refuses 'a name of lowercase letters, digits and underscores' 'package crates '\''{"other-one": {"path": "."}}'\'
+refuses 'the name of a device of Windows' 'package crates '\''{"con": {"path": "."}}'\'
+refuses 'the name of a device of Windows' 'package crates '\''{"nul": {"path": "."}}'\'
 refuses 'asks for larger' 'package name '\''"other"'\'
 refuses 'asks for 0.2.0' 'program version '\''"0.2.0"'\'
 refuses 'a version of three numbers' 'program version '\''"0.1"'\'
