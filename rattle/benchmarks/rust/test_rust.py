@@ -87,6 +87,10 @@ class Inputs(unittest.TestCase):
             self.assertEqual(len(queries.split()), 2)
             old, new = (Path(tmp) / "line_diff.in").read_bytes().split(b"\n\n")
             self.assertEqual((old, new), (b"check_0();", b"test_0();\n"))
+            text = (Path(tmp) / "utf8_words.in").read_text(encoding="utf-8")
+            self.assertEqual(len(text.split()), 10)
+            self.assertTrue(any(c.isspace() and not c.isascii() for c in text))
+            self.assertGreater(len(text.encode("utf-8")), len(text))
 
 
 class Pinning(unittest.TestCase):

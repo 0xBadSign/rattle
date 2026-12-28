@@ -174,3 +174,10 @@ with open(os.path.join(out, "line_diff.in"), "wb") as f:
             f.write(f"test_{i}();\n".encode("ascii"))
         if i != 0 and r.randrange(10):
             f.write(f"check_{i}();\n".encode("ascii"))
+
+r = random.Random(23)
+tokens = ["café", "cafe\u0301", "東京", "Ελλάδα", "दुनिया", "العالم", "редактор", "text"]
+spaces = [" ", "\t", "\r\n", "\u00a0", "\u2003", "\u3000", "  "]
+with open(os.path.join(out, "utf8_words.in"), "wb") as f:
+    for _ in range(S(1_000_000)):
+        f.write((r.choice(tokens) + r.choice(spaces)).encode("utf-8"))
