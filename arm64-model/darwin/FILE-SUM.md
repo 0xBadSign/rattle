@@ -215,3 +215,41 @@ schedule fails on this copy. Search accepts both images with the same
 split write for 510 and the same exit status request. A changed prefix
 and an infinite loop both fail. The probe only interprets bytes in the
 model. It does not load or execute the modified image on the host.
+
+## Searching from the read to the first write
+
+`Darwin.ReadSearch.replay` uses the startup search and then replaces
+the fixed intervals of 268, 221 and 136 instructions. It looks for
+the second read, the close and the buffer address in X0. Each search
+must succeed in fewer than 1,024 instructions. The model returns two
+bytes on the first read, then zero on the next read and the close.
+The guards check the same request fields as `feed`. They do not model
+errors or establish every ABI precondition for those calls.
+
+The address can appear in X0 before the old handoff. The two input
+bytes are protected up to that first match. The proof retains the
+remaining run to the old handoff, at most 136 instructions. Adding
+that allowance to the old write search gives a strict bound of 7,136
+steps from the match to the write request. The counts after each
+write reply still depend on this build.
+
+`preserves_search` and `preserves_original` preserve the exact final
+state of every previous success. Some former failures can succeed.
+For all accepted runs, `replay_sound` includes the checked line,
+the partial writes and the exit request. It shares the read and
+output obligations with the original proof through `TraceFor`.
+The image layout and host assumptions above still apply.
+
+With the two files verified above, run from `arm64-model` after
+`lake build`.
+
+```sh
+lake env lean --run darwin/probes/read_search.lean good.bin mutant.bin
+```
+
+The probe moves two instructions into padding in a copy of the
+addition image. The original read schedule fails on the copy.
+Both images pass the search for the line 510 and LF. The XOR image
+reaches the line for 0 instead. Separate synthetic states exercise
+the buffer guard, an early address match and a wrong file descriptor.
+All checks run in the model.
