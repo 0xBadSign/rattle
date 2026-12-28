@@ -613,7 +613,7 @@ def _owners_list(value, where):
 _CORE_STDCRATES = frozenset(["access", "alloc", "core", "global", "heap", "os", "std"])
 
 # A valid crate name: lowercase letter, then lowercase letters/digits/underscores.
-_CRATE_NAME = re.compile(r"[a-z][a-z0-9_]*")
+_CRATE_NAME = re.compile(r"[a-z][a-z0-9_]*\Z")
 
 
 def _crate_ok(crate, name):
