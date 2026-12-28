@@ -1759,7 +1759,7 @@ rows:
     feature: "Azure: a Container Apps deploy file, and read and write Blob Storage"
     rust: "azure-sdk-for-rust"
     rattle: "No"
-    issue: 37
+    issue: 35
     reason: "stack/deploy writes a Container Apps file and stack/azure-blob reads and writes blobs, tested with a fake server and the Azurite emulator. Neither has been run against Azure."
   - id: infra-oracle
     area: cloud
