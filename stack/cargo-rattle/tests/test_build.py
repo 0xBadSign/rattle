@@ -1000,9 +1000,9 @@ class Build(Base):
         self.assertEqual(self.fake.calls, [])
 
     def test_a_source_saved_and_undone_before_a_dependent_crate_is_not_cached_as_fresh(self):
-        # Once `remember` observes that any source moved during the command, no later crate may
-        # record a fingerprint (even if the source is undone back to the snapshotted text before
-        # the dependent crate finishes, after reading the intermediate interface).
+        # Once a source has moved during the command, no crate whose order contains it may record a
+        # fingerprint, even if the source is undone back to the snapshotted text before that crate
+        # finishes, after reading the intermediate interface.
         folder = self.two_crates()
         app_b = folder / "crates/app_b/src/lib.rt"
         original_b = "pub fn b() -> u8 { 7 }\n"
