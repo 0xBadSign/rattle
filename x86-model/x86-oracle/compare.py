@@ -21,7 +21,7 @@ decoded a case, with how many cases and of which forms. A rule is a line of the 
 
 Exit status: 0 if every case agrees, 1 if one differs or the model has no answer for it, 2 if the
 comparison itself fails (a build, a missing program, the processor stopped on a case)."""
-import argparse, os, random, re, shlex, subprocess, sys, tempfile, traceback
+import argparse, functools, operator, os, random, re, shlex, subprocess, sys, tempfile, traceback
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1216,14 +1216,17 @@ def parsed(case, line):
 
 def differences(real, answer):
     """What differs, the flags that the model leaves open, and whether it leaves anything else open. That is only so
-    after a flag that is open decided what a later instruction did."""
+    after a flag that is open decided what a later instruction did, or if the processor may choose."""
     if isinstance(answer, str):
         return [f"no answer: {answer}"], 0, False
     if answer[5]:
-        each = [differences(real, (*one[:5], [])) for one in [answer, *answer[5]]]
+        ways = [answer, *answer[5]]
+        each = [differences(real, (*one[:5], [])) for one in ways]
         none = f"nor is it another of the model's {len(each)} outcomes"
         wrong = [] if any(not w for w, _, _ in each) else [*each[0][0], none]
-        return wrong, 0, True
+        every = [functools.reduce(operator.and_, bits) for bits in zip(*(one[1] for one in ways))]
+        some = [functools.reduce(operator.or_, bits) for bits in zip(*(one[2] for one in ways))]
+        return wrong, every[0] ^ some[0], every[1:] != some[1:] or any(one[0] != answer[0] for one in ways)
     (raised, real), (expected, every, some, _, outcomes, _) = real, answer
     known = names(len(real) - 1 - len(NAMES))
     wrong = [f"exception: processor {raised}, model {expected}"] * (raised != expected)

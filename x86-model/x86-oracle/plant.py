@@ -180,6 +180,22 @@ def dot_products_are_checked():
             and refused(nans, {low: a | b}) and refused(flags, {"mxcsr": 0x1F83}) and refused(flags, {"mxcsr": 0x1F80}))
 
 
+def choices_are_counted():
+    """Whether compare.py says what is open if the processor may choose between outcomes: the flags on which they differ, and
+    whether they differ in more. The processor has to agree with one of them as a whole."""
+    def compared(processor, *outcomes):
+        """Each argument is an exception, the flags and RAX."""
+        states = [(raised, [flags, rax] + [0] * (len(compare.names(0)) - 1)) for raised, flags, rax in (processor, *outcomes)]
+        ways = [(raised, state, state, [], None, []) for raised, state in states[1:]]
+        wrong, free, more = compare.differences(states[0], (*ways[0][:5], ways[1:]))
+        return not wrong, free, more
+    none = ("none", 0, 1)
+    return (compared(none, none, ("none", 0x44, 1)) == (True, 0x44, False)
+            and compared(none, none, ("none", 4, 2)) == (True, 4, True)
+            and compared(none, none, ("13", 0, 1)) == (True, 0, True)
+            and not compared(("none", 4, 1), none, ("none", 4, 2))[0])
+
+
 def short_states_are_refused():
     """Whether compare.py takes only the whole state of a case from cpu.c, with the vectors that the case has."""
     def taken(vectors, count):
@@ -213,6 +229,9 @@ def main():
     rows_expected = sum(kind == "general" for _, kind in bugs) >= 4
     if not dot_products_are_checked():
         print("compare.py takes a wrong dot product for a right one, or a right one for a wrong one")
+        return 1
+    if not choices_are_counted():
+        print("compare.py takes a mix of two outcomes for one of them, or does not say what they leave open")
         return 1
     if not short_states_are_refused():
         print("compare.py takes a state from cpu.c that is not whole, or refuses one that is")
