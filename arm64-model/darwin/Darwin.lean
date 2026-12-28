@@ -10,5 +10,6 @@ import Darwin.Startup
 import Darwin.FileSum
 import Darwin.EntryPath
 import Darwin.StartupSearch
+import Darwin.ReadSearch
 import Darwin.Write.Examples
 import Darwin.Axioms
