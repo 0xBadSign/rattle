@@ -1979,6 +1979,8 @@ CONTROLS = [
     ('tools/partners/check.py', 'if tar.header_bytes > MAX_HEADERS or getattr(tar, "global_bytes", 0) > MAX_GLOBAL:', 'if False:', 'test_check.Limits', ('test_headers_that_add_up_are_refused', 'test_a_large_global_header_is_refused')),
     ('tools/partners/check.py', 'if self.type == tarfile.GNUTYPE_SPARSE:', 'if False:', 'test_check.Limits', 'test_a_sparse_member_is_refused'),
     ('tools/partners/check.py', 'deadline = ["timeout", "-s", "KILL", str(seconds)] if seconds else []', 'deadline = []', 'test_check.Limits', 'test_hashing_and_comparing_have_a_deadline_and_limits'),
+    ('tools/partners/check.py', 'if len(commit) == 64 else', 'if len(commit) == 65 else', 'test_check.Tests', 'test_a_commit_with_a_sha256_name'),
+    ('tools/partners/check.py', '[0-9a-f]{40}|[0-9a-f]{64}"', '[0-9a-f]{40,64}"', 'test_check.Tests', 'test_a_commit_with_a_sha256_name'),
     ('tools/partners/check.py', 'if not VERSION.fullmatch(version):', 'if False:', 'test_check.TwoBuilds', 'test_only_a_release_number_names_bazel'),
     ('stack/deploy/live/gcp-iac.sh', '--entrypoint sh "$tofu_image" -c', '--entrypoint sh ghcr.io/opentofu/opentofu:1.10 -c', 'test_live_scripts', 'test_an_image_that_gets_a_token_is_named_by_its_digest'),
     ('stack/deploy/live/gcp-iac.sh', 'tf init -lockfile=readonly -input=false', 'tf init -input=false', 'test_live_scripts', 'test_the_provider_is_the_one_of_the_lock_file'),
