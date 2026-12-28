@@ -253,6 +253,9 @@ CONTROLS = [
     (CI + "stack_scope.py", "            return ast.literal_eval(node.value)\n",
      "            ns = {\"__name__\": \"x\", \"__file__\": str(path)}\n            exec(Path(path).read_text(encoding=\"utf-8\"), ns)\n            return ns[\"CONTROLS\"]\n",
      "test_stack_scope", "test_controls_are_read_as_data_and_never_run"),
+    # Linux takes a skipped test for one that cannot run there. The text is in two pieces, so that this row is not a second match.
+    (CI + "controls.py", 'if platform in ("win32", ' '"darwin") and', 'if platform in ("win32", ' '"darwin", "linux") and',
+     "test_controls_choice", "test_a_skip_is_told_apart_on_windows_and_a_mac_and_is_a_miss_elsewhere"),
     # --- shards.py
     # The longest program goes on the fullest shard.
     (CI + "shards.py", "        i = min(range(n), key=lambda j: (load[j], j))", "        i = max(range(n), key=lambda j: (load[j], j))",
@@ -2246,11 +2249,12 @@ def run(control):
 
 def verdict(want, fails, errors, skipped, platform):
     """("caught" | "skipped" | "missed", why). A test that cannot run on this system (a step in bash, a link that the account may not
-    make) is no catch; it is told apart from a miss only on Windows, where those tests are skipped for a reason that they print. On
-    any other system a skip is a miss: the machine that runs the whole set must run every test."""
+    make, a signal that only Linux has) is no catch; it is told apart from a miss on Windows and on a Mac, where those tests are
+    skipped for a reason that they print. On any other system a skip is a miss: CI runs the whole set on Linux, and that machine must
+    run every test."""
     if fails == want and not errors:
         return "caught", ""
-    if platform == "win32" and not fails and not errors and want <= set(skipped):
+    if platform in ("win32", "darwin") and not fails and not errors and want <= set(skipped):
         return "skipped", "; ".join(sorted({skipped[t] for t in want}))
     return "missed", "no test failed" if not fails and not errors else f"failed {sorted(fails)}, errored {sorted(errors)}"
 
