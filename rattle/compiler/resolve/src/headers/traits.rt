@@ -384,7 +384,7 @@ fn is_default_in_dyn(item: syntax::Item<'_>) -> Outcome<bool> {
     };
     // An unsafe trait's members are part of the types that it bounds.
     if item.is_unsafe() {
-        return Err((attribute.name().span(), Error::MisplacedAttribute));
+        return Err((attribute.path().span(), Error::MisplacedAttribute));
     }
     Ok(true)
 }

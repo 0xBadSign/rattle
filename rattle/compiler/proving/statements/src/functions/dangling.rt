@@ -51,7 +51,10 @@ fn marked_in(item: syntax::Item<'_>) -> Vec<Name> {
     for index in 0..generics.len() {
         let generic = generics.element(index);
         for position in 0..generic.attributes().len() {
-            if generic.attributes().element(position).name().as_str() == "may_dangle" {
+            if matches!(
+                generic.attributes().element(position).name(),
+                Some(ident) if ident.as_str() == "may_dangle"
+            ) {
                 marked.push(Name::new(generic.name().as_str()));
             }
         }

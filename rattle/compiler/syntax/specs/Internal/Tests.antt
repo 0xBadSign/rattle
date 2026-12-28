@@ -11,8 +11,9 @@ from Rattle.syntax.types use
     And, AndAnd, As, Async, Bang, CloseBrace, CloseBracket, CloseFragment, CloseParen, Colon,
     ColonColon, Comma, Const, Crate, Do, Dot, DotDot, DotDotEq, End, Ensures, Enum, Eq, Extern,
     False, FatArrow, Final, Fn, For, Ge, Ghost, Gt, Identifier, If, Impl, In, Lifetime, Loop, Lt,
-    Match, Minus, Mod, Mut, Number, OpenBlock, OpenBlockLike, OpenBrace, OpenBracket, OpenParen,
-    OpenPath, OpenType, Plus, Pound, Pub, Question, Quoted, Ref, Requires, SelfType, SelfValue,
+    Match, Minus, Mod, Mut, Number, OpenBlock, OpenBlockLike, OpenBrace, OpenBracket,
+    OpenExpression, OpenParen, OpenPath, OpenType, Plus, Pound, Pub, Question, Quoted, Ref,
+    Requires, SelfType, SelfValue,
     Semicolon, Shl, Shr, Star, Static, Struct, Super, Trait, True, TypeKeyword, Underscore, Unsafe,
     Use, While
 from RattleLemmas.Text use codes
@@ -41,6 +42,9 @@ at_angle_end = at_byte b'>' or at End
 
 abbrev pub at_literal : Test
 at_literal = at Number or at Quoted or at True or at False
+
+abbrev pub at_const_argument : Test
+at_const_argument = at_literal or at Minus or at_block or at OpenBlockLike or at OpenExpression
 
 abbrev pub at_pin : Test
 at_pin =
@@ -234,3 +238,16 @@ at_impl_generics =
               or third_is Shl
               or third_is OpenParen
               or third_is Bang))
+
+-- `!` starts a negative impl only before a trait path, not before `{` or `where` in `impl ! {}`.
+abbrev pub at_impl_polarity : Test
+at_impl_polarity =
+    at Question
+    or at Bang
+      and (second_is Identifier
+          or second_is SelfValue
+          or second_is SelfType
+          or second_is Crate
+          or second_is Super
+          or second_is ColonColon
+          or second_is OpenPath)

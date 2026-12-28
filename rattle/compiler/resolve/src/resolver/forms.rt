@@ -19,7 +19,7 @@ use crate::{Definitions, Error, ImplError};
 use base::ItemId;
 use encoding::{DecodeError, DecodeErrorKind, Decoder, Encode, Encoder};
 use std::collections::HashSet;
-use syntax::{Attribute, ExprKind, ItemKind, Path};
+use syntax::{Attribute, AttributeArguments, ExprKind, ItemKind, Path};
 
 /// What picks a form: the first type argument, or the `&` before a name with no size.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -205,21 +205,23 @@ impl Forms {
 
 pub(crate) fn declares_form(attribute: Attribute<'_>) -> bool {
     matches!(
-        attribute.name().as_str(),
-        "dyn_form"
-            | "form_in"
-            | "ref_form"
-            | "sized_form"
-            | "slice_form"
-            | "str_form"
-            | "tail_form"
-            | "tail_ref_form"
+        attribute.name().map(|it| it.as_str()),
+        Some(
+            "dyn_form"
+                | "form_in"
+                | "ref_form"
+                | "sized_form"
+                | "slice_form"
+                | "str_form"
+                | "tail_form"
+                | "tail_ref_form"
+        )
     )
 }
 
 pub(crate) fn refuse_form(attribute: Attribute<'_>) -> Outcome<()> {
     if declares_form(attribute) {
-        return Err((attribute.name().span(), Error::MisplacedAttribute));
+        return Err((attribute.path().span(), Error::MisplacedAttribute));
     }
     Ok(())
 }
@@ -233,8 +235,9 @@ pub(crate) fn refuse_forms(attributes: Attributes<'_>) -> Outcome<()> {
 
 /// A name with no size is declared as an enum with no parameters and no variants.
 pub(crate) fn check_form_on(attribute: Attribute<'_>, item: syntax::Item<'_>) -> Outcome<()> {
-    let is_for_name = matches!(attribute.name().as_str(), "form_in" | "ref_form");
-    let is_for_struct = matches!(attribute.name().as_str(), "tail_form" | "tail_ref_form");
+    let name = attribute.name().map(|it| it.as_str());
+    let is_for_name = matches!(name, Some("form_in" | "ref_form"));
+    let is_for_struct = matches!(name, Some("tail_form" | "tail_ref_form"));
     let fits = match item.kind() {
         ItemKind::Struct(_) => !is_for_name,
         _ if is_for_struct => false,
@@ -264,7 +267,12 @@ fn read_forms_of(definitions: &mut Definitions, entry: &Declared<'_>) -> Outcome
         if declares_form(attribute) {
             let form = written_form(definitions, entry, attribute)?;
             add_written(definitions, attribute, form)?;
-            if form.shape == Shape::TailReference && attribute.arguments().len() == 2 {
+            if form.shape == Shape::TailReference
+                && matches!(
+                    attribute.arguments(),
+                    AttributeArguments::Expressions(arguments) if arguments.len() == 2
+                )
+            {
                 let target = item_at(definitions.names(), entry.home.module, attribute, 1)?;
                 add_written(
                     definitions,
@@ -285,7 +293,7 @@ fn add_written(definitions: &mut Definitions, attribute: Attribute<'_>, form: Fo
     if definitions.forms.add(form) {
         Ok(())
     } else {
-        Err((attribute.name().span(), Error::RepeatedAttribute))
+        Err((attribute.path().span(), Error::RepeatedAttribute))
     }
 }
 
@@ -294,10 +302,18 @@ fn written_form(
     entry: &Declared<'_>,
     attribute: Attribute<'_>,
 ) -> Outcome<Form> {
-    let (name, span) = (attribute.name().as_str(), attribute.name().span());
+    let Some(ident) = attribute.name() else {
+        return Err((attribute.path().span(), Error::MalformedAttribute));
+    };
+    let (name, span) = (ident.as_str(), ident.span());
     let count: usize = if name == "form_in" { 2 } else { 1 };
-    let written = attribute.arguments().len();
-    if written != count && (name != "tail_ref_form" || written != 2) {
+    let AttributeArguments::Expressions(arguments) = attribute.arguments() else {
+        return Err((span, Error::MalformedAttribute));
+    };
+    let written = arguments.len();
+    if attribute.value().is_some()
+        || (written != count && (name != "tail_ref_form" || written != 2))
+    {
         return Err((span, Error::MalformedAttribute));
     }
 
@@ -352,14 +368,15 @@ fn item_at(
     attribute: Attribute<'_>,
     index: usize,
 ) -> Outcome<ItemId> {
-    if let Some(argument) = attribute.arguments().get(index)
+    if let AttributeArguments::Expressions(arguments) = attribute.arguments()
+        && let Some(argument) = arguments.get(index)
         && let ExprKind::Path(path) = argument.kind()
         && path.qualifier().is_none()
         && let Some(Target::Item(id)) = follow(names, module, path)?
     {
         return Ok(id);
     }
-    Err((attribute.name().span(), Error::MalformedAttribute))
+    Err((attribute.path().span(), Error::MalformedAttribute))
 }
 
 fn follow(names: &Names, module: ItemId, path: Path<'_>) -> Outcome<Option<Target>> {

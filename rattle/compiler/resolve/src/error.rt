@@ -242,6 +242,8 @@ pub enum Feature {
     ImplImportInBody,
     ItemInConstant,
     AssociatedBound,
+    AssociatedConst,
+    AttributeMacro,
     DefaultOfLaterBound,
     DefaultAfterName,
     MutableStatic,
@@ -617,6 +619,9 @@ impl Feature {
             Feature::MutableStatic => "a `#[thread_local]` `static mut`",
             Feature::ItemInConstant => "an item in a constant expression",
             Feature::AssociatedBound => "a bound on an associated type here",
+            Feature::AssociatedConst => "an associated const bound, as in `Trait<N = 1>`",
+            Feature::AttributeMacro =>
+                "attribute macros; write the code that this one would make",
             Feature::DefaultOfLaterBound =>
                 "leaving out an argument whose default needs a later one, or the trait's own impl",
             Feature::DefaultAfterName =>

@@ -9,7 +9,7 @@ use crate::attributes::find_only;
 use crate::error::Outcome;
 use crate::names::{ExternCrate, Namespace, Target};
 use base::{ItemId, Name};
-use syntax::{Attribute, Expr, ExprKind, Ident, Item};
+use syntax::{Attribute, AttributeArguments, Expr, ExprKind, Ident, Item};
 use types::Visibility;
 
 impl<'a, 's> Collector<'a, 's> {
@@ -43,14 +43,17 @@ impl<'a, 's> Collector<'a, 's> {
         let is_in_root = module == self.names.root();
         let (has_all_macros, macros) = match find_only(item.attributes(), "macro_use")? {
             Some(it) if !is_in_root || root == module => {
-                return Err((it.name().span(), Error::MisplacedAttribute));
+                return Err((it.path().span(), Error::MisplacedAttribute));
             }
             // That name may stand for `std`, which has more.
-            Some(it) if name.as_str() == "alloc" && it.arguments().is_empty() => (
+            Some(it) if name.as_str() == "alloc" && !it.has_arguments() && it.value().is_none() => (
                 false,
                 vec![Name::new("format"), Name::new("vec")],
             ),
-            Some(it) => (it.arguments().is_empty(), self.listed_macros(root, it)?),
+            Some(it) => {
+                let listed = self.listed_macros(root, it)?;
+                (!it.has_arguments(), listed)
+            }
             None => (false, Vec::new()),
         };
         if is_in_root {
@@ -65,16 +68,19 @@ impl<'a, 's> Collector<'a, 's> {
     }
 
     fn listed_macros(&self, root: ItemId, attribute: Attribute<'s>) -> Outcome<Vec<Name>> {
+        let malformed = (attribute.path().span(), Error::MalformedAttribute);
         if attribute.value().is_some() {
-            return Err((attribute.name().span(), Error::MalformedAttribute));
+            return Err(malformed);
         }
+        let listed = match attribute.arguments() {
+            AttributeArguments::None => return Ok(Vec::new()),
+            AttributeArguments::Expressions(listed) => listed,
+            AttributeArguments::Tokens(_) => return Err(malformed),
+        };
 
-        let (listed, mut names) = (attribute.arguments(), Vec::new());
+        let mut names = Vec::new();
         for index in 0..listed.len() {
-            let name = word_in(listed.element(index)).ok_or((
-                attribute.name().span(),
-                Error::MalformedAttribute,
-            ))?;
+            let name = word_in(listed.element(index)).ok_or(malformed)?;
             if self
                 .outer
                 .get(root, name.as_str(), Namespace::Macros)

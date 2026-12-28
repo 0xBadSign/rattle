@@ -12,13 +12,16 @@ from Rattle.syntax.specs.Internal.Steps use
 from Rattle.syntax.specs.ItemText use after_item, after_tree, at_last_tree, next_part
 from Rattle.syntax.specs.Lemmas.Lists use lt-or-ge
 from Rattle.syntax.specs.Lookahead use
-    Test, after_optional, after_token, at, at_list_end, continues_braced_call, holds
+    Test, after_optional, after_token, at, at_list_end, continues_braced_call,
+    continues_expression_arguments, ends_arguments, fails_arguments, holds, next_arg_depth,
+    next_arg_state
 from Rattle.syntax.specs.Types.Parser use Parser
 from Rattle.syntax.types use
-    Bang, CloseBrace, CloseFragment, ColonColon, OpenBrace, parser-item_text-Part as Part
+    Bang, CloseBrace, CloseFragment, ColonColon, OpenBrace, parser-item_text-Part as Part,
+    parser-items-ArgState as ArgState
 from RattleLemmas.Tests use if◌then◌else◌, ◌==◌
 from native.Bool use leb
-from std.Bool use false, ◌&&◌
+from std.Bool use false, true, ◌&&◌
 from std.Logic use inl, inr
 from std.Option use none as None, some as Some
 from std.Path use refl, ◌≡◌
@@ -81,3 +84,15 @@ pub after_item_step : (limit : ℕ) (part : Part) (input : Input)
 unfolding after_item
 after_item_step zero part input = refl
 after_item_step (suc limit) part input = grind_qf
+
+pub expression_arguments_step : (limit : ℕ) (state : ArgState) (depth : ℕ) (input : Input)
+    → continues_expression_arguments limit state depth input ≡ (
+        if limit == 0 then false
+        else if fails_arguments state input then false
+        else if ends_arguments depth input then true
+        else
+          continues_expression_arguments (limit - 1) (next_arg_state state input)
+            (next_arg_depth depth input) (after_token input))
+unfolding continues_expression_arguments
+expression_arguments_step zero state depth input = refl
+expression_arguments_step (suc limit) state depth input = grind_qf

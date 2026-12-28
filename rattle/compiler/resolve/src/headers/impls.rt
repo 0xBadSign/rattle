@@ -66,7 +66,7 @@ fn check_marks(definitions: &Definitions, entry: &Declared<'_>) -> Outcome<()> {
             && !definitions.is_library()
             && !is_from_derive(mark)
         {
-            return Err((mark.name().span(), Error::OnlyInLibrary));
+            return Err((mark.path().span(), Error::OnlyInLibrary));
         }
     }
     Ok(())
@@ -74,8 +74,12 @@ fn check_marks(definitions: &Definitions, entry: &Declared<'_>) -> Outcome<()> {
 
 /// `#[derive(Debug)]` marks the impl that it writes, for proofs.
 fn is_from_derive(mark: syntax::Attribute<'_>) -> bool {
-    mark.name().as_str() == "derived"
-        && matches!(mark.name().origin(), syntax::Origin::Crate(root) if root == ItemId::root("std"))
+    matches!(
+        mark.name(),
+        Some(name)
+            if name.as_str() == "derived"
+                && matches!(name.origin(), syntax::Origin::Crate(root) if root == ItemId::root("std"))
+    )
 }
 
 fn header_in_order<'a>(
@@ -264,7 +268,7 @@ fn as_marked(types: &mut Inference, entry: &Declared<'_>, ty: Ty) -> Outcome<Ty>
     {
         return Ok(types.make(Head::Tuple, &[], fields.as_slice()));
     }
-    Err((mark.name().span(), Error::MisplacedAttribute))
+    Err((mark.path().span(), Error::MisplacedAttribute))
 }
 
 /// A marker has no witness that could say at which levels it holds. The prover has its own rule for
@@ -604,7 +608,7 @@ fn origin_of(
     {
         return Ok(Origin::Derived);
     }
-    Err((mark.name().span(), Error::MisplacedAttribute))
+    Err((mark.path().span(), Error::MisplacedAttribute))
 }
 
 /// The impl that a name is bound to, if this one may have the name.

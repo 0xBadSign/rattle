@@ -56,8 +56,8 @@ pub use view::expressions::{
 };
 pub use view::imports::{Import, ImportKind};
 pub use view::items::{
-    Attribute, BodyText, Enum, Field, FieldKind, Fields, Function, Impl, Item, ItemHandle, ItemIn,
-    ItemKind, KeptItem, Polarity, Struct, Trait, Variant, Visibility,
+    Attribute, AttributeArguments, BodyText, Enum, Field, FieldKind, Fields, Function, Impl, Item,
+    ItemHandle, ItemIn, ItemKind, KeptItem, Polarity, Struct, Trait, Variant, Visibility,
 };
 pub use view::macros::{Call, Nonterminal, Piece, is_contract_attribute};
 pub use view::patterns::{FieldPattern, Pattern, PatternKind};

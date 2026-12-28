@@ -334,6 +334,10 @@ fn push_argument<'a>(argument: GenericArgument<'a>, inner: &mut Inner<'a>) {
             inner.push(Part::Type(left));
             inner.push(Part::Type(ty));
         }
+        GenericArgument::AssociatedConst { left, value } => {
+            inner.push(Part::Type(left));
+            inner.push(Part::Expr(value));
+        }
         GenericArgument::AssociatedBound { left, bounds } => {
             inner.push(Part::Type(left));
             push_bounds(bounds, inner);

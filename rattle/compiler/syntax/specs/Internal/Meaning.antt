@@ -124,6 +124,9 @@ as_argument Form.AssociatedBound kind text children =
 as_argument Form.GenericAssociatedType kind text children =
     Ast.generic_associated_type (ast_in (child children 0) Sort.type)
       (ast_in (child children 1) Sort.type)
+as_argument Form.AssociatedConst kind text children =
+    Ast.associated_const (ast_in (child children 0) Sort.type)
+      (ast_in (child children 1) Sort.expr)
 as_argument Form.ConstArgument kind text children =
     Ast.const_argument (ast_in (child children 0) Sort.expr)
 as_argument form kind text children =
@@ -299,8 +302,15 @@ as_qualifier _ kind text children =
 
 abbrev pub as_attribute : Reading Sort.attribute
 as_attribute _ kind text children =
-    Ast.attribute_named (is_present (child children 0)) (read (child children 1) Shape.text)
-      (maybe_in (child children 2) Sort.expr) (many_in (child children 3) Sort.expr)
+    Ast.attribute_named (is_present (child children 0)) (ast_in (child children 1) Sort.path)
+      (maybe_in (child children 2) Sort.expr)
+      (if same_form (form_in (child children 3)) Form.Token
+          || same_form (form_in (child children 3)) Form.Absent
+        then Ast.nil
+        else many_in (child children 3) Sort.expr)
+      (if same_form (form_in (child children 3)) Form.Token
+        then Some (read (child children 3) Shape.input)
+        else None)
 
 abbrev pub as_generic : Reading Sort.generic
 as_generic Form.LifetimeParameter kind text children =

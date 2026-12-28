@@ -13,7 +13,7 @@ use crate::error::Outcome;
 use crate::{Error, Feature, ForeignError};
 use base::Name;
 use foreign::KERNEL_PREFIX;
-use syntax::{Attribute, ExprKind, Function, Literal, LiteralToken};
+use syntax::{Attribute, AttributeArguments, ExprKind, Function, Literal, LiteralToken};
 use types::{Implementation, Signature};
 
 /// `is_plain` says that it is neither `main` nor a trait's method, which only Rattle calls.
@@ -69,7 +69,7 @@ pub(super) fn with_abi<'s>(
     let export = match attribute {
         Some(it) => match exported_name(it, name.bare()) {
             Some(symbol) if is_identifier(symbol) => Some(Name::new(symbol)),
-            _ => return Err((it.name().span(), Error::MalformedAttribute)),
+            _ => return Err((it.path().span(), Error::MalformedAttribute)),
         },
         None if is_kernel => Some(kernel_symbol(written)?),
         None => None,
@@ -123,7 +123,9 @@ pub(crate) fn function_abi(abi: LiteralToken<'_>) -> Outcome<Convention> {
 
 /// Reads `#[unsafe(no_mangle)]` or `#[unsafe(export_name = "..")]`.
 fn exported_name<'s>(attribute: Attribute<'s>, own: &'s str) -> Option<&'s str> {
-    let arguments = attribute.arguments();
+    let AttributeArguments::Expressions(arguments) = attribute.arguments() else {
+        return None;
+    };
     if attribute.value().is_some() || arguments.len() != 1 {
         return None;
     }

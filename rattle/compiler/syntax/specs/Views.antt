@@ -27,7 +27,7 @@ from Rattle.syntax.types use
     view-expressions-LiteralToken as LiteralTokenView, view-expressions-Statement as StatementView,
     view-expressions-StatementKind as StatementKindView, view-imports-Import as ImportView,
     view-imports-ImportKind as ImportKindView, view-items-Attribute as AttributeView,
-    view-items-BodyText as BodyTextView, view-items-Enum as EnumView, view-items-Field as FieldView,
+    view-items-AttributeArguments as AttributeArgumentsView, view-items-BodyText as BodyTextView, view-items-Enum as EnumView, view-items-Field as FieldView,
     view-items-FieldKind as FieldKindView, view-items-Fields as FieldsView,
     view-items-Function as FunctionView, view-items-Impl as ImplView, view-items-Item as ItemView,
     view-items-ItemKind as ItemKindView, view-items-Polarity as PolarityView,
@@ -236,6 +236,8 @@ generic_argument_of (GenericArgumentView.AssociatedBound left bounds) =
     Ast.associated_bound (type_of left) (many_of Sort.bound bounds)
 generic_argument_of (GenericArgumentView.GenericAssociatedType left ty) =
     Ast.generic_associated_type (type_of left) (type_of ty)
+generic_argument_of (GenericArgumentView.AssociatedConst left value) =
+    Ast.associated_const (type_of left) (expr_of value)
 
 abbrev pub bound_of : BoundView → Ast Sort.bound
 bound_of (BoundView.Lifetime it) = Ast.lifetime_bound (ident_of it)
@@ -396,10 +398,17 @@ abbrev pub clause_of : ClauseView → Ast Sort.clause
 clause_of it =
     Ast.contract_clause (ident_of it.keyword) it.has_star (map ident_of it.name) (term_of it.text)
 
+abbrev pub attribute_arguments_of :
+    AttributeArgumentsView → Ast (Sort.many Sort.expr) × Option Input
+attribute_arguments_of AttributeArgumentsView.None = (Ast.nil, None)
+attribute_arguments_of (AttributeArgumentsView.Expressions it) = (many_of Sort.expr it, None)
+attribute_arguments_of (AttributeArgumentsView.Tokens it) = (Ast.nil, Some (body_text_of it))
+
 abbrev pub attribute_of : AttributeView → Ast Sort.attribute
 attribute_of it =
-    Ast.attribute_named it.is_inner (ident_of it.name) (to_maybe (map expr_of it.value))
-      (many_of Sort.expr it.arguments)
+    let args = attribute_arguments_of it.arguments in
+    Ast.attribute_named it.is_inner (path_of it.path) (to_maybe (map expr_of it.value))
+      args.0 args.1
 
 abbrev pub visibility_of : VisibilityView → Ast Sort.visibility
 visibility_of VisibilityView.Private = Ast.private

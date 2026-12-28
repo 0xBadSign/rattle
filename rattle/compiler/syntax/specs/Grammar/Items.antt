@@ -4,7 +4,7 @@
 -- The grammar of items, with their attributes, generics, fields and imports.
 from Prim.Native.String use String
 from Rattle.base.specs.Text use Text
-from Rattle.syntax.specs.Ast use Ast, Modifiers, Sort, no_modifiers
+from Rattle.syntax.specs.Ast use Ast, Modifiers, Sort, name_path, no_modifiers
 from Rattle.syntax.specs.Grammar.Expressions use
     at_asm, at_macro_rules, clauses, condition, pattern_parameter
 from Rattle.syntax.specs.Grammar.Patterns use alternative
@@ -13,16 +13,18 @@ from Rattle.syntax.specs.Grammar.Types use
     type
 from Rattle.syntax.specs.Grammar.Words use
     abi, antt, at_pin, at_plain_path, borrow_access, hinted, identifier, lifetime, name, value_name
-from Rattle.syntax.specs.Hints use at_hinted_call, at_tool
+from Rattle.syntax.specs.Hints use at_hinted_call
 from Rattle.syntax.specs.Input use Input, braced_len
 from Rattle.syntax.specs.Lookahead use
-    Test, at, at_clause, at_ellipsis, at_list_end, at_word, next, non, second, second_is, third_is, ◌and◌, ◌or◌
+    Test, at, at_clause, at_ellipsis, at_expression_arguments, at_list_end, at_word, next, non,
+    second, second_is, third_is, ◌and◌, ◌or◌
 from Rattle.syntax.specs.Notation use
-    Rule, any_token, braced, flag, group, is, its_kind, just, list, maybe_token, optional, token,
-    until, when, while, ◌<·◌, ◌>>=◌, ◌~◌, ◌·◌, ◌⇒◌, ◌∣◌
+    Rule, any_token, braced, fail, flag, group, is, its_kind, just, list, maybe_token, optional,
+    token, until, when, while, ◌<·◌, ◌>>=◌, ◌~◌, ◌·◌, ◌⇒◌, ◌∣◌
 from Rattle.syntax.types use
-    As, Bang, CloseBrace, CloseFragment, CloseParen, ColonColon, Const, Gt, Identifier, Lifetime,
-    Lt, OpenBlock, OpenBrace, OpenParen, OpenPath, Pound, Shl, Shr
+    As, Bang, CloseBrace, CloseFragment, CloseParen, ColonColon, Const, Crate, Gt, Identifier,
+    Lifetime, Lt, OpenBlock, OpenBrace, OpenParen, OpenPath, Pound, Question, SelfType, SelfValue,
+    Shl, Shr, Super
 from RattleLemmas.Text use codes
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
@@ -32,19 +34,28 @@ from std.Option use Option, none as None, some as Some
 abbrev pub in_path : Rule Text → Rule Text
 in_path word = just <· maybe_token (at OpenPath) · word <· maybe_token (at CloseFragment)
 
+abbrev pub attribute_name : Rule (Ast Sort.path)
+attribute_name =
+    when (next "unsafe") (is name_path · any_token)
+    ∣ when at_plain_path (path false)
+    ∣ fail
+
 unfoldable pub attribute : Rule (Ast Sort.attribute)
 attribute =
     is Ast.attribute_named
     ~ "#"
     · flag "!"
     ~ "["
-    · in_path (
-        when (next "unsafe") any_token
-        ∣ when at_tool (identifier <· any_token <· identifier)
-        ∣ identifier)
+    <· maybe_token (at OpenPath)
+    · attribute_name
+    <· maybe_token (at CloseFragment)
     · optional "=" expr
-    · ("(" ⇒ list expr ")" ∣ is Ast.nil)
-    ~ "]"
+    >>= λ head.
+        (when at_expression_arguments
+            (is (λ arguments. head arguments None) ~ "(" · list expr ")")
+          ∣ when (next "(" or next "[" or next "{") (is (head Ast.nil) · (is Some · group))
+          ∣ is (head Ast.nil None))
+        ~ "]"
 
 unfoldable pub attributes : Rule (Ast (Sort.many Sort.attribute))
 attributes = while (next "#") attribute
@@ -165,12 +176,25 @@ at_impl_generics =
               or third_is OpenParen
               or third_is Bang))
 
+-- `!` starts a negative impl only before a trait path, not before `{` or `where` in `impl ! {}`.
+abbrev pub at_impl_polarity : Test
+at_impl_polarity =
+    at Question
+    or at Bang
+      and (second_is Identifier
+          or second_is SelfValue
+          or second_is SelfType
+          or second_is Crate
+          or second_is Super
+          or second_is ColonColon
+          or second_is OpenPath)
+
 unfoldable pub impl : Rule (Ast Sort.declaration)
 impl =
     is Ast.impl_item
       ~ "impl"
       · (when at_impl_generics generics ∣ is Ast.nil)
-      · (when (next "!" or next "?") (is Some · its_kind) ∣ is None)
+      · (when at_impl_polarity (is Some · its_kind) ∣ is None)
     >>= λ head.
         (when at_plain_path (
             trait >>= λ it.

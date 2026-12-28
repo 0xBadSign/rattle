@@ -5,6 +5,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Items {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use max, ◌-◌, ◌≤◌
 use Rattle.goal_lemmas.specs.Loops as loops
+from Rattle.limits.specs.TheConstants use MAX_FILE_BYTES
 use Rattle.syntax.crate.given {𝓁} as goal
 from Rattle.syntax.specs.Internal.ItemTasks use
     AreReady, kept, load, longest, resume, rule_of, starts_of
@@ -15,8 +16,10 @@ from Rattle.syntax.specs.Internal.Steps use skip, skip_group
 from Rattle.syntax.specs.Internal.Tests use at_restart
 from Rattle.syntax.specs.Lemmas.Loops use IsListing
 from Rattle.syntax.specs.Lemmas.Running use IsRunning
-from Rattle.syntax.specs.Lookahead use at, at_list_end, non, ◌or◌
-from Rattle.syntax.types use CloseBrace, OpenBrace, Pound, Semicolon
+from Rattle.syntax.specs.Lookahead use
+    at, at_list_end, continues_expression_arguments, non, ◌or◌
+from Rattle.syntax.types use
+    CloseBrace, OpenBrace, Pound, Semicolon, parser-items-ArgState as ArgState
 from std.Path use ◌≡◌
 
 abbrev pub parser-items-attributes : goal.parser-items-attributes-given {0}
@@ -43,6 +46,18 @@ parser-items-run = record {
       }
       × IsRunning now.args.parser.old now.parser.old (starts_of now.tasks);
   loop-tasks-measure = λ now. load now.parser.tokens.input now.tasks;
+}
+
+abbrev pub parser-items-scan_expression_arguments :
+    goal.parser-items-scan_expression_arguments-given {0}
+parser-items-scan_expression_arguments = record {
+  loop-tokens = λ now.
+      loops.Ranged now.for-counter-initial
+        (λ at. now.for-counter-initial ≤ now.for-end → at ≤ now.for-end) now.for-counter
+        λ tokens-at.
+          continues_expression_arguments MAX_FILE_BYTES ArgState.Start 1 now.args.tokens.old.rest
+          ≡ continues_expression_arguments (MAX_FILE_BYTES - tokens-at) now.state now.depth
+              now.tokens.old.rest;
 }
 
 abbrev pub parser-items-skip_head : goal.parser-items-skip_head-given {0}

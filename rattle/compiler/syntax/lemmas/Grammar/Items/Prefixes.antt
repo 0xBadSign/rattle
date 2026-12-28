@@ -4,30 +4,57 @@
 -- The productions for attributes, visibility and modifiers give what their rules do.
 from Rattle.syntax.specs.Ast use Sort
 use Rattle.syntax.specs.Grammar as G
-from Rattle.syntax.specs.Hints use at_tool
 use Rattle.syntax.specs.Internal.Productions as M
 from Rattle.syntax.specs.Internal.Roles use part_fits
-from Rattle.syntax.specs.Internal.Tests use at_modifier_word, at_restriction
-from Rattle.syntax.specs.Internal.Tree use Shape
-from Rattle.syntax.specs.Lemmas.Grammar.Building use Makes, one_list, one_of
+from Rattle.syntax.specs.Internal.Tests use at_modifier_word, at_plain_path, at_restriction
+from Rattle.syntax.specs.Internal.Tree use Role, Shape
+from Rattle.syntax.specs.Lemmas.Grammar.Building use Makes, one, one_list, one_of
 from Rattle.syntax.specs.Lemmas.Grammar.Calculus use
-    Gives, by_steps, each, eat, expect, keep, node, optional_token, same_steps, token, ◌>>◌, ◌⇒◌,
-    ◌∣◌
+    Gives, by_steps, each, eat, expect, group, keep, node, optional_token, same_steps, token, ◌>>◌,
+    ◌⇒◌, ◌∣◌
 from Rattle.syntax.specs.Lemmas.Grammar.Calculus.Compound use called, close, marked
-from Rattle.syntax.specs.Lemmas.Grammar.Calculus.Single use absent, nothing, skip
+from Rattle.syntax.specs.Lemmas.Grammar.Calculus.Single use absent, fail, nothing, skip
 from Rattle.syntax.specs.Lemmas.Grammar.Conditions use Agrees, Fitting, Rule, by_fitting, element_of
 from Rattle.syntax.specs.Lemmas.Grammar.Endings use Context, as_a, as_an_attribute, as_many
 from Rattle.syntax.specs.Lemmas.Grammar.Expressions use expression_list, initializer
 from Rattle.syntax.specs.Lemmas.Grammar.Types use path
-from Rattle.syntax.specs.Lookahead use at, non, second_is, ◌and◌, ◌or◌
+from Rattle.syntax.specs.Lookahead use at, at_expression_arguments, non, second_is, ◌and◌, ◌or◌
 from Rattle.syntax.types use
     Async, Bang, CloseBracket, CloseFragment, CloseParen, Const, Extern, Final, Fn, Identifier, In,
-    OpenBracket, OpenParen, OpenPath, Pound, Pub, Unsafe, form-Form as Form
+    OpenBrace, OpenBracket, OpenParen, OpenPath, Pound, Pub, Unsafe, form-Form as Form
 from std.Bool use false
+
+abbrev attribute_name_steps : Rule
+attribute_name_steps = at Unsafe ⇒ keep ∣ at_plain_path ⇒ path false ∣ fail
+
+attribute_name_gives : Gives attribute_name_steps (as_a Sort.path) G.attribute_name
+attribute_name_gives cx text = grind_qf
+
+pub attribute_name_agrees : Agrees M.attribute_name (as_a Sort.path) G.attribute_name
+unfolding same_steps
+attribute_name_agrees =
+    by_steps attribute_name_steps (as_a Sort.path) G.attribute_name attribute_name_gives
+
+attribute_name_fitting : Fitting attribute_name_steps (one (Role.of Sort.path))
+unfolding part_fits
+attribute_name_fitting text before = grind_qf
+
+pub attribute_name_makes :
+    (cx : Context) → Makes (M.attribute_name cx.deeper) (one (Role.of Sort.path))
+unfolding same_steps
+attribute_name_makes =
+    by_fitting attribute_name_steps (one (Role.of Sort.path)) attribute_name_fitting
 
 abbrev pub attribute_name : Rule
 attribute_name =
-    at Unsafe ⇒ keep ∣ at_tool ⇒ token Identifier >> skip >> expect Identifier ∣ token Identifier
+    called M.attribute_name (as_a Sort.path) G.attribute_name attribute_name_agrees
+      (one (Role.of Sort.path)) attribute_name_makes
+
+abbrev attribute_arguments : Rule
+attribute_arguments =
+    at_expression_arguments ⇒ expression_list CloseParen
+    ∣ at OpenParen or at OpenBracket or at OpenBrace ⇒ group
+    ∣ absent
 
 abbrev attribute_steps : Rule
 attribute_steps = node Form.Attribute (
@@ -38,7 +65,7 @@ attribute_steps = node Form.Attribute (
     >> attribute_name
     >> eat CloseFragment
     >> initializer
-    >> (at OpenParen ⇒ expression_list CloseParen ∣ absent)
+    >> attribute_arguments
     >> expect CloseBracket)
 
 attribute_gives : Gives attribute_steps as_an_attribute G.attribute

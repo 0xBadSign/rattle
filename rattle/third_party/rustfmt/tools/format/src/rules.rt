@@ -334,6 +334,7 @@ fn needs_space(form: Form, left: Kind, right: &Node<'_>) -> bool {
         (Token(T::Identifier), Kind::Parenthesized)
             if matches!(form, Form::Attribute | Form::Tuple) => { false }
         (MacroBang, Verbatim) => right.first.kind == T::OpenBrace,
+        (_, Verbatim) if form == Form::Attribute => right.first.kind == T::OpenBrace,
         (_, MacroBang | Token(T::Comma | T::Colon | T::ColonColon | T::DotDot | T::DotDotEq)) => {
             false
         }

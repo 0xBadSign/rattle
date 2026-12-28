@@ -13,7 +13,7 @@ ghost {
   from Rattle.resolve.specs.Formats.CollectOptionsBuildTarget use format as format_of_BuildTarget
 };
 
-use crate::attributes::{find, string_in};
+use crate::attributes::{find, is_named, string_in};
 use crate::collect::Source;
 use crate::error::Outcome;
 use crate::names::Names;
@@ -22,7 +22,7 @@ use base::ItemId;
 use encoding::{DecodeError, DecodeErrorKind, Decoder, Encode, Encoder};
 use expansion::{Conditions, Configuration, Tests};
 use std::collections::HashMap;
-use syntax::{Attribute, ExprKind, File, ItemKind};
+use syntax::{Attribute, AttributeArguments, ExprKind, File, ItemKind};
 use types::Settings;
 
 /// A version of the language. It isn't in a crate's interface, so crates of any editions work together.
@@ -360,7 +360,7 @@ fn crate_is_marked(root: &File<'_>, mark: &str) -> bool {
 
 /// With an argument, the mark isn't on `main`.
 fn crate_is_total(root: &File<'_>) -> bool {
-    matches!(only_attribute(root, "total"), Ok(Some(mark)) if mark.arguments().is_empty())
+    matches!(only_attribute(root, "total"), Ok(Some(mark)) if !mark.has_arguments())
 }
 
 /// The targets that a crate supports, in a fixed order. A crate that lists them has dependencies that support them too.
@@ -380,7 +380,7 @@ fn targets(
         }
         return Ok(supported);
     };
-    let span = attribute.name().span();
+    let span = attribute.path().span();
     let targets = written_targets(attribute)?;
 
     for dependency in dependencies {
@@ -394,7 +394,7 @@ fn targets(
 }
 
 pub(crate) fn is_option(attribute: Attribute<'_>) -> bool {
-    matches!(attribute.name().as_str(), "edition" | "targets")
+    matches!(attribute.name().map(|it| it.as_str()), Some("edition" | "targets"))
 }
 
 fn only_attribute<'s>(root: &'s File<'_>, name: &str) -> Outcome<Option<Attribute<'s>>> {
@@ -402,10 +402,10 @@ fn only_attribute<'s>(root: &'s File<'_>, name: &str) -> Outcome<Option<Attribut
     let items = root.items();
     for index in 0..items.len() {
         if let ItemKind::InnerAttribute(attribute) = items.element(index).kind()
-            && attribute.name().as_str() == name
+            && is_named(attribute, name)
         {
             if found.is_some() {
-                return Err((attribute.name().span(), Error::RepeatedAttribute));
+                return Err((attribute.path().span(), Error::RepeatedAttribute));
             }
             found = Some(attribute);
         }
@@ -414,34 +414,39 @@ fn only_attribute<'s>(root: &'s File<'_>, name: &str) -> Outcome<Option<Attribut
 }
 
 fn written_edition(attribute: Attribute<'_>) -> Outcome<Edition> {
-    let malformed = (attribute.name().span(), Error::MalformedAttribute);
+    let malformed = (attribute.path().span(), Error::MalformedAttribute);
     let value = attribute.value().ok_or(malformed)?;
-    if !attribute.arguments().is_empty() {
+    if attribute.has_arguments() {
         return Err(malformed);
     }
     Edition::named(string_in(value).ok_or(malformed)?).ok_or((value.span(), Error::UnknownEdition))
 }
 
 pub(crate) fn written_dialect(attribute: Attribute<'_>) -> Outcome<Dialect> {
-    if attribute.arguments().len() == 1
-        && let ExprKind::Path(path) = attribute.arguments().element(0).kind()
+    if attribute.value().is_none()
+        && let AttributeArguments::Expressions(arguments) = attribute.arguments()
+        && arguments.len() == 1
+        && let ExprKind::Path(path) = arguments.element(0).kind()
         && let Some(name) = path.as_ident()
         && let Some(dialect) = Dialect::named(name.as_str())
     {
         return Ok(dialect);
     }
-    Err((attribute.name().span(), Error::MalformedAttribute))
+    Err((attribute.path().span(), Error::MalformedAttribute))
 }
 
 fn written_targets(attribute: Attribute<'_>) -> Outcome<Vec<BuildTarget>> {
-    let malformed = (attribute.name().span(), Error::MalformedAttribute);
+    let malformed = (attribute.path().span(), Error::MalformedAttribute);
     if attribute.value().is_some() {
         return Err(malformed);
     }
+    let AttributeArguments::Expressions(arguments) = attribute.arguments() else {
+        return Err(malformed);
+    };
 
     let mut targets = Vec::new();
-    for index in 0..attribute.arguments().len() {
-        let value = attribute.arguments().element(index);
+    for index in 0..arguments.len() {
+        let value = arguments.element(index);
         let target = BuildTarget::named(string_in(value).ok_or(malformed)?).ok_or((
             value.span(),
             Error::UnknownTarget,

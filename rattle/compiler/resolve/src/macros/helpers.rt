@@ -5,20 +5,20 @@
 
 use super::finder::Finder;
 use super::is_built_in_derive;
-use crate::attributes::{Attributes, find_only, is_unknown, paths};
+use crate::attributes::{Attributes, find_only, is_named, is_unknown, paths};
 use crate::collect::Declared;
 use crate::error::Outcome;
 use crate::names::Position;
-use crate::{Definitions, Error};
+use crate::{Definitions, Error, Feature};
 use expansion::{Macro, Scope, names_in};
-use syntax::{Attribute, Expr, ExprKind, Fields, Ident, Item, ItemKind, List};
+use syntax::{Attribute, AttributeArguments, Expr, ExprKind, Fields, Ident, Item, ItemKind, List};
 
 /// Reads a macro's `#[macro_derive(attributes(..))]`.
 pub(crate) fn declare(item: Item<'_>, rules: &mut Macro) -> Outcome<()> {
     let Some(attribute) = find_only(item.attributes(), "macro_derive")? else {
         return Ok(());
     };
-    let malformed = (attribute.name().span(), Error::MalformedAttribute);
+    let malformed = (attribute.path().span(), Error::MalformedAttribute);
 
     let names = listed(attribute).ok_or(malformed)?;
     for index in 0..names.len() {
@@ -31,10 +31,13 @@ pub(crate) fn declare(item: Item<'_>, rules: &mut Macro) -> Outcome<()> {
 }
 
 fn listed<'s>(attribute: Attribute<'s>) -> Option<List<'s, Expr<'s>>> {
-    if attribute.value().is_some() || attribute.arguments().len() != 1 {
+    let AttributeArguments::Expressions(arguments) = attribute.arguments() else {
+        return None;
+    };
+    if attribute.value().is_some() || arguments.len() != 1 {
         return None;
     }
-    let ExprKind::Call { callee, arguments } = attribute.arguments().get(0)?.kind() else {
+    let ExprKind::Call { callee, arguments } = arguments.get(0)?.kind() else {
         return None;
     };
     if name_in(callee)?.as_str() == "attributes" {
@@ -88,7 +91,7 @@ fn check_all(
     attributes: Attributes<'_>,
 ) -> Outcome<()> {
     for index in 0..attributes.len() {
-        if attributes.element(index).name().as_str() != "derive" {
+        if !is_named(attributes.element(index), "derive") {
             check_one(definitions, entry, attributes.element(index))?;
         }
     }
@@ -104,11 +107,14 @@ fn check_one(
         return Ok(());
     }
 
-    let span = attribute.name().span();
-    match (
-        is_unknown(attribute),
-        is_helper(definitions, entry, attribute.name())?,
-    ) {
+    let Some(name) = attribute.name() else {
+        return Err((
+            attribute.path().span(),
+            Error::Unsupported(Feature::AttributeMacro),
+        ));
+    };
+    let span = name.span();
+    match (is_unknown(attribute), is_helper(definitions, entry, name)?) {
         (true, false) => Err((span, Error::UnknownAttribute)),
         (false, true) => Err((span, Error::ReservedHelper)),
         (true, true) if attribute.is_inner() => Err((span, Error::MisplacedAttribute)),
@@ -118,8 +124,9 @@ fn check_one(
 
 /// Any derive may read these.
 fn is_doc(attribute: Attribute<'_>) -> bool {
-    attribute.name().as_str() == "doc"
+    is_named(attribute, "doc")
         && !attribute.is_inner()
+        && !attribute.has_arguments()
         && matches!(attribute.value(), Some(text) if matches!(text.kind(), ExprKind::Literal(_)))
 }
 

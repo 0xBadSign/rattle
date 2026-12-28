@@ -15,13 +15,13 @@
 //! - Rust's other kinds (`static`, `framework`, ..) and arguments (`modifiers`, ..) are refused, since no step reads them.
 
 use crate::attributes::{
-    Attributes, check_marks_agree, check_on_item, is_word, refuse, string_in,
+    Attributes, check_marks_agree, check_on_item, is_named, is_word, refuse, string_in,
 };
 use crate::collect::Kind;
 use crate::collect::known_imports::KNOWN_IMPORTS;
 use crate::error::{Feature, Outcome};
 use crate::{Error, ForeignError};
-use syntax::{Attribute, ExprKind};
+use syntax::{Attribute, AttributeArguments, ExprKind};
 
 /// Checks the attributes of a block of C's or Windows' functions, and gives the library of its `raw-dylib`.
 pub(super) fn check_block<'s>(
@@ -34,9 +34,9 @@ pub(super) fn check_block<'s>(
         let attribute = attributes.element(index);
         if attribute.is_inner() {
             return refuse(attribute).map(|_| None);
-        } else if attribute.name().as_str() == "link" {
+        } else if is_named(attribute, "link") {
             let (library, is_raw) = library(attribute)?;
-            let span = attribute.name().span();
+            let span = attribute.path().span();
             if is_raw && (raw.is_some() || !is_windows || !is_win64) {
                 return Err((span, Error::Foreign(ForeignError::MisplacedRawLibrary)));
             }
@@ -71,17 +71,20 @@ fn is_dll(dll: &str, library: &str) -> bool {
 
 /// The name in `#[link(name = "..", kind = "..")]`, and whether the kind is `raw-dylib`. With no kind it is `dylib`.
 fn library<'s>(attribute: Attribute<'s>) -> Outcome<(&'s str, bool)> {
-    let malformed = Err((attribute.name().span(), Error::MalformedAttribute));
+    let malformed = Err((attribute.path().span(), Error::MalformedAttribute));
     if attribute.value().is_some() {
         return malformed;
     }
+    let AttributeArguments::Expressions(arguments) = attribute.arguments() else {
+        return malformed;
+    };
     let (mut name, mut kind, mut has_more) = (None, None, false);
-    for index in 0..attribute.arguments().len() {
+    for index in 0..arguments.len() {
         let ExprKind::Assign {
             op: None,
             place,
             value,
-        } = attribute.arguments().element(index).kind()
+        } = arguments.element(index).kind()
         else {
             return malformed;
         };
@@ -98,7 +101,7 @@ fn library<'s>(attribute: Attribute<'s>) -> Outcome<(&'s str, bool)> {
             return malformed;
         }
     }
-    let unsupported = Err((attribute.name().span(), Error::Unsupported(Feature::LinkArgument)));
+    let unsupported = Err((attribute.path().span(), Error::Unsupported(Feature::LinkArgument)));
     match (name, kind) {
         (Some(_), None | Some("dylib" | "raw-dylib")) if has_more => unsupported,
         (Some(name), None | Some("dylib")) => Ok((name, false)),

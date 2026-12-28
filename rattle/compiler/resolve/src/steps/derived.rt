@@ -10,7 +10,7 @@ ghost { from RattleLemmas.Options use IfSome };
 ghost { from RattleLemmas.Quantifiers use All };
 ghost { from RattleLemmas.Results use IfOk };
 
-use crate::attributes::{default_variant, paths};
+use crate::attributes::{default_variant, is_named, paths};
 use crate::collect::Declared;
 use crate::definitions::Home;
 use crate::error::{Outcome, at};
@@ -27,7 +27,7 @@ use crate::{Definitions, Error, headers};
 use base::ItemId;
 use expansion::projections_in;
 use parallel::Cut;
-use syntax::{ExprKind, ItemKind as Written};
+use syntax::{AttributeArguments, ExprKind, ItemKind as Written};
 use types::proved::Inference;
 use types::{Head, Item, ItemKind, LangItem, Origin};
 
@@ -334,10 +334,12 @@ fn first_with(definitions: &Definitions, entry: &Declared<'_>, lang: LangItem) -
     let (attributes, mut first) = (entry.item.attributes(), 0usize);
     for index in 0..attributes.len() {
         let attribute = attributes.element(index);
-        if attribute.name().as_str() != "derive" {
+        if !is_named(attribute, "derive") {
             continue;
         }
-        let arguments = attribute.arguments();
+        let AttributeArguments::Expressions(arguments) = attribute.arguments() else {
+            continue;
+        };
         for position in 0..arguments.len() {
             if let ExprKind::Path(path) = arguments.element(position).kind()
                 && derives_itself(definitions, entry, path, lang)

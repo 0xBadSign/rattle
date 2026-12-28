@@ -11,9 +11,9 @@ use Rattle.syntax.specs.Internal.Productions as M
 from Rattle.syntax.specs.Internal.Roles use is_present, is_type, part_fits
 use Rattle.syntax.specs.Internal.Steps as S
 from Rattle.syntax.specs.Internal.Tests use
-    at_angle_end, at_binding, at_block, at_bound, at_bound_without_plus, at_constant, at_input_name,
-    at_literal, at_name, at_path, at_pin, at_plain_path, at_plus_bound, at_range, at_rest,
-    at_turbofish, at_type_arguments
+    at_angle_end, at_binding, at_block, at_bound, at_bound_without_plus, at_const_argument,
+    at_constant, at_input_name, at_literal, at_name, at_path, at_pin, at_plain_path, at_plus_bound,
+    at_range, at_rest, at_turbofish, at_type_arguments
 from Rattle.syntax.specs.Internal.Tree use Role, Shape, list_in, text_in
 from Rattle.syntax.specs.Lemmas.Grammar.Building use
     Makes, end_is_no_other, name_is_no_other, one, one_list, one_of, promise_of, sign_is_no_other
@@ -231,22 +231,36 @@ bound_list =
     called M.bound_list (as_many Sort.bound) G.bounds bound_list_agrees (one_list Sort.bound)
       bound_list_makes
 
+abbrev associated_const : (start : Mark) → Rule
+associated_const start =
+    at_literal ⇒ keep >> close start Form.AssociatedConst
+    ∣ at Minus ⇒ node Form.Unary (keep >> token Number) >> close start Form.AssociatedConst
+    ∣ at_block or at OpenBlockLike ⇒ block_like >> close start Form.AssociatedConst
+    ∣ at OpenExpression
+      ⇒ skip >> expression >> expect CloseFragment >> close start Form.AssociatedConst
+    ∣ fail
+
 abbrev generic_argument_steps : Rule
 generic_argument_steps =
     at Lifetime or at_literal ⇒ keep
     ∣ at Minus ⇒ node Form.ConstArgument (node Form.Unary (keep >> token Number))
-    ∣ at Identifier and second_is Eq ⇒ node Form.AssociatedType (keep >> skip >> ty)
+    ∣ at Identifier and second_is Eq
+      ⇒ marked λ start.
+        keep
+        >> skip
+        >> (at_const_argument ⇒ associated_const start ∣ ty >> close start Form.AssociatedType)
     ∣ at_block or at OpenBlockLike ⇒ node Form.ConstArgument block_like
     ∣ at OpenExpression ⇒ node Form.ConstArgument (skip >> expression >> expect CloseFragment)
     ∣ marked λ start.
       ty
-      >> (after Eq (ty >> close start Form.GenericAssociatedType)
+      >> (after Eq
+            (at_const_argument ⇒ associated_const start ∣ ty >> close start Form.GenericAssociatedType)
           ∣ after Colon (bound_list >> close start Form.AssociatedBound)
           ∣ nothing)
 
 generic_argument_gives : Gives generic_argument_steps as_an_argument G.argument
 unfolding G.argument
-generic_argument_gives cx text = grind_qf
+generic_argument_gives cx text = grind_qf (name_is_no_other text)
 
 pub generic_argument_agrees : Agrees M.generic_argument as_an_argument G.argument
 unfolding same_steps M.generic_argument M.expression
@@ -255,7 +269,7 @@ generic_argument_agrees =
 
 generic_argument_fitting : Fitting generic_argument_steps (one_of Sort.argument)
 unfolding part_fits
-generic_argument_fitting text before = grind_qf
+generic_argument_fitting text before = grind_qf (name_is_no_other text)
 
 pub generic_argument_makes :
     (cx : Context) → Makes (M.generic_argument cx.deeper) (one_of Sort.argument)

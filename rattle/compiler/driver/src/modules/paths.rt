@@ -184,7 +184,7 @@ fn named_by(top: &str, start: &str, item: Item<'_>) -> Result<Option<(String, St
     let attributes = item.attributes();
     for index in 0..attributes.len() {
         let attribute = attributes.element(index);
-        if attribute.name().as_str() != "path" {
+        if !matches!(attribute.name(), Some(name) if name.as_str() == "path") {
             continue;
         }
         if let Some(value) = attribute.value()

@@ -31,7 +31,8 @@ pub from Rattle.syntax.crate.invariants.Parser.Hints {𝓁} use
     parser-hints-after_hints, parser-hints-skip_bracket
 pub from Rattle.syntax.crate.invariants.Parser.ItemText {𝓁} use parser-item_text-skip_item
 pub from Rattle.syntax.crate.invariants.Parser.Items {𝓁} use
-    parser-items-attributes, parser-items-run, parser-items-skip_head, parser-items-skip_to_item
+    parser-items-attributes, parser-items-run, parser-items-scan_expression_arguments,
+    parser-items-skip_head, parser-items-skip_to_item
 pub from Rattle.syntax.crate.invariants.Parser.Macros {𝓁} use parser-macros-starts_braced_call
 pub from Rattle.syntax.crate.invariants.Parser.Signatures {𝓁} use
     parser-signatures-clauses, parser-signatures-generics, parser-signatures-parameters,

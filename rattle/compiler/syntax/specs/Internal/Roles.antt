@@ -105,7 +105,8 @@ belongs Sort.segment it kind text =
 belongs Sort.type it kind text = is_type it kind text
 belongs Sort.argument it kind text =
     is_among it
-      [ Form.AssociatedBound, Form.AssociatedType, Form.ConstArgument, Form.GenericAssociatedType ]
+      [ Form.AssociatedBound, Form.AssociatedConst, Form.AssociatedType, Form.ConstArgument,
+        Form.GenericAssociatedType ]
     || same_kind kind Lifetime
     || is_literal kind
     || is_type it kind text
@@ -298,7 +299,10 @@ are_parts Form.Item all = has_parts all 0 [ Role.list (Role.of Sort.attribute),
     Role.of Sort.declaration ]
 are_parts Form.Attribute all =
     has_parts all 0
-      [ Role.any, Role.word, Role.option (Role.of Sort.expr), Role.list (Role.of Sort.expr) ]
+      [ Role.any, Role.of Sort.path, Role.option (Role.of Sort.expr),
+        Role.list (Role.of Sort.expr) ]
+    && (not (same_form (form_in (child all 3)) Form.Token)
+        || part_fits all 3 Role.braces)
 are_parts Form.Restricted all = has_parts all 0 [ Role.any, Role.of Sort.path ]
 are_parts Form.Function all =
     has_parts all 0 [ Role.option Role.literal, Role.word, Role.list (Role.of Sort.generic),
@@ -334,6 +338,7 @@ are_parts Form.TypeAlias all = has_parts all 0 [ Role.word, Role.list (Role.of S
     Role.list (Role.of Sort.bound), Role.list (Role.of Sort.predicate),
     Role.option (Role.of Sort.type), Role.list (Role.of Sort.predicate) ]
 are_parts Form.GenericAssociatedType all = has_parts all 0 [ Role.of Sort.type, Role.of Sort.type ]
+are_parts Form.AssociatedConst all = has_parts all 0 [ Role.of Sort.type, Role.of Sort.expr ]
 are_parts Form.Const all =
     has_parts all 0 [ Role.word, Role.of Sort.type, Role.option (Role.of Sort.expr) ]
 are_parts Form.Static all =

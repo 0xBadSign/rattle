@@ -28,6 +28,8 @@ pub enum Form {
     AssociatedType,
     /// type, type
     GenericAssociatedType,
+    /// type, expression
+    AssociatedConst,
     /// type, bounds
     AssociatedBound,
     /// expression
@@ -187,7 +189,7 @@ pub enum Form {
     Item,
     /// An item with a syntax error.
     Broken,
-    /// `!`?, name, value?, arguments
+    /// `!`?, path, value?, arguments
     Attribute,
     /// `pub`, path
     Restricted,

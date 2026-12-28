@@ -251,6 +251,7 @@ impl<'a> Scope<'a> {
                 Error::ExpectedNumber,
             )),
             GenericArgument::GenericAssociatedType { left, .. }
+            | GenericArgument::AssociatedConst { left, .. }
             | GenericArgument::AssociatedBound { left, .. } => Err((
                 left.span(),
                 Error::ExpectedNumber,

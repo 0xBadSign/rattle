@@ -676,6 +676,8 @@ fn take_binding<'a>(
             return Ok(Some(binding));
         } else if let GenericArgument::GenericAssociatedType { left, .. } = argument {
             return Err((left.span(), Error::WrongArguments));
+        } else if let GenericArgument::AssociatedConst { left, .. } = argument {
+            return Err((left.span(), Error::Unsupported(Feature::AssociatedConst)));
         } else if !has_inner_bounds
             && let GenericArgument::AssociatedBound { left, .. } = argument
         {

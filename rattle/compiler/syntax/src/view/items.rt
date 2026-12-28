@@ -226,15 +226,22 @@ impl<'a> Item<'a> {
     }
 }
 
-/// `#[name]`, `#[name = value]` or `#[name(arguments)]`.
+/// The arguments of `#[name(..)]`, `#[name[..]]` or `#[name{..}]`.
+#[derive(Clone, Copy)]
+pub enum AttributeArguments<'a> {
+    None,
+    Expressions(List<'a, Expr<'a>>),
+    Tokens(BodyText<'a>),
+}
+
+/// `#[path]`, `#[path = value]` or `#[path(..)]`.
 #[derive(Clone, Copy)]
 pub struct Attribute<'a> {
     pub(super) span: Span,
     is_inner: bool,
-    name: Ident<'a>,
+    path: Path<'a>,
     value: Option<Expr<'a>>,
-    arguments: List<'a, Expr<'a>>,
-    has_arguments: bool,
+    arguments: AttributeArguments<'a>,
 }
 
 impl<'a> Attribute<'a> {
@@ -244,10 +251,15 @@ impl<'a> Attribute<'a> {
         self.is_inner
     }
 
-    pub fn name(self) -> Ident<'a>
-        ensures { result ≡ self.name }
+    pub fn path(self) -> Path<'a>
+        ensures { result ≡ self.path }
     {
-        self.name
+        self.path
+    }
+
+    /// The name, if the attribute's path is one name with no arguments.
+    pub fn name(self) -> Option<Ident<'a>> {
+        self.path.as_ident()
     }
 
     pub fn value(self) -> Option<Expr<'a>>
@@ -256,16 +268,14 @@ impl<'a> Attribute<'a> {
         self.value
     }
 
-    pub fn arguments(self) -> List<'a, Expr<'a>>
+    pub fn arguments(self) -> AttributeArguments<'a>
         ensures { result ≡ self.arguments }
     {
         self.arguments
     }
 
-    pub fn has_arguments(self) -> bool
-        ensures { result ≡ self.has_arguments }
-    {
-        self.has_arguments
+    pub fn has_arguments(self) -> bool {
+        !matches!(self.arguments, AttributeArguments::None)
     }
 }
 
@@ -281,13 +291,19 @@ impl<'a> View<'a> for Attribute<'a> {
     ghost denotes = { attribute_of };
 
     fn of(node: Subtree<'a>) -> Self {
+        let arguments = if node.child(3).has_form(Form::Token) {
+            AttributeArguments::Tokens(node.get(3))
+        } else if node.child(3).has_form(Form::Absent) {
+            AttributeArguments::None
+        } else {
+            AttributeArguments::Expressions(node.get(3))
+        };
         Attribute {
             span: node.span(),
             is_inner: node.get(0),
-            name: node.get(1),
+            path: node.get(1),
             value: node.get(2),
-            arguments: node.get(3),
-            has_arguments: node.get(3),
+            arguments,
         }
     }
 }

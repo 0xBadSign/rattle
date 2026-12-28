@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Tests, which look ahead and read nothing.
-from Prim.Native.Nat use suc, zero, ℕ
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
 from Prim.Native.String use String
 from Rattle.base.specs.Text use Text
 from Rattle.limits.specs.TheConstants use MAX_FILE_BYTES
@@ -11,13 +11,16 @@ from Rattle.syntax.specs.Input use Input, front, past, size, upcoming
 from Rattle.syntax.specs.Tags.TokenTokenKind use the_tag
 from Rattle.syntax.specs.Tokens use find_word, keywords, punctuation
 from Rattle.syntax.types use
-    CloseFragment, ColonColon, Dot, DotDot, End, Identifier, Move, OpenBlock, OpenPath, Or, OrOr,
-    Quoted, token-TokenKind as TokenKind
+    CloseFragment, CloseParen, ColonColon, Comma, Crate, Dot, DotDot, End, Eq, False, Identifier,
+    Minus, Move, Number, OpenBlock, OpenExpression, OpenParen, OpenPath, Or, OrOr, Quoted,
+    SelfType, SelfValue, Super, True, parser-items-ArgState as ArgState,
+    token-TokenKind as TokenKind
 from RattleLemmas.Lists use get_or_zero
 from RattleLemmas.Tests use if◌then◌else◌, ◌==◌
 from RattleLemmas.Text use codes
+from native.Bool use leb, ltb
 from native.List use take
-from std.Bool use Bool, false, not, ◌&&◌, ◌||◌
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use ◌++◌
 
 abbrev pub Test : Type 0
@@ -122,3 +125,73 @@ unfoldable pub starts_braced_call : Test
 starts_braced_call input =
     continues_braced_call MAX_FILE_BYTES
       (after_token (after_optional ColonColon (after_optional OpenPath input)))
+
+abbrev pub at_arg_name : Test
+at_arg_name = at Identifier or at SelfValue or at SelfType or at Crate or at Super
+
+abbrev pub at_arg_literal : Test
+at_arg_literal = at Number or at Quoted or at True or at False
+
+abbrev pub fails_arguments : ArgState → Test
+fails_arguments ArgState.Start input =
+    not (
+      at CloseParen input
+      || at_arg_name input
+      || at ColonColon input
+      || at_arg_literal input
+      || at Minus input
+      || at OpenPath input
+      || at OpenExpression input)
+fails_arguments ArgState.Segment input = not (at_arg_name input)
+fails_arguments ArgState.Number input = not (at Number input)
+fails_arguments ArgState.Value input =
+    not (
+      at_arg_name input
+      || at ColonColon input
+      || at_arg_literal input
+      || at Minus input
+      || at OpenPath input
+      || at OpenExpression input)
+fails_arguments ArgState.AfterPath input =
+    not (
+      at ColonColon input
+      || at OpenParen input
+      || at Eq input
+      || at Comma input
+      || at CloseParen input
+      || at CloseFragment input)
+fails_arguments ArgState.After input =
+    not (at Comma input || at CloseParen input || at CloseFragment input)
+
+abbrev pub ends_arguments : ℕ → Test
+ends_arguments depth input = at CloseParen input && depth == 1
+
+abbrev pub next_arg_depth : ℕ → Input → ℕ
+next_arg_depth depth input =
+    if at CloseParen input && ltb 1 depth then depth - 1
+    else if at OpenParen input && leb depth MAX_FILE_BYTES then depth + 1
+    else depth
+
+abbrev pub next_arg_state : ArgState → Input → ArgState
+next_arg_state state input =
+    if at ColonColon input then ArgState.Segment
+    else if at Minus input then ArgState.Number
+    else if at Eq input || at OpenPath input || at OpenExpression input then ArgState.Value
+    else if at OpenParen input || at Comma input then ArgState.Start
+    else if at_arg_name input then ArgState.AfterPath
+    else if at CloseFragment input then state
+    else ArgState.After
+
+unfoldable pub continues_expression_arguments : (limit : ℕ) → ArgState → (depth : ℕ) → Test
+continues_expression_arguments zero state depth input = false
+continues_expression_arguments (suc limit) state depth input =
+    if fails_arguments state input then false
+    else if ends_arguments depth input then true
+    else
+      continues_expression_arguments limit (next_arg_state state input) (next_arg_depth depth input)
+        (after_token input)
+
+abbrev pub at_expression_arguments : Test
+at_expression_arguments input =
+    at OpenParen input
+    && continues_expression_arguments MAX_FILE_BYTES ArgState.Start 1 (after_token input)

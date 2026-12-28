@@ -126,7 +126,7 @@ pub(crate) fn has_attribute(item: Option<syntax::Item<'_>>, name: &str) -> bool 
 
 fn is_among<'a>(attributes: List<'a, Attribute<'a>>, name: &str) -> bool {
     for index in 0..attributes.len() {
-        if attributes.element(index).name().as_str() == name {
+        if matches!(attributes.element(index).name(), Some(ident) if ident.as_str() == name) {
             return true;
         }
     }

@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::show::{Parts, show};
-use syntax::{Pattern, PatternKind, StatementKind, Type, TypeKind};
+use syntax::{
+    GenericArgument, Pattern, PatternKind, SegmentArguments, StatementKind, Type, TypeKind,
+};
 
 fn pattern_parts(whole: Pattern<'_>) -> Parts {
     match whole.kind() {
@@ -129,4 +131,72 @@ fn types() {
     check("_: (A,)", "Tuple [A]");
     check("_: for<'a> unsafe fn(&'a A) -> !", "Fn [&'a A] [!]");
     check("_: dyn Fn(A) -> B + Send + 'a", "Dyn");
+}
+
+fn argument_parts(argument: GenericArgument<'_>) -> Parts {
+    match argument {
+        GenericArgument::AssociatedConst { left, value } => (
+            "AssociatedConst",
+            [Some(left.span()), Some(value.span()), None],
+        ),
+        GenericArgument::AssociatedType { name, ty } => (
+            "AssociatedType",
+            [Some(name.span()), Some(ty.span()), None],
+        ),
+        GenericArgument::GenericAssociatedType { left, ty } => (
+            "GenericAssociatedType",
+            [Some(left.span()), Some(ty.span()), None],
+        ),
+        GenericArgument::AssociatedBound { left, .. } => {
+            ("AssociatedBound", [Some(left.span()), None, None])
+        }
+        GenericArgument::Const(value) => ("Const", [Some(value.span()), None, None]),
+        GenericArgument::Literal(value) => ("Literal", [Some(value.span()), None, None]),
+        GenericArgument::Lifetime(name) => ("Lifetime", [Some(name.span()), None, None]),
+        GenericArgument::Type(ty) => ("Type", [Some(ty.span()), None, None]),
+    }
+}
+
+fn check_arguments(source: &str, expected: &str) {
+    let text = format!("{{ let _: {source} = a; }}");
+    let body = syntax::parse_body(&text).expect("it parses");
+    let StatementKind::Let {
+        ty: Some(written), ..
+    } = body
+        .block()
+        .statements()
+        .get(0)
+        .expect("it is there")
+        .kind()
+    else {
+        panic!("it isn't a typed let")
+    };
+    let TypeKind::Path(path) = written.kind() else {
+        panic!("it isn't a path type")
+    };
+    let SegmentArguments::Angle(arguments) =
+        path.segments().get(0).expect("it is there").arguments()
+    else {
+        panic!("it has no angle arguments")
+    };
+    let mut shown = String::new();
+    for index in 0..arguments.len() {
+        shown.push_str(&format!(
+            "{};",
+            show(&text, argument_parts(arguments.element(index)))
+        ));
+    }
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn associated_const_arguments() {
+    check_arguments(
+        "A<N = 3, M = -1, K = { 1 + 2 }, T = u8>",
+        "AssociatedConst [N] [3];AssociatedConst [M] [-1];AssociatedConst [K] [{ 1 + 2 }];AssociatedType [T] [u8];",
+    );
+    check_arguments(
+        "A<N<'a> = 4, P = true>",
+        "AssociatedConst [N<'a>] [4];AssociatedConst [P] [true];",
+    );
 }

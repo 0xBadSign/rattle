@@ -108,9 +108,6 @@ const UNPARSED: &[(&str, &str)] = &[
     ("tests/errors/tests/swallowed.rt", "a test of an error"),
     ("tests/errors/tests/unread_text.rt", "a test of an error"),
     ("third_party/rust/tests/errors/bodies.rt", "a test of an error"),
-    // `#[cfg_attr(a, unsafe(no_mangle))]` is Rust 2024, and the parser takes the arguments of an attribute for
-    // expressions, so that `unsafe(..)` and `fn` fail.
-    ("third_party/llvm-libc/bootstrap/image/memory.rs", "`cfg_attr(a, unsafe(b))`: the parser reads the arguments of an attribute as expressions and rejects what rustc takes"),
 ];
 
 /// Files that are meant not to parse.

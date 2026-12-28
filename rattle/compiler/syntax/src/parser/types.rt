@@ -7,12 +7,12 @@ ghost { from Rattle.syntax.specs.Input use size };
 ghost {
   from Rattle.syntax.specs.Internal.Productions use
     access, after_type_argument, after_type_path, angle_comma, annotation, array_length, array_type,
-    array_type_rest, as_trait, binder, borrow_access, bound, bound_list, bounds_up_to, capture,
-    captures, closing_angle, const_or_mut, dyn_type, fn_input, fn_type, further_segments_up_to,
-    generic_argument, generic_argument_list, generic_arguments_up_to, impl_type, input_list,
-    inputs_up_to, lifetimes, more_bounds_up_to, name, path, path_rest, plus, pointer_type,
-    qualifier, reference_type, result_type, segment, segment_arguments, trait_path, tuple_type,
-    tuple_type_rest, ty, type_list, types_up_to, use_bound
+    array_type_rest, as_trait, associated_const, binder, borrow_access, bound, bound_list,
+    bounds_up_to, capture, captures, closing_angle, const_or_mut, dyn_type, fn_input, fn_type,
+    further_segments_up_to, generic_argument, generic_argument_list, generic_arguments_up_to,
+    impl_type, input_list, inputs_up_to, lifetimes, more_bounds_up_to, name, path, path_rest, plus,
+    pointer_type, qualifier, reference_type, result_type, segment, segment_arguments, trait_path,
+    tuple_type, tuple_type_rest, ty, type_list, types_up_to, use_bound
 };
 ghost {
   from Rattle.syntax.specs.Internal.State use
@@ -21,8 +21,9 @@ ghost {
 ghost { from Rattle.syntax.specs.Internal.Tasks use rank };
 ghost {
   from Rattle.syntax.specs.Internal.Tests use
-    at_angle_end, at_bound, at_bound_without_plus, at_clause, at_clause_word, at_input_name,
-    at_name, at_path, at_pin, at_plain_path, at_plus_bound, at_turbofish, at_type_arguments
+    at_angle_end, at_bound, at_bound_without_plus, at_clause, at_clause_word, at_const_argument,
+    at_input_name, at_name, at_path, at_pin, at_plain_path, at_plus_bound, at_turbofish,
+    at_type_arguments
 };
 ghost { from Rattle.syntax.specs.Lookahead use at_word, second_is };
 ghost { from Rattle.syntax.specs.Internal.TypeProductions use after_type_arguments };
@@ -230,6 +231,41 @@ pub(super) fn generic_arguments(parser: &mut Parser<'_>, limit: u32)
     }
 }
 
+fn at_const_argument(parser: &Parser<'_>) -> bool
+    ensures { result ≡ passes at_const_argument parser.now }
+{
+    at_literal(parser)
+        || parser.at(Minus)
+        || at_block(parser)
+        || parser.at(OpenBlockLike)
+        || parser.at(OpenExpression)
+}
+
+fn associated_const(parser: &mut Parser<'_>, start: Mark)
+    requires { IsMark start parser.old }
+    ensures { Extends start (associated_const start.stack_len) (rank 12) parser.old parser.new }
+{
+    if at_literal(parser) {
+        parser.keep();
+        parser.close(start, Form::AssociatedConst);
+    } else if parser.at(Minus) {
+        let value = parser.mark();
+        parser.keep();
+        parser.token(Number);
+        parser.close(value, Form::Unary);
+        parser.close(start, Form::AssociatedConst);
+    } else if at_block(parser) || parser.at(OpenBlockLike) {
+        parser.later(&[Task::BlockLike, Task::Close(start, Form::AssociatedConst)]);
+    } else if parser.eat(OpenExpression) {
+        parser.later(&[
+            Task::Expression,
+            Task::CloseAfter(CloseFragment, start, Form::AssociatedConst),
+        ]);
+    } else {
+        parser.fail(Error::ExpectedExpression);
+    }
+}
+
 pub(super) fn generic_argument(parser: &mut Parser<'_>)
     ensures { Begins generic_argument (rank 5) parser.old parser.new }
 {
@@ -244,7 +280,11 @@ pub(super) fn generic_argument(parser: &mut Parser<'_>)
     } else if parser.at(Identifier) && parser.second_is(Eq) {
         parser.keep();
         parser.skip();
-        parser.later(&[Task::Type, Task::Close(start, Form::AssociatedType)]);
+        if at_const_argument(parser) {
+            associated_const(parser, start);
+        } else {
+            parser.later(&[Task::Type, Task::Close(start, Form::AssociatedType)]);
+        }
     } else if at_block(parser) || parser.at(OpenBlockLike) {
         parser.later(&[Task::BlockLike, Task::Close(start, Form::ConstArgument)]);
     } else if parser.eat(OpenExpression) {
@@ -262,7 +302,11 @@ pub(super) fn after_type_argument(parser: &mut Parser<'_>, start: Mark)
     ensures { Extends start (after_type_argument start.stack_len) (rank 0) parser.old parser.new }
 {
     if parser.eat(Eq) {
-        parser.later(&[Task::Type, Task::Close(start, Form::GenericAssociatedType)]);
+        if at_const_argument(parser) {
+            associated_const(parser, start);
+        } else {
+            parser.later(&[Task::Type, Task::Close(start, Form::GenericAssociatedType)]);
+        }
     } else if parser.eat(Colon) {
         parser.later(&[Task::BoundList, Task::Close(start, Form::AssociatedBound)]);
     }

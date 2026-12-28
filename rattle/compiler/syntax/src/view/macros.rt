@@ -230,7 +230,10 @@ impl Attribute<'_> {
     }
 
     pub fn changes_contracts(self) -> bool {
-        is_contract_attribute(self.name().as_str())
+        match self.name() {
+            Some(name) => is_contract_attribute(name.as_str()),
+            None => false,
+        }
     }
 }
 
@@ -390,9 +393,11 @@ fn has_antt_text(tree: &Tree<'_>) -> bool {
 
 fn changes_contracts(node: AnyNode<'_>, allows_partial: bool) -> bool {
     if let Some(attribute) = node.attribute() {
-        let name = attribute.name();
+        let Some(name) = attribute.name() else {
+            return false;
+        };
         let is_partial = name.as_str() == "partial" && name.origin() == Origin::Source;
-        return attribute.changes_contracts() && !(allows_partial && is_partial);
+        return is_contract_attribute(name.as_str()) && !(allows_partial && is_partial);
     }
     matches!(node.function_body(), Some(body) if has_contract_inside(body))
 }

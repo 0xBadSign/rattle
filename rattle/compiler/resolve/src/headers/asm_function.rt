@@ -37,7 +37,7 @@ pub(super) fn check<'s>(
     }
     for name in ["inline", "lang", "linear", "partial", "test", "unconfined"] {
         if let Some(attribute) = find(entry.item.attributes(), name) {
-            return Err((attribute.name().span(), Error::MisplacedAttribute));
+            return Err((attribute.path().span(), Error::MisplacedAttribute));
         }
     }
 

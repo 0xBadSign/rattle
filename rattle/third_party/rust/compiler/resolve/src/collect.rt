@@ -17,8 +17,8 @@ mod tree;
 
 pub(crate) use self::foreign::{Foreign, check_marks, is_identifier};
 use crate::attributes::{
-    check_ghost_use, check_on_crate, check_on_module, defined_path, find, is_non_exhaustive,
-    refuse_inner, string,
+    check_ghost_use, check_on_crate, check_on_module, defined_path, find, is_named,
+    is_non_exhaustive, refuse_inner, string,
 };
 use crate::collect::nested::Nested;
 use crate::collect::options::{Extension, is_option, written_dialect};
@@ -239,7 +239,7 @@ impl<'a, 's> Collector<'a, 's> {
             self.is_rs || (self.is_expansion && has_file),
         );
         for index in 0..attributes.len() {
-            if !has_paths || attributes.element(index).name().as_str() != "path" {
+            if !has_paths || !is_named(attributes.element(index), "path") {
                 check_on_module(attributes.element(index))?;
             }
         }
@@ -374,10 +374,10 @@ impl<'a, 's> Collector<'a, 's> {
                 );
             }
             ItemKind::Use(import) => return self.collect_import(module.id(), visibility, import),
-            ItemKind::InnerAttribute(attribute) if attribute.name().as_str() == "dialect" => {
+            ItemKind::InnerAttribute(attribute) if is_named(attribute, "dialect") => {
                 return self.set_dialect(module.id(), attribute);
             }
-            ItemKind::InnerAttribute(attribute) if attribute.name().as_str() == "macro_use" => {
+            ItemKind::InnerAttribute(attribute) if is_named(attribute, "macro_use") => {
                 return self.open_macros(module.id(), attribute);
             }
             ItemKind::InnerAttribute(attribute) if module.id() == self.names.root() => {
@@ -570,12 +570,12 @@ impl<'a, 's> Collector<'a, 's> {
     }
 
     fn open_macros(&mut self, module: ItemId, attribute: syntax::Attribute<'s>) -> Outcome<()> {
-        if attribute.value().is_some() || !attribute.arguments().is_empty() {
-            return Err((attribute.name().span(), Error::MalformedAttribute));
+        if attribute.value().is_some() || attribute.has_arguments() {
+            return Err((attribute.path().span(), Error::MalformedAttribute));
         }
         // A body's calls look for its macros only among its own items.
         if matches!(self.names.parent(module), Some(outer) if self.names.is_block(outer)) {
-            return Err((attribute.name().span(), Error::MisplacedAttribute));
+            return Err((attribute.path().span(), Error::MisplacedAttribute));
         }
         self.found.open.push(module);
         Ok(())
@@ -583,7 +583,7 @@ impl<'a, 's> Collector<'a, 's> {
 
     fn set_dialect(&mut self, module: ItemId, attribute: syntax::Attribute<'s>) -> Outcome<()> {
         if self.found.dialects.iter().any(|it| it.0 == module) {
-            return Err((attribute.name().span(), Error::RepeatedDialect));
+            return Err((attribute.path().span(), Error::RepeatedDialect));
         }
         self.found
             .dialects
@@ -673,13 +673,20 @@ fn is_rooted(item: Item<'_>) -> Outcome<bool> {
     let Some(export) = crate::attributes::find_only(item.attributes(), "macro_export")? else {
         return Ok(false);
     };
-    let arguments = export.arguments();
-    let is_rooted = arguments.len() == 1
-        && crate::attributes::is_word(arguments.element(0), "local_inner_macros");
-    if export.value().is_some() || !(is_rooted || arguments.is_empty()) {
-        return Err((export.name().span(), Error::MalformedAttribute));
+    let malformed = (export.path().span(), Error::MalformedAttribute);
+    if export.value().is_some() {
+        return Err(malformed);
     }
-    Ok(is_rooted)
+    match export.arguments() {
+        syntax::AttributeArguments::None => Ok(false),
+        syntax::AttributeArguments::Expressions(arguments) if arguments.is_empty() => Ok(false),
+        syntax::AttributeArguments::Expressions(arguments)
+            if arguments.len() == 1
+                && crate::attributes::is_word(arguments.element(0), "local_inner_macros") => {
+            Ok(true)
+        }
+        _ => Err(malformed),
+    }
 }
 
 pub(crate) fn is_named_main(item: Item<'_>) -> bool {

@@ -3,7 +3,9 @@
 
 //! The items of an `extern` block, which belong to the module around it.
 
-use crate::attributes::{Attributes, check_marks_agree, check_on_item, find, refuse, string};
+use crate::attributes::{
+    Attributes, check_marks_agree, check_on_item, find, is_named, refuse, string,
+};
 use crate::collect::libraries::{self, check_block};
 use crate::collect::{Collector, Declared, Kind, bind, visibility};
 use crate::definitions::Home;
@@ -329,7 +331,7 @@ fn check_only(attributes: Attributes<'_>, mut allowed: Option<&str>, kind: Kind)
         let attribute = attributes.element(index);
         if attribute.is_inner() {
             return refuse(attribute);
-        } else if allowed == Some(attribute.name().as_str()) {
+        } else if allowed.is_some_and(|name| is_named(attribute, name)) {
             allowed = None;
         } else if attribute.changes_contracts() {
             check_on_item(attribute, kind, false)?;
@@ -372,7 +374,7 @@ fn path_in<'s>(attributes: Attributes<'s>, name: &str) -> Outcome<Option<&'s str
         && let Some(attribute) = find(attributes, name)
         && !text.split("::").all(|it| is_identifier(it))
     {
-        return Err((attribute.name().span(), Error::MalformedAttribute));
+        return Err((attribute.path().span(), Error::MalformedAttribute));
     }
     Ok(path)
 }

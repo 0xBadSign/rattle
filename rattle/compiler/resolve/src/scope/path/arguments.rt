@@ -631,6 +631,7 @@ pub(crate) fn next_term<'s>(
             GenericArgument::Lifetime(_) => false,
             GenericArgument::AssociatedType { .. }
             | GenericArgument::GenericAssociatedType { .. }
+            | GenericArgument::AssociatedConst { .. }
             | GenericArgument::AssociatedBound { .. } => !matches!(item.kind(), ItemKind::Trait(_)),
             _ => true,
         };

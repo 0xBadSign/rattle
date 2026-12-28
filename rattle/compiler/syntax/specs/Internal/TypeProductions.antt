@@ -10,8 +10,9 @@ from Rattle.syntax.specs.Internal.Steps use
     nested, node, nothing, optional, optional_token, repeat, skip, skip_byte, token, until, ◌>>◌,
     ◌⇒◌, ◌∣◌
 from Rattle.syntax.specs.Internal.Tests use
-    at_angle_end, at_block, at_bound, at_bound_without_plus, at_input_name, at_literal, at_name,
-    at_path, at_pin, at_plain_path, at_plus_bound, at_turbofish, at_type_arguments
+    at_angle_end, at_block, at_bound, at_bound_without_plus, at_const_argument, at_input_name,
+    at_literal, at_name, at_path, at_pin, at_plain_path, at_plus_bound, at_turbofish,
+    at_type_arguments
 from Rattle.syntax.specs.Lookahead use at, at_byte, at_list_end, holds, non, second_is, ◌and◌, ◌or◌
 from Rattle.syntax.specs.TheConstants use operator-ASSIGNMENT as ASSIGNMENT
 from Rattle.syntax.types use
@@ -112,9 +113,19 @@ bounds = bounds_up_to MAX_FILE_BYTES
 unfoldable pub bound_list : Rule
 bound_list = node Form.List bounds
 
+abbrev pub associated_const : (start : Mark) → Rule
+associated_const start =
+    at_literal ⇒ keep >> close start Form.AssociatedConst
+    ∣ at Minus ⇒ node Form.Unary (keep >> token Number) >> close start Form.AssociatedConst
+    ∣ at_block or at OpenBlockLike ⇒ block_like >> close start Form.AssociatedConst
+    ∣ at OpenExpression
+      ⇒ skip >> expression >> expect CloseFragment >> close start Form.AssociatedConst
+    ∣ fail
+
 abbrev pub after_type_argument : (start : Mark) → Rule
 after_type_argument start =
-    after Eq (ty >> close start Form.GenericAssociatedType)
+    after Eq
+      (at_const_argument ⇒ associated_const start ∣ ty >> close start Form.GenericAssociatedType)
     ∣ after Colon (bound_list >> close start Form.AssociatedBound)
     ∣ nothing
 
@@ -122,7 +133,11 @@ unfoldable pub generic_argument : Rule
 generic_argument =
     at Lifetime or at_literal ⇒ keep
     ∣ at Minus ⇒ node Form.ConstArgument (node Form.Unary (keep >> token Number))
-    ∣ at Identifier and second_is Eq ⇒ node Form.AssociatedType (keep >> skip >> ty)
+    ∣ at Identifier and second_is Eq
+      ⇒ marked λ start.
+        keep
+        >> skip
+        >> (at_const_argument ⇒ associated_const start ∣ ty >> close start Form.AssociatedType)
     ∣ at_block or at OpenBlockLike ⇒ node Form.ConstArgument block_like
     ∣ at OpenExpression ⇒ node Form.ConstArgument (skip >> expression >> expect CloseFragment)
     ∣ marked λ start. ty >> after_type_argument start

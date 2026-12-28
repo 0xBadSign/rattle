@@ -61,6 +61,7 @@ pub data Ast : Sort → Type 0 where
   const_argument : Ast expr → Ast argument
   associated_type : (name : Text) (ty : Ast type) → Ast argument
   generic_associated_type : (left ty : Ast type) → Ast argument
+  associated_const : (left : Ast type) (value : Ast expr) → Ast argument
   associated_bound : (left : Ast type) (bounds : Ast (many bound)) → Ast argument
   -- type
   named_type : Ast path → Ast type
@@ -160,7 +161,8 @@ pub data Ast : Sort → Type 0 where
   as_trait : (ty : Ast type) (trait : Ast (maybe path)) → Ast qualifier
   -- attribute
   attribute_named :
-      (is_inner : Bool) (name : Text) (value : Ast (maybe expr)) (arguments : Ast (many expr))
+      (is_inner : Bool) (path : Ast path) (value : Ast (maybe expr)) (arguments : Ast (many expr))
+      (tokens : Option Input)
       → Ast attribute
   -- generic
   lifetime_parameter :

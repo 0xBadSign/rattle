@@ -108,7 +108,7 @@ pub fn state(
 
     let mark = |name: &str| crate_attribute(source.file(0)?.parsed().file(), name);
     let marks = statements::Marks {
-        is_total: mark("total").is_some_and(|it| it.arguments().is_empty()),
+        is_total: mark("total").is_some_and(|it| !it.has_arguments()),
         derives_are_total: mark("total").is_some(),
         never_panics: mark("never_panics").is_some(),
         is_unconfined: definitions.is_unconfined(),
@@ -559,7 +559,7 @@ pub fn crate_attribute<'a>(
     let items = root.items();
     for index in 0..items.len() {
         if let syntax::ItemKind::InnerAttribute(attribute) = items.element(index).kind()
-            && attribute.name().as_str() == name
+            && matches!(attribute.name(), Some(ident) if ident.as_str() == name)
         {
             return Some(attribute);
         }
@@ -580,10 +580,14 @@ fn start_of_derive(items: ClosedItems<'_>, id: ItemId, written: syntax::Item<'_>
     let (name, attributes) = (owner.trait_of()?.item().name(), written.attributes());
     for index in 0..attributes.len() {
         let attribute = attributes.element(index);
-        let arguments = attribute.arguments();
+        if !matches!(attribute.name(), Some(ident) if ident.as_str() == "derive") {
+            continue;
+        }
+        let syntax::AttributeArguments::Expressions(arguments) = attribute.arguments() else {
+            continue;
+        };
         for position in 0..arguments.len() {
-            if attribute.name().as_str() == "derive"
-                && let syntax::ExprKind::Path(path) = arguments.element(position).kind()
+            if let syntax::ExprKind::Path(path) = arguments.element(position).kind()
                 && ends_in(path, name)
             {
                 return Some(path.span().start());

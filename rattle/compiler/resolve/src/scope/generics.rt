@@ -103,6 +103,7 @@ impl<'a> Scope<'a> {
                     return Err((name.span(), Error::ExpectedType));
                 }
                 GenericArgument::GenericAssociatedType { left, .. }
+                | GenericArgument::AssociatedConst { left, .. }
                 | GenericArgument::AssociatedBound { left, .. } => {
                     return Err((left.span(), Error::ExpectedType));
                 }
