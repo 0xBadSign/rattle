@@ -87,7 +87,7 @@ rpc::form_fn! {
 }
 ```
 
-The page posts to `save_profile::action()` (`/rpc/save_profile`) with an ordinary `<form method="post" enctype="multipart/form-data" data-rpc>`, so it works with no script: the browser posts the form and the server answers `303 See Other` back to the page it came from (the `Referer` path when that page is on this host, else `/`; a body that sets `Location` chooses), or `422` with the body's error as JSON text. With a script, [`form.js`](form.js) `enhance(root)` posts every `data-rpc` form with `fetch` and `Accept: application/json` instead, and the form gets an `rpc-answer` event holding `{ok: …}` or `{err: …}` (or `rpc-error`); `send(action, formData)` does the post alone. From Rust, `save_profile::submit(&transport, &form)` posts the same way and gives the typed result. A browser posts forms across sites without asking first, so a form function refuses with 403, before the body runs, a request whose `Origin` names another host, or whose `Sec-Fetch-Site`, when sent, is neither `same-origin` nor `none`. A form holds at most 1000 fields and files; the server's body limit bounds its size.
+The page posts to `save_profile::action()` (`/rpc/save_profile`) with an ordinary `<form method="post" enctype="multipart/form-data" data-rpc>`, so it works with no script: the browser posts the form and the server answers `303 See Other` back to the page it came from (the `Referer` path when that page is on this host, else `/`; a body that sets `Location` chooses), or `422` with the body's error as JSON text. With a script, [`form.js`](form.js) `enhance(root)` posts every `data-rpc` form with `fetch` and `Accept: application/json` instead, and the form gets an `rpc-answer` event holding `{ok: …}` or `{err: …}` (or `rpc-error`); `send(action, formData)` does the post alone. From Rust, `save_profile::submit(&transport, &form)` posts the same way and gives the typed result. A browser posts forms across sites without asking first, so a form function refuses with 403, before the body runs, a request whose `Origin` names another host, or whose `Sec-Fetch-Site`, when sent, is neither `same-origin` nor `none`. An app that browsers reach over TLS puts `rpc::OverTls` in its `State`: an `http://` origin is then refused too, for forms and sockets. A form holds at most 1000 fields and files; the server's body limit bounds its size.
 
 ## Sockets
 
@@ -167,7 +167,7 @@ let router = rpc::mount_with(router, vec![list::route(), save::route()], state);
 
 ## Limits
 
-Whole numbers must fit in ±2^53 (they travel as JSON numbers); larger ones are refused on both sides. Nesting deeper than the JSON depth limit is refused, a length longer than the input is refused before any allocation, a length that fits reserves nothing (memory grows with the items read, at every level), and a map with one key twice is refused. A function name is used once per router; `mount` panics on a second. The text of a non-200 answer is cut to 200 bytes in `Error::Status`.
+Integers must be within ±(2^53 - 1), since they travel as JSON numbers. The side that reads refuses a larger one; the side that writes rounds it, so send such a number as a `String`. Nesting deeper than the JSON depth limit is refused, a length longer than the input is refused before any allocation, a length that fits reserves nothing (memory grows with the items read, at every level), and a map with one key twice is refused. A function name is used once per router; `mount` panics on a second. The text of a non-200 answer is cut to 200 bytes in `Error::Status`.
 
 ## Tests
 

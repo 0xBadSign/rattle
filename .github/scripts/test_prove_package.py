@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import sys
 import tarfile
 import tempfile
@@ -293,6 +294,45 @@ class Fetch(unittest.TestCase):
         good = hashlib.sha256(data).hexdigest()
         with self.assertRaises(SystemExit):
             self.fetch(data, "sha256:" + good, good)
+
+
+class Outside(unittest.TestCase):
+    """What the fetch unpacks stays in the folder of the package."""
+
+    def fetched(self, members):
+        import io
+        import tarfile
+        import types
+        from unittest import mock
+
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+            for name, link in members:
+                m = tarfile.TarInfo(name)
+                if link is None:
+                    m.size = 1
+                    tar.addfile(m, io.BytesIO(b"x"))
+                else:
+                    m.type, m.linkname = tarfile.SYMTYPE, link
+                    tar.addfile(m)
+        data = raw.getvalue()
+        asset = {"name": pp.ARCHIVES[0], "digest": "sha256:" + hashlib.sha256(data).hexdigest(), "browser_download_url": "https://x/a"}
+        releases = json.dumps([{"tag_name": "v1", "published_at": "2026", "assets": [asset]}]).encode()
+        with tempfile.TemporaryDirectory() as dest, mock.patch.object(pp, "get", lambda *a: releases), \
+                mock.patch.object(pp.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(data)), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                pp.fetch(types.SimpleNamespace(repo="o/r", tag=None, dest=os.path.join(dest, "out")))
+            except (SystemExit, tarfile.FilterError):
+                return False, os.path.exists(os.path.join(dest, "out", "beside"))
+            return True, os.path.exists(os.path.join(dest, "out", "beside"))
+
+    def test_a_member_or_a_link_that_leaves_the_folder_is_refused(self):
+        top = "rattle-x86_64-linux"
+        self.assertEqual(self.fetched([(top + "/a", None)]), (True, False))
+        for members in ([(top + "/../beside", None)], [(top + "/l", "../beside")], [(top + "/a", None), (top + "/l", "/etc")]):
+            with self.subTest(members=members):
+                self.assertEqual(self.fetched(members), (False, False))
 
 
 if __name__ == "__main__":

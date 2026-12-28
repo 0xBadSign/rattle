@@ -123,11 +123,20 @@ class Files(unittest.TestCase):
 
     def test_the_readme_lists_each_function_and_its_block_is_what_run_py_prints_for_that_table(self):
         text = read(HERE / "README.md")
-        rows = re.findall(
-            r"^\| \[`(\w+)`\]\(functions/(\w+)/lib\.rt\) \| [^|\n]+ \| \d+ \| ([^|\n]+) \| ([^|\n]+) \| [^|\n]+ \|$",
-            text, re.M)
-        self.assertEqual([r[0] for r in rows], R.names())
-        self.assertEqual([r[0] for r in rows], [r[1] for r in rows])
+        names = []
+        for section in text.split("\n## "):
+            rows = re.findall(
+                r"^\| \[`(\w+)`\]\(functions/(\w+)/lib\.rt\) \| [^|\n]+ \| \d+ \| ([^|\n]+) \| ([^|\n]+) \| [^|\n]+ \|$",
+                section, re.M)
+            if rows:
+                batch = [r[0] for r in rows]
+                self.assertEqual(batch, [r[1] for r in rows])
+                self.assertEqual(batch, sorted(batch))
+                names.extend(batch)
+                self.check_summary(section, rows)
+        self.assertEqual(sorted(names), R.names())
+
+    def check_summary(self, text, rows):
         read_as = lambda name, plan: R.open_goals(name, plan["status"], "\n".join(map(json.dumps, plan["lines"])).replace("NAME", name), "found 1 error\n")  # noqa: E731
         results = {}
         # A refusal need not suggest values, and a missing invariant is only one reason a proof can fail.
@@ -136,6 +145,7 @@ class Files(unittest.TestCase):
             ("proved", "without values"): (YES, NO),
             ("no invariant", "both unproved"): (LOOP, LOOP),
             ("no measure", "both unproved"): (WHILE, WHILE),
+            ("no proof", "both unproved"): (NO, NO),
         }
         for name, _, outcome, mistake in rows:
             self.assertIn((outcome, mistake), plans, name)

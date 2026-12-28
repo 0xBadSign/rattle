@@ -26,7 +26,7 @@ lists their codes.
   target-list      each name that --target takes, with the default first
   compiler-path    the file that this compiler runs from
   cfg              each condition that holds in a crate's `.rs` files, as `cfg(..)` takes it; it
-                   reads --feature, --no-debug-assertions and --tests as a step does
+                   reads --target, --feature, --no-debug-assertions and --tests as a step does
 
 steps:
   build NAME=ROOT[,DEPENDENCY]...
@@ -62,8 +62,11 @@ steps:
 options:
   --unproved                allow an executable with no verdict; build and link require this
   -g, --debug-info          make build write line tables, which map each function's first
-                            instruction to the line of its `fn`, for addr2line, gdb and perf; the
-                            lines inside a function have none yet, and no segment loads them
+                            instruction to the line of its `fn`, for gdb, addr2line and perf; the
+                            lines inside a function have none yet. With no level it uses
+                            `--baseline` and says so. The baseline generator's code gets tables
+                            to unwind by; other code gets none, so with `-O3` or `--fuel` a
+                            backtrace may stop early. No segment loads them
   --incremental             make build run again for each line of its standard input, redoing only
                             what has changed; it prints `ok` or `failed` after each build
   --watch                   the same, but each time that one of its files changes
@@ -282,6 +285,8 @@ pub struct Arguments<'a> {
     pub watches: bool,
     /// `-g`: line tables for the functions of the crates that build compiles from source.
     pub has_debug_info: bool,
+    /// `-g` with no level chose the baseline generator, whose frames the tables can describe.
+    pub debug_picks_baseline: bool,
     pub is_untracked: bool,
     pub is_sliced: bool,
     pub then_typing: bool,
@@ -356,6 +361,7 @@ impl<'a> Arguments<'a> {
             logic_hashes: None,
             is_incremental: false,
             has_debug_info: false,
+            debug_picks_baseline: false,
             watches: false,
             is_untracked: false,
             is_sliced: false,
@@ -473,6 +479,14 @@ impl<'a> Arguments<'a> {
         }
         arguments.check_unchecked()?;
         arguments.check_incremental()?;
+        if arguments.has_debug_info
+            && arguments.level.is_none()
+            && arguments.fuel.is_none()
+            && matches!(arguments.step, Step::Build)
+        {
+            arguments.level = Some(Level::Baseline);
+            arguments.debug_picks_baseline = true;
+        }
         arguments.check_debug_info()?;
         arguments.check_level()?;
         arguments.check_opt_limits()?;
@@ -863,6 +877,11 @@ impl<'a> Arguments<'a> {
 
     pub fn level(&self) -> Level {
         self.level.unwrap_or(Level::Dev)
+    }
+
+    /// Whether `-g` may build code whose frames no unwind table describes.
+    pub fn debugs_without_frames(&self) -> bool {
+        self.has_debug_info && !matches!(self.level(), Level::Baseline)
     }
 
     /// Whether to tell of each function that a pass gave up on. A default build doesn't, and nor

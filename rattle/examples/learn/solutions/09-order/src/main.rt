@@ -18,7 +18,9 @@ fn order(readings: &mut [u32], low: usize, high: usize)
 #[total]
 fn swap_ends(readings: &mut [u32])
     requires { 2 ≤ length readings.old }
-    ensures { Perm readings.new readings.old }
+    ensures same { Perm readings.new readings.old }
+    ensures first { get_elem? readings.new 0 ≡ get_elem? readings.old (length readings.old - 1) }
+    ensures last { get_elem? readings.new (length readings.old - 1) ≡ get_elem? readings.old 0 }
 {
     let last = readings.len() - 1;
     readings.swap(0, last);

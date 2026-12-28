@@ -184,16 +184,31 @@ def newest(records):
     return best
 
 
+class _Hops(urllib.request.HTTPRedirectHandler):
+    """Asks the client's rule about every address that an answer sends it on to, before it connects."""
+
+    def __init__(self):
+        self.allowed = None
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        downgrade = req.full_url.startswith("https:") and not newurl.startswith("https:")
+        if downgrade or (self.allowed and not self.allowed(newurl)):
+            raise ValueError("redirected to an address that is not allowed: %r" % newurl[:200])
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class Client:
     """One connection at a time, a pause between requests, a name for itself, a limit of bytes, a few tries."""
 
     def __init__(self, pause=1.0, tries=3, timeout=60, opener=None):
         self.pause, self.tries, self.timeout = pause, tries, timeout
         self.last = 0.0
-        self.opener = opener or urllib.request.build_opener()
+        self.hops = _Hops()
+        self.opener = opener or urllib.request.build_opener(self.hops)
         self.requests = 0
 
-    def get(self, url, limit=MOST_BYTES):
+    def get(self, url, limit=MOST_BYTES, allowed=None):
+        self.hops.allowed = allowed
         for attempt in range(self.tries):
             wait = self.last + self.pause - time.monotonic()
             if wait > 0:
@@ -286,7 +301,8 @@ class Source:
             entry["error"] = "address on a host that the index does not list"
         elif not (path.exists() and sha256_of(path) == entry["sha256"]):
             try:
-                path.write_bytes(self.client.get(entry["url"], min(MOST_BYTES, (entry["size"] or MOST_BYTES) + 1)))
+                path.write_bytes(self.client.get(entry["url"], min(MOST_BYTES, (entry["size"] or MOST_BYTES) + 1),
+                                                 allowed=lambda to: host_allowed(to, self.host, self.hosts)))
             except (urllib.error.URLError, ValueError, OSError) as e:
                 entry["error"] = "archive: %s" % e
         return entry

@@ -6,8 +6,10 @@
 """
 import contextlib
 import io
+import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -263,6 +265,25 @@ class Reduce(unittest.TestCase):
         self.assertLessEqual(len(calls), 5)
         self.assertTrue(small)
 
+    def test_a_hung_executable_can_shrink_but_not_into_an_output_difference(self):
+        def limited(cmd, cwd, seconds):
+            if cmd[0] == str(build):
+                Path(cwd, cmd[2]).touch()
+            elif Path(cmd[0]).name == "rattle" + run.EXE:
+                source = Path(cwd, "p.rt").read_text(encoding="utf-8")
+                return ran(None) if "wait();" in source else ran(out=b"another answer")
+            return ran()
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(run, "limited", limited):
+            build = Path(folder, "build.sh").resolve()
+            build.touch()
+            src, out = Path(folder, "p.rs"), Path(folder, "small")
+            src.write_text("fn main() {\n    extra();\n    wait();\n}\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                status = reduce.main(["--rattle", str(build), "--level=-O3", "--file", str(src), "--out", str(out)])
+            self.assertEqual(status, 0)
+            self.assertEqual((out / "p.rs").read_text(), "\nfn main() {\n    wait();\n}\n")
+
     def test_a_generated_program_gets_small_with_a_fake_compiler(self):
         text = generate.generate(6, ["tryops"])
         fault = plant.PLANTS["question_mark_that_does_not_return"][1]
@@ -271,34 +292,150 @@ class Reduce(unittest.TestCase):
         self.assertLess(len(small.splitlines()), len(text.splitlines()) // 3)
 
 
-class Night(unittest.TestCase):
-    TABLE = ("seed {a}: default same; -O3 same\nseed {b}: default same; -O3 {kind}  something\n\n  default  same 8\n  -O3      same 4\n"
-             "  -O3      {kind} {n}\n")
+class ReduceInterpreter(unittest.TestCase):
+    PROGRAM = 'fn main() {\n    println!("1");\n    let spare = 7;\n}\n'
+    OTHER_OUTPUT = ("returned 0", ran(out=b"2\n"))
 
-    def night(self, kind="same", n=0, minutes=0.02, extra=()):
-        calls = []
-        ticks = iter(range(0, 10000, 1))
+    @mock.patch.dict(os.environ, RATTLE_STD="")
+    def attempt(self, present, absent=None, reference=ran(), seed=False):
+        """The interpreter gives different (outcome, result) pairs with and without the print statement."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            build, library, out = root / "build.sh", root / "library MIR", root / "small"
+            build.touch()
+            mir.compiler(build).touch()
+            (root / "std").mkdir()
+            library.mkdir()
+            for name in mir.LIBRARIES:
+                (library / f"{name}.rtm").touch()
+            for name in ("std", "core"):
+                for suffix in ("rti", "rtc"):
+                    (root / "std" / f"{name}.{suffix}").touch()
+            source = root / "input.rt"
+            source.write_text(run.DIALECT + self.PROGRAM, encoding="utf-8")
+            builds = 0
+
+            def limited(command, cwd, seconds):
+                nonlocal builds
+                work = Path(cwd)
+                if command[0] == "rustc":
+                    builds += 1
+                    self.assertEqual(seconds, 11)
+                    text = (work / "p.rs").read_text(encoding="utf-8")
+                    self.assertEqual((work / "p.rt").read_text(encoding="utf-8"), run.DIALECT + text[1:])
+                    return ran() if "fn main()" in text else ran(1)
+                if Path(command[0]).name == "reference" + run.EXE:
+                    self.assertEqual(seconds, 2.5)
+                    return reference
+                self.assertEqual(command[0], str(mir.compiler(build)))
+                if command[1] == "mir":
+                    self.assertEqual(seconds, 11)
+                    text = (work / "p.rt").read_text(encoding="utf-8")
+                    if "println!" in text or absent is not None:
+                        (work / "p.rtm").write_text(text, encoding="utf-8")
+                    return ran()
+                self.assertEqual((command[1], seconds), ("interpret", 2.5))
+                self.assertIn(str(library / "std.rtm"), command)
+                text = (work / "p.rtm").read_text(encoding="utf-8")
+                outcome, result = present if "println!" in text else absent
+                if outcome is not None:
+                    (work / "outcome").write_text(outcome, encoding="utf-8")
+                return result
+
+            args = ["--seed", "6", "--features", "none", "--max-builds", "1"] if seed else ["--file", str(source)]
+            with mock.patch.object(run, "limited", limited), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                status = reduce.main(["--rattle", str(build), "--level=interp", "--std-mir", str(library), "--out", str(out),
+                                      "--build-timeout", "11", "--run-timeout", "2.5", *args])
+            if seed:
+                self.assertEqual(builds, 1)
+            if not out.exists():
+                return status, None
+            small = (out / "p.rs").read_text(encoding="utf-8")
+            self.assertEqual((out / "p.rt").read_text(encoding="utf-8"), run.DIALECT + small[1:])
+            return status, small
+
+    def test_output_difference_does_not_shrink_to_an_exit_or_reuse_a_previous_file(self):
+        for absent in (("exited with status 37", ran()), None, (None, ran(out=b"2\n"))):
+            with self.subTest(absent=absent):
+                self.assertEqual(self.attempt(self.OTHER_OUTPUT, absent), (0, '\nfn main() {\n    println!("1");\n}\n'))
+
+    def test_a_panic_difference_and_an_explicit_exit_cannot_replace_each_other(self):
+        reference = ran(101, err=RUSTC_PANIC)
+        panic = ("aborted: UserAbort", ran(err=RATTLE_PANIC.replace(b":3:", b":4:")))
+        exited = ("exited with status 132", ran(err=RATTLE_PANIC))
+        for present, absent in ((panic, exited), (exited, panic)):
+            self.assertEqual(self.attempt(present, absent, reference), (0, '\nfn main() {\n    println!("1");\n}\n'))
+
+    def test_only_a_real_difference_can_start_or_continue_reduction(self):
+        for result in (("returned 0", ran()), ("returned 0", ran(None)), ("returned 0", ran(1)),
+                       ("ran out of steps", ran()), ("needs a system call that the interpreter doesn't have", ran()),
+                       ("faulted: Overflow", ran())):
+            with self.subTest(result=result):
+                self.assertEqual(self.attempt(result, self.OTHER_OUTPUT), (2, None))
+                self.assertEqual(self.attempt(self.OTHER_OUTPUT, result), (0, '\nfn main() {\n    println!("1");\n}\n'))
+
+    def test_the_first_build_checks_the_requested_seed_and_counts_towards_the_budget(self):
+        self.assertEqual(self.attempt(self.OTHER_OUTPUT, seed=True), (0, "\n" + generate.generate(6, [])))
+
+
+class Night(unittest.TestCase):
+    FIRST = 2000000000
+
+    def setUp(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.out, self.script = folder / "out", folder / "build.sh"
+        self.script.touch()
+
+    def night(self, outcomes=None, chunks=1, extra=(), last_text=None, last_status=None, reduce_status=0):
+        """Use run.py's real arguments, output and status, with outcomes by offset and level. Each chunk takes one second."""
+        calls, now = [], 0
+
+        def run_seed(seed, options, levels):
+            offset = seed - self.FIRST
+            changes = (outcomes or {}).get(offset, {})
+            if "rustc" in changes:
+                levels = ["rustc"]
+            elif options.interp_every and (seed - options.start + options.interp_offset) % options.interp_every == 0:
+                levels.append("interp")
+            results = []
+            for level in levels:
+                kind, _, detail = changes.get(level, "same").partition(" ")
+                results.append((kind, level, detail))
+            if changes:
+                run.keep(options.out, seed, "private original source", ["private report"])
+            return results, False
 
         def runner(command, **kwargs):
+            nonlocal now
             calls.append(command)
-            if "run.py" in command[2]:
-                text = self.TABLE.format(a=int(command[command.index("--start") + 1]), b=int(command[command.index("--start") + 1]) + 1,
-                                         kind=kind, n=n)
-                return subprocess.CompletedProcess(command, 1 if kind != "same" else 0, text, "")
-            Path(command[command.index("--out") + 1]).mkdir(parents=True, exist_ok=True)
-            return subprocess.CompletedProcess(command, 0, "reduced", "")
+            if command[2].endswith("run.py"):
+                now += 1
+                with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                    status = run.main(command[3:])
+                text = stdout.getvalue()
+                if now == chunks:
+                    if last_text:
+                        text = last_text(text)
+                    if last_status is not None:
+                        status = last_status
+                return subprocess.CompletedProcess(command, status, text, "private diagnostic")
+            if not reduce_status:
+                folder = Path(command[command.index("--out") + 1])
+                folder.mkdir()
+                for name in ("p.rs", "p.rt"):
+                    (folder / name).write_text("private reduced source")
+            return subprocess.CompletedProcess(command, reduce_status, "private reduced source", "")
 
-        with tempfile.TemporaryDirectory() as folder:
-            script = Path(folder, "build.sh")
-            script.write_text("")
-            out = Path(folder, "out")
-            Path(out, "found", "seed-2000000001").mkdir(parents=True)
-            Path(out, "found", "seed-2000000001", "p.rs").write_text("fn main() {}\n")
-            said = io.StringIO()
-            with contextlib.redirect_stdout(said):
-                status = night.main(["--rattle", str(script), "--out", str(out), "--first-seed", "2000000000", "--minutes", str(minutes), *extra],
-                                    runner=runner, clock=lambda: next(ticks) * 10.0)
-            return status, said.getvalue(), calls, (out / "summary.md").read_text()
+        args = ["--rattle", str(self.script), "--out", str(self.out), "--first-seed", str(self.FIRST),
+                "--minutes", str((chunks + 1) / 60), *extra]
+        with mock.patch.object(run, "run_seed", run_seed), mock.patch.object(run, "check_package"), contextlib.redirect_stdout(io.StringIO()) as said:
+            status = night.main(args, runner=runner, clock=lambda: now)
+        self.result = json.loads((self.out / "result.json").read_text(encoding="utf-8"))
+        summary = (self.out / "summary.md").read_text(encoding="utf-8")
+        self.assertEqual(status, self.result["status"])
+        for text in ("private original", "private reduced", "private report", "private diagnostic", "private default", "private same"):
+            self.assertNotIn(text, said.getvalue() + summary + json.dumps(self.result))
+        return status, said.getvalue(), calls, summary
 
     def test_the_first_seed_is_printed_and_the_new_seed_follows_from_the_date(self):
         import datetime
@@ -313,38 +450,164 @@ class Night(unittest.TestCase):
         self.assertEqual(error.exception.code, 2)
         self.assertIn("--first-seed must be nonnegative", err.getvalue())
 
+    def test_no_time_for_a_chunk_is_not_a_green_night(self):
+        status, _, calls, summary = self.night(extra=["--minutes", "0"])
+        self.assertEqual((status, calls, self.result["seeds"]), (2, [], 0))
+        self.assertIn("Nothing was compared", summary)
+
     def test_a_night_without_a_difference_is_green_and_counts(self):
-        status, _, calls, summary = self.night(minutes=2)
+        status, _, calls, summary = self.night()
         self.assertEqual(status, 0)
-        self.assertIn("builds compared", summary)
+        self.assertIn("14 builds compared", summary)
         self.assertTrue(all("reduce.py" not in " ".join(c) for c in calls))
 
+    def test_an_incomplete_chunk_after_a_good_one_is_not_counted_or_green(self):
+        def without(level):
+            return lambda t: re.sub(rf"^  {re.escape(level)} +same +\d+\n", "", t.replace(f"; {level} same", ""), flags=re.M)
+
+        for damage in (lambda t: "", lambda t: t.split("\n\n")[0], lambda t: t.rsplit("\n", 2)[0] + "\n",
+                       lambda t: t + t.splitlines()[-1] + "\n", lambda t: t + "  private same 1\n",
+                       lambda t: t.replace("2000000009:", "2000000008:"), lambda t: t.replace("2000000008..", "2000000000.."),
+                       lambda t: t.replace("default same", "default crashed", 1),
+                       lambda t: re.sub(r"default +same +8", "default same 7", t),
+                       lambda t: t.replace("; interp same", "; interp same; interp same", 1),
+                       without("-O3"), without("-O3 --whole-program"), without("interp")):
+            with self.subTest(damage=damage):
+                status, _, _, summary = self.night(chunks=2, extra=["--interp-every", "3"], last_text=damage)
+                self.assertEqual((status, self.result["seeds"], self.result["counts"]["interp same"]), (2, 8, 3))
+                self.assertIn("Missing or inconsistent results from seed 2000000008", summary)
+
+    def test_an_unexplained_command_failure_is_not_green(self):
+        for code in (1, 2, -9):
+            self.assertEqual(self.night(chunks=2, last_status=code)[0], 2)
+
+    def test_rustc_failures_skip_only_the_levels_due_on_those_seeds(self):
+        outcomes = {i: {"rustc": "generator error: private"} for i in (8, 9, 12)}
+        status, _, _, summary = self.night(outcomes, chunks=2, extra=["--interp-every", "3"])
+        self.assertEqual(status, 0)
+        self.assertEqual(self.result["counts"], {"default same": 13, "-O3 same": 6, "-O3 --whole-program same": 2,
+                                                 "interp same": 4, "rustc generator": 3})
+        self.assertIn("21 builds compared", summary)
+        self.assertIn("4 interpreter comparisons", summary)
+
+    def test_a_reference_timeout_is_not_an_ordinary_rustc_refusal(self):
+        outcomes = {0: {"rustc": "slow"}, 1: {"rustc": "generator"}}
+        status, _, _, _ = self.night(outcomes, extra=["--interp-every", "3"])
+        self.assertEqual(status, 2)
+        self.assertEqual(self.result["counts"], {"rustc slow": 1, "rustc generator": 1, "default same": 6,
+                                                 "-O3 same": 3, "-O3 --whole-program same": 1, "interp same": 2})
+        self.assertIn("too long", self.result["problems"][0])
+
+    def test_a_chunk_without_a_compiled_comparison_cannot_borrow_an_earlier_one(self):
+        for changes in ({"rustc": "generator"}, {"default": "refused", "-O3": "refused", "-O3 --whole-program": "refused"}):
+            status, _, _, summary = self.night({i: changes for i in range(8, 16)}, chunks=2, extra=["--interp-every", "3"])
+            self.assertEqual(status, 2)
+            self.assertIn("No compiled comparison in seeds 2000000008..2000000015", summary)
+
+    def test_interpreter_refusals_are_counted_but_not_comparisons(self):
+        refused = {0: {"interp": "refused private"}}
+        extra = ["--interp-every", "17"]
+        status, _, _, summary = self.night(refused, chunks=2, extra=extra)
+        self.assertEqual(status, 2)
+        self.assertIn("No interpreter comparison", summary)
+        self.assertEqual(self.night(refused, chunks=3, extra=extra)[0], 0)
+        self.assertEqual((self.result["counts"]["interp refused"], self.result["counts"]["interp same"]), (1, 1))
+
+    def test_diagnostics_cannot_supply_outcomes_or_reductions(self):
+        message = "refused error: private default crashed; interp differs\nseed 42: default differs\r  default same 77"
+        status, _, calls, _ = self.night({0: {"default": message}})
+        self.assertEqual((status, self.result["differing"], self.result["counts"]["default refused"]), (0, [], 1))
+        self.assertTrue(all(call[2].endswith("run.py") for call in calls))
+        self.assertIn("private default crashed", (self.out / "log.txt").read_text())
+
     def test_a_build_that_was_too_slow_makes_the_night_untrusted_not_green(self):
-        status, _, _, summary = self.night("slow", 1, minutes=2)
+        status, _, _, summary = self.night({0: {"-O3": "slow"}}, chunks=2)
         self.assertEqual(status, 2)
         self.assertIn("slow", summary)
 
-    def test_a_difference_is_red_names_its_seed_and_is_reduced(self):
-        status, _, calls, summary = self.night("differs", 1, minutes=2)
-        self.assertEqual(status, 1)
-        self.assertIn("A difference", summary)
-        self.assertTrue(any("reduce.py" in c[2] for c in calls))
+    def test_a_later_broken_command_does_not_hide_a_difference_or_crash(self):
+        for kind in ("differs", "crashed"):
+            status, _, _, summary = self.night({0: {"-O3 --whole-program": kind}}, chunks=2, last_text=lambda t: "", last_status=2)
+            self.assertEqual((status, self.result["differing"]), (1, [[self.FIRST, "-O3 --whole-program", kind]]))
+            self.assertIn("--whole-program-every", summary)
+            self.assertIn("Incomplete night", summary)
 
-    def test_interpreter_differences_are_kept_and_not_sent_to_the_build_reducer(self):
-        with mock.patch.object(self, "TABLE", self.TABLE.replace("-O3", "interp")):
-            status, _, calls, summary = self.night("differs", 1, minutes=2, extra=["--interp-every", "3", "--std-mir", "lib"])
+    def test_a_compiled_difference_uses_the_build_level_and_not_the_library_mir(self):
+        status, _, calls, summary = self.night({2: {"-O3": "differs"}}, extra=["--interp-every", "3", "--std-mir", "lib"])
         self.assertEqual(status, 1)
-        self.assertIn("2000000001 (interp, differs)", summary)
-        self.assertIn("--interp-every 1 --std-mir DIR", summary)
-        self.assertGreater(len(calls), 1)
-        for i, call in enumerate(calls):
-            self.assertTrue(call[2].endswith("run.py"))
-            for arg, expected in (("--interp-every", "3"), ("--std-mir", "lib"), ("--interp-offset", str(i * night.CHUNK))):
+        self.assertIn("2000000002 (-O3, differs)", summary)
+        reductions = [call for call in calls if call[2].endswith("reduce.py")]
+        self.assertIn("--level=-O3", reductions[0])
+        self.assertNotIn("--std-mir", reductions[0])
+
+    def test_windows_replay_keeps_paths_literal(self):
+        path = r"C:\library&MIR\%TEMP%\Pat's kit"
+        with mock.patch.object(sys, "platform", "win32"):
+            _, said, _, summary = self.night({0: {"interp": "differs"}}, extra=["--interp-every", "1", "--std-mir", path])
+        for text in (said, summary):
+            self.assertIn("in PowerShell:", text)
+            self.assertIn(r"'C:\library&MIR\%TEMP%\Pat''s kit'", text)
+
+    def test_interpreter_differences_are_reduced_privately_with_replay_commands(self):
+        extra = ["--interp-every", "3", "--std-mir", "library MIR", "--build-timeout", "11", "--run-timeout", "2.5",
+                 "--reduce-minutes", "1.5"]
+        offsets = [0, 9, 18, 24]
+        outcomes = {i: {"default": "crashed", "interp": "differs"} for i in offsets}
+        status, said, calls, summary = self.night(outcomes, chunks=4, extra=extra)
+        self.assertEqual(status, 1)
+        self.assertIn("2000000000 (interp, differs)", summary)
+        self.assertIn("'--interp-every' '1' '--std-mir'" if os.name == "nt" else "--interp-every 1 --std-mir", summary)
+        self.assertNotIn("private reduced source", said + summary)
+        runs = [call for call in calls if call[2].endswith("run.py")]
+        reductions = [call for call in calls if call[2].endswith("reduce.py")]
+        self.assertGreater(len(runs), 3)
+        self.assertEqual(len(reductions), 3)
+        for call in calls:
+            for arg, expected in (("--std-mir", "library MIR"), ("--build-timeout", 11), ("--run-timeout", 2.5)):
+                value = call[call.index(arg) + 1]
+                self.assertEqual(value if arg == "--std-mir" else float(value), expected)
+        for i, call in enumerate(runs):
+            for arg, expected in (("--o3-every", "2"), ("--whole-program-every", "4"), ("--interp-every", "3"),
+                                  ("--interp-offset", str(i * night.CHUNK))):
                 self.assertEqual(call[call.index(arg) + 1], expected)
+        for i, call in enumerate(reductions):
+            seed = self.FIRST + offsets[i]
+            folder = Path(runs[i][runs[i].index("--out") + 1], f"seed-{seed}")
+            self.assertEqual(Path(call[call.index("--file") + 1]), folder / "p.rs")
+            self.assertEqual(Path(call[call.index("--out") + 1]), folder / "reduced")
+            self.assertIn("--level=interp", call)
+            self.assertEqual(call[call.index("--max-minutes") + 1], "1.5")
+        if os.name != "nt":
+            self.assertEqual([shlex.split(line) for line in re.findall(r"^- `(.+)`$", summary, re.M)], reductions)
 
-    def test_the_night_keeps_its_programs_on_the_machine_and_the_levels_are_three(self):
-        source = (HERE / "night.py").read_text(encoding="utf-8")
-        self.assertIn('"--o3-every", "2", "--whole-program-every", "4"', source)
+    def test_interpreter_crashes_are_red_but_not_reduced(self):
+        status, _, calls, summary = self.night({1: {"interp": "crashed"}}, extra=["--interp-every", "1"])
+        self.assertEqual(status, 1)
+        self.assertIn("2000000001 (interp, crashed)", summary)
+        self.assertTrue(all(call[2].endswith("run.py") for call in calls))
+
+    def test_retry_keeps_the_log_of_an_incomplete_night(self):
+        status, _, _, _ = self.night(last_text=lambda _: "earlier failure\n", last_status=2)
+        self.assertEqual(status, 2)
+        self.assertEqual(self.night()[0], 0)
+        log = (self.out / "log.txt").read_text(encoding="utf-8")
+        self.assertLess(log.index("earlier failure"), log.index(f"seed {self.FIRST}: default same"))
+
+    def test_repeating_a_seed_cannot_report_or_replay_an_old_reduction(self):
+        outcomes = {0: {"default": "differs"}}
+        self.night(outcomes)
+        self.assertEqual(self.result["reduced"], [self.FIRST])
+        old = self.out / self.result["found"] / f"seed-{self.FIRST}"
+        status, said, calls, summary = self.night(outcomes, reduce_status=2)
+        self.assertEqual((status, self.result["reduced"]), (1, []))
+        current = self.out / self.result["found"] / f"seed-{self.FIRST}"
+        self.assertTrue((old / "reduced" / "p.rt").is_file())
+        self.assertFalse((current / "reduced").exists())
+        self.assertTrue((current / "reduce.txt").is_file())
+        self.assertIn("Reduced seeds: none", summary)
+        self.assertIn(str(current), summary)
+        self.assertNotIn(str(old), said + summary)
+        self.assertEqual(Path(calls[-1][calls[-1].index("--file") + 1]), current / "p.rs")
 
 
 # A small stand-in for the Rattle compiler: it takes the arguments that a build script takes (`p.rt OUT [flags]`), builds the program
@@ -417,6 +680,16 @@ class Difference(unittest.TestCase):
         self.assertIn("line 2", run.difference(ran(out=b"1\n2\n"), ran(out=b"1\n3\n")))
         self.assertIn("(ended)", run.difference(ran(out=b"1\n2\n"), ran(out=b"1\n")))
 
+    def test_a_difference_only_in_the_line_endings_names_a_byte_and_not_an_absent_line(self):
+        for reference, got, byte in ((b"1\n2\n", b"1\n2", 4), (b"1\r\n2\r\n", b"1\n2\n", 2)):
+            with self.subTest(reference=reference, got=got):
+                found = run.difference(ran(out=reference), ran(out=got))
+                self.assertIsNotNone(found, "a differing output is a difference")
+                self.assertNotIn("(ended)", found)
+                self.assertIn("line endings differ", found)
+                self.assertIn(f"differ at byte {byte}:", found)
+                self.assertEqual(reduce.kind_of(found), "output")
+
     def test_another_exit_status(self):
         self.assertIn("exit status", run.difference(ran(), ran(run.RATTLE_PANIC[0])))
 
@@ -469,6 +742,16 @@ class Difference(unittest.TestCase):
 
 
 class Interpreter(unittest.TestCase):
+    def test_library_mir_shares_one_deadline_across_compiler_calls(self):
+        with tempfile.TemporaryDirectory() as folder:
+            argv = ["mir.py", "--rattle", "build.sh", "--sources", folder, "--out", str(Path(folder, "mir")), "--timeout", "10"]
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(mir.time, "monotonic", side_effect=[0, 1, 8]), \
+                    mock.patch.object(subprocess, "run", side_effect=[None, subprocess.TimeoutExpired("rattle", 2)]) as compiler:
+                with self.assertRaises(SystemExit) as stopped:
+                    mir.main()
+                self.assertEqual(stopped.exception.code, 124)
+                self.assertEqual([call.kwargs["timeout"] for call in compiler.call_args_list], [9, 2])
+
     def check(self, outcome, expected, reference=ran(), interpreted=ran(), lowered=ran()):
         with tempfile.TemporaryDirectory() as work:
             options = mock.Mock(rattle=Path(work, "build.sh"), std_mir=Path(work), build_timeout=60, run_timeout=5)
@@ -502,6 +785,19 @@ class Interpreter(unittest.TestCase):
         self.check("exited with status 132", "differs", reference, ran(err=RATTLE_PANIC))
         self.check("aborted: StackOverflow", "crashed", reference, ran(err=RATTLE_PANIC))
 
+    def test_preview_4_reports_the_program_stopping_twice(self):
+        reference = ran(101, err=RUSTC_PANIC)
+        stopped = b"error: the program was stopped, since it "
+        panic = RATTLE_PANIC + stopped + b"aborted: UserAbort\n"
+        self.check("aborted: UserAbort\n  thread 0, in main", "same", reference, ran(1, err=panic))
+        self.check("aborted: UserAbort", "differs", reference, ran(1, err=panic.replace(b":3:", b":4:")))
+        for outcome, kind in (("ran out of steps", "slow"), ("needs a system call that the interpreter doesn't have", "refused")):
+            self.check(outcome, kind, interpreted=ran(1, err=stopped + outcome.encode() + b"\n"))
+        for outcome in (None, "returned 0", "ran out of steps", "aborted: OutOfMemory"):
+            self.check(outcome, "crashed", reference, ran(1, err=panic))
+        self.check("aborted: UserAbort", "crashed", reference, ran(1, err=RATTLE_PANIC))
+        self.check("aborted: UserAbort", "crashed", reference, ran(2, err=panic))
+
     def test_refusals_failures_and_limits(self):
         self.check(None, "refused", lowered=ran(1, err=b"error: not supported"))
         self.check(None, "crashed", lowered=ran(1, err=b"internal compiler error"))
@@ -514,15 +810,27 @@ class Interpreter(unittest.TestCase):
             self.check(outcome, "crashed")
 
     def test_a_missing_library_cannot_silently_disable_comparisons(self):
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
-            run.parse(["--rattle", str(Path(__file__)), "--interp-every", "1"])
-        self.assertEqual(error.exception.code, 2)
+        # A package with all that interpretation needs except one library's MIR, so that nothing else can be missing.
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ):
+            os.environ.pop("RATTLE_STD", None)
+            build = Path(tmp) / "build.sh"
+            std = mir.standard_library(build)
+            std.mkdir()
+            files = [std / f"{name}.{ext}" for name in ("core", "std") for ext in ("rti", "rtc")]
+            files += [std / f"{name}.rtm" for name in mir.LIBRARIES if name != "alloc"]
+            for path in (build, mir.compiler(build), *files):
+                path.touch()
+            for entry, args in ((run.parse, ["--interp-every", "1"]), (reduce.main, ["--level=interp", "--seed", "6"])):
+                with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as error:
+                    entry(["--rattle", str(build), *args])
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("alloc.rtm", err.getvalue())
 
 
 class Run(unittest.TestCase):
     """main(), with a fake in place of both compilers and of the programs."""
 
-    def campaign(self, rattle_build=ran(), rattle_run=ran(), rustc_build=ran(), extra=()):
+    def campaign(self, rattle_build=ran(), rattle_run=ran(), rustc_build=ran(), extra=(), reference=ran()):
         def limited(command, cwd, seconds):
             name = Path(command[0]).name
             if name == "rustc":
@@ -531,7 +839,7 @@ class Run(unittest.TestCase):
                 if rattle_build.status == 0:
                     Path(cwd, command[2]).write_bytes(b"")
                 return rattle_build
-            return ran() if name.startswith("reference") else rattle_run
+            return reference if name.startswith("reference") else rattle_run
 
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(run, "limited", limited):
             script = Path(folder, "build.sh")
@@ -580,10 +888,27 @@ class Run(unittest.TestCase):
         self.assertNotIn("differs", said)
         self.assertEqual(len(kept), 6)
 
+    def test_a_build_timeout_is_slow_but_a_hung_native_program_differs(self):
+        status, said, _ = self.campaign(rattle_build=ran(None))
+        self.assertEqual(status, 2)
+        self.assertIn("default slow", said)
+        status, said, _ = self.campaign(rattle_run=ran(None))
+        self.assertEqual(status, 1)
+        self.assertIn("default differs", said)
+
     def test_a_compiler_crash(self):
         status, said, _ = self.campaign(rattle_build=ran(139, b"", b""))
         self.assertEqual(status, 1)
         self.assertIn("crashed", said)
+
+    def test_rustc_and_reference_timeouts_count_as_slow(self):
+        for side in ("rustc_build", "reference"):
+            with self.subTest(side=side):
+                status, said, kept = self.campaign(**{side: ran(None)})
+                self.assertEqual(status, 2)
+                self.assertRegex(said, r"rustc +slow +2\b")
+                self.assertNotIn("generator", said)
+                self.assertIn("seed-0/report.txt", kept)
 
     def test_rustc_refusing_is_a_fault_of_the_generator(self):
         status, said, _ = self.campaign(rustc_build=ran(1, b"", b"error: bad\n"))

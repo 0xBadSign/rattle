@@ -170,16 +170,32 @@ Use its target (the frame save, before ASLR), which varies with the build.
 ```sh
 # From arm64-model, substituting your call target for this example.
 python3 -I oracle/map_errno.py ./app 0x10000c7dc
-python3 -I oracle/test_functions.py TestMapErrno
+python3 -I oracle/test_functions.py TestMapErrno TestCappedWrite
 ```
 
-The reader checks the two X27-relative calls against the import slots for
+The reader accepts two byte-table layouts. The original stub has 51 words.
+The 55-word stub adds four instructions to cap the count in X2 at `0x7ffff000`.
+A stub with a halfword table will fail this check.
+
+It checks the two X27-relative calls against the import slots for
 `_write` and `___error` reported by `xcrun dyld_info -fixups`. It checks the
 instructions around the table and all 108 bytes from `map_errno` in the
-Mac backend's `runtime.rt`. For example, byte 60 is 110. The unsigned
+Mac backend's [`runtime.rt`](https://github.com/rattle-foundation/rattle/blob/1940ed03f991212b02ed3c80e7adab3115756113/rattle/compiler/backend/arm64/src/runtime.rt#L55-L92).
+For example, byte 60 is 110. The unsigned
 branch after `cmp x0, #107` skips the load for 108, so the following
 instruction cannot supply an extra byte. The stub negates the result.
 
 This checks one linked stub at the supplied address. It neither runs the
 load in the model nor checks what libSystem returns. The portable tests use
 a captured stub in a small synthetic Mach-O layout.
+
+## The top byte of an address
+
+`tag_probe.c` is the test that settles whether the processor, under this operating system, ignores the top byte
+of an address (the model does not drop it yet; see `../README.md`). It does a load, a store, a `BR` and a `RET`
+through an address with the tag `0x2A` in bits 63 to 56 and prints `PROBE <what> ignored` or `PROBE <what>
+FAULT signal N at ADDRESS`, then a verdict. On `ubuntu-24.04-arm` it has to say `all-ignored`. What `macos-15`
+says decides: `all-ignored` puts the same rule in the model for both systems; `none-ignored` puts it in for Linux
+only, behind a setting of the state; `mixed` needs one setting for data and one for code. When the rule goes in,
+the five rows with `tagged` in their identifier return to `test/hardware/cases.tsv`, and `inputs.py` makes tagged
+bases again. `.github/workflows/arm64-oracle.yml` runs the probe on both runners and prints its lines.
