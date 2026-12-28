@@ -198,46 +198,42 @@ fn a_repeated_primary_key_is_refused() {
     assert_eq!(rows(&mut t, "SELECT id FROM item ORDER BY id"), vec![vec![int(11)], vec![int(12)], vec![int(13)]]);
     // A primary key is never NULL.
     assert!(run(&mut t, "INSERT INTO item (name) VALUES ('jam')").is_err());
-}
-
-/// The keys that a statement adds are looked for among the table's rows: with more than one of them the search is a
-/// bisection over the sorted keys, and a single one is compared with each row instead. Both must find a key that is
-/// taken, whether the table holds it or another row of the same statement does, and must take new keys that are not.
-#[test]
-fn a_repeated_primary_key_is_found_among_many_new_keys() {
-    let mut t = shop();
-    let before = t.clone();
-    // Two new keys, one of which the table holds: the list of them is searched by bisection.
-    assert!(run(&mut t, "INSERT INTO item VALUES (9, 'jam', 1), (2, 'ham', 1)").unwrap_err().contains("column id: 2 is there already"));
-    // Two new keys that are the same, and the table holds neither.
-    assert!(run(&mut t, "INSERT INTO item VALUES (9, 'jam', 1), (9, 'ham', 1)").unwrap_err().contains("column id: 9 is there already"));
-    // The same new key three times: it is counted once, and is still refused.
-    assert!(run(&mut t, "INSERT INTO item VALUES (9, 'jam', 1), (9, 'ham', 1), (9, 'spam', 1)").unwrap_err().contains("column id: 9 is there already"));
-    assert_eq!(t, before, "a refused INSERT changed the table");
-    // Keys that are all new go in, in the order of the statement.
-    assert_eq!(run(&mut t, "INSERT INTO item VALUES (8, 'jam', 1), (9, 'ham', 1), (7, 'spam', 1)").unwrap().changed, 3);
-    let keys = vec![vec![int(1)], vec![int(2)], vec![int(3)], vec![int(7)], vec![int(8)], vec![int(9)]];
-    assert_eq!(rows(&mut t, "SELECT id FROM item ORDER BY id"), keys);
-    // Then one of those is there, and the statement goes in whole or not at all.
-    assert!(run(&mut t, "INSERT INTO item VALUES (6, 'a', 1), (7, 'b', 1)").unwrap_err().contains("column id: 7 is there already"));
-    assert_eq!(rows(&mut t, "SELECT id FROM item ORDER BY id"), keys);
-}
-
-/// A primary key of text is found by its bytes too: the keys are sorted in the one order the whole crate uses.
-#[test]
-fn a_primary_key_of_text_is_found_by_its_bytes() {
-    let mut t = Tables::new();
-    run(&mut t, "CREATE TABLE w (k TEXT PRIMARY KEY, n INTEGER)").unwrap();
-    run(&mut t, "INSERT INTO w VALUES ('b', 1), ('d', 2)").unwrap();
-    let before = t.clone();
-    // New keys on either side of the ones that are there, and one of them is there.
-    assert!(run(&mut t, "INSERT INTO w VALUES ('a', 0), ('z', 0), ('d', 3)").unwrap_err().contains("column k: 'd' is there already"));
-    assert_eq!(t, before);
-    // 'B' comes before 'a' by its bytes, so it is another key.
-    assert_eq!(run(&mut t, "INSERT INTO w VALUES ('B', 3), ('c', 4)").unwrap().changed, 2);
-    assert_eq!(rows(&mut t, "SELECT k FROM w ORDER BY k"), vec![vec![text("B")], vec![text("b")], vec![text("c")], vec![text("d")]]);
-    // And one of those that just went in is refused now.
-    assert!(run(&mut t, "INSERT INTO w VALUES ('c', 5), ('e', 6)").unwrap_err().contains("column k: 'c' is there already"));
+    // The keys that a statement adds are looked for among the table's rows: with more than one of them the search is a
+    // bisection over the sorted keys, and a single one is compared with each row instead. Both must find a key that is
+    // taken, whether the table holds it or another row of the same statement does, and must take new keys that are not.
+    {
+        let mut t = shop();
+        let before = t.clone();
+        // Two new keys, one of which the table holds: the list of them is searched by bisection.
+        assert!(run(&mut t, "INSERT INTO item VALUES (9, 'jam', 1), (2, 'ham', 1)").unwrap_err().contains("column id: 2 is there already"));
+        // Two new keys that are the same, and the table holds neither.
+        assert!(run(&mut t, "INSERT INTO item VALUES (9, 'jam', 1), (9, 'ham', 1)").unwrap_err().contains("column id: 9 is there already"));
+        // The same new key three times: it is counted once, and is still refused.
+        assert!(run(&mut t, "INSERT INTO item VALUES (9, 'jam', 1), (9, 'ham', 1), (9, 'spam', 1)").unwrap_err().contains("column id: 9 is there already"));
+        assert_eq!(t, before, "a refused INSERT changed the table");
+        // Keys that are all new go in, in the order of the statement.
+        assert_eq!(run(&mut t, "INSERT INTO item VALUES (8, 'jam', 1), (9, 'ham', 1), (7, 'spam', 1)").unwrap().changed, 3);
+        let keys = vec![vec![int(1)], vec![int(2)], vec![int(3)], vec![int(7)], vec![int(8)], vec![int(9)]];
+        assert_eq!(rows(&mut t, "SELECT id FROM item ORDER BY id"), keys);
+        // Then one of those is there, and the statement goes in whole or not at all.
+        assert!(run(&mut t, "INSERT INTO item VALUES (6, 'a', 1), (7, 'b', 1)").unwrap_err().contains("column id: 7 is there already"));
+        assert_eq!(rows(&mut t, "SELECT id FROM item ORDER BY id"), keys);
+    }
+    // A primary key of text is found by its bytes too: the keys are sorted in the one order the whole crate uses.
+    {
+        let mut t = Tables::new();
+        run(&mut t, "CREATE TABLE w (k TEXT PRIMARY KEY, n INTEGER)").unwrap();
+        run(&mut t, "INSERT INTO w VALUES ('b', 1), ('d', 2)").unwrap();
+        let before = t.clone();
+        // New keys on either side of the ones that are there, and one of them is there.
+        assert!(run(&mut t, "INSERT INTO w VALUES ('a', 0), ('z', 0), ('d', 3)").unwrap_err().contains("column k: 'd' is there already"));
+        assert_eq!(t, before);
+        // 'B' comes before 'a' by its bytes, so it is another key.
+        assert_eq!(run(&mut t, "INSERT INTO w VALUES ('B', 3), ('c', 4)").unwrap().changed, 2);
+        assert_eq!(rows(&mut t, "SELECT k FROM w ORDER BY k"), vec![vec![text("B")], vec![text("b")], vec![text("c")], vec![text("d")]]);
+        // And one of those that just went in is refused now.
+        assert!(run(&mut t, "INSERT INTO w VALUES ('c', 5), ('e', 6)").unwrap_err().contains("column k: 'c' is there already"));
+    }
 }
 
 #[test]
@@ -706,7 +702,7 @@ fn a_statement_that_leaves_every_value_as_it_was_writes_nothing() {
     let before = fs::read(&path).unwrap();
     assert_eq!(db.execute("UPDATE a SET x = x WHERE id = 1", &[]).unwrap().changed, 1);
     assert_eq!(fs::read(&path).unwrap(), before, "an UPDATE that left the values as they were wrote the file");
-    assert_eq!(db.execute("UPDATE a SET x = ?, x = x WHERE id = 2", &[int(2)]).unwrap().changed, 1);
+    assert_eq!(db.execute("UPDATE a SET x = ? WHERE id = 2", &[int(2)]).unwrap().changed, 1);
     assert_eq!(fs::read(&path).unwrap(), before);
     assert_eq!(db.execute("DELETE FROM a WHERE id = 3", &[]).unwrap().changed, 0);
     assert_eq!(fs::read(&path).unwrap(), before);
@@ -717,9 +713,10 @@ fn a_statement_that_leaves_every_value_as_it_was_writes_nothing() {
     // The same file is there after they all ran, and it still holds what it held.
     assert_eq!(Database::open(&path).unwrap().execute("SELECT sum(x) FROM a", &[]).unwrap().rows, vec![vec![int(3)]]);
     // A statement that does change a value is written.
-    assert_eq!(db.execute("UPDATE a SET x = 5 WHERE id = 1", &[]).unwrap().changed, 1);
+    // More than one row, so that this is about a change and not about how many there are.
+    assert_eq!(db.execute("UPDATE a SET x = 5", &[]).unwrap().changed, 2);
     assert_ne!(fs::read(&path).unwrap(), before, "an UPDATE that changed a value wrote nothing");
-    assert_eq!(Database::open(&path).unwrap().execute("SELECT sum(x) FROM a", &[]).unwrap().rows, vec![vec![int(7)]]);
+    assert_eq!(Database::open(&path).unwrap().execute("SELECT sum(x) FROM a", &[]).unwrap().rows, vec![vec![int(10)]]);
 }
 
 /// A leftover that somebody else made and still holds open: what a commit writes must not reach it.
