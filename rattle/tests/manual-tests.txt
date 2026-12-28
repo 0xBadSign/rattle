@@ -20,6 +20,9 @@
 //tests/config:large_data_test | stack sizes under ulimit, not cached | run
 //tests/debug_info:gdb_planted_test | drives gdb, needs it on the machine, runs only when named | run
 //tests/debug_info:gdb_test | drives gdb, needs it on the machine, runs only when named | run
+//tests/dialect/at_lookup:at_lookup.baseline_test | records a lookup gotcha where Rattle differs from rustc (#22), fails until the behavior matches | red
+//tests/dialect/at_lookup:at_lookup_interpreter_test | records a lookup gotcha where Rattle differs from rustc (#22), fails until the behavior matches | red
+//tests/dialect/at_lookup:at_lookup_test | records a lookup gotcha where Rattle differs from rustc (#22), fails until the behavior matches | red
 //tests/dialect/box_as_ref_lookup:box_as_ref_lookup.baseline_test | records a lookup gotcha where Rattle differs from rustc (#22), fails until the behavior matches | red
 //tests/dialect/box_as_ref_lookup:box_as_ref_lookup_interpreter_test | records a lookup gotcha where Rattle differs from rustc (#22), fails until the behavior matches | red
 //tests/dialect/box_as_ref_lookup:box_as_ref_lookup_test | records a lookup gotcha where Rattle differs from rustc (#22), fails until the behavior matches | red
