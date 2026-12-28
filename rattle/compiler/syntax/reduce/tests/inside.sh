@@ -14,6 +14,13 @@ grep -A 1 'fn as_ref' "$file" | grep -q '&self.count\|todo!()' || exit 1
 # The shop is part of the fault, with its size.
 has 'label: u32' && has 'fn new(size: u32)' && has 'Shop::new(5).label' && has 'Shop { label' || exit 1
 has 'let label = .*size' || has 'Shop { label: .*size' || exit 1
+# `grow` is called by its path, and the macro drops an item that does not parse.
+has 'discard!({ fn hidden() { let = ; } })' && has 'fn grow(&self, by: u32' && has 'Shop::grow(&.*, 7' || exit 1
+if has 'unused'; then
+  has 'Shop::grow(&.*, 7, 8' || exit 1
+else
+  ! has 'Shop::grow(&.*, 7, 8' || exit 1
+fi
 for name in note price order this total; do
   [ "$(uses "$name")" != 1 ] || exit 1
 done

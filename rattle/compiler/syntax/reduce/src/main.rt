@@ -181,9 +181,15 @@ fn walk(root: AnyNode<'_>, base: usize, text: &str, nesting: usize, found: &mut 
         if let Some(names) = &mut found.names {
             finer::node(node, &parts, base, text, names, &mut found.edits);
             if form == Form::Macro {
-                for (at, piece) in finer::arguments(node, base, text) {
-                    if !walk(piece.root(), at, text, nesting + 1, found) {
-                        return false;
+                for (at, to) in finer::arguments(node, base, text) {
+                    let written = Input::source(&text[at..to]);
+                    let Ok(piece) = syntax::parse_piece(Nonterminal::Expression, written) else {
+                        continue;
+                    };
+                    // The macro may drop an item whose body does not parse. Such an argument stays as it is.
+                    let mut coarse = Found { edits: Vec::new(), names: None };
+                    if walk(piece.root(), at, text, nesting + 1, &mut coarse) {
+                        walk(piece.root(), at, text, nesting + 1, found);
                     }
                 }
             }

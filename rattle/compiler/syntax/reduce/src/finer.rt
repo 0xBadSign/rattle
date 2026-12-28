@@ -26,6 +26,10 @@ pub struct Names {
     /// By function and position, without `self`. A function in an impl is here twice, as `name` and as
     /// `Type::name`, since each type may have its own `new`.
     parameters: BTreeMap<(String, usize), Vec<(usize, usize)>>,
+    /// The arguments of each call by a path, as in `S::name(s, 1)`, where the first may stand for `self`.
+    path_arguments: BTreeMap<String, Vec<Vec<(usize, usize)>>>,
+    /// The functions that take `self`.
+    methods: BTreeSet<String>,
     functions: BTreeMap<String, Vec<Function>>,
     calls: BTreeMap<String, Vec<Call>>,
     variables: Vec<Variable>,
@@ -59,7 +63,7 @@ struct Call {
 impl Names {
     /// The changes that remove a name everywhere at once, or put a function or a value in the place of its
     /// only use.
-    pub fn edits(self, found: &mut Vec<Edit>) {
+    pub fn edits(mut self, found: &mut Vec<Edit>) {
         for (name, functions) in &self.functions {
             if let [function] = &functions[..]
                 && let Some([call]) = self.calls.get(name).map(|calls| &calls[..])
@@ -76,6 +80,14 @@ impl Names {
                 (statement.0, statement.1, String::new()),
                 (used_at, used_at + name.len(), with),
             ]));
+        }
+        for (name, calls) in self.path_arguments {
+            let skipped = if self.methods.contains(&name) { 1 } else { 0 };
+            for call in calls {
+                for (index, place) in call.into_iter().skip(skipped).enumerate() {
+                    self.parameters.entry((name.clone(), index)).or_default().push(place);
+                }
+            }
         }
         for places in self.fields.into_values().chain(self.parameters.into_values()) {
             found.push(Edit::new(places.into_iter().map(|(start, end)| (start, end, String::new())).collect()));
@@ -141,6 +153,7 @@ impl Names {
         {
             receiver = written(first);
             parameters.remove(0);
+            self.methods.insert(name.clone());
         }
         self.add_list(&name, &parameters, base, text);
         if parts[7].form() == Form::Absent {
@@ -165,7 +178,16 @@ impl Names {
         base: usize,
         text: &str,
     ) {
-        self.add_list(name, list, base, text);
+        if receiver.is_some() {
+            self.add_list(name, list, base, text);
+        } else {
+            let mut places = Vec::new();
+            for argument in list {
+                let (start, end) = range(*argument, base);
+                places.push((start, with_comma(end, text)));
+            }
+            self.path_arguments.entry(name.to_string()).or_default().push(places);
+        }
         let mut arguments = Vec::new();
         for argument in list {
             let (start, end) = range(*argument, base);
@@ -367,9 +389,9 @@ fn words(text: &str, word: &str) -> Vec<usize> {
     found
 }
 
-/// The arguments of a macro that are expressions with commas between them, as those of `println!` are,
-/// each with where it starts in `text`. It is empty for any other macro.
-pub fn arguments<'t>(call: AnyNode<'_>, base: usize, text: &'t str) -> Vec<(usize, syntax::Piece<'t>)> {
+/// Where the arguments of a macro are, if they are expressions with commas between them, as those of
+/// `println!` are. It is empty for any other macro.
+pub fn arguments(call: AnyNode<'_>, base: usize, text: &str) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
     let Some(last) = elements(call).last().copied() else {
         return found;
@@ -389,7 +411,7 @@ pub fn arguments<'t>(call: AnyNode<'_>, base: usize, text: &'t str) -> Vec<(usiz
             return Vec::new();
         };
         let next = at + piece.end() as usize;
-        found.push((at, piece));
+        found.push((at, next));
         let rest = text[next..end].trim_start();
         if rest.is_empty() {
             return found;
