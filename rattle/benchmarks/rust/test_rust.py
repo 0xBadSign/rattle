@@ -66,6 +66,10 @@ class Inputs(unittest.TestCase):
             invoices = list(struct.iter_unpack("<III", (Path(tmp) / "invoice_sort.in").read_bytes()))
             self.assertEqual(len(invoices), 5)
             self.assertTrue(all(c < 2000 and d < 90 and 1 <= v <= 500_000 for c, d, v in invoices))
+            trace = (Path(tmp) / "radix_sort.in").read_bytes()
+            self.assertEqual(len(trace), 80)
+            for a, b, c, _ in struct.iter_unpack("BBBB", trace):
+                self.assertEqual((b, c), (a ^ 85, a ^ 170))
 
 
 class Pinning(unittest.TestCase):

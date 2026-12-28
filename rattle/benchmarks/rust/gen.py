@@ -123,3 +123,9 @@ r = random.Random(16)
 with open(os.path.join(out, "invoice_sort.in"), "wb") as f:
     for _ in range(S(500_000)):
         f.write(struct.pack("<III", r.randrange(2000), r.randrange(90), r.randrange(1, 500_001)))
+
+r = random.Random(17)
+with open(os.path.join(out, "radix_sort.in"), "wb") as f:
+    for _ in range(S(2_000_000)):
+        subnet = r.randrange(256)
+        f.write(bytes([subnet, subnet ^ 85, subnet ^ 170, r.randrange(256)]))
