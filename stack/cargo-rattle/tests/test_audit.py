@@ -353,6 +353,52 @@ class AuditTests(unittest.TestCase):
         out, _ = self.run_audit(code=0)
         self.assertIn("nothing to check", out)
 
+    def test_non_index_local_folder_is_refused(self):
+        """Pointing --index at a folder with no packages/ directory is refused as index-absent."""
+        empty_idx = self.dir / "not_an_index"
+        empty_idx.mkdir()
+        self.program({"http": entry("http", "0.1.0")})
+        with mock.patch.object(urllib.request, "urlopen", no_network), \
+                mock.patch.object(urllib.request, "urlretrieve", no_network), \
+                mock.patch.object(socket, "create_connection", no_network), \
+                _cwd(self.prog):
+            got, out, err = run_cargo_rattle("audit", "--index", str(empty_idx))
+        self.assertEqual(got, 1, out + err)
+        self.assertIn("index-absent", err)
+
+    def test_url_drift_with_matching_sha256_notes_and_stays_clean(self):
+        """Matching sha256 with a different url prints a helpful note and still exits 0."""
+        self.index.add("http", {"0.1.0": sha_of("http", "0.1.0")})
+        self.program({"http": {
+            "version": "0.1.0",
+            "url": "https://mirror.example.org/http-0.1.0.zip",
+            "sha256": sha_of("http", "0.1.0"),
+        }})
+        out, _ = self.run_audit(code=0)
+        self.assertIn("different url than the index", out)
+        self.assertIn("mirror.example.org", out)
+        self.assertIn("audit clean (1 package checked)", out)
+
+    def test_direct_reasonless_reyank_clears_previous_reason(self):
+        """A yank record without a string `reason` clears an earlier yank reason."""
+        lines = [
+            '{"t":"owners","github":[{"id":1000001,"login":"someone"}]}',
+            json.dumps({"t": "version", "vers": "0.1.0",
+                        "url": url_of("http", "0.1.0"), "sha256": sha_of("http", "0.1.0"),
+                        "size": 100, "crates": ["http"], "requires": {},
+                        "license": "Apache-2.0"}, separators=(",", ":")),
+            json.dumps({"t": "yank", "vers": "0.1.0", "reason": "old reason"},
+                       separators=(",", ":")),
+            json.dumps({"t": "yank", "vers": "0.1.0"}, separators=(",", ":")),
+        ]
+        path = self.index.folder / "packages" / "ht" / "http.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+        self.program({"http": entry("http", "0.1.0")})
+        out, _ = self.run_audit(code=1)
+        self.assertIn("YANKED: http 0.1.0", out)
+        self.assertNotIn("old reason", out)
+
     def test_missing_manifest_exits_nonzero(self):
         empty = self.dir / "empty"
         empty.mkdir()

@@ -3162,6 +3162,17 @@ class IndexSource:
             self.require()
         return data
 
+    def check_local(self):
+        """Refuses a local index folder with no `packages/` directory, checking for a link to
+        another computer before touching it."""
+        if not self.local:
+            return
+        packages = Path(self.where) / "packages"
+        self._stay_here(packages)
+        if not packages.is_dir():
+            raise Refusal("index-absent", "%s is not a package index (it has no packages/ folder)"
+                          % q(self.where, 100))
+
     def require(self):
         """Raises `index-absent` when the address serves no index at all (no config.json:
         a 404 for the whole repository), so that a missing package is not told as a missing
@@ -3278,10 +3289,13 @@ class PackageFile:
                                   % (where, name, q(self.address)))
                 self.versions[record.get("vers")] = record
             elif kind == "yank":
-                self.yanked.add(record.get("vers"))
+                vers = record.get("vers")
+                self.yanked.add(vers)
                 reason = record.get("reason")
                 if type(reason) is str:
-                    self.yank_reasons[record.get("vers")] = reason
+                    self.yank_reasons[vers] = reason
+                else:
+                    self.yank_reasons.pop(vers, None)
             elif kind == "unyank":
                 self.yanked.discard(record.get("vers"))
                 self.yank_reasons.pop(record.get("vers"), None)
@@ -6421,9 +6435,10 @@ def _address_name(index, addr, wanted):
 
     A local folder index is read package file by package file; a remote index is read through
     `search.json` (`read_listing`), whose `from` is only a lead -- the record itself is checked
-    in `add_from_index` before anything is written. `wanted`, when given, is resolved against
-    the chosen version's own `from`, so a package that moved keeps working under the address a
-    version before its `moved` record carried."""
+    in `add_from_index` before anything is written. For a local folder index, `wanted` (when
+    given) is resolved against that version's own `from`, so a package that moved keeps working
+    under the pre-move address with `@VERSION`; on a remote index, `search.json` carries only
+    each package's newest `from`, so pre-move addresses are not found there."""
     matches = []
     if index.local:
         for name in index.names() or []:
@@ -7078,9 +7093,11 @@ def cmd_audit(args):
         if type(packages) is not dict:
             die("`packages` of %s has to be an object" % manifest_path)
     index = IndexSource(args.index)
+    index.check_local()
     findings = []
     notes = []
     checked = 0
+    skipped = 0
     for name in sorted(packages):
         entry = packages[name]
         if type(entry) is not dict:
@@ -7098,14 +7115,17 @@ def cmd_audit(args):
             continue
         if not _INDEX_NAME.fullmatch(name):
             notes.append("cargo rattle: note: %s %s is not in the index (skipped)" % (visible(name), visible(vers)))
+            skipped += 1
             continue
         file = read_package(index, name)
         if file is None:
             notes.append("cargo rattle: note: %s %s is not in the index (skipped)" % (name, visible(vers)))
+            skipped += 1
             continue
         record = _release(file, vers)
         if record is None:
             notes.append("cargo rattle: note: %s %s is not in the index (skipped)" % (name, visible(vers)))
+            skipped += 1
             continue
         index_sha = record.get("sha256")
         if type(index_sha) is not str or not _SHA256.fullmatch(index_sha):
@@ -7114,6 +7134,11 @@ def cmd_audit(args):
         checked += 1
         if lock_sha != index_sha:
             findings.append(("HASH MISMATCH", name, vers, lock_sha, index_sha))
+        else:
+            lock_url, index_url = entry.get("url"), record.get("url")
+            if type(lock_url) is str and type(index_url) is str and lock_url != index_url:
+                notes.append("cargo rattle: note: %s %s has a different url than the index (sha256 matches)\n"
+                             "  lock:  %s\n  index: %s" % (name, vers, q(lock_url, 120), q(index_url, 120)))
         if vers in file.yanked:
             reason = file.yank_reasons.get(vers, "")
             findings.append(("YANKED", name, vers, reason))
@@ -7135,7 +7160,6 @@ def cmd_audit(args):
                 reason = _search_text(reason) if reason else ""
                 print("cargo rattle: YANKED: %s %s (reason: %s)" % (name, vers, q(reason, 280)))
         sys.exit(1)
-    skipped = len(notes)
     if checked == 0:
         if skipped:
             print("cargo rattle: nothing checked (0 checked, %d skipped)" % skipped)
@@ -21344,15 +21368,16 @@ def main():
     p.add_argument("folder", nargs="?", help="the package folder (default: .)")
     p.set_defaults(fn=cmd_pack)
 
-    p = sub.add_parser("add", help="add a dependency, from an archive URL, by its name in the "
-                                   "index, or from a folder")
+    p = sub.add_parser("add", help="add a dependency, from an archive URL, by its name or "
+                                   "address in the index, or from a folder")
     p.add_argument("--path", metavar="DIR", help="use the package in this folder, for example "
                    "while you change it. An entry of that name is replaced, for every package "
                    "that uses it")
-    p.add_argument("url", nargs="?", metavar="URL|NAME[@VERSION]",
-                   help="the archive's URL (https:// or file:///), or the name of a package "
-                        "of the index, with a version if you want one (default: the newest "
-                        "that is not yanked); not with --path")
+    p.add_argument("url", nargs="?", metavar="URL|NAME|ADDRESS[@VERSION]",
+                   help="the archive's URL (https:// or file:///), a package name of the "
+                        "index, or a package address (`host/path`, resolved via the index), "
+                        "with a version if you want one (default: the newest that is not "
+                        "yanked); not with --path")
     _which_index(p, None)
     p.set_defaults(fn=lambda a: run_refusals(cmd_add_any, a))
 
