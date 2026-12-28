@@ -117,8 +117,16 @@ fi
 rattle=$package/rattle
 std=$package/std
 libraries=core,os,access,heap,global,alloc,std
-out=$(realpath -m "${STACK_OUT:-$(mktemp -d)}")
-mkdir -p "$out"/{lib,tests,run,log,harness,programs}
+out=${STACK_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/stack.XXXXXXXX")} || exit 2
+mkdir -p -- "$out" || exit 2
+resolved=$(realpath -- "$out") || exit 2
+# Command substitution strips trailing newlines, which can name a different directory.
+if ! [ "$out" -ef "$resolved" ]; then
+  echo "rattle.sh: could not resolve the output directory" >&2
+  exit 2
+fi
+out=$resolved
+mkdir -p "$out"/{lib,tests,run,log,harness,programs} || exit 2
 here=$(pwd)
 
 declare -A folder_of deps_of
@@ -207,12 +215,16 @@ for spec in "${CRATES[@]}"; do
     [ "$(cat "$out/log/$dep.lib" 2>/dev/null)" = ok ] || blocked=$dep
   done
   if [ -n "$blocked" ]; then
-    echo "blocked:$blocked" > "$out/log/$name.lib"; echo "  $folder: not built, since $blocked did not build"; continue
+    echo "blocked:$blocked" > "$out/log/$name.lib" || exit 2
+    echo "  $folder: not built, since $blocked did not build"
+    continue
   fi
   if build_crate "$name" "$here/$folder/src/lib.rs" "$out/lib" > "$out/log/$name.lib.log" 2>&1; then
-    echo ok > "$out/log/$name.lib"; echo "  $folder: ok"
+    echo ok > "$out/log/$name.lib" || exit 2
+    echo "  $folder: ok"
   else
-    echo failed > "$out/log/$name.lib"; echo "  $folder: FAILED: $(first_error "$out/log/$name.lib.log")"
+    echo failed > "$out/log/$name.lib" || exit 2
+    echo "  $folder: FAILED: $(first_error "$out/log/$name.lib.log")"
   fi
 done
 
@@ -332,7 +344,7 @@ printf '%-14s %-9s %-26s %s\n' crate library tests "passed/failed"
 for spec in "${CRATES[@]}"; do
   IFS=: read -r folder name deps <<< "$spec"
   selected "$folder" || continue
-  lib=$(cat "$out/log/$name.lib")
+  IFS= read -r lib < "$out/log/$name.lib" || exit 2
   tests=$(head -1 "$out/log/$name.tests" 2> /dev/null || echo "-")
   counts=-
   if reason=$(listed "$name" "${KNOWN_LIBRARY[@]}"); then
@@ -344,8 +356,10 @@ for spec in "${CRATES[@]}"; do
   # The one below is not judged when it was not asked for. Without this, `rattle.sh PACKAGE guide` passed with
   # nothing of the guide built.
   below_failed=$name
-  while [[ $(cat "$out/log/$below_failed.lib") == blocked:* ]]; do
-    below_failed=$(cat "$out/log/$below_failed.lib"); below_failed=${below_failed#blocked:}
+  below_status=$lib
+  while [[ $below_status == blocked:* ]]; do
+    below_failed=${below_status#blocked:}
+    IFS= read -r below_status < "$out/log/$below_failed.lib" || exit 2
   done
   if [ "$below_failed" != "$name" ] && ! selected "${folder_of[$below_failed]}" && ! listed "$below_failed" "${KNOWN_LIBRARY[@]}" > /dev/null; then
     problem "$name: not built, since ${folder_of[$below_failed]} does not build: $(first_error "$out/log/$below_failed.lib.log")"
