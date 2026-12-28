@@ -47,6 +47,11 @@ class Inputs(unittest.TestCase):
             for i, request in enumerate(requests):
                 self.assertRegex(request, rb"^(GET|HEAD|OPTIONS) /items/%d HTTP/1\.1\r\n" % i)
                 self.assertEqual(request.lower().count(b"\r\nhost:"), 1)
+            config = (Path(tmp) / "ini_merge.in").read_text(encoding="ascii")
+            self.assertEqual(config.count("[service0]"), 2)
+            self.assertEqual(config.count("limit0 = "), 2)
+            self.assertEqual(config.count("limit1 = "), 1)
+            self.assertEqual(config.count("limit32 = "), 1)
 
 
 class Pinning(unittest.TestCase):

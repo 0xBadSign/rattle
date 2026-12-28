@@ -86,3 +86,12 @@ with open(os.path.join(out, "http_headers.in"), "wb") as f:
         r.shuffle(headers)
         request = f"{method} /items/{i} HTTP/1.1\r\n" + "\r\n".join(headers) + "\r\n\r\n"
         f.write(request.encode("ascii"))
+
+r = random.Random(12)
+with open(os.path.join(out, "ini_merge.in"), "wb") as f:
+    for keys in (range(32), range(0, 33, 2)):
+        f.write(b"; configuration layer\n")
+        for i in range(S(4_000)):
+            f.write(f"\n[service{i}]\n".encode("ascii"))
+            for k in keys:
+                f.write(f"limit{k} = {r.randrange(10000)}\n".encode("ascii"))
