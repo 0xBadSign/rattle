@@ -161,6 +161,8 @@ files:
   - {"path": "antt/tools/paste-back/paste_back.py", "change": "edited", "why": "Same as above; bounds and checks on what it reads: regular files, sizes, edit ranges, mounts behind links, copies of linked folders"}
   - {"path": "antt/tools/sketch-sweep/sweep.py", "change": "edited", "why": "Its self-test passes on macOS; Scratch folders are emptied and written only where they were checked; no write goes through a link; Texts are read from regular files only, up to a limit"}
   - {"path": "antt/tools/par-tests/par_tests.py", "change": "edited", "why": "Reject empty paths for `--ignored` and `--without` before running tests (#146)"}
+  - {"path": "antt/tools/par-tests/par_tests.py", "change": "edited", "why": "`run --passed FOLDER`, off unless given and used by no gate, starts the programs that failed first, and none that passed before while all that it hangs on is the same (#456)"}
+  - {"path": "antt/docs/layout.md", "change": "edited", "why": "Describe `par_tests.py run --passed` (#456)"}
   - {"path": "x86-model/x86-examples/nginx/run.sh", "change": "edited", "why": "Stop the server only if the pid that the guest wrote is a process of this run (#97)"}
   - {"path": "x86-model/x86-examples/doom/run.sh", "change": "edited", "why": "Keep the guest's frame names whole and out of `mv`'s options, and replace its links rather than follow them (#97)"}
   - {"path": "x86-model/x86-run/host.c", "change": "edited", "why": "A forked runner drops the timers it copied, and `signal` is atomic, since `watch` reads it while the runner sets it (#136)"}
