@@ -2887,6 +2887,19 @@ def build_owners_record(accounts):
     return {"t": "owners", "github": entries}
 
 
+def build_moved(from_addr, to_addr):
+    """A `moved` line: the project at `from_addr` continues at `to_addr`
+    (RFC 0000, section 1, "For `moved`"). Both addresses are validated with
+    `_address`; a `to` that equals `from` is refused with `moved-same`. The
+    returned record has the exact key order `t`, `from`, `to` that matches
+    `MOVED_KEYS` in crate_index.py."""
+    _address(from_addr, "from")
+    _address(to_addr, "to")
+    if from_addr == to_addr:
+        raise Refusal("moved-same", "`to` is %s, the same address as `from`" % q(to_addr))
+    return {"t": "moved", "from": from_addr, "to": to_addr}
+
+
 # --- Names (V2).
 
 def confusable_key(name):
@@ -3648,7 +3661,7 @@ def _refuse_two_defaults(conflict):
 # What an alias of a project may not run: these change your tools or what you installed. With
 # `--submit`, the commands of _SENDS send something with your own GitHub login.
 _NOT_FOR_A_PROJECT = ("toolchain", "install", "uninstall")
-_SENDS = ("publish", "yank", "unyank", "owners")
+_SENDS = ("publish", "yank", "unyank", "owners", "move")
 
 
 def _flag_among(words, flags):
@@ -4110,6 +4123,52 @@ def plan_owners(index, name, *, add=(), remove=(), who=None):
                 checked)
 
 
+def plan_move(index, name, to_addr, who=None):
+    """Check a move of a package to a new canonical address and make its
+    `moved` record. Both `from` (from the current package's address) and `to`
+    are validated. Refuses when no `from` exists yet, when the move is to the
+    same address, or (on a local folder index) when another package already
+    holds `to_addr` or left it behind in its own `moved` record. Moving back
+    (A -> B -> A on the SAME package) is allowed, since the exclusivity check
+    skips the package being moved."""
+    if not _INDEX_NAME.fullmatch(name):
+        raise Refusal("name-form", "%s is not a package name" % q(name))
+    _address(to_addr, "to")
+    package = read_package(index, name)
+    if package is None:
+        raise Refusal("move-unknown", "the index has no package %s" % q(name))
+    notes, checked = [], []
+    _must_own(package, name, who, notes, checked)
+    if package.address is None:
+        raise Refusal("from-mismatch",
+                      "%s has no `from` address yet; a version carrying `from` has to "
+                      "come before a `moved` record" % q(name))
+    record = build_moved(package.address, to_addr)
+    names = index.names()
+    if names is not None:
+        for other_name in sorted(names):
+            if other_name == name:
+                continue
+            other = read_package(index, other_name)
+            if other is None:
+                continue
+            if to_addr == other.address or to_addr in other.moved_from:
+                raise Refusal("moved-claimed",
+                              "the address %s is already listed under %s"
+                              % (q(to_addr), q(other_name)))
+    notes.append("every `moved` record waits for a maintainer: the bot holds this pull "
+                 "request until a maintainer approves it (moved-needs-human)")
+    if names is None:
+        notes.append("whether another package already uses %s is left to the bot to check "
+                     "(the index is an address, which has no list of files)" % q(to_addr))
+    notes.append("older `cargo rattle` releases do not read `moved` records yet: wait "
+                 "until a release that reads `moved` ships before adding one to a live "
+                 "index")
+    checked.append("the `moved` record is valid (%s -> %s)" % (package.address, to_addr))
+    return Plan(name, "Move %s to %s" % (name, to_addr), package.data, [record], notes,
+                checked)
+
+
 # --- Sending it.
 
 def submit_steps(plan):
@@ -4324,6 +4383,13 @@ def cmd_owners(args):
     plan = plan_owners(IndexSource(args.index), args.name, add=args.add, remove=args.remove,
                        who=identity(args.owner))
     finish(plan, "owners %s" % args.name, args)
+
+
+def cmd_move(args):
+    refuse_submit_elsewhere(args)
+    plan = plan_move(IndexSource(args.index), args.name, args.to,
+                     who=identity(args.owner))
+    finish(plan, "move %s %s" % (args.name, args.to), args)
 
 
 def run_refusals(fn, args):
@@ -21941,6 +22007,18 @@ def main():
                         "waits for a maintainer)")
     _index_flags(p)
     p.set_defaults(fn=lambda a: run_refusals(cmd_owners, a))
+
+    p = sub.add_parser(
+        "move", help="move a package in the index to a new `from` address",
+        description="Add a `moved` record to NAME so the project at its current `from` "
+                    "address continues at the new canonical address you give. The left "
+                    "address cannot be listed under another name; every `moved` record "
+                    "waits for a maintainer. Nothing is sent unless --submit is given.")
+    p.add_argument("name", help="the package name")
+    p.add_argument("to", metavar="ADDRESS",
+                   help="the new canonical project address, like github.com/neworg/http")
+    _index_flags(p)
+    p.set_defaults(fn=lambda a: run_refusals(cmd_move, a))
 
     p = sub.add_parser(
         "test", help="run the `#[test]` functions of the package (it proves nothing)",

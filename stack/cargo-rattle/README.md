@@ -808,7 +808,11 @@ and `yank NAME VERSION --undo` (or `unyank NAME VERSION`) make the `yank` and
 `unyank` records the same way. `owners NAME` lists the current owners of NAME, and
 `owners NAME --add ID=LOGIN` or `owners NAME --remove ID` add or remove owners (the
 bot will hold the pull request if an added owner has not approved it on GitHub, and
-removing someone else waits for a maintainer). Nothing is ever sent without
+removing someone else waits for a maintainer). `move NAME ADDRESS` adds a `moved`
+record so the project at NAME's current `from` address continues at ADDRESS: the
+left address cannot be listed under another name (on a folder index `move` checks
+this before opening a pull request; on an address index the bot checks it), and
+every `moved` record waits for a maintainer. Nothing is ever sent without
 `--submit`; the only other thing that calls `gh` is `gh api user`, a read, to learn
 your numeric id. Give `--owner ID=LOGIN` to work without `gh`.
 
