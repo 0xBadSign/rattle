@@ -874,6 +874,14 @@ key sizes) and 150 copies with one flipped bit; all agree.
 9B45: AES-128-GCM about 63 MiB/s, AES-256-GCM about 48 MiB/s, and ChaCha20-Poly1305 about 641 MiB/s in
 the same run. That is a tenth: there is no SIMD.
 
+`gcm::tests::speed` measures the three:
+
+    STACK_OUT=out STACK_RUSTFLAGS="-C opt-level=3" stack/test.sh crypto
+    out/crypto-tests --ignored gcm::tests::speed --nocapture
+
+At `ca179581d`, on an x86-64 desktop (6 cores, 16 GB, Windows 11, rustc 1.97.1) that was in use, two runs:
+AES-128-GCM 82 MiB/s, AES-256-GCM 66 to 68, ChaCha20-Poly1305 359 to 422.
+
 These numbers are of the code before the proved one, whose S-box was the plain definition. Side by side on a busy
 machine, the proved code took about 18% less time than that code for the same record (32.9 against 40.3 ns per byte
 with AES-128, 45.2 against 55.4 with AES-256), and the circuit of 115 gates made it 3.3 times as fast again.
