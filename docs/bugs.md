@@ -26,7 +26,7 @@ A fault in ten lines gets found much sooner than one in two hundred. If a progra
 )
 ```
 
-With Bazel it is `bazel build //compiler/syntax/reduce`.
+With Bazel it is `bazel build //compiler/syntax/reduce`, and the program is then `bazel-bin/compiler/syntax/reduce/reduce`.
 
 **2. Write `CHECK`.** It is given the path of a `.rt` file, and exits with 0 if that file shows the fault. This one is for a program that prints something else than it does with `rustc`:
 
@@ -34,13 +34,16 @@ With Bazel it is `bazel build //compiler/syntax/reduce`.
 #!/usr/bin/env bash
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
-# rustc doesn't know this line.
-grep -v '^#!\[dialect(Rust)\]' "$1" > "$folder/program.rs"
+name=$(basename "$1" .rt)
+# rustc doesn't know this line. It stays as an empty one, so that `line!()` gives the same.
+sed 's/^#!\[dialect(Rust)\]//' "$1" > "$folder/$name.rs"
 timeout 20 "$RELEASE/build.sh" "$1" "$folder/ours" || exit 1
-timeout 20 rustc --edition 2024 "$folder/program.rs" -o "$folder/theirs" || exit 1
-timeout 1 "$folder/ours" > "$folder/ours.txt" || exit 1
-timeout 1 "$folder/theirs" > "$folder/theirs.txt" || exit 1
-! cmp -s "$folder/ours.txt" "$folder/theirs.txt"
+timeout 20 rustc --edition 2024 "$folder/$name.rs" -o "$folder/theirs" || exit 1
+timeout -k 1 1 "$folder/ours" > "$folder/ours.txt" || exit 1
+timeout -k 1 1 "$folder/theirs" > "$folder/theirs.txt" || exit 1
+cmp -s "$folder/ours.txt" "$folder/theirs.txt"
+# 1 says that they differ, and more that `cmp` failed.
+[ $? = 1 ]
 ```
 
 - Let it fail on a program that doesn't build. Most of the shorter programs don't.
@@ -56,6 +59,6 @@ chmod +x check.sh
 build/reduce/reduce ./check.sh program.rt
 ```
 
-The result so far is always in `program.reduced.rt`, so you can stop it at any time. It took three programs of 133 to 182 lines, each with another known fault, to 24, 25 and 26 lines, in 7 to 22 seconds each. A program whose parts all hang together stays longer: one of 150 lines ended at 49.
+Once `CHECK` has seen the fault in `program.rt`, the result so far is in `program.reduced.rt`, so you can stop it early. It took three programs of 133 to 182 lines, each with another known fault, to 24, 25 and 26 lines, in under half a minute each. A program whose parts all hang together stays longer: one of 150 lines ended at 49.
 
 Read the result before you send it. It may show another fault than the one you began with, if `CHECK` lets that pass too.
