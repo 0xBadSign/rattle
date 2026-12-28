@@ -77,11 +77,176 @@ class AddCrateClashTests(unittest.TestCase):
             code, out, err = run_cargo_rattle("add", "vintage", "--index", str(idx))
         self.assertEqual(code, 0, err)
         self.assertIn("added vintage 0.4.2", out)
-        self.assertIn("warning: the packages `ratchet` and `vintage` both provide the crate `keys`", out)
+        self.assertIn("warning: the packages `ratchet` and `vintage` both provide the crate `keys`; "
+                      "a program can't use both, and a build that meets both stops", out)
         self.assertIn("vintage: requested directly", out)
         self.assertIn("ratchet: required by vintage", out)
         manifest = json.loads((prog / "Rattle.json").read_text(encoding="utf-8"))
         self.assertIn("vintage", manifest["packages"])
+
+    def test_pending_dep_uses_least_fitting_version_like_update(self):
+        """Matches @AlxcBTW's 3-row table: `update` chooses the least usable version meeting the floor."""
+        cases = [
+            ("0.1.0_with_keys_0.1.1_without",
+             [{"vers": "0.1.0", "crates": ["keys", "ratchet"]},
+              {"vers": "0.1.1", "crates": ["ratchet"]}],
+             True),
+            ("0.1.0_without_0.1.1_with_keys",
+             [{"vers": "0.1.0", "crates": ["ratchet"]},
+              {"vers": "0.1.1", "crates": ["keys", "ratchet"]}],
+             False),
+            ("0.1.0_without_2.0.0_with_keys",
+             [{"vers": "0.1.0", "crates": ["ratchet"]},
+              {"vers": "2.0.0", "crates": ["keys", "ratchet"]}],
+             False),
+        ]
+        for label, ratchet_versions, expect_warn in cases:
+            with self.subTest(label):
+                idx = make_index(self.root / ("idx_" + label), {
+                    "ratchet": ratchet_versions,
+                    "vintage": [{"vers": "0.4.2", "crates": ["keys", "vintage"],
+                                 "requires": {"ratchet": "0.1.0"}}],
+                })
+                prog = self._program("prog_" + label)
+                with _cwd(prog):
+                    code, out, err = run_cargo_rattle("add", "vintage", "--index", str(idx))
+                self.assertEqual(code, 0, err)
+                if expect_warn:
+                    self.assertIn("both provide the crate `keys`", out)
+                else:
+                    self.assertNotIn("warning:", out)
+
+    def test_higher_requirement_floor_wins_when_two_packages_require_same_pending_dep(self):
+        idx = make_index(self.root / "idx_floors", {
+            "leaf": [
+                {"vers": "0.1.0", "crates": ["leaf"]},
+                {"vers": "0.1.5", "crates": ["keys", "leaf"]},
+            ],
+            "helper": [{"vers": "0.1.0", "crates": ["helper"], "requires": {"leaf": "0.1.5"}}],
+            "vintage": [{"vers": "0.4.2", "crates": ["keys", "vintage"],
+                         "requires": {"leaf": "0.1.0", "helper": "0.1.0"}}],
+        })
+        prog = self._program("prog_floors")
+        with _cwd(prog):
+            code, out, err = run_cargo_rattle("add", "vintage", "--index", str(idx))
+        self.assertEqual(code, 0, err)
+        self.assertIn("both provide the crate `keys`", out)
+        self.assertIn("leaf: required by helper, vintage", out)
+
+    def test_malformed_downstream_requires_never_crashes_add(self):
+        for i, bad_req in enumerate((5, None, [], ["a"], {"x": 1}, {})):
+            with self.subTest(bad_req=bad_req):
+                idx = make_index(self.root / ("idx_bad_%d" % i), {
+                    "mid": [{"vers": "0.1.0", "crates": ["mid"], "requires": {"deep": bad_req}}],
+                    "top": [{"vers": "0.1.0", "crates": ["top"], "requires": {"mid": "0.1.0"}}],
+                })
+                prog = self._program("prog_bad_%d" % i)
+                with _cwd(prog):
+                    code, out, err = run_cargo_rattle("add", "top", "--index", str(idx))
+                self.assertEqual(code, 0, err)
+                self.assertIn("added top 0.1.0", out)
+                self.assertNotIn("Traceback", err)
+
+    def test_existing_private_url_package_absent_from_index_does_not_crash(self):
+        idx = make_index(self.root / "idx_priv", {
+            "alpha": [{"vers": "0.1.0", "crates": ["alpha"]}],
+        })
+        prog = self._program("prog_priv")
+        write(prog / "Rattle.json", json.dumps({
+            "packages": {
+                "private": {"version": "0.1.0", "url": "https://example.com/private-0.1.0.zip", "sha256": "b" * 64}
+            }
+        }) + "\n")
+        with _cwd(prog):
+            code, out, err = run_cargo_rattle("add", "alpha", "--index", str(idx))
+        self.assertEqual(code, 0, err)
+        self.assertIn("added alpha 0.1.0", out)
+
+    def test_invalid_lockfile_does_not_abort_add(self):
+        idx = make_index(self.root / "idx_badlock", {
+            "alpha": [{"vers": "0.1.0", "crates": ["alpha"]}],
+        })
+        prog = self._program("prog_badlock")
+        write(prog / "Rattle.lock.json", "{}\n")
+        with _cwd(prog):
+            code, out, err = run_cargo_rattle("add", "alpha", "--index", str(idx))
+        self.assertEqual(code, 0, err)
+        self.assertIn("added alpha 0.1.0", out)
+
+    def test_listed_intermediary_and_pending_requester_tracking(self):
+        # alpha -> beta (already listed) -> leaf (pending), alpha & leaf both provide `shared`
+        idx = make_index(self.root / "idx_mid", {
+            "leaf": [{"vers": "0.1.0", "crates": ["shared"]}],
+            "beta": [{"vers": "0.1.0", "crates": ["beta"], "requires": {"leaf": "0.1.0"}}],
+            "alpha": [{"vers": "0.1.0", "crates": ["shared"], "requires": {"beta": "0.1.0"}}],
+        })
+        prog = self._program("prog_mid")
+        with _cwd(prog):
+            self.assertEqual(run_cargo_rattle("add", "beta", "--index", str(idx))[0], 0)
+            code, out, err = run_cargo_rattle("add", "alpha", "--index", str(idx))
+        self.assertEqual(code, 0, err)
+        self.assertIn("both provide the crate `shared`", out)
+        self.assertIn("leaf: required by beta", out)
+
+        # alpha -> beta (pending) -> leaf (already listed): leaf must say `required by beta`
+        prog2 = self._program("prog_mid2")
+        with _cwd(prog2):
+            self.assertEqual(run_cargo_rattle("add", "leaf", "--index", str(idx))[0], 0)
+            code, out2, err2 = run_cargo_rattle("add", "alpha", "--index", str(idx))
+        self.assertEqual(code, 0, err2)
+        self.assertIn("both provide the crate `shared`", out2)
+        self.assertIn("leaf: required by beta", out2)
+
+    def test_path_add_forwards_selected_index(self):
+        idx = make_index(self.root / "idx_path", {
+            "dep_util": [{"vers": "0.1.0", "crates": ["shared"]}],
+        })
+        local = self.root / "local_alpha"
+        write(local / "Rattle.json", json.dumps({
+            "name": "local_alpha", "version": "0.1.0",
+            "crates": {"shared": {"path": "."}},
+            "requires": {"dep_util": "0.1.0"},
+        }) + "\n")
+        write(local / "src/lib.rt", "pub fn a() -> u8 { 1 }\n")
+        prog = self._program("prog_path")
+        with _cwd(prog):
+            code, out, err = run_cargo_rattle("add", "--path", str(local), "--index", str(idx))
+        self.assertEqual(code, 0, err)
+        self.assertIn("both provide the crate `shared`", out)
+        self.assertIn("dep_util: required by local_alpha", out)
+
+    def test_remote_index_caps_transitive_lookups_and_notes_truncation(self):
+        from unittest import mock
+        from test_cargo_rattle import cargo_rattle
+        idx = make_index(self.root / "idx_cap", {
+            "pkg0": [{"vers": "0.1.0", "crates": ["pkg0"], "requires": {"pkg1": "0.1.0"}}],
+            "pkg1": [{"vers": "0.1.0", "crates": ["pkg1"], "requires": {"pkg2": "0.1.0"}}],
+            "pkg2": [{"vers": "0.1.0", "crates": ["pkg2"], "requires": {"pkg3": "0.1.0"}}],
+            "pkg3": [{"vers": "0.1.0", "crates": ["pkg3"]}],
+        })
+        prog = self._program("prog_cap")
+        local_src = cargo_rattle.IndexSource(str(idx))
+        remote_like = cargo_rattle.IndexSource("https://index.example.invalid/")
+        fetches = []
+
+        real_read = cargo_rattle.read_package
+
+        def fake_read(src, name):
+            fetches.append(name)
+            return real_read(local_src, name)
+
+        with mock.patch.object(cargo_rattle, "_CLASH_REMOTE_LIMIT", 2), \
+             mock.patch.object(cargo_rattle, "read_package", side_effect=fake_read):
+            import io
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                cargo_rattle._warn_crate_clashes(
+                    {"pkg0": {"version": "0.1.0", "url": "https://example.com/pkg0-0.1.0.zip", "sha256": "a" * 64}},
+                    prog, {"pkg0"}, remote_like,
+                )
+        self.assertEqual(len(fetches), 2)
+        self.assertIn("stopped checking transitive dependencies for crate clashes after 2 remote index lookups",
+                      buf.getvalue())
 
     def test_version_pinned_add_uses_added_version_not_newest(self):
         """Pinning vintage@0.4.2 warns on `keys` clash even when 0.5.0 renamed `keys`."""
