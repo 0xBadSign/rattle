@@ -143,7 +143,7 @@ RATTLE LIBRARY AND ITS CONTRACTS
 M:	@rattle-foundation/core
 R:	@oxura
 S:	Maintained
-L:	area: compiler
+L:	area: library
 F:	/rattle/library/
 
 RATTLE COMPILER, BOOTSTRAP AND BUILD
