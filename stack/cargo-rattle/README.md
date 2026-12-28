@@ -717,6 +717,11 @@ cargo rattle: added json_checked 0.1.0, from the index
   wrote the entry into Rattle.json; nothing was downloaded, and `cargo rattle vendor` or the build checks the archive against this sha256
 ```
 
+`add` also prints any crate names of the added package that differ from its package name
+(since a build names crates, not packages), and warns without refusing when two or more
+packages in `Rattle.json` or its transitive `requires` provide a crate of the same name,
+naming the packages and who asked for each.
+
 ### Choosing an index
 
 There is no default index. An index is run by somebody, and what it lists is what you add,
