@@ -35,6 +35,9 @@ ORDER_BAD = "      - id: ask\n        env:\n          GH_TOKEN: ${{ github.token
 
 
 CONTROLS = [
+    (CI + "proof_job_reuse.py", 'inputs["reused"] == inputs["units"]', 'inputs["reused"] > 0',
+     "test_proof_job_reuse.Weights", ("test_elapsed_once_per_job_and_no_credit_for_mixed",
+                                     "test_unknown_duration_is_reported_and_excluded")),
     (CI + "proof_reuse.py", "plan.affected_crates(dirty, graph)", "dirty",
      "test_proof_reuse", "test_transitive_package_reaches_suite_and_other_workspace"),
     (CI + "proof_reuse.py", "2 * option(\"optimize_too\")", "option(\"optimize_too\")",
@@ -1745,7 +1748,10 @@ CONTROLS = [
     ("stack/cargo-rattle/cargo-rattle", "        if real in seen:\n            continue\n        seen.add(real)\n", "        seen.add(real)\n",
      "test_doc_tests", "test_a_module_line_that_leads_back_to_a_file_does_not_read_it_again"),
     # --- a header in a tar decides how much is read into memory
-    ("stack/cargo-rattle/cargo-rattle", "tarfile.open(archive, \"r:*\", tarinfo=_tar_entry())", "tarfile.open(archive, \"r:*\")",
+    # The bound is raised, not removed: without one, Python 3.14.4 stops the test of a header of 2**70 bytes with an
+    # OverflowError that older and newer Pythons do not raise, and a second test fails there.
+    ("stack/cargo-rattle/cargo-rattle", "if self.type in extras and not 0 <= self.size <= MOST_FILE:",
+     "if self.type in extras and not 0 <= self.size <= 4 * MOST_FILE:",
      "test_toolchain_headers", "test_a_header_of_two_mebibytes"),
     # --- a manifest that is no plain file or has no end is read all the same; JSON that nests too deeply ends in a traceback
     ("stack/cargo-rattle/cargo-rattle", "    if stat.S_ISREG(os.stat(path).st_mode):\n        with open(path, \"rb\") as f:\n            data = f.read(MOST_MANIFEST + 1)", "    if True:\n        with open(path, \"rb\") as f:\n            data = f.read(MOST_MANIFEST + 1)",

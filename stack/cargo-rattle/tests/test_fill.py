@@ -370,6 +370,16 @@ class Stopped(unittest.TestCase):
             self.assertLess(time.monotonic(), end, "it did not come to pass")
             time.sleep(0.05)
 
+    def wait_for_trial(self, run, log):
+        """Until a trial of RUN has said who it is in LOG. How long the start takes is the machine's: this compiles
+        cargo-rattle and copies the package, which on a busy machine took over 30 seconds. So it has no time limit
+        of its own; a search that ends, or ten minutes without a trial, fail."""
+        end = time.monotonic() + 600
+        while not (log.is_file() and log.read_text().endswith("\n")):
+            self.assertIsNone(run.poll(), "the search ended before it started a trial")
+            self.assertLess(time.monotonic(), end, "no trial after ten minutes")
+            time.sleep(0.05)
+
     def proofs(self):
         return {p.name: p.read_bytes() for p in (self.p / "proofs").iterdir()}
 
@@ -407,15 +417,20 @@ class Stopped(unittest.TestCase):
             with self.subTest(how.name):
                 log.unlink(missing_ok=True)
                 run = self.start("search")
-                self.wait_for(lambda: log.is_file() and log.read_text().endswith("\n"))
-                trials = [int(line) for line in log.read_text().split()]
-                run.send_signal(how)
-                run.wait(30)
                 try:
-                    self.wait_for(lambda: not any(map(running, trials)))
+                    self.wait_for_trial(run, log)
+                    trials = [int(line) for line in log.read_text().split()]
+                    run.send_signal(how)
+                    run.wait(30)
+                    try:
+                        self.wait_for(lambda: not any(map(running, trials)))
+                    finally:
+                        for pid in filter(running, trials):
+                            os.kill(pid, signal.SIGKILL)
                 finally:
-                    for pid in filter(running, trials):
-                        os.kill(pid, signal.SIGKILL)
+                    # A round that failed leaves no search behind, whose trial would write into the next one's log.
+                    run.kill()
+                    run.wait()
 
     def note(self):
         """What the next `prove` says, up to where it would start to prove."""

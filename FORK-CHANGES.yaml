@@ -2056,3 +2056,6 @@ files:
   - {"path": "rattle/library/heap/src/local/zeros.rt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
   - {"path": "rattle/library/heap/src/run.rt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
   - {"path": "rattle/library/third_party/mimalloc/heap/src/local.rt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
+  - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "`antt check`, `report` and `interface` check the project that they read when they looked a folder up, and do not read its file again after that"}
+  - {"path": "antt/docs/soundness-record.md", "change": "edited", "why": "Row C126 is shut"}
+  - {"path": "antt/docs/overview.md", "change": "edited", "why": "One open stale answer of the cache fewer (row C126)"}
