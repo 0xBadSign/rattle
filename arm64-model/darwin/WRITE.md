@@ -45,3 +45,37 @@ for offset in (0xb46b4, 0xf9f20):
 ```
 
 The independent reference is the `LINUX_ERRORS` literal in [ethaenall's reader](https://github.com/rattle-foundation/rattle/blob/5dcec99d13d120b6e7ddcb4f6737576e8f47418e/arm64-model/oracle/map_errno.py) from #842. Lean compares the fixture with the encoded instructions and the entire reference. Changing just byte 152 from 110 to 109 must fail both `image_match` and `word_match`. The extraction and symbol bindings are external checks. The theorem does not quantify over other compiler builds.
+
+## When the imports move
+
+The second placement moves the read, write and errno accessor slots
+together by 16 KiB. The two MOVZ instructions change at byte offsets
+26 and 54 in each stub. The table and the rest of the instructions stay
+the same. The read stub itself has three different file offsets.
+
+| stage-a compiler | Read offset | Read slot from the image base | SHA-256 of the executable |
+| --- | --- | --- | --- |
+| [#833](https://github.com/rattle-foundation/rattle/actions/runs/52203401828) | 0xa89c10 | 0x3714010 | `0ed91e370aab1cae09774f27a8dbc8db6ccfc3412e4aacaa99b9107523b0379f` |
+| [#892](https://github.com/rattle-foundation/rattle/actions/runs/52285486165) | 0xa8a76c | 0x3718010 | `929f5a9d74ca241568fea678241aca9b4d9eb686834f69d07ce5db8f23d6a2c4` |
+| [#906](https://github.com/rattle-foundation/rattle/actions/runs/52285648084) | 0xa8b490 | 0x3718010 | `6f6000e364bf01164691884e065a9d0fcd79b599889695402ff9ee1935cb396b` |
+
+The write slot is eight bytes above the read slot and the errno accessor
+slot eight below it. Both write offsets stay at 0xb46b4 and 0xf9f20.
+Check the executable hashes separately. From `arm64-model`, run
+
+```sh
+lake build
+lake env lean --run darwin/probes/io_placement.lean /path/833/rattle /path/892/rattle /path/906/rattle
+```
+
+For each site the probe compares all 220 bytes. It also requires rejection
+of the other operation, the other placement, a truncated slice and a change
+to the low bit of each byte in turn.
+
+`matched_sections` assumes that instruction fetch and data memory agree
+with the supplied slice. With those assumptions a successful comparison
+gives the instruction sections and the data mapping used by the proof.
+The slot bindings, stack clearance and library behavior still need their
+own justification. The comparison alone says nothing about the rest of
+the image or which code runs. The halfword table in #717 is outside these
+two byte-table placements.
