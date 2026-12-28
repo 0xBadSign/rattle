@@ -233,6 +233,11 @@ def part_of(text, repo=None, cap=5):
     return references(r"part of", text, repo, cap)
 
 
+def said(item):
+    """All that an issue or pull request says: a `Part of #N` counts in the title as in the text."""
+    return (item.get("body") or "") + "\n" + (item.get("title") or "")
+
+
 # ---------------------------------------------------------------- the hidden state
 
 STATE = re.compile(r"<!-- tasks:state (\{[^\n]*?\}) -->")

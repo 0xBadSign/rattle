@@ -103,7 +103,7 @@ class Bot:
 
     def render(self, state):
         if not state or not state.get("holder"):
-            return f"{STATUS_FREE}\n\n{rules.encode_state(rules.FREE_STATE)}"
+            return f"{STATUS_FREE}\n\n{rules.encode_state(state or rules.FREE_STATE)}"
         h = state["holder"]
         lines = [f"Held by [{h}](https://github.com/{h}) since {state['since'][:10]}."
                  + (f" Linked pull request: #{state['pr']}." if state.get("pr") else "")]
@@ -150,7 +150,7 @@ class Bot:
         if others:
             self.c.delete(f"/issues/{n}/assignees", {"assignees": others})
 
-    def take_off(self, n, comments):
+    def take_off(self, n, comments, cid=None):
         cur = [a["login"] for a in self.issue(n).get("assignees", [])]
         if cur:
             self.c.delete(f"/issues/{n}/assignees", {"assignees": cur})
@@ -159,7 +159,12 @@ class Bot:
         except api.ApiError as e:
             if e.status != 404:
                 raise
-        self.write_state(n, comments, rules.FREE_STATE)
+        self.write_state(n, comments, {**rules.FREE_STATE, **self.passed(cid)})
+
+    def passed(self, cid):
+        """What the state keeps of the command `cid`, whose asker may have no part in the task once it is done. If the
+        run stops before its reaction, the next one sees by this that there is nothing left to do or to refuse."""
+        return {"passed": cid} if cid else {}
 
     def give(self, n, comments, who, lease, pr=None, files=True):
         self.put_on(n, who)
@@ -170,9 +175,7 @@ class Bot:
 
     def hand_over(self, n, comments, state, who, keep_old, files, cid=None):
         """Make `who` the one who leads; the helpers stay, and the old holder too when `keep_old`."""
-        new = rules.led_by(state, who, self.now(), self.cfg["lease_days"], keep_old)
-        if cid:
-            new["passed"] = cid
+        new = {**rules.led_by(state, who, self.now(), self.cfg["lease_days"], keep_old), **self.passed(cid)}
         self.put_on(n, who, [h["who"] for h in rules.team(new)])
         self.write_state(n, comments, {**new, "files": files})
         self.c.post(f"/issues/{n}/labels", {"labels": [self.cfg["claim_label"]]})
@@ -185,7 +188,7 @@ class Bot:
                  if (c.get("user") or {}).get("login") == holder and not self.by_bot(c)]
         linked = state.get("pr") if state else None
         for p in self.prs():
-            text = (p.get("body") or "") + "\n" + (p.get("title") or "")
+            text = rules.said(p)
             says = n in rules.closes(text, self.c.repo) or n in rules.part_of(text, self.c.repo)
             if p["user"]["login"] == holder and (says or p["number"] == linked):
                 times.append(rules.parse_time(p["updated_at"]))
@@ -315,8 +318,6 @@ class Bot:
         v = free.view(raw, self.cfg)
         state, _ = self.state_of(comments)
         holder = self.holder_of(v, state)
-        if state and state.get("passed") == c["id"]:
-            return None                          # a run that stopped before its reaction has passed the task on already
         if not holder:
             raise Refusal(f"@{who} nobody holds #{n}, so there is nothing to release.")
         if holder != who and state and state.get("holder") == who:      # a run that stopped before it wrote who leads
@@ -328,14 +329,16 @@ class Bot:
         helpers = [h["who"] for h in rules.team(state) if h["who"] in v["assignees"]]
         if holder == who and helpers:
             return self.next_leads(n, comments, state, helpers[0], bool(v["files"]), c["id"])
-        self.take_off(n, comments)
+        self.take_off(n, comments, c["id"])
         return None
 
     def next_leads(self, n, comments, state, who, files, cid=None):
         """The holder is gone and a helper is there: the work goes on under them instead of being free to start again."""
-        old = state["holder"]
+        text = f"@{who} {state['holder']} no longer works on #{n}, so you lead it now. `/assign @name` passes it to another helper, `/release` gives it back."
+        if cid:                                  # first, since a run that stops after the handover does not come back here
+            self.reply(n, cid, text, comments)
         self.hand_over(n, comments, state, who, False, files, cid)
-        return f"@{who} {old} no longer works on #{n}, so you lead it now. `/assign @name` passes it to another helper, `/release` gives it back."
+        return None if cid else text
 
     # ------------------------------------------------------------ a team on one task
 
@@ -389,12 +392,12 @@ class Bot:
             return self.do_release(raw, comments, c, cmd, member)
         if not rules.entry(state, who):
             raise Refusal(f"@{who} you are not on #{n}, so there is nothing to leave.")
-        self.drop_helper(n, comments, state, who, bool(v["files"]))
+        self.drop_helper(n, comments, state, who, bool(v["files"]), c["id"])
         return None
 
-    def drop_helper(self, n, comments, state, who, files):
+    def drop_helper(self, n, comments, state, who, files, cid=None):
         self.c.delete(f"/issues/{n}/assignees", {"assignees": [who]})
-        state = rules.without(state, who)
+        state = {**rules.without(state, who), **self.passed(cid)}
         self.write_state(n, comments, {**state, "files": files})
         return state
 
@@ -408,7 +411,7 @@ class Bot:
         mine = next((h for h in rules.team(state) if target and h["who"].lower() == target.lower()), None)
         if not mine:
             raise Refusal(f"@{who} write `/remove @name` with the login of a helper on #{n}. `/release` frees the whole task.")
-        self.drop_helper(n, comments, state, mine["who"], bool(v["files"]))
+        self.drop_helper(n, comments, state, mine["who"], bool(v["files"]), c["id"])
         return None
 
     def do_assign(self, raw, comments, c, cmd, member):
@@ -416,8 +419,6 @@ class Bot:
         v = free.view(raw, self.cfg)
         target = rules.target_login(cmd.arg)
         state, _ = self.state_of(comments)
-        if state and state.get("passed") == c["id"]:
-            return None                          # done already, and whoever asked may lead no longer
         helper = next((h["who"] for h in rules.team(state) if target and h["who"].lower() == target.lower() and h["who"] in v["assignees"]), None)
         leads = self.holder_of(v, state) == who
         if not member and not (leads and helper):
@@ -592,6 +593,9 @@ class Bot:
                 continue
             done.add(c["id"])
             raw, comments = self.issue(n), self.comments(n)
+            if (self.state_of(comments)[0] or {}).get("passed") == c["id"]:
+                self.react(c, "+1")              # done by a run that stopped before its reaction
+                continue
             cmd = rules.parse_command(c["body"])
             member = c.get("author_association") in MEMBERS
             try:
@@ -724,8 +728,8 @@ class Bot:
     def hint(self, kind, item, items, vecs):
         cfg, n = self.cfg["alike"], item["number"]
         # Parts of one task are alike on purpose, and the task's own comment lists them.
-        parts = set(rules.part_of(item.get("body"), self.c.repo))
-        older = [o for o in items if o["number"] < n and not parts & set(rules.part_of(o.get("body"), self.c.repo))]
+        parts = set(rules.part_of(rules.said(item), self.c.repo))
+        older = [o for o in items if o["number"] < n and not parts & set(rules.part_of(rules.said(o), self.c.repo))]
         if kind == "issue":
             # One person often opens a row of issues in the same words, so theirs must be closer to count.
             found = [o for s, o in alike.closest(item, older, vecs, cfg["issues"])
@@ -749,7 +753,7 @@ class Bot:
         for pr in self.prs():
             if self.is_bot(pr["user"]):
                 continue
-            text = (pr.get("body") or "") + "\n" + (pr.get("title") or "")
+            text = rules.said(pr)
             fixes = rules.closes(text, self.c.repo)
             for n in fixes + [m for m in rules.part_of(text, self.c.repo) if m not in fixes]:
                 self.attempt(f"pull request #{pr['number']} and #{n}", self.link_pull_request, pr, n, n in fixes)

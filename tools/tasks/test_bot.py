@@ -460,6 +460,27 @@ class Teams(World):
             self.assertEqual(self.holder(n), ["bob", "carol"])
             self.assertEqual((self.state(n)["holder"], self.team(n)), ("bob", [("carol", "part of carol")]))
 
+    def test_what_was_done_before_the_reaction_failed_is_not_refused_by_the_next_run(self):
+        for who, word, left in (("alice", "/leave", ["bob", "carol"]), ("alice", "/release", ["bob", "carol"]),
+                                ("bob", "/leave", ["alice", "carol"]), ("bob", "/release", ["alice", "carol"]),
+                                ("alice", "/remove @bob", ["alice", "carol"])):
+            n = self.led("bob", "carol")
+            event = self.g.say(n, who, word)
+            self.halfway(event, "POST", r"/reactions$")
+            self.assertEqual((self.holder(n), self.reactions(event["comment"]["id"])), (left, ["+1"]), f"{who} {word}")
+            self.assertFalse([t for t in self.says(n) if "nothing to" in t or "only the holder" in t or "write `/remove" in t])
+            self.g.issues[n]["assignees"].clear()        # nobody meets the limit of the next round
+        n = self.led()
+        event = self.g.say(n, "alice", "/release")
+        self.halfway(event, "POST", r"/reactions$")
+        self.assertEqual((self.holder(n), self.reactions(event["comment"]["id"])), ([], ["+1"]))
+
+    def test_the_next_one_hears_that_they_lead_even_if_the_run_stopped(self):
+        for method, path in (("PATCH", r"/issues/comments/"), ("POST", r"/labels$"), ("POST", r"/reactions$")):
+            n = self.led("bob")
+            self.halfway(self.g.say(n, "alice", "/leave"), method, path)
+            self.assertEqual(len([t for t in self.says(n) if "so you lead it now" in t]), 1, path)
+
     def test_passing_the_lead_twice_is_no_refusal(self):
         n = self.led("bob")
         before = len(self.says(n))
@@ -644,11 +665,13 @@ class LookAlikes(World):
         self.assertEqual((len(self.hints(far)), len(self.hints(near))), (0, 1))
 
     def test_two_parts_of_one_task_are_alike_on_purpose(self):
-        n = self.issue("alice")
-        for who in ("bob", "carol"):
-            last = self.pr(who, "http: prove that the request reader ends", ["http/reader.rs"], body=f"Part of #{n}")
-        self.sweep()
-        self.assertEqual(self.hints(last), [])
+        for in_title, title in ((False, "http: prove that the request reader ends"), (True, "windows installer keeps old settings")):
+            n = self.issue("alice")
+            says = f"Part of #{n}"
+            for who in ("bob", "carol"):
+                last = self.pr(who, f"{title} ({says})" if in_title else title, [f"src/{n}.rs"], body="" if in_title else says)
+            self.sweep()
+            self.assertEqual(self.hints(last), [], f"in the title: {in_title}")
 
     def test_the_title_of_the_other_one_can_do_nothing_in_the_hint(self):
         self.issue("alice", "The request parser refuses @everyone <b> #77")
