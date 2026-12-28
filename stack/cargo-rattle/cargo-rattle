@@ -21328,31 +21328,84 @@ def _compiler_exe(folder):
     return None
 
 
+# `_unsearchable` follows at most this many links, which is what ends a loop of them.
+_LINKS_FOLLOWED_MOST = 40
+
+
+def _too_many_links(folder):
+    """Whether the system gives up following links before it reaches `folder`.
+
+    `_unsearchable` follows up to 40 links, and a system may stop sooner: Darwin stops at 32. For a
+    chain between the two the walk reaches a folder that the name cannot reach, and changing that
+    folder's mode would not help. `os.stat`, because `os.path.isdir` and `os.path.isfile` answer
+    False without saying why.
+    """
+    try:
+        os.stat(folder)
+    except ValueError:  # A name this platform cannot pass to the system at all.
+        return False
+    except OSError as why:
+        return why.errno == errno.ELOOP
+    return False
+
+
 def _unsearchable(folder):
-    """The outermost folder on the way to `folder`'s parts that cannot be searched, or None.
+    """The outermost folder on the way to `folder` and its `std/` that exists and cannot be searched.
+
+    Answers `(folder_that_refuses, named_as)`, or `(None, None)`. `named_as` is the path as it was
+    given, and only when a link was followed to reach the refusal.
 
     By `os.access`, which asks whether the walk may pass, rather than by a read, which is the thing
-    that cannot be done. By `os.path.isdir` to match the read in `_compiler_exe`, though here the
-    two spellings cannot differ: the loop returns at the outermost folder that refuses, so every
-    folder it asks about has searchable ancestors and `Path.is_dir()` would not raise either.
+    that cannot be done. By `os.path.isdir`, for the reason written in `_compiler_exe`.
 
-    Every folder above `folder` is asked, not only `folder` and its `std/`. The path arrives
-    absolute, from `--compiler` or from a toolchain, so nothing walked down to it and a refusal
-    above it was never met; a complete package under a shut parent was answered "it has no
-    `rattle`" about files that were on the disk. Outermost first, because that is the folder whose
-    mode has to change.
+    A relative path is joined to the current folder and not normalised: `os.path.abspath` turns
+    `closed/../pack` into `pack`, while the system passes through `closed`. A `..` after a folder
+    that was already asked about goes back to its parent by name, which keeps the path short. After
+    a link it does not, since there `..` is the parent of the link's target.
 
-    `os.path.abspath` and not `resolve()`, which raises a `RuntimeError` on a link that points at
+    A link is followed as `_link_to_another_computer` does: its target goes in front of the parts
+    that remain, so what follows the link is still asked about. A link that is followed is not asked about
+    itself, since `os.access` would answer for its target. The target is not normalised either, for the same
+    reason as above, and it loses the prefix `\\\\?\\` only on Windows: elsewhere that is part of a
+    name. `os.readlink` and not `resolve()`, which raises a `RuntimeError` on a link that points at
     itself up to 3.12, where `main` catches only `OSError`.
 
-    On Windows this answers None for anything that exists: `os_access_impl` there reads only the
-    bit `W_OK` stands for, so `X_OK` is never consulted. The refusal this names cannot be seen.
+    Past `_LINKS_FOLLOWED_MOST` a link is not followed and the walk goes on, because the system may
+    still resolve what is left of the chain. Only a folder that was seen to refuse is named.
+
+    On Windows this finds nothing: `os.access` there does not look at `X_OK`.
     """
-    here = Path(os.path.abspath(folder))
-    for path in list(reversed(here.parents)) + [here, here / "std"]:
-        if os.path.isdir(path) and not os.access(path, os.X_OK):
-            return path
-    return None
+    walked = folder if folder.is_absolute() else Path.cwd() / folder
+    at, rest = Path(walked.anchor), list(walked.parts[1:]) + ["std"]
+    links, named_as = 0, None
+    while rest:
+        part = rest.pop(0)
+        if part == ".." and at.name != ".." and not os.path.islink(at):
+            at = at.parent
+            continue
+        step = at / part
+        is_folder = os.path.isdir(step)
+        target = None
+        try:
+            target = os.readlink(step)
+            if IS_WINDOWS:
+                target = _plain_path(target)
+        except (OSError, ValueError):  # Not a link, or a name this platform cannot read as one.
+            if not is_folder:
+                return None, None  # The system stops here too.
+        if target is None or links >= _LINKS_FOLLOWED_MOST:
+            if is_folder and not os.access(step, os.X_OK):
+                return step, named_as
+            at = step
+            continue
+        links += 1
+        there = Path(target)
+        if there.anchor:
+            at, rest = Path(there.anchor), list(there.parts[1:]) + rest
+        else:
+            at, rest = step.parent, list(there.parts) + rest
+        named_as = named_as or str(folder)
+    return None, None
 
 
 def _compiler_problem(folder):
@@ -21365,6 +21418,9 @@ def _compiler_problem(folder):
     and the command ended in a traceback. A folder that refuses is reported as refusing rather
     than as empty.
 
+    A chain of links the system will not follow is reported before either, because nothing below
+    it can be read and no other answer about the contents would mean anything.
+
     The refusal is reported before the absences, so a shut `std/` hides a `rattle` that is
     genuinely gone, and the reader meets a second refusal after opening the folder. Naming what
     cannot be read is the lesser of the two, because the other answer would be a guess.
@@ -21372,9 +21428,14 @@ def _compiler_problem(folder):
     exe = _compiler_exe(folder)
     has_std = os.path.isfile(folder / "std" / "std.rti")
     if exe is None or not has_std:
-        shut = _unsearchable(folder)
+        for path in (folder, folder / "std"):
+            if _too_many_links(path):
+                return "`%s` is reached through more links than this system will follow" % visible(path)
+        shut, named_as = _unsearchable(folder)
+        if shut is not None and named_as is not None:
+            return "`%s` leads to `%s`, which cannot be searched" % (visible(named_as), visible(shut))
         if shut is not None:
-            return "`%s` cannot be searched, so what it holds cannot be read" % shut
+            return "`%s` cannot be searched, so what it holds cannot be read" % visible(shut)
     if exe is None and not has_std:
         return "it has no `rattle` and no `std/std.rti`"
     if exe is None:
