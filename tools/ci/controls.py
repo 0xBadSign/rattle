@@ -2012,6 +2012,8 @@ CONTROLS = [
      "test_source_check", "test_a_link_stands_for_its_target"),
     (".github/workflows/source-build.yml", "      - antt/lib/**\n", "",
      "test_source_check", "test_the_workflow_starts_for_what_selects_a_crate"),
+    (".github/workflows/source-build.yml", '--base "$(git rev-parse HEAD^1)"', '--base "${{ github.event.pull_request.base.sha }}"',
+     "test_source_check", "test_the_workflow_compares_with_the_main_that_it_merges_into"),
     ("rattle/reference/stage0/stage0.sh", """  grep -q " $name\\$" batches || {""", """  true || {""",
      "test_source_check", "test_a_crate_with_nothing_to_translate_stops_the_check"),
     ("rattle/reference/stage0/stage0.sh", "for name in $check; do\n  grep", "for name in $checked; do\n  grep",
