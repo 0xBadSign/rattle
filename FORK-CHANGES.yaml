@@ -594,6 +594,9 @@ files:
   - {"path": "rattle/compiler/proving/known-logic/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/proving/quote/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/traits/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
+  - {"path": "rattle/compiler/traits/src/probing.rt", "change": "edited", "why": "Recognize the library's text and slice forms of Deref when probing method bounds (#657)"}
+  - {"path": "rattle/library/std/src/net.rt", "change": "edited", "why": "Make ranges of IPv4 and IPv6 addresses iterable (#657)"}
+  - {"path": "rattle/library/std/proofs/Impls.antt", "change": "edited", "why": "Supply the Step laws for IPv4 and IPv6 addresses (#657)"}
   - {"path": "rattle/compiler/types/lang_items/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/codegen/optimizing/homes/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/codegen/optimizing/passes/check_alloc/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
@@ -692,20 +695,29 @@ files:
   - {"path": "rattle/tests/library/paths/own_path.rs", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it: it uses Unix paths such as `/b`, `/` and `/no/such/file`, with `/` as the separator."}
   - {"path": "rattle/tests/library/paths/owners.rt", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it: it uses Unix paths such as `/home/user`, and expects `/` as the separator."}
   - {"path": "rattle/tests/library/paths/paths.rt", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it: it expects `/` as the separator and Unix path rules (`/usr/lib`)."}
+  - {"path": "rattle/library/third_party/rust/std/src/path.rt", "change": "edited", "why": "Specify the file prefix, path borrowing and Unix separator (#17)"}
+  - {"path": "rattle/library/third_party/rust/std/src/path/buffer.rt", "change": "edited", "why": "Preserve PathBuf bytes through deref (#17)"}
+  - {"path": "rattle/library/std/tests/system/path_parts/proofs/Lib.antt", "change": "edited", "why": "Derive the prefix of a multi-extension dotfile from the public contract (#17)"}
+  - {"path": "rattle/library/std/specs/System/Path/Parts.antt", "change": "edited", "why": "Define the first non-leading dot of the last file name (#17)"}
+  - {"path": "rattle/library/std/proofs/System/Path/Components.antt", "change": "edited", "why": "Prove the prefix of a name from its first split (#17)"}
+  - {"path": "rattle/library/std/proofs/Lib.antt", "change": "edited", "why": "Expose the proofs about the first non-leading dot (#17)"}
+  - {"path": "rattle/library/std/tests/system/path_parts/src/lib.rt", "change": "edited", "why": "Prove callers of file_prefix and implicit path dereferences (#17)"}
+  - {"path": "rattle/tests/library/paths/paths.rt", "change": "edited", "why": "Exercise dotfiles, multi-extension and non-UTF-8 names (#17)"}
   - {"path": "rattle/tests/library/paths/shared.rt", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it: it uses Unix paths such as `/c`, and expects `/` as the separator."}
   - {"path": "rattle/tests/library/paths/tree.rt", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it: it makes a file whose name is the byte `\\xff`, which is not UTF-8 and which Windows refuses."}
   - {"path": "rattle/tests/library/process/variables.rs", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it: it expects `.so` and `lib` as the suffix and prefix of a shared library (`env::consts`)."}
   - {"path": "rattle/tests/programs/linux/others/src/main.rt", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it: it makes raw Linux system calls (`pipe`, `tee`, `splice`, `select`, `renameat2`, `fstat`)."}
   - {"path": "rattle/tests/programs/linux/unclaimed/src/main.rt", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it: it makes raw Linux system calls with every kind of parameter."}
   - {"path": "rattle/tests/programs/variants.sh", "change": "edited", "why": "A `contract_mutations` check: six planted bugs in the lending, shapes and impl_trait programs that the prover must refuse"}
+  - {"path": "rattle/tests/programs/variants.sh", "change": "edited", "why": "The arena client that the `tied` variants move to another thread boxes `second` since #786"}
   - {"path": "rattle/library/core/proofs/Invariants/Panicking.antt", "change": "edited", "why": "The proofs that #917's bounds messages need"}
   - {"path": "rattle/library/core/proofs/Numbers/Operators/Indices.antt", "change": "edited", "why": "The proofs that #917's bounds messages need"}
   - {"path": "rattle/examples/chunks/README.md", "change": "edited", "why": "Document the chunk specs, proofs, test limits and unproved termination of `between`"}
   - {"path": "rattle/compiler/typeck/src/checker.rt", "change": "edited", "why": "`&raw const` and `&raw mut` of a `static mut` need no `unsafe` (#227)"}
   - {"path": "rattle/compiler/typeck/src/checker/closures.rt", "change": "edited", "why": "A `static mut`'s value goes through `UnsafeCell::new` and needn't be `Sync` (#227)"}
   - {"path": "rattle/compiler/typeck/src/error.rt", "change": "edited", "why": "A constant can't name a `static mut` (#227)"}
-  - {"path": "rattle/library/core/src/cell.rt", "change": "edited", "why": "Mark `UnsafeCell::new` and `UnsafeCell::raw_get` as lang items for `static mut` (#227)"}
   - {"path": "rattle/library/core/tests/options/src/result.rt", "change": "edited", "why": "proof tests for the `ensures` of `or_else` and `map_or_else` (#357, #358)"}
+  - {"path": "rattle/library/core/tests/options/src/option.rt", "change": "edited", "why": "Prove which loan `Option::and` and `Option::or` return and which they drop (#17)"}
   - {"path": "rattle/library/core/src/result.rt", "change": "edited", "why": "Specify which payloads and unused arguments Result drops (#17, #448)"}
   - {"path": "rattle/library/core/proofs/Values/Result.antt", "change": "edited", "why": "Use the default tactic for the strengthened Result postconditions (#17)"}
   - {"path": "rattle/library/core/proofs/Lib.antt", "change": "edited", "why": "Remove exports for obsolete single-clause Result answers (#17)"}
@@ -1023,6 +1035,11 @@ files:
   - {"path": "rattle/compiler/elaborate/tests/errors/exhaustive.stderr", "change": "edited", "why": "A `match` that lacks an arm or a refutable pattern is printed with its code, as `error[CODE]` (#25)"}
   - {"path": "rattle/tests/dialect/conditions/gauges/misuses.stderr", "change": "edited", "why": "A `match` that lacks an arm is printed with its code, as `error[CODE]` (#25)"}
   - {"path": "rattle/tests/errors/bindings/left_out.stderr", "change": "edited", "why": "A `match` that lacks an arm is printed with its code, as `error[CODE]` (#25)"}
+  - {"path": "rattle/tests/errors/derives/total_other.stderr", "change": "edited", "why": "A malformed attribute is printed with its code, `error[malformed-attribute]` (#25)"}
+  - {"path": "rattle/tests/errors/dialect/dialect_attributes.stderr", "change": "edited", "why": "A malformed attribute is printed with its code, `error[malformed-attribute]` (#25)"}
+  - {"path": "rattle/tests/errors/linked/marks.stderr", "change": "edited", "why": "A malformed attribute is printed with its code, `error[malformed-attribute]` (#25)"}
+  - {"path": "rattle/tests/errors/thread_locals/malformed.stderr", "change": "edited", "why": "A malformed attribute is printed with its code, `error[malformed-attribute]` (#25)"}
+  - {"path": "rattle/tests/errors/thread_locals/type_malformed.stderr", "change": "edited", "why": "A malformed attribute is printed with its code, `error[malformed-attribute]` (#25)"}
   - {"path": "rattle/tests/errors/thread_locals/bodies.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
   - {"path": "rattle/tests/errors/traits/copy_projection.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
   - {"path": "rattle/tests/errors/traits/derived_supertraits.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
@@ -1042,7 +1059,7 @@ files:
   - {"path": "rattle/tests/library/vec/read_at_drop.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
   - {"path": "rattle/tests/programs/linear/lent.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
   - {"path": "rattle/compiler/borrowck/src/error.rt", "change": "edited", "why": "`Error::code` names each kind of error for `--explain` (#1151)"}
-  - {"path": "rattle/compiler/driver/src/error.rt", "change": "edited", "why": "`Error::code` gives the code of a borrow error, a lost value, a chained comparison, a `match` that lacks an arm or a refutable pattern (#1151, #25)"}
+  - {"path": "rattle/compiler/driver/src/error.rt", "change": "edited", "why": "`Error::code` gives the code of a borrow error, a lost value, a malformed attribute, a chained comparison, a `match` that lacks an arm or a refutable pattern (#1151, #25)"}
   - {"path": "rattle/compiler/cli/src/render.rt", "change": "edited", "why": "An error that has a code is printed as `error[CODE]` (#1151)"}
   - {"path": "rattle/compiler/cli/src/render.rt", "change": "edited", "why": "`excerpt` is public, for the `lint` step (#878)"}
   - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `lint::run` may do (#878)"}
@@ -1058,7 +1075,8 @@ files:
   - {"path": "rattle/library/core/src/lang/rust/slices.rt", "change": "edited", "why": "`strip_circumfix` (#881); Contracts for the Rust dialect's methods of slices: what `strip_prefix` leaves, the bounds of `binary_search`, and that sorting and selecting keep the elements (#235); `strip_circumfix` says what it returns (#17)"}
   - {"path": "rattle/library/core/src/num.rt", "change": "edited", "why": "`bool`'s `ok_or` and `ok_or_else` (#881)"}
   - {"path": "rattle/library/core/src/num/nonzero/unsigned.rt", "change": "edited", "why": "the lowest and highest one, and `bit_width` (#881)"}
-  - {"path": "rattle/library/core/proofs/Lib.antt", "change": "edited", "why": "exports the unsigned one-isolation return proofs for every integer width"}
+  - {"path": "rattle/library/core/proofs/Lib.antt", "change": "edited", "why": "Export the unsigned one-isolation proofs for every width and the return proof for RefCell::replace_with (#17)"}
+  - {"path": "rattle/library/core/proofs/Shared/RefCell.antt", "change": "edited", "why": "Connect the callback's final loan to the value that replace_with returns (#17)"}
   - {"path": "rattle/library/core/proofs/Numbers/Integers.antt", "change": "edited", "why": "exports the new `Ones` proof module"}
   - {"path": "rattle/library/core/specs/Lemmas/Numbers/Integers/Bits.antt", "change": "edited", "why": "the bit-position and wrapping-shift lemmas used by the one-isolation proofs"}
   - {"path": "rattle/library/core/specs/Numbers/Bits.antt", "change": "edited", "why": "defines `highest_bit` as a power of two, with zero for zero"}
@@ -1102,7 +1120,8 @@ files:
   - {"path": "rattle/compiler/cli/rattle/src/build.rt", "change": "edited", "why": "`rattle build` notes a `.rs` crate that names no edition"}
   - {"path": "rattle/compiler/cli/rattle/src/build/incremental.rt", "change": "edited", "why": "The same note in a kept session"}
   - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Say where the edition note is printed"}
-  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about `self: Pin<&mut Self>` to its new test (#22)"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about a usual impl that the library lacks to its new test (#22)"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "Link the gotcha about `self: Pin<&mut Self>` to its new test (#22); Note the limit of method lookup for a bound on the target of Deref (#673)"}
   - {"path": "rattle/tests/unproved/BUILD.bazel", "change": "edited", "why": "The test of the edition note"}
   - {"path": "rattle/compiler/cli/rattle/proofs/Invariants.antt", "change": "edited", "why": "The loop over the crates with no edition"}
   - {"path": "rattle/compiler/cli/rattle/proofs/Invariants/Build.antt", "change": "edited", "why": "The loop over the crates with no edition"}
@@ -1442,7 +1461,13 @@ files:
   - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "An unproved build checks indexes and arithmetic of the crates that it is given, and still not a `requires`."}
   - {"path": "skills/rattle/SKILL.md", "change": "edited", "why": "A build with no proof checks the integer operators and an index as the program runs."}
   - {"path": "rattle/compiler/cli/src/messages.rt", "change": "edited", "why": "A link that finds a function changed says how to get round the private const fn that a build with checks refuses."}
-  - {"path": "rattle/library/core/src/cell.rt", "change": "edited", "why": "Export KeyedRefCell, the keyed cell that lends its value to a closure"}
+  - {"path": "rattle/library/core/src/cell.rt", "change": "edited", "why": "Mark UnsafeCell lang items for static mut (#227), export KeyedRefCell and specify get_mut and raw_get (#17)"}
+  - {"path": "rattle/library/core/proofs/Unsafe/Memory/Cell.antt", "change": "edited", "why": "Pass the final value of an exclusive borrow back to its UnsafeCell (#17)"}
+  - {"path": "rattle/library/core/proofs/Shared/OnceCell.antt", "change": "edited", "why": "Identify the inserted value and the skipped initializer (#17)"}
+  - {"path": "rattle/library/core/proofs/Shared/OnceSlot.antt", "change": "edited", "why": "Keep the stored model when freezing a slot (#17)"}
+  - {"path": "rattle/library/core/proofs/Shared/RefMap.antt", "change": "edited", "why": "Carry projection postconditions through guard ownership transfers (#17)"}
+  - {"path": "rattle/library/std/tests/cells/src/lib.rt", "change": "edited", "why": "Check call effects, guard projections and exclusive access in total code (#17)"}
+  - {"path": "rattle/library/std/tests/cells/BUILD.bazel", "change": "edited", "why": "Exercise projected borrows and ownership of discarded arguments at run time (#17)"}
   - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "A parse refusal of a file reached through a symbolic link quotes none of its text (#243)"}
   - {"path": "antt/crates/antt-elab/src/fillings.rs", "change": "edited", "why": "A parse refusal of a file reached through a symbolic link quotes none of its text (#243)"}
   - {"path": "antt/crates/antt-elab/src/ide.rs", "change": "edited", "why": "A parse refusal of a file reached through a symbolic link quotes none of its text (#243)"}
@@ -1479,9 +1504,9 @@ files:
   - {"path": "rattle/library/third_party/rust/std/src/sync/once.rt", "change": "edited", "why": "Names that Rust deprecated or moved and keeps, so older code builds; `wait`, `wait_force` and `call_once_force` (#881)"}
   - {"path": "rattle/library/core/proofs/Sequences/Slice/ByWords/Words.antt", "change": "edited", "why": "`read_lanes` cuts its slice by `split_at`, which a `const fn` can call"}
   - {"path": "rattle/library/core/src/array.rt", "change": "edited", "why": "More methods are `const`, as in Rust; `ensures` for `array::from_mut` (#17)"}
+  - {"path": "rattle/library/core/src/cell/plain_cell.rt", "change": "edited", "why": "More methods are const, as in Rust; keep the update callback's postcondition (#17); More methods are `const`, as in Rust"}
   - {"path": "rattle/library/core/src/array/traits.rt", "change": "edited", "why": "Give and document the array Index and IndexMut contracts for selection, writeback and panics (#448)"}
   - {"path": "rattle/library/core/tests/operators/src/indexing.rt", "change": "edited", "why": "Total callers read and replace an array element through the traits and keep the other elements (#448)"}
-  - {"path": "rattle/library/core/src/cell/plain_cell.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/core/src/char/ascii.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/core/src/char/unicode.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/core/src/ops/flow.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
@@ -1490,7 +1515,9 @@ files:
   - {"path": "rattle/library/core/src/ptr/addresses.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/core/src/ptr/references.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/core/src/result.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
-  - {"path": "rattle/library/core/src/slice/arrays.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
+  - {"path": "rattle/library/core/src/slice/arrays.rt", "change": "edited", "why": "More methods are `const`, as in Rust; say what a slice gets back from a mutable array or split (#17, #448)"}
+  - {"path": "rattle/library/core/src/array/traits.rt", "change": "edited", "why": "Say what a slice gets back when `TryFrom` lends a mutable array (#17, #448)"}
+  - {"path": "rattle/library/core/tests/sequences/slice_rows/src/lib.rt", "change": "edited", "why": "Prove what callers write through a slice's mutable arrays and what a failed split or conversion keeps (#17, #448)"}
   - {"path": "rattle/library/core/src/slice/ascii.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/core/src/slice/ascii/runs.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/core/src/slice/copying.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
@@ -1512,11 +1539,18 @@ files:
   - {"path": "rattle/library/std/proofs/System/CStrings.antt", "change": "edited", "why": "`from_bytes_until_nul` cuts its slice by `split_at`, which a `const fn` can call"}
   - {"path": "rattle/library/std/src/string.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/third_party/abseil/core/src/str/parse/radix.rt", "change": "edited", "why": "More methods are `const`, as in Rust; the readers say which error they give"}
-  - {"path": "rattle/library/third_party/once_cell/core/src/cell/once_cell.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
+  - {"path": "rattle/library/third_party/once_cell/core/src/cell/once_cell.rt", "change": "edited", "why": "More methods are `const`, as in Rust; distinguish new and existing contents at insertion (#17)"}
   - {"path": "rattle/library/third_party/postgresql/core/src/str/utf8/automaton.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
-  - {"path": "rattle/library/third_party/rust/alloc/src/vec.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
+  - {"path": "rattle/library/third_party/rust/alloc/src/vec.rt", "change": "edited", "why": "More methods are `const`, as in Rust; lend slices and iterate by reference with any allocator (#448)"}
+  - {"path": "rattle/library/third_party/rust/alloc/src/vec.rt", "change": "edited", "why": "The loops over a borrowed `Vec` ask for no effects of its allocator, as `Vec::as_slice` does (#786)"}
+  - {"path": "rattle/library/third_party/rust/alloc/src/vec.rt", "change": "edited", "why": "`as_ref` and `as_mut` of a `Vec` ask for no effects of its allocator either (#786)"}
+  - {"path": "rattle/tests/programs/allowing/reading/src/main.rt", "change": "edited", "why": "A module that may not use the heap also loops over a `&mut Vec` and borrows one with `as_ref` and `as_mut` (#786)"}
+  - {"path": "rattle/library/alloc/specs/Allows.antt", "change": "edited", "why": "Keep the same effect limits on the four Vec impls for any allocator (#448)"}
+  - {"path": "rattle/library/core/src/convert/references.rt", "change": "edited", "why": "Let AsMutSlice impls say what they lend and what is written back, also through a reference (#448)"}
+  - {"path": "rattle/library/alloc/src/boxed/slice.rt", "change": "edited", "why": "Give AsMutSlice the same guarantees as the boxed slice's own as_mut (#448)"}
+  - {"path": "rattle/library/arena/tests/local/src/main.rt", "change": "edited", "why": "Read and write through Vec's slice and iterator traits with a local arena (#448)"}
   - {"path": "rattle/library/third_party/rust/core/src/alloc/layout.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
-  - {"path": "rattle/library/third_party/rust/core/src/cell/ref_cell.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
+  - {"path": "rattle/library/third_party/rust/core/src/cell/ref_cell.rt", "change": "edited", "why": "More methods are const, as in Rust; specify replacement and guard projection results (#17)"}
   - {"path": "rattle/library/third_party/rust/core/src/char.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/third_party/rust/core/src/cmp.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/third_party/rust/core/src/option.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
@@ -1612,9 +1646,11 @@ files:
   - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "Run the target selection histories (#721); Run the tests of included paths; Run the tests of what an error shows"}
   - {"path": "rattle/compiler/driver/tests/src/edits.rt", "change": "edited", "why": "Compare checked MIR without reloading the files after an incremental edit (#721); keep the proof of a source with a byte order mark current"}
   - {"path": "rattle/compiler/driver/tests/src/macro_modules.rt", "change": "edited", "why": "Distinguish a speculative read from a declared module across edits (#721)"}
+  - {"path": "rattle/library/core/proofs/Values/Option.antt", "change": "edited", "why": "Prove that `Option::ok_or` drops the unused error on `Some` (#448)"}
+  - {"path": "rattle/library/core/tests/options/src/option.rt", "change": "edited", "why": "Proof tests for the error that `Option::ok_or` drops on `Some` and returns on `None` (#448)"}
   - {"path": "rattle/library/core/src/result.rt", "change": "edited", "why": "`mod defaulting` for `Result::map_or_default` (#881); `ensures` for `or_else` and `map_or_else` (#357, #358); `inspect` and `inspect_err` say what they return and which call they made (#17); contracts for `or_else`, `map_or_else`, `inspect` and `inspect_err` (#235)"}
-  - {"path": "rattle/library/third_party/rust/core/src/option.rt", "change": "edited", "why": "`mod defaulting` for `Option::map_or_default` (#881); `inspect` says what it returns and which call it made (#17); a contract for `inspect` (#235)"}
-  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "What `Command` does now, and what has no proof (#12); `extend` takes items whose type is still open (#17); contracts for small answers: `to_owned`, an exit status, `Bound::map`, error kinds, clones of `split` (#17)"}
+  - {"path": "rattle/library/third_party/rust/core/src/option.rt", "change": "edited", "why": "`mod defaulting` for `Option::map_or_default` (#881); `inspect` says what it returns and which call it made (#17); a contract for `inspect` (#235); `ok_or` says it drops the unused error on `Some` (#448); `and` and `or` say when they drop the right value (#17)"}
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "What `Command` does now, and what has no proof (#12); `extend` takes items whose type is still open (#17); contracts for small answers: `to_owned`, an exit status, `Bound::map`, error kinds, clones of `split` (#17); a borrowed Vec works with any allocator (#448)"}
   - {"path": "rattle/library/std/proofs/Text.antt", "change": "edited", "why": "The answers for the flag that lets an empty text from a `Display` impl reach the writer; what reading bytes and C strings as text gives (#17)"}
   - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Say which tool changes proved code and proves it again, and what it can't find (#130)"}
   - {"path": "rattle/library/std/proofs/Invariants.antt", "change": "edited", "why": "The loops of `concat` and `join` of owned parts; what reading bytes and C strings as text gives (#17); Export them (#235)"}
@@ -1627,7 +1663,7 @@ files:
   - {"path": "rattle/library/third_party/rust/std/src/ffi/c_string.rt", "change": "edited", "why": "More methods are `const`, as in Rust; what reading bytes and C strings as text gives (#17)"}
   - {"path": "rattle/library/core/proofs/Invariants.antt", "change": "edited", "why": "The proofs that #917's bounds messages need; a contract for what `extend`, `is_sorted_by`, `next_if_map` and an array iterator's slices give (#17); adapters ask their source for `count`, `last` and `nth` in the order of rustc's calls (#17)"}
   - {"path": "rattle/library/third_party/rust/core/src/iter/order.rt", "change": "edited", "why": "`next_if_map` and `next_if_map_mut` (#881); `next_if_map` and `next_if_map_mut` say what they give and leave (#17); `nth` and `nth_back` call the source as rustc's do (#17); contracts for `size_hint` (#17)"}
-  - {"path": "rattle/library/core/README.md", "change": "edited", "why": "what `next_if_map` promises (#881); what `extend` and `is_sorted_by` say (#17); which adapters pass `count`, `last` and `nth` on (#17); which hints a contract speaks of (#17); Volatile accesses, and that they have no contract (#886)"}
+  - {"path": "rattle/library/core/README.md", "change": "edited", "why": "what `next_if_map` promises (#881); what `extend` and `is_sorted_by` say (#17); which adapters pass `count`, `last` and `nth` on (#17); which hints a contract speaks of (#17); Volatile accesses, and that they have no contract (#886); what a cell's caller can know (#17); what a slice gets back from a mutable array (#17, #448); what AsMutSlice says about the loan (#448); what a slice gets back from a mutable array, including through `try_from` and `try_into` (#17, #448)"}
   - {"path": "rattle/library/core/proofs/Invariants/Iter.antt", "change": "edited", "why": "A contract for what `extend`, `is_sorted_by`, `next_if_map` and an array iterator's slices give (#17); adapters ask their source for `count`, `last` and `nth` in the order of rustc's calls (#17)"}
   - {"path": "rattle/library/core/proofs/Traits.antt", "change": "edited", "why": "A contract for what `extend`, `is_sorted_by`, `next_if_map` and an array iterator's slices give (#17); adapters ask their source for `count`, `last` and `nth` in the order of rustc's calls (#17); contracts for `size_hint` (#17)"}
   - {"path": "rattle/library/core/specs/Lemmas/Traits.antt", "change": "edited", "why": "A contract for what `extend`, `is_sorted_by`, `next_if_map` and an array iterator's slices give (#17); adapters ask their source for `count`, `last` and `nth` in the order of rustc's calls (#17); contracts for `size_hint` (#17)"}
@@ -1919,7 +1955,7 @@ files:
   - {"path": "rattle/compiler/types/src/inference/instances.rt", "change": "edited", "why": "`function as fn(_) -> _` is a pointer at one choice of the function's lifetimes, as in rustc"}
   - {"path": "rattle/compiler/typeck/proofs/Answers/Checker/Calls/FunctionValues.antt", "change": "edited", "why": "Proof of `at_some_lifetimes`, the pointer at one choice of a function's lifetimes"}
   - {"path": "rattle/compiler/typeck/proofs/Invariants/Checker/Calls/FunctionValues.antt", "change": "edited", "why": "Proof of `at_some_lifetimes`, the pointer at one choice of a function's lifetimes"}
-  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`VirtualQuery` is the 14th function that the runtime of a Windows program imports"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`VirtualQuery` is the 14th function that the runtime of a Windows program imports; `cargo rattle check` gives `rattle lint` the crates that a crate depends on (#215); what `repr(C)` and `repr(packed)` accept (#229); `read_volatile` is supported (#886)"}
   - {"path": "antt/bench/measure.sh", "change": "edited", "why": "measure.sh passes file names as arguments, never as shell text; no longer speaks of an antt/.cargo/config.toml that is not there"}
   - {"path": "antt/tools/debug-only-places/places.py", "change": "edited", "why": "reads Rust sources by regular expression, so it takes a quarter of the time"}
   - {"path": "antt/tools/american/american.py", "change": "edited", "why": "skips the texts that no rule can turn, so it takes a fraction of the time"}
@@ -1969,6 +2005,14 @@ files:
   - {"path": "rattle/bootstrap/notices.sh", "change": "edited", "why": "Each license and notice path stays whole when it is copied; Keep each discovered notice path intact when copying it into the release tree"}
   - {"path": "antt/tools/agda2antt/src/sample.rs", "change": "edited", "why": "sample copies the libraries into a new directory of its own; sample copies libraries into a new private directory; Writes stay inside the output, work and copy directories"}
   - {"path": "antt/mathlib/DETAILS.md", "change": "edited", "why": "Record a held run after #618 on CPython 3.14.2 with the fork server, and the failing one before it (#616)"}
-  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`cargo rattle check` gives `rattle lint` the crates that a crate depends on (#215); what `repr(C)` and `repr(packed)` accept (#229); `read_volatile` is supported (#886)"}
+  - {"path": "rattle/compiler/interpreter/src/machine/statics.rt", "change": "edited", "why": "A static that is an array of bytes from a file or a byte string is filled from the packed bytes, without a value per byte (#451)"}
+  - {"path": "rattle/compiler/interpreter/tests/src/computed.rt", "change": "edited", "why": "Tests of the values and the limit of a packed byte array (#451)"}
   - {"path": "antt/crates/antt-core/src/lib.rs", "change": "edited", "why": "Refuse a leading plus in a size, as `antt check` does"}
   - {"path": "antt/crates/antt-core/tests/core/honest.rs", "change": "edited", "why": "Test that the three size options refuse a leading plus and still take plain sizes"}
+  - {"path": "antt/lib/README.md", "change": "edited", "why": "Document std.Lrat, std.Lrat.Decide, and native.BitEq (#132)"}
+  - {"path": "antt/lib/src/Lib.antt", "change": "edited", "why": "Export std.Lrat and std.Lrat.Decide from the AnTT standard library (#132)"}
+  - {"path": "antt/lib/native/src/Lib.antt", "change": "edited", "why": "Export native.BitEq from the AnTT native library (#132)"}
+  - {"path": "rattle/compiler/antt-facade/src/stacks.rs", "change": "edited", "why": "A parser that gets no thread of its own waits for one that runs, instead of aborting (#517)"}
+  - {"path": "rattle/library/third_party/rust/std/src/macros.rt", "change": "edited", "why": "`dbg!` prints its place in front, as Rust's does (test added)"}
+  - {"path": "rattle/library/std/src/lang/rust/borrow.rt", "change": "edited", "why": "A `Vec` is borrowed as a slice through its own methods, since `AsSlice` is for any allocator (#786)"}
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "`dbg!` prints its place now"}
