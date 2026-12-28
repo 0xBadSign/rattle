@@ -80,6 +80,10 @@ A member, or anyone with a merged pull request, writes, up to 10 parts at a time
 
 A pull request that says `Fixes #N` for a task someone else holds gets one friendly comment. If the task was free, its author becomes the holder, up to their limit.
 
+## Issues and pull requests that look alike
+
+On each new issue and pull request the bot looks, within half an hour, for an open one that is close: by the words of title and text, and for pull requests also by the files. If there is one, it says so once in a comment. It compares words and understands nothing, so it can be wrong, and it never closes or blocks anything. If you know the other one, name its number in your text, and the bot stays quiet. The limits are under `alike` in the config.
+
 ## For maintainers
 
 The workflow is `.github/workflows/tasks.yml`, the code `tools/tasks/`, its tests `python3 -m unittest discover -s tools/tasks` and the planted bugs `python3 tools/tasks/controls.py`. State is the assignees, the label `claimed` and the status comment; nothing else is stored, and the only token is the workflow's own.

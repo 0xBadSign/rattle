@@ -14,6 +14,7 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 
+import alike
 import api
 import board
 import free
@@ -628,6 +629,7 @@ class Bot:
         for n in numbers:
             self.attempt(f"issue #{n} commands", self.process_issue, n)
         self.attempt("pull requests", self.pull_requests)
+        self.attempt("look-alikes", self.look_alikes)
         held = []
         try:
             self._tasks = None
@@ -696,6 +698,41 @@ class Bot:
         state = {**state, "team": [new if x["who"] == who else x for x in rules.team(state)]}
         self.write_state(n, comments, {**state, "files": files})
         return state
+    def look_alikes(self):
+        """Say once on a new issue or pull request which open one it looks like. A hint, never a refusal.
+
+        Played over our first 219 issues and 677 pull requests, the limits in config.json give two hints on issues
+        and three on pull requests, all on the same or nearly the same work."""
+        cfg = self.cfg["alike"]
+        since = rules.iso(self.now() - timedelta(days=cfg["days"]))
+        issues = [r for r in self.c.paged("/issues", state="open") if "pull_request" not in r and not self.is_bot(r["user"])]
+        for kind, items in (("issue", issues), ("pull request", [p for p in self.prs() if not self.is_bot(p["user"])])):
+            fresh = [i for i in items if i["created_at"] >= since]
+            vecs = alike.vectors(items) if fresh else {}
+            for item in fresh:
+                self.attempt(f"{kind} #{item['number']} look-alikes", self.hint, kind, item, items, vecs)
+
+    def hint(self, kind, item, items, vecs):
+        cfg, n = self.cfg["alike"], item["number"]
+        # Parts of one task are alike on purpose, and the task's own comment lists them.
+        parts = set(rules.part_of(item.get("body"), self.c.repo))
+        older = [o for o in items if o["number"] < n and not parts & set(rules.part_of(o.get("body"), self.c.repo))]
+        if kind == "issue":
+            # One person often opens a row of issues in the same words, so theirs must be closer to count.
+            found = [o for s, o in alike.closest(item, older, vecs, cfg["issues"])
+                     if o["user"]["login"] != item["user"]["login"] or s >= cfg["issues_of_one_author"]]
+        else:
+            found = [o for s, o in alike.closest(item, older, vecs, cfg["pull_requests_with_files"])
+                     if o["user"]["login"] != item["user"]["login"] and (s >= cfg["pull_requests"] or self.same_files(n, o["number"]))]
+        marker = "<!-- tasks:alike -->"
+        if not found or any(self.by_bot(c) and marker in c.get("body", "") for c in self.comments(n)):
+            return
+        which = ", ".join(f"#{o['number']} by [{o['user']['login']}](https://github.com/{o['user']['login']}) ({rules.defang(o['title'], 60)})" for o in found[:3])
+        todo = "If it is the same, add what is new there and close this one." if kind == "issue" else "If it is the same work, agree there on who goes on."
+        self.c.post(f"/issues/{n}/comments", {"body": f"This {kind} looks close to {which}. {todo} If not, ignore this: it is only a hint from comparing words.\n\n{marker}"})
+
+    def same_files(self, a, b):
+        return alike.share_of_files(self.pr_files(a), self.pr_files(b), self.cfg["shared_by_all"]) >= self.cfg["alike"]["files"]
 
     def pull_requests(self):
         """A pull request that says `Fixes #N`: tell it who holds N, or make its author the holder of a free N.

@@ -534,6 +534,92 @@ class Teams(World):
         self.send(n, "alice", "/split\n- One\n- Two")
         self.assertEqual(self.holder(n), [])
         self.assertIn("@bob: comment `/claim`", self.says(n)[-1])
+class LookAlikes(World):
+    """New issues and pull requests that look like an open one."""
+
+    def setUp(self):
+        super().setUp()
+        for i, what in enumerate(("sockets close late", "tables print wide", "clocks drift backwards", "queues lose order", "fonts render thin", "keys rotate twice")):
+            self.g.add_issue(f"Notes {i}: {what}", f"The {what} on every platform we tried so far.", user=f"u{i}")
+            self.g.add_pr(f"w{i}", f"Mend how {what}.", title=f"mend: {what}", files=[f"src/{i}.rs"])
+        self.g.advance(days=CFG["alike"]["days"] + 1)
+
+    def hints(self, n):
+        return [t for t in self.says(n) if "tasks:alike" in t]
+
+    def issue(self, who, title="The request parser refuses a header without spaces", body="The parser refuses such a header, curl sends it."):
+        return self.g.add_issue(title, body, user=who)
+
+    def test_a_new_issue_like_an_open_one_gets_one_hint(self):
+        a = self.issue("alice")
+        b = self.issue("bob", "Request parser: a header without spaces is refused")
+        self.sweep()
+        self.sweep()
+        self.assertEqual(self.hints(a), [], "the older one is left alone")
+        self.assertEqual(len(self.hints(b)), 1)
+        self.assertIn(f"#{a} by [alice]", self.hints(b)[0])
+
+    def test_an_unlike_an_old_and_a_named_issue_get_no_hint(self):
+        a = self.issue("alice")
+        unlike = self.issue("bob", "Windows: the installer needs a restart", "After the setup the path is not found.")
+        named = self.issue("carol", body=f"Like #{a}, but the parser refuses a tab too.")
+        old = self.issue("dave")
+        self.g.issues[old]["created_at"] = "2026-12-01T00:00:00Z"
+        self.sweep()
+        self.assertEqual([self.hints(n) for n in (unlike, named, old)], [[], [], []])
+
+    def test_a_row_of_issues_by_one_person_is_no_duplicate_but_the_same_one_twice_is(self):
+        self.issue("alice", "The parser misses the tests of header names", "Tests for names of a header are missing.")
+        row = self.issue("alice", "The parser misses the tests of chunk sizes", "Tests for sizes of a chunk are missing.")
+        self.issue("alice")
+        twice = self.issue("alice")
+        self.sweep()
+        self.assertEqual((len(self.hints(row)), len(self.hints(twice))), (0, 1))
+
+    def pr(self, who, title, files, body=""):
+        return self.g.add_pr(who, body, title=title, files=files)
+
+    def test_the_same_work_in_two_pull_requests_gets_a_hint_on_the_newer_one(self):
+        a = self.pr("alice", "http: prove that the request reader ends", ["http/reader.rs", "http/proof.antt"])
+        b = self.pr("bob", "http: the request reader always ends", ["http/reader.rs", "http/more.antt"])
+        own = self.pr("alice", "http: prove that the request reader ends", ["http/reader.rs"])
+        self.sweep()
+        self.assertEqual((self.hints(a), len(self.hints(b)), self.hints(own)[1:]), ([], 1, []))
+        self.assertIn(f"#{a} by [alice]", self.hints(b)[0])
+        self.assertNotIn(f"#{a} by", "".join(self.hints(own)), "your own pull requests are no news to you")
+
+    def test_a_little_alike_counts_only_with_the_same_files(self):
+        words = "http: speed up reading of frames", "http: limits for reading of frames on windows"
+        self.pr("alice", words[0], ["a.rs", "FORK-CHANGES.yaml"])
+        far = self.pr("bob", words[1], ["b.rs", "FORK-CHANGES.yaml"])
+        near = self.pr("carol", words[1] + " again", ["a.rs", "FORK-CHANGES.yaml"], body=f"See #{far}.")
+        self.sweep()
+        self.assertEqual((len(self.hints(far)), len(self.hints(near))), (0, 1))
+
+    def test_two_parts_of_one_task_are_alike_on_purpose(self):
+        n = self.issue("alice")
+        for who in ("bob", "carol"):
+            last = self.pr(who, "http: prove that the request reader ends", ["http/reader.rs"], body=f"Part of #{n}")
+        self.sweep()
+        self.assertEqual(self.hints(last), [])
+
+    def test_the_title_of_the_other_one_can_do_nothing_in_the_hint(self):
+        self.issue("alice", "The request parser refuses @everyone <b> #77")
+        b = self.issue("bob", "The request parser refuses everyone")
+        self.sweep()
+        for bad in ("@everyone", "<b>", "#77"):
+            self.assertNotIn(bad, self.hints(b)[0])
+
+    def test_a_failure_of_one_hint_does_not_stop_the_leases(self):
+        n = self.task()
+        self.send(n, "alice", "/claim")
+        self.issue("alice")
+        b = self.issue("bob")
+        self.g.advance(days=CFG["lease_days"])
+        self.g.issues[b]["created_at"] = self.g.stamp()
+        self.g.fail("GET", rf"/issues/{b}/comments")
+        self.assertTrue(self.sweep().errors)
+        self.assertTrue([t for t in self.says(n) if "has been quiet" in t])
 
 
 class Leases(World):
