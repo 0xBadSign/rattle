@@ -145,8 +145,8 @@ files:
   - {"path": "x86-model/x86-run/host.c", "change": "edited", "why": "A forked runner drops the timers it copied, and `signal` is atomic, since `watch` reads it while the runner sets it (#136)"}
   - {"path": "x86-model/x86-run/timers.c", "change": "edited", "why": "`forget_timers`, for a forked runner (#136)"}
   - {"path": "x86-model/x86-run/timers.h", "change": "edited", "why": "Declare `forget_timers` (#136)"}
-  - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "`antt interface` replaces nothing at FILE or FILE.record but its own interface and record, or a link (#103)"}
-  - {"path": "antt/crates/antt/tests/cli_interface.rs", "change": "edited", "why": "A test for the change to `antt interface` (#103); Windows: leave out what needs links (#289)"}
+  - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "`antt interface` replaces nothing at FILE or FILE.record but its own interface and record, or a link (#103). Require the record fields and their types before replacing an interface record (issue 1707 in the source fork)."}
+  - {"path": "antt/crates/antt/tests/cli_interface.rs", "change": "edited", "why": "A test for the change to `antt interface` (#103); Windows: leave out what needs links (#289). Cover foreign JSON with record keys and replacement of generated records with mounts (issue 1707 in the source fork)."}
   - {"path": "antt/crates/antt-elab/src/session/below.rs", "change": "edited", "why": "Say whether an earlier check's parts still lie in the folder (row C125)"}
   - {"path": "antt/crates/antt-elab/src/session/prelude.rs", "change": "edited", "why": "Refuse a check whose old parts can't be moved away (row C125)"}
   - {"path": "antt/crates/antt-elab/src/tests/carried.rs", "change": "edited", "why": "A test of that refusal (row C125)"}
