@@ -13,10 +13,11 @@ and never extracts it, and `Download` fetches one, with the network behind two f
 Today nothing calls this program (no workflow does). It will decide what a bot merges, so every refusal has a stable code (`--explain`
 prints them all with the rule that gives each) and hostile input is refused with a reason and never ends in a traceback.
 
-Note on `from`: `commit`, `folder` and `repository_id` are not yet implemented here, so `check` and `archive` do not
-verify `from` against the upstream repository yet — any syntactically valid `from` address passes as long as it stays
-consistent for the package name and matches `requires`. Do not open a live index on that `ok` until repository
-verification lands.
+Note on `from`, `commit`, `folder` and `repository_id`: this program checks their format, `folder`/`from` consistency,
+one-name-one-address, `requires` target `from` equality, and holds for a maintainer (`repository-id-changed`) if a new
+version changes or drops `repository_id`. Live verification that the archive's bytes match the upstream repository's
+`commit`, `folder`, and `repository_id` over the network is not implemented here yet. Do not open a live index on that
+`ok` until repository verification lands.
 
   crate_index.py check OLD NEW --author ID [--approved ID]... [--approved-login ID=LOGIN]... [--recent-new-names N]
                           [--author-login LOGIN] [--json]
@@ -29,6 +30,7 @@ verification lands.
   crate_index.py lint INDEX
       Check a whole index folder on its own: every package file, the names, and the names against each other.
   crate_index.py build MANIFEST --url URL --sha256 HEX --size BYTES --license SPDX [--from ADDRESS]
+                                   [--commit HEX] [--folder PATH] [--repository-id ID]
                                    [--description TEXT] [--repository URL]
       Print the index line (with its final newline) of the version that the archive's manifest describes.
   crate_index.py archive NAME RECORD (--file ZIP | --download --index MAIN) [--number N --head SHA] [--json]
@@ -159,6 +161,10 @@ CODES = {
     "from-mismatch": ("V3", "refuse", "a `version` record or `requires` entry names an address that differs from the name's address"),
     "hosts-invalid": ("V4", "refuse", "hosts.txt is missing or is not one lowercase host name per line"),
     "url-host": ("V4", "refuse", "the host of `url` is not in hosts.txt"),
+    "commit-form": ("V1", "refuse", "`commit` is not 40 or 64 lowercase hex digits"),
+    "folder-form": ("V1", "refuse", "`folder` is not a valid relative repository path: 1 to 200 characters, no leading or trailing `/`, no empty/./.. segments, only [A-Za-z0-9._~-]"),
+    "repository-id-form": ("V1", "refuse", "`repository_id` is not a positive whole number from 1 to 9223372036854775807"),
+    "repository-id-changed": ("V3", "hold", "a new version names a repository_id that differs from the one before it"),
     # The builder (section 1: "The validator builds the record from [the manifest]").
     "manifest-form": ("build", "refuse", "a manifest that is not an object of the keys crates.bzl takes"),
     "manifest-name": ("build", "refuse", "the name in the manifest is not a name of the index"),
@@ -170,7 +176,7 @@ STATUS_EXIT = {"ok": 0, "refuse": 1, "hold": 2}
 EXIT_UNREADABLE, EXIT_BUG = 3, 4
 
 OWNERS_KEYS = ["t", "github"]
-VERSION_KEYS = ["t", "vers", "from", "url", "sha256", "size", "crates", "requires", "rattle", "description", "license", "repository"]
+VERSION_KEYS = ["t", "vers", "from", "commit", "folder", "repository_id", "url", "sha256", "size", "crates", "requires", "rattle", "description", "license", "repository"]
 VERSION_REQUIRED = ["t", "vers", "url", "sha256", "size", "crates", "requires", "license"]
 YANK_KEYS = ["t", "vers", "reason"]
 UNYANK_KEYS = ["t", "vers"]
@@ -450,6 +456,55 @@ def _address(value, field, where):
     return text
 
 
+def _commit(value, field, where):
+    """A commit hash: 40 or 64 lowercase hex digits."""
+    text = _string(value, field, where)
+    if not _COMMIT.fullmatch(text):
+        raise refuse("commit-form", "%s: `%s` has to be 40 or 64 lowercase hex digits: %s" % (where, field, q(text)))
+    return text
+
+
+def _folder(value, field, where):
+    """A relative repository folder path: 1 to 200 characters, no leading or trailing `/`, no empty/./.. segments,
+    only safe path characters [A-Za-z0-9._~-]."""
+    text = _string(value, field, where)
+    if not 1 <= len(text) <= 200:
+        raise refuse("folder-form", "%s: `%s` has %d characters, and has to have 1 to 200" % (where, field, len(text)))
+    if text.startswith("/") or text.endswith("/"):
+        raise refuse("folder-form", "%s: `%s` starts or ends with a slash" % (where, field))
+    if "\\" in text:
+        raise refuse("folder-form", "%s: `%s` has a backslash" % (where, field))
+    parts = text.split("/")
+    for part in parts:
+        if not part or part == "." or part == "..":
+            raise refuse("folder-form", "%s: `%s` has an empty, `.` or `..` part" % (where, field))
+        if not re.fullmatch(r"[A-Za-z0-9._~-]+", part):
+            raise refuse("folder-form", "%s: `%s` has characters outside [A-Za-z0-9._~-]" % (where, field))
+    return text
+
+
+def _repository_id(value, field, where):
+    """A positive whole number from 1 to (1 << 63) - 1, not a bool."""
+    if type(value) is bool or type(value) is not int:
+        raise refuse("repository-id-form", "%s: `%s` has to be a whole number" % (where, field))
+    if value < 1 or value > (1 << 63) - 1:
+        raise refuse("repository-id-form", "%s: `%s` is %d, and has to be from 1 to %d" % (where, field, value, (1 << 63) - 1))
+    return value
+
+
+def _folder_from(folder, from_address):
+    """Check that `folder` is a subfolder of the repository path in `from_address`. `from_address` is host/path/to/repo,
+    so for `folder="sub"`, `from_address` should end with `/sub` (case-insensitive) and have at least two slashes before it."""
+    suffix = "/" + folder.lower()
+    if not from_address.lower().endswith(suffix):
+        return False
+    # Check that there's a host and repo path before the folder
+    remaining_slashes = from_address.count("/") - folder.count("/")
+    if remaining_slashes < 2:
+        return False
+    return True
+
+
 def _license(value, where):
     text = _string(value, "license", where)
     if not 1 <= len(text) <= MOST_LICENSE or not _spdx(text):
@@ -619,6 +674,24 @@ def check_record(value, name, where):
         _vers(value["vers"], "vers", where)
         if "from" in value:
             _address(value["from"], "from", where)
+        # V1 form checks for commit, folder, repository_id
+        if "commit" in value:
+            _commit(value["commit"], "commit", where)
+            # If commit is present but no from, that's an error
+            if "from" not in value:
+                raise refuse("commit-form", "%s: `%s` requires `from` but `from` is missing" % (where, "commit"))
+        if "folder" in value:
+            _folder(value["folder"], "folder", where)
+            if "from" not in value:
+                raise refuse("folder-form", "%s: `folder` requires `from` but `from` is missing" % where)
+            if "commit" not in value:
+                raise refuse("folder-form", "%s: `folder` requires `commit` but `commit` is missing" % where)
+            if not _folder_from(value["folder"], value["from"]):
+                raise refuse("folder-form", "%s: `folder` %s is not a subfolder of the repository path in `from`" % (where, q(value["folder"])))
+        if "repository_id" in value:
+            _repository_id(value["repository_id"], "repository_id", where)
+            if "from" not in value:
+                raise refuse("repository-id-form", "%s: `repository_id` requires `from` but `from` is missing" % (where))
         _url(value["url"], "url", where)
         _sha256(value["sha256"], where)
         _whole_number(value["size"], LEAST_ARCHIVE, MOST_ARCHIVE, "size-range", "size", where)
@@ -661,6 +734,7 @@ class State:
         self.versions = {}  # vers -> its record
         self.yanked = set()
         self.address = None  # the package's address, once any version sets it
+        self.repository_id = None  # the latest repository_id, once any version sets it
 
     def add(self, record, where):
         kind = record["t"]
@@ -683,6 +757,9 @@ class State:
                     raise refuse("from-mismatch", "%s: version %s omits `from`, but the package's address is %s (one name in an index belongs to one address)" % (
                         where, q(record["vers"]), q(self.address)))
             self.versions[record["vers"]] = record
+            # V3: track repository_id for each version
+            if "repository_id" in record:
+                self.repository_id = record["repository_id"]
         else:
             if record["vers"] not in self.versions:
                 raise refuse("yank-unknown", "%s: %s has no `version` record before this line" % (where, q(record["vers"])))
@@ -1117,6 +1194,14 @@ def _check(old, new, author, approved, recent_new_names, author_login, logins):
         if record["t"] == "version":
             _check_host(record, read_hosts(old), where)
             _check_requires(old, record, where)
+            # V3: repository_id change or omission check (hold for maintainer, not refuse)
+            if old_state.repository_id is not None:
+                if "repository_id" not in record:
+                    raise hold("repository-id-changed", "%s: version %s omits `repository_id`, but the previous version had %d (a maintainer decides)" % (
+                        where, q(record["vers"]), old_state.repository_id))
+                if record["repository_id"] != old_state.repository_id:
+                    raise hold("repository-id-changed", "%s: version %s has `repository_id` %d, but the previous version had %d (the repository may be another one; a maintainer decides)" % (
+                        where, q(record["vers"]), record["repository_id"], old_state.repository_id))
     if not exists:
         return Verdict("ok", "", "the new package %s, owned by %d, with its first version %s" % (name, author, added[1]["vers"]))
     record = added[0]
@@ -1205,7 +1290,8 @@ def read_manifest(text):
     return value
 
 
-def build_version(manifest, *, url, sha256, size, license, from_address=None, description=None, repository=None):
+def build_version(manifest, *, url, sha256, size, license, from_address=None, description=None, repository=None,
+                   commit=None, folder=None, repository_id=None):
     """The index line (bytes, with its newline) of one version. `manifest` is what the archive's Rattle.json says,
     as crates.bzl reads it (its keys are name, version, crates and rattle, plus `requires`, which the RFC for
     packages adds in its step 3). The rest is what the author gives. The line is checked by the validator's own
@@ -1228,6 +1314,12 @@ def build_version(manifest, *, url, sha256, size, license, from_address=None, de
     record = {"t": "version", "vers": manifest["version"]}
     if from_address is not None:
         record["from"] = from_address
+    if commit is not None:
+        record["commit"] = commit
+    if folder is not None:
+        record["folder"] = folder
+    if repository_id is not None:
+        record["repository_id"] = repository_id
     record.update({"url": url, "sha256": sha256, "size": size,
                    "crates": sorted(crates), "requires": manifest.get("requires", {})})
     if type(record["requires"]) is dict:
@@ -1662,7 +1754,8 @@ def check_manifest(manifest, name, vers, record):
         raise _no("manifest-identity", "the manifest is for %s %s, and the package is %s %s" % (
             q(manifest.get("name")), q(manifest.get("version")), q(name), q(vers)))
     built = build_version(manifest, url=record["url"], sha256=record["sha256"], size=record["size"], license=record["license"],
-                          from_address=record.get("from"), description=record.get("description"), repository=record.get("repository"))
+                          from_address=record.get("from"), description=record.get("description"), repository=record.get("repository"),
+                          commit=record.get("commit"), folder=record.get("folder"), repository_id=record.get("repository_id"))
     if built != line_bytes(record):
         different = _differences(loads(built[:-1].decode("utf-8")), record)
         raise _no("manifest-mismatch", "the record is not the one made from the manifest: %s differ" % ", ".join(q(it) for it in different))
@@ -2154,6 +2247,9 @@ def main(argv=None):
     p.add_argument("--from", dest="from_address")
     p.add_argument("--description")
     p.add_argument("--repository")
+    p.add_argument("--commit")
+    p.add_argument("--folder")
+    p.add_argument("--repository-id", type=_number)
     args = parser.parse_args(argv)
     if args.explain or args.explain_archive:
         print(explain() if args.explain else explain_archive())
@@ -2174,7 +2270,8 @@ def main(argv=None):
             except UnicodeDecodeError:
                 raise refuse("utf8", "the manifest is not UTF-8") from None
             line = build_version(read_manifest(text), url=args.url, sha256=args.sha256, size=args.size, license=args.license,
-                                 from_address=args.from_address, description=args.description, repository=args.repository)
+                                 from_address=args.from_address, description=args.description, repository=args.repository,
+                                 commit=args.commit, folder=args.folder, repository_id=args.repository_id)
             sys.stdout.buffer.write(line)
             sys.stdout.buffer.flush()
             return 0

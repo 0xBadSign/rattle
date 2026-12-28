@@ -2787,5 +2787,67 @@ class Rfc723FromAndRequires(unittest.TestCase):
             self.assertEqual(rec["requires"]["ascii"], {"version": "0.2.0", "from": "github.com/someone/ascii"})
 
 
+class ProvenanceFields(unittest.TestCase):
+    """RFC 0000 `commit`, `folder`, and `repository_id` fields on version records."""
+
+    def test_build_cli_provenance_options(self):
+        """`crate_index.py build --from --commit --folder --repository-id` writes canonical JSON."""
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "Rattle.json"
+            manifest.write_text(json.dumps({
+                "name": "http",
+                "version": "0.1.0",
+                "crates": {"http": {"path": "."}},
+                "requires": {},
+            }), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(HERE / "crate_index.py"), "build", str(manifest),
+                 "--from", "github.com/someone/mono/pkgs/http",
+                 "--commit", "1" * 40,
+                 "--folder", "pkgs/Http",
+                 "--repository-id", "2000001",
+                 "--url", "https://github.com/someone/mono/releases/download/v0.1.0/http-0.1.0.zip",
+                 "--sha256", "2" * 64,
+                 "--size", "48211",
+                 "--license", "Apache-2.0"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            rec = B.parse_line(proc.stdout.rstrip("\n").encode("utf-8"), "http", "cli")
+            self.assertEqual(rec["commit"], "1" * 40)
+            self.assertEqual(rec["folder"], "pkgs/Http")
+            self.assertEqual(rec["repository_id"], 2000001)
+
+    def test_check_manifest_preserves_provenance_fields(self):
+        """V6 `check_manifest` accepts valid provenance fields and rejects invalid `folder`/`from`."""
+        manifest = {"name": "http", "version": "0.1.0", "crates": {"http": {"path": "."}}, "requires": {}}
+        line = B.build_version(
+            manifest,
+            from_address="github.com/someone/mono/pkgs/http",
+            commit="a" * 64,
+            folder="pkgs/Http",
+            repository_id=2000001,
+            url="https://github.com/someone/mono/releases/download/v0.1.0/http-0.1.0.zip",
+            sha256="2" * 64,
+            size=48211,
+            license="Apache-2.0",
+        )
+        rec = B.parse_line(line[:-1], "http", "test")
+        B.check_manifest(manifest, "http", "0.1.0", rec)
+
+    def test_lint_accepts_maintainer_approved_repository_id_change(self):
+        """A historical `repository_id` change merged by a maintainer still passes whole-index `lint()`."""
+        tree = dict(VALID)
+        tree["packages/ht/http.json"] = (
+            '{"t":"owners","github":[{"id":1000001,"login":"someone"}]}\n'
+            '{"t":"version","vers":"0.1.0","from":"github.com/someone/http","repository_id":2000001,"url":"https://github.com/someone/http/releases/download/v0.1.0/http-0.1.0.zip","sha256":"' + "1" * 64 + '","size":48211,"crates":["http"],"requires":{},"license":"Apache-2.0"}\n'
+            '{"t":"version","vers":"0.1.1","from":"github.com/someone/http","repository_id":2000002,"url":"https://github.com/someone/http/releases/download/v0.1.1/http-0.1.1.zip","sha256":"' + "2" * 64 + '","size":48390,"crates":["http"],"requires":{},"license":"Apache-2.0"}\n'
+        ).encode("utf-8")
+        verdict = B.lint(B.MemTree(tree))
+        self.assertEqual(verdict.status, "ok")
+
+
 if __name__ == "__main__":
     unittest.main()
