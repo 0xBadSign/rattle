@@ -1,5 +1,5 @@
 // Modified by Anthropic, 2026-12-13
-// Modified by the Open Rattle contributors, 2026.
+// Modified by the Rattle Foundation contributors, 2026.
 
 //! A search for bytes in linear time, with no allocation. It tries each position where the needle's ends match until a
 //! long match fails, and then turns to the Two-Way algorithm, which has to study the needle first.

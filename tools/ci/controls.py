@@ -35,6 +35,9 @@ ORDER_BAD = "      - id: ask\n        env:\n          GH_TOKEN: ${{ github.token
 
 
 CONTROLS = [
+    (CI + "proof_job_reuse.py", 'inputs["reused"] == inputs["units"]', 'inputs["reused"] > 0',
+     "test_proof_job_reuse.Weights", ("test_elapsed_once_per_job_and_no_credit_for_mixed",
+                                     "test_unknown_duration_is_reported_and_excluded")),
     (CI + "proof_reuse.py", "plan.affected_crates(dirty, graph)", "dirty",
      "test_proof_reuse", "test_transitive_package_reaches_suite_and_other_workspace"),
     (CI + "proof_reuse.py", "2 * option(\"optimize_too\")", "option(\"optimize_too\")",
