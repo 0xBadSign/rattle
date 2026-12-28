@@ -4025,9 +4025,9 @@ def plan_yank(index, name, vers, reason, undo, who):
 
 
 def _parse_owner_spec(text):
-    """Parse an ID=LOGIN string for --add: strict ASCII digits [0-9]+, 1 <= id <= MOST_ID,
+    """Parse an ID=LOGIN string for --add: 1 to 16 ASCII digits, 1 <= id <= MOST_ID,
     login matching `_LOGIN`. Returns (ident, login) or raises Refusal."""
-    found = re.fullmatch(r"([0-9]+)=(%s)" % _LOGIN.pattern, text)
+    found = re.fullmatch(r"([0-9]{1,16})=(%s)" % _LOGIN.pattern, text)
     if not found:
         raise Refusal("owners-form", "--add has to be ID=LOGIN, your numeric GitHub id "
                       "and the login you are adding, like 1000001=someone (got %s)"
@@ -4041,9 +4041,9 @@ def _parse_owner_spec(text):
 
 
 def _parse_owner_id(text):
-    """Parse a numeric ID string for --remove: strict ASCII digits [0-9]+, 1 <= id <= MOST_ID.
+    """Parse a numeric ID string for --remove: 1 to 16 ASCII digits, 1 <= id <= MOST_ID.
     Returns the id or raises Refusal."""
-    found = re.fullmatch(r"([0-9]+)", text)
+    found = re.fullmatch(r"([0-9]{1,16})", text)
     if not found:
         raise Refusal("owners-form", "--remove has to be a numeric GitHub id, like 1000001 "
                       "(got %s)" % q(text))
@@ -4096,8 +4096,6 @@ def plan_owners(index, name, *, add=(), remove=(), who=None):
         result_ids.add(ident)
         result_logins.add(login.lower())
         result.append({"id": ident, "login": login})
-    if result == existing:
-        raise Refusal("owners-same", "the owners of %s would not change" % name)
     record = build_owners_record(result)
     for ident, login in added:
         notes.append("the account %s (id %d) must approve the pull request on GitHub, and "
@@ -7333,9 +7331,9 @@ def _limit(text):
 
 
 def _repo_id_arg(text):
-    """Parse a --repository-id value: a positive decimal integer up to MOST_ID."""
-    if not re.fullmatch(r"[0-9]+", text):
-        raise argparse.ArgumentTypeError("%r is not a whole number" % text)
+    """Parse a --repository-id value: 1 to 16 ASCII decimal digits, from 1 to MOST_ID."""
+    if not re.fullmatch(r"[0-9]{1,16}", text):
+        raise argparse.ArgumentTypeError("%r is not a whole number from 1 to %d" % (text[:32], MOST_ID))
     number = int(text)
     if not 1 <= number <= MOST_ID:
         raise argparse.ArgumentTypeError("has to be a number from 1 to %d" % MOST_ID)

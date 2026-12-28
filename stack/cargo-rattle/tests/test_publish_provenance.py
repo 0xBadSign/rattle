@@ -741,7 +741,7 @@ class TestPublishCLI(unittest.TestCase):
             self.assertIn('"repository_id":42', out)
 
     def test_invalid_repository_id(self):
-        for bad in ("not-a-number", "0", "-1", "+5", str(cargo_rattle.MOST_ID + 1)):
+        for bad in ("not-a-number", "0", "-1", "+5", str(cargo_rattle.MOST_ID + 1), "9" * 5000):
             with _cwd(self.root):
                 code, out, err = run_cargo_rattle(
                     "publish",
