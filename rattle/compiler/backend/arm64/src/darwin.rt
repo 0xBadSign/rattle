@@ -231,7 +231,14 @@ pub const IMP_TIME: u32 = 109;
 pub const IMP_TIMES: u32 = 110;
 pub const IMP_UTIME: u32 = 111;
 
+/// What `RT_LIMIT` calls, in this order. Only a program that C calls has these, in the next free slots.
+/// They have slots of their own even if the program declares the same symbols, since those can be from its `--image`.
+pub const LIMIT_IMPORTS: [&str; 3] = ["_pthread_self", "_pthread_get_stackaddr_np", "_pthread_get_stacksize_np"];
+
 pub const F_GETFL: u32 = 3;
+pub const F_GETLK: u32 = 7;
+pub const F_FULLFSYNC: u32 = 51;
+pub const F_OFD_GETLK: u32 = 92;
 
 /// The most bytes that one call moves, as on Linux (`MAX_RW_COUNT`), where a call that asks for more moves up to this
 /// many. Darwin answers EINVAL to a call that asks for more than 0x7FFF_FFFF, also if a list of buffers has more in all.
@@ -353,6 +360,10 @@ pub enum CallKind {
     Recvmsg,
     Dup3,
     Fcntl(u32),
+    /// `fsync`, and then the disk's own cache.
+    Flush,
+    /// Darwin's command that takes a `struct flock`, and whether the lock is of the open file and not of the process.
+    RecordLock(u32, bool),
     Ioctl(u64),
     TerminalSettings,
     Statx,
@@ -387,7 +398,7 @@ pub fn lookup_syscall(name: &str) -> CallKind {
         "geteuid" => CallKind::DirectWord(IMP_GETEUID),
         "getgid" => CallKind::DirectWord(IMP_GETGID),
         "getegid" => CallKind::DirectWord(IMP_GETEGID),
-        "fsync" | "fdatasync" => CallKind::DirectInt(IMP_FSYNC),
+        "fsync" | "fdatasync" => CallKind::Flush,
         "ftruncate" => CallKind::DirectInt(IMP_FTRUNCATE),
         "fstat" => CallKind::Stat(IMP_FSTAT),
         "stat" => CallKind::Stat(IMP_STAT),
@@ -482,6 +493,12 @@ pub fn lookup_syscall(name: &str) -> CallKind {
         "fcntl_setfd" => CallKind::Fcntl(2),
         "fcntl_getfl" => CallKind::Fcntl(F_GETFL),
         "fcntl_dupfd_cloexec" => CallKind::Fcntl(67),
+        "fcntl_getlk" => CallKind::RecordLock(F_GETLK, false),
+        "fcntl_setlk" => CallKind::RecordLock(8, false),
+        "fcntl_setlkw" => CallKind::RecordLock(9, false),
+        "fcntl_ofd_getlk" => CallKind::RecordLock(F_OFD_GETLK, true),
+        "fcntl_ofd_setlk" => CallKind::RecordLock(90, true),
+        "fcntl_ofd_setlkw" => CallKind::RecordLock(91, true),
         "ioctl_fionbio" => CallKind::Ioctl(0x8004_667E),
         "ioctl_fionread" => CallKind::Ioctl(0x4004_667F),
         "ioctl_tiocoutq" => CallKind::Ioctl(0x4004_7473),

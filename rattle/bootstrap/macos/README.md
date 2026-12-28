@@ -62,6 +62,34 @@ the tree once more to get those.
 the compiler. To run the separate [refusal tests](../../tests/unproved/refusals.sh),
 put GNU `realpath` on `PATH`. They use `realpath -s`, which macOS lacks.
 
+To check the examples from `--explain` and the compiler's lint messages, run
+
+```sh
+python3 -B "$mac/check_programs.py" --compiler build/rattle \
+    //tests/unproved:explained_test //tests/unproved:lints_test
+```
+
+These two scripts run with the system Bash and a fresh directory for each.
+They check diagnostics. They do not run proofs or need Bazel's logic cache.
+
+To check linking across optimization levels and object table boundaries, run
+
+```sh
+python3 -B "$mac/check_programs.py" --compiler build/rattle \
+    //tests/unproved:levels_test //tests/unproved:tables_test
+```
+
+The first script links an optimized program with development objects. The
+second varies the number of functions from 64 through 127 to move a static
+across the linker's read boundary. Both run the compiler on macOS using its
+default Linux target. Neither runs the linked files or proves the programs.
+
+To check that a rebuilt library invalidates stale objects, run
+
+```sh
+python3 -B "$mac/check_programs.py" --compiler build/rattle //tests/unproved:stale_test
+```
+
 The raw compiler retains the original target default. Pass `--target arm64-macos`
 explicitly or use this wrapper, which selects it by default.
 
@@ -79,6 +107,36 @@ one program the same `--target`. `build` refuses a crate that is already built
 for another target; [REFERENCE.md](../../docs/REFERENCE.md) has the exceptions.
 A file of MIR doesn't say which target it was made for, so `arm64-link` takes a
 mix in silence, and the program then has the values of both.
+
+## The stack of a function that C calls
+
+An `extern "C" fn` that C calls runs on the stack that C gives it. Its limit is the higher of two addresses:
+
+- 384 KiB below the stack pointer, once the frame that takes C's arguments is there. So this is the most that a function
+  and the functions that it calls can use before the next call from C, copies of large arguments for C included.
+- 128 KiB above the end of the thread's stack, or a quarter of the stack if that is less, if the call is on that stack.
+  C functions that it calls can count on nearly that much room.
+
+A function that needs more ends the program as a stack overflow does. Nothing checks what runs before the function
+begins: the frame that takes C's arguments, and the calls that find the thread's locals and its stack. With thousands of
+parameters that frame can pass the end of a small stack.
+
+libpthread knows only the thread's own stack. Nothing says where one ends that C made, for a coroutine or a signal
+handler: the second address is the thread's if C carved it from the thread's stack, as a local array, and otherwise there
+is none. So code can write to the memory below such a stack if less than 384 KiB of it are left, and each callback inside
+another one starts to count anew. On ARM64 Linux this holds on every stack.
+
+A thread's first call from C looks its stack up, and notes it in two thread-specific values. The later ones read them, as
+they read where the thread's locals are. Both must be there: if the program got no key for one of these, or can't note a
+value, each callback looks the stack up, and the destructors of thread locals on C's threads have only the first
+address, as before. libpthread doesn't promise that any of this is safe in a signal handler.
+
+As measured on macOS 27.0.1, a callback writes no lower than it did before it looked at the thread's stack. No rule says
+so: it holds while libpthread's functions that find the stack use at most 64 bytes of it. The unit tests of the backend
+take that number, compare the limit exactly, and check the stack pointer at each call that finds it, in an interpreter
+of these instructions. The check `callback_stack` measures the limit from a C function that the callback calls, and so
+allows a few KiB. It compares the bytes that a callback writes with a bound that it measures on the running macOS, so it
+allows what that system's `pthread_getspecific`, `pthread_setspecific` and `mmap` use.
 
 ## Numbers that Linux and Darwin give differently
 
@@ -113,8 +171,12 @@ except where a test is named. On a Mac, `python3 rattle/bootstrap/macos/check_na
 | Clock of `clock_gettime` | REALTIME 0, MONOTONIC 1, PROCESS_CPUTIME_ID 2, THREAD_CPUTIME_ID 3, MONOTONIC_RAW 4, REALTIME_COARSE 5, MONOTONIC_COARSE 6, BOOTTIME 7 | 0, 6, 12, 16, 4, 0, 6, 6 | `CallKind::Clock`, from `darwin_value(Clock)`. A Linux clock of 8 or more gives EINVAL, since Darwin's 8 is another clock |
 | Error numbers | Linux's | Darwin's 1 to 107 | `map_errno`, from the table in `library/std/src/os/darwin.rt`, which the backend compiles too. All 107 were compared by name. An error that Linux has too under another number keeps Linux's number; EOPNOTSUPP 102 and ENOTSUP 45 are both 95 there. The 19 that Linux has no name for (67, 72 to 76, 79 to 83, 85 to 88, 93, 103, 106 and 107) become their own number plus 1024, `ONLY_DARWINS`. These numbers may still change before 1.0. Only this direction exists: no call takes an error number as an argument. SO_ERROR is mapped the same way |
 | `open` flags | CREAT 0x40, EXCL 0x80, NOCTTY 0x100, TRUNC 0x200, APPEND 0x400, NONBLOCK 0x800, DSYNC 0x1000, DIRECTORY 0x10000, NOFOLLOW 0x20000, CLOEXEC 0x80000, SYNC 0x101000 | CREAT 0x200, EXCL 0x800, NOCTTY 0x20000, TRUNC 0x400, APPEND 0x8, NONBLOCK 0x4, DSYNC 0x400000, DIRECTORY 0x100000, NOFOLLOW 0x100, CLOEXEC 0x1000000, SYNC 0x80 | `emit_openat_body`, from `OPEN_FLAGS` in the same file. Access mode 0, 1, 2 is the same. A flag that Darwin has no use for (PATH, TMPFILE, NOATIME, DIRECT, ASYNC) is dropped without a word, and TMPFILE's directory bit then opens a directory |
-| `fcntl` | DUPFD 0, GETFD 1, SETFD 2, GETFL 3, DUPFD_CLOEXEC 1030 | 0, 1, 2, 3, 67 | One name for each (`fcntl_dupfd_cloexec`, ...). The flags that GETFL gives are turned back to Linux's. SETFL and the locks have no name: not reachable |
-| `AT_FDCWD`, `AT_REMOVEDIR`, `AT_SYMLINK_NOFOLLOW`, `AT_SYMLINK_FOLLOW` | -100, 0x200, 0x100, 0x400 | -2, 0x80, 0x20, 0x40 | `fix_dirfd`, `Unlinkat`, `Newfstatat`, `Linkat`, `Utimensat`. `AT_EMPTY_PATH` (0x1000) has no Darwin flag: 0x1000 is unassigned in Darwin's public `AT_` block, between `AT_SYMLINK_NOFOLLOW_ANY` 0x800 and `AT_RESOLVE_BENEATH` 0x2000. For `Utimensat` the flag alone does not decide where the call goes: the pathname does. A pathname with something in it is resolved, flag or no flag. An empty one with the flag reaches the descriptor's own file through `futimens`, or, beside `AT_FDCWD`, the working directory -- which Darwin's `namei` cannot be asked for by an empty name, so it is spelled `.`, as this tree's Windows port spells it in `library/std/src/os/windows/files/control.rt`. An empty one without the flag answers ENOENT, made here and before the descriptor is read, since Linux raises it in `do_getname` before the descriptor is looked at at all, while Darwin's `nameiat` reads the descriptor first and would say ENOTDIR or EBADF. `Utimensat` also refuses a flag that is neither of the two Linux allows, and refuses it before the path is resolved, where Darwin drops it without a word. Test `tests/syscall_verify` on a Mac |
+| `fcntl` | DUPFD 0, GETFD 1, SETFD 2, GETFL 3, DUPFD_CLOEXEC 1030 | 0, 1, 2, 3, 67 | One name for each (`fcntl_dupfd_cloexec`, ...). The flags that GETFL gives are turned back to Linux's. SETFL has no name: not reachable |
+| Record locks of `fcntl` | GETLK 5, SETLK 6, SETLKW 7, OFD_GETLK 36, OFD_SETLK 37, OFD_SETLKW 38. RDLCK 0, WRLCK 1, UNLCK 2 | 7, 8, 9, 92, 90, 91. RDLCK 1, WRLCK 3, UNLCK 2 | `CallKind::RecordLock`, one name for each (`fcntl_ofd_setlk`, ...). `emit_record_lock` moves the fields of `struct flock`, and back for GETLK if a lock is in the way. An unknown kind or whence, and a process number with an OFD lock, reach Darwin as the kind 0, so that it gives EINVAL, and still EBADF first. OFD_GETLK with UNLCK gives EINVAL too: Linux tells the file's own locks then, and Darwin another's. Test `tests/record_locks` on a Mac, with a second process. Darwin itself differs in four things that stay, seen on macOS 26.5.2: `flock` and these locks are in each other's way, also on one descriptor, so a program that has `flock` on a file and waits for a record lock of it waits for ever, where Linux keeps the two apart; a pipe or a socket gives EBADF; a range before the start of the file, given from its end, is not refused while the file has no lock; and GETLK gives the length of a lock that ends at the last offset, where Linux gives 0 |
+| `AT_FDCWD`, `AT_REMOVEDIR`, `AT_SYMLINK_NOFOLLOW`, `AT_SYMLINK_FOLLOW` | -100, 0x200, 0x100, 0x400 | -2, 0x80, 0x20, 0x40 | `fix_dirfd`, `Unlinkat`, `Newfstatat`, `Linkat`, `Utimensat`. `AT_EMPTY_PATH` (0x1000) has no Darwin flag: 0x1000 is unassigned in Darwin's public `AT_` block, between `AT_SYMLINK_NOFOLLOW_ANY` 0x800 and `AT_RESOLVE_BENEATH` 0x2000. For `Utimensat` the flag alone does not decide where the call goes: the pathname does. A pathname with something in it is resolved, flag or no flag. An empty one with the flag reaches the descriptor's own file through `futimens`, or, beside `AT_FDCWD`, the working directory -- which Darwin's `namei` cannot be asked for by an empty name, so it is spelled `.`, as this tree's Windows port spells it in `library/std/src/os/windows/files/control.rt`. An empty one without the flag answers ENOENT, made here and before the descriptor is read, since Linux raises it in `do_getname` before the descriptor is looked at at all, while Darwin's `nameiat` reads the descriptor first and would say ENOTDIR or EBADF. `Newfstatat` and `statx` decide the same way, through `fstat`, but leave an empty name without the flag to Darwin. `Utimensat` also refuses a flag that is neither of the two Linux allows, and refuses it before the path is resolved, where Darwin drops it without a word. Test `tests/syscall_verify` on a Mac |
+| Flags that Linux refuses | all but 0x200 for `unlinkat`, 0x1400 for `linkat`, 0x7900 for `newfstatat` and `statx`, 0x80000 for `dup3`, 0x80800 for `pipe2`, and more than 5 for `getrandom`. A Linux that has them also takes O_DIRECT (0x4000) and O_NOTIFICATION_PIPE (0x80) for `pipe2` | other flags, or no such argument | `refuse_unknown_flags` answers EINVAL before the call, as Linux does, and `Getrandom` compares. `statx` also refuses 0x6000 as a whole and bit 31 of its mask. Three answers differ from Linux 7.2.4: `linkat` with `AT_EMPTY_PATH` and an empty name gives ENOENT, where Linux can link the descriptor's file; `pipe2` refuses O_DIRECT and O_NOTIFICATION_PIPE, which Darwin's pipes don't have; and beside an empty name, `AT_EMPTY_PATH` and an open descriptor, the flag 1 gives EINVAL for `newfstatat` and `statx`, where Linux takes it. Test `tests/syscall_verify` on a Mac |
+| `fsync`, `fdatasync` | the disk was asked to write its cache out | `fsync` leaves it in the disk's cache. `fcntl` with F_FULLFSYNC (51) asks the disk to write that out | `CallKind::Flush` makes both calls. On an M4 Pro a flush takes about 4 ms in place of 0.03. A file system without F_FULLFSYNC keeps the answer of `fsync`, and so does a terminal, which Linux refuses. For a device such as `/dev/null` it is EINVAL, as on Linux. A named pipe answers 0, and Linux EINVAL. On a read-only volume it can be EROFS, as on a disk image, and Linux says 0. Test `tests/syscall_verify` on a Mac |
+| Size of the mask of `sched_getaffinity` | whole words of 8 bytes, with a bit for each processor | (no such call) | `CallKind::SchedAffinity` sets a bit for each processor of `sysconf` and answers the bytes of the words that it wrote. Another size, or one with too few bits, gives EINVAL. Test `tests/syscall_verify` on a Mac |
 | `rename` flags | NOREPLACE 1, EXCHANGE 2 | EXCL 4, SWAP 2 | `Renameat2`. Other flags give EINVAL |
 | `UTIME_NOW`, `UTIME_OMIT` | 0x3FFFFFFF, 0x3FFFFFFE | -1, -2 | `copy_file_time`, and `refuse_wide_nsec` before it: a `tv_nsec` of a thousand million or more answers EINVAL, bar those two values, which is `nsec_valid` of Linux's `fs/utimes.c`. Darwin takes such a `tv_nsec` and writes a time of its own. Two `UTIME_OMIT`s answer 0 before the flags, the descriptor or the path are read at all. The refusal of the nanoseconds comes first of all, where Linux validates them last, in `vfs_utimes`: a bad `tv_nsec` answers EINVAL here where Linux answers ENOENT for a pathname that is not there, and EBADF for a descriptor that is not open. Test `tests/syscall_verify` on a Mac |
 | `struct timeval` | 16 bytes: `tv_sec` 8, `tv_usec` 8 | 16 bytes: `tv_sec` 8, `tv_usec` 4, then 4 that the call leaves alone | `CallKind::Gettimeofday` reads the four bytes back and writes eight, which widens the field and clears those four. On the way in nothing is needed: Darwin reads its field from the low four bytes of Linux's eight, which hold the value. Measured on an M1 Pro and an M4 Pro: into a buffer of `0xaa`, the call gives `76 e8 00 00` and then leaves `aa aa aa aa`. One difference is not translated: a `tv_usec` of 2^32 or more is refused by Linux with EINVAL and read by Darwin as its low 32 bits. Test `each_call_of_the_time_group_has_a_routine`, and `tests/time_verify` on a Mac |

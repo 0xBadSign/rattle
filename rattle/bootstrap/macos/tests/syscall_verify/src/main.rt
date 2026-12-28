@@ -15,6 +15,13 @@
 //!   Linux refuses, and the
 //!   nanosecond counts it refuses. Darwin checks none of these, so the arm has to.
 //!
+//! - `unlinkat`, `linkat`, `dup3`, `pipe2`, `getrandom`, `newfstatat`, `statx` — a flag that Linux refuses changes
+//!   nothing, and each flag that it takes still passes. `AT_EMPTY_PATH` for the last two: the name decides.
+//!
+//! - `sched_getaffinity` — whole words, and the sizes that Linux refuses.
+//!
+//! - `fsync`, `fdatasync` — a file and a folder are flushed, and what has nothing to flush is refused.
+//!
 //! The lseek test creates a 1 MB sparse file (ftruncate, one byte at the end)
 //! so that SEEK_DATA from 0 must skip the hole and SEEK_HOLE from 0 must land
 //! at 0.  Darwin has SEEK_DATA=4 and SEEK_HOLE=3 (Linux: 3 and 4).  If the
@@ -257,6 +264,9 @@ const AT_EMPTY_PATH: u32 = 0x1000;
 const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
 const UTIME_NOW: u64 = 0x3FFF_FFFF;
 const UTIME_OMIT: u64 = 0x3FFF_FFFE;
+const F_GETFD: u32 = 1;
+const F_GETFL: u32 = 3;
+const O_NONBLOCK: isize = 0x800;
 const EINVAL: isize = -22;
 const ENOENT: isize = -2;
 const STAT_SIZE: usize = 144;
@@ -702,6 +712,324 @@ fn check_utimensat_nsec() -> Result<(), u8> {
     Ok(())
 }
 
+/// Whether a descriptor is open, by Linux's `fstat`.
+#[unconfined]
+fn is_open(fd: u32) -> bool {
+    let mut buffer: [u8; STAT_SIZE] = [0; STAT_SIZE];
+    linux::fstat(fd, &mut buffer) == 0
+}
+
+/// A flag that Linux doesn't know answers EINVAL before the call does anything. Darwin's calls have other flags, so
+/// a translation that takes out the bits it knows would drop the rest and act: delete the file, make the link, close
+/// the descriptor. Each call gets a refused flag first and then the ones that it takes.
+#[unconfined]
+fn check_refused_flags_of_files() -> Result<(), u8> {
+    let file = b"refused_file\0";
+    let other = b"refused_other\0";
+    let _ = linux::unlink(other);
+    made_long_ago(file, 100)?;
+    let mut buffer: [u8; STAT_SIZE] = [0; STAT_SIZE];
+
+    for flags in [1, 0x100, 0x201, 0x8000_0000] {
+        let answer = linux::unlinkat(AT_FDCWD, file, flags);
+        if answer != EINVAL || linux::stat(file, &mut buffer) != 0 {
+            eprintln!("FAIL: unlinkat with the flags {flags} should be EINVAL and keep the file (answer={answer})");
+            return Err(100);
+        }
+    }
+    for flags in [1, 0x100, 0x401, 0x8000_0000] {
+        let answer = linux::linkat(AT_FDCWD, file, AT_FDCWD, other, flags);
+        if answer != EINVAL || linux::stat(other, &mut buffer) != ENOENT {
+            eprintln!("FAIL: linkat with the flags {flags} should be EINVAL and make no link (answer={answer})");
+            return Err(101);
+        }
+    }
+    // Through a symbolic link, AT_SYMLINK_FOLLOW links the file itself. AT_EMPTY_PATH changes nothing beside a name.
+    let symbolic = b"refused_symbolic\0";
+    let _ = linux::unlink(symbolic);
+    if linux::symlink(file, symbolic) != 0 {
+        eprintln!("FAIL: could not make {symbolic:?}");
+        return Err(102);
+    }
+    for (name, flags) in [(&symbolic[..], 0x400), (&symbolic[..], 0x1400), (&file[..], 0x1000)] {
+        let answer = linux::linkat(AT_FDCWD, name, AT_FDCWD, other, flags);
+        let found = linux::newfstatat(AT_FDCWD, other, &mut buffer, AT_SYMLINK_NOFOLLOW);
+        if answer != 0 || found != 0 || buffer[25] & 0xF0 != 0x80 || linux::unlinkat(AT_FDCWD, other, 0) != 0 {
+            eprintln!("FAIL: linkat with the flags {flags} should link the file (answer={answer}, stat={found})");
+            return Err(102);
+        }
+    }
+    let _ = linux::unlink(symbolic);
+    // AT_REMOVEDIR, for a directory
+    if linux::mkdir(other, 0o700) != 0 {
+        eprintln!("FAIL: could not make a directory of {other:?}");
+        return Err(103);
+    }
+    let answer = linux::unlinkat(AT_FDCWD, other, 0x200);
+    if answer != 0 {
+        eprintln!("FAIL: unlinkat should take AT_REMOVEDIR (answer={answer})");
+        return Err(103);
+    }
+
+    // 1 and 0x8000 are no flags of these two. 0x6000 is both of statx's ways to synchronize, which contradict each
+    // other: only statx refuses that. The last bit of its mask is reserved.
+    let mut extended: [u8; 256] = [0xAA; 256];
+    buffer = [0xAA; STAT_SIZE];
+    for flags in [1, 0x200, 0x400, 0x8000, 0x8000_0000] {
+        let answer = linux::newfstatat(AT_FDCWD, file, &mut buffer, flags);
+        let second = linux::statx(AT_FDCWD, file, flags, 0x7FF, &mut extended);
+        if answer != EINVAL || second != EINVAL || buffer != [0xAA; STAT_SIZE] || extended != [0xAA; 256] {
+            eprintln!("FAIL: the flags {flags} should be EINVAL and write nothing (newfstatat={answer}, statx={second})");
+            return Err(104);
+        }
+    }
+    for flags in [0, 0x100, 0x800, 0x2000, 0x4000, 0x4900] {
+        let answer = linux::newfstatat(AT_FDCWD, file, &mut buffer, flags);
+        let second = linux::statx(AT_FDCWD, file, flags, 0x7FF, &mut extended);
+        if answer != 0 || second != 0 {
+            eprintln!("FAIL: the flags {flags} should be taken (newfstatat={answer}, statx={second})");
+            return Err(105);
+        }
+    }
+    let answer = linux::newfstatat(AT_FDCWD, file, &mut buffer, 0x6000);
+    let second = linux::statx(AT_FDCWD, file, 0x6000, 0x7FF, &mut extended);
+    let third = linux::statx(AT_FDCWD, file, 0, 0x8000_07FF, &mut extended);
+    if answer != 0 || second != EINVAL || third != EINVAL {
+        eprintln!("FAIL: both ways to synchronize, or the reserved bit (newfstatat={answer}, statx={second}, {third})");
+        return Err(106);
+    }
+    let _ = linux::unlink(file);
+    println!("PASS: unlinkat, linkat, newfstatat and statx refuse the flags Linux refuses, and do nothing then");
+    Ok(())
+}
+
+/// The kind of file and its size, by `newfstatat` and `statx`, which have to agree.
+#[unconfined]
+fn kind_and_size(dir: u32, name: &[u8], flags: u32) -> Result<(u32, u64), isize> {
+    let mut plain: [u8; STAT_SIZE] = [0; STAT_SIZE];
+    let mut extended: [u8; 256] = [0; 256];
+    let answer = linux::newfstatat(dir, name, &mut plain, flags);
+    let second = linux::statx(dir, name, flags, 0x7FF, &mut extended);
+    if answer != second {
+        eprintln!("FAIL: newfstatat answers {answer} and statx {second} for {name:?} with the flags {flags}");
+        return Err(1);
+    }
+    if answer != 0 {
+        return Err(answer);
+    }
+    let kind = u32::from_le_bytes([plain[24], plain[25], plain[26], plain[27]]) & 0xF000;
+    let second = u32::from_le_bytes([extended[28], extended[29], 0, 0]) & 0xF000;
+    let size = get_u64(&plain, 48);
+    if kind != second || size != get_u64(&extended, 40) {
+        eprintln!("FAIL: newfstatat and statx disagree about {name:?} with the flags {flags}");
+        return Err(1);
+    }
+    Ok((kind, size))
+}
+
+/// `AT_EMPTY_PATH` lets an empty name through, which is then the descriptor's own file or the working directory. It
+/// doesn't make the call one on the descriptor: beside a name, a port that looks at the flag alone gives the size of
+/// the directory and answers 0.
+#[unconfined]
+fn check_stat_empty_path() -> Result<(), u8> {
+    let dir = b"empty_path_dir\0";
+    let inside = b"empty_path_dir/target\0";
+    let _ = linux::unlink(inside);
+    let _ = linux::rmdir(dir);
+    if linux::mkdir(dir, 0o700) != 0 {
+        eprintln!("FAIL: could not make {dir:?}");
+        return Err(113);
+    }
+    let file = linux::open(inside, O_RW_CE, 0o600);
+    let folder = linux::open(dir, 0, 0);
+    if file < 0 || folder < 0 || linux::write(file as u32, b"seven b") != 7 {
+        eprintln!("FAIL: could not make {inside:?} ({file}, {folder})");
+        return Err(113);
+    }
+    let regular = Ok((0x8000, 7));
+    let answers = [
+        kind_and_size(folder as u32, b"target\0", AT_EMPTY_PATH),
+        kind_and_size(AT_FDCWD, inside, AT_EMPTY_PATH),
+        kind_and_size(file as u32, b"\0", AT_EMPTY_PATH),
+    ];
+    if answers != [regular, regular, regular] {
+        eprintln!("FAIL: the file by its name from the directory, by its path and by its descriptor: {answers:?}");
+        return Err(114);
+    }
+    let is_folder = |answer: Result<(u32, u64), isize>| matches!(answer, Ok((0x4000, _)));
+    if !is_folder(kind_and_size(folder as u32, b"\0", AT_EMPTY_PATH))
+        || !is_folder(kind_and_size(AT_FDCWD, b"\0", AT_EMPTY_PATH))
+    {
+        eprintln!("FAIL: an empty name should be the descriptor's directory, or the working directory");
+        return Err(115);
+    }
+    // A name in a file is ENOTDIR, a name that isn't there and an empty one without the flag ENOENT.
+    let answers = [
+        kind_and_size(file as u32, b"target\0", AT_EMPTY_PATH),
+        kind_and_size(folder as u32, b"gone\0", AT_EMPTY_PATH),
+        kind_and_size(AT_FDCWD, b"\0", 0),
+    ];
+    if answers != [Err(-20), Err(ENOENT), Err(ENOENT)] {
+        eprintln!("FAIL: names that can't be resolved: {answers:?}");
+        return Err(116);
+    }
+    let _ = unsafe { linux::close(file as u32) };
+    let _ = unsafe { linux::close(folder as u32) };
+    let _ = linux::unlink(inside);
+    let _ = linux::rmdir(dir);
+    println!("PASS: newfstatat and statx with AT_EMPTY_PATH look at the name first");
+    Ok(())
+}
+
+#[unconfined]
+fn check_refused_flags_of_descriptors() -> Result<(), u8> {
+    // Neither end is there before, so the two numbers stay 255 when no pipe is made.
+    for flags in [1, 0x8_0001, 0x8000_0000] {
+        let mut ends: [u8; 8] = [255; 8];
+        let answer = linux::pipe2(&mut ends, flags);
+        if answer != EINVAL || ends != [255; 8] {
+            eprintln!("FAIL: pipe2 with the flags {flags} should be EINVAL and make no pipe (answer={answer})");
+            return Err(107);
+        }
+    }
+    let mut ends: [u8; 8] = [0; 8];
+    let answer = linux::pipe2(&mut ends, 0x8_0800); // O_CLOEXEC and O_NONBLOCK
+    if answer != 0 {
+        eprintln!("FAIL: pipe2 should take O_CLOEXEC and O_NONBLOCK (answer={answer})");
+        return Err(108);
+    }
+    let reads = u32::from_le_bytes([ends[0], ends[1], ends[2], ends[3]]);
+    let writes = u32::from_le_bytes([ends[4], ends[5], ends[6], ends[7]]);
+    // The flags are read back before anything reads the empty pipe, which would wait if O_NONBLOCK were missing.
+    for end in [reads, writes] {
+        let status = linux::fcntl_getfl(end, F_GETFL);
+        let closes = linux::fcntl_getfd(end, F_GETFD);
+        if status < 0 || status & O_NONBLOCK == 0 || closes != 1 {
+            eprintln!("FAIL: each end of the pipe should have both flags (F_GETFL={status}, F_GETFD={closes})");
+            return Err(108);
+        }
+    }
+    let mut byte: [u8; 1] = [0; 1];
+    let answer = linux::read(reads, &mut byte);
+    if answer != -11 {
+        eprintln!("FAIL: an empty pipe with O_NONBLOCK should answer EAGAIN (answer={answer})");
+        return Err(108);
+    }
+
+    // To replace the end that writes would close it, and then the end that reads would see no writer.
+    for flags in [1, 0x800, 0x8_0001, 0x8000_0000] {
+        let answer = unsafe { linux::dup3(reads, writes, flags) };
+        if answer != EINVAL || linux::write(writes, b"x") != 1 || linux::read(reads, &mut byte) != 1 {
+            eprintln!("FAIL: dup3 with the flags {flags} should be EINVAL and replace nothing (answer={answer})");
+            return Err(109);
+        }
+    }
+    let answer = unsafe { linux::dup3(reads, writes, 0x8_0000) };
+    if answer != writes as isize || linux::fcntl_getfd(writes, F_GETFD) != 1 || linux::write(writes, b"x") != -9 {
+        eprintln!("FAIL: dup3 should take O_CLOEXEC and replace the descriptor (answer={answer})");
+        return Err(110);
+    }
+    let _ = unsafe { linux::close(reads) };
+    let _ = unsafe { linux::close(writes) };
+    if is_open(reads) || is_open(writes) {
+        eprintln!("FAIL: the descriptors are still open");
+        return Err(110);
+    }
+
+    let mut random: [u8; 16] = [0; 16];
+    for flags in [6, 7, 8, 0x8000_0000] {
+        let answer = linux::getrandom(&mut random, flags);
+        if answer != EINVAL || random != [0; 16] {
+            eprintln!("FAIL: getrandom with the flags {flags} should be EINVAL and give nothing (answer={answer})");
+            return Err(111);
+        }
+    }
+    for flags in [0, 1, 2, 3, 4, 5] {
+        random = [0; 16];
+        let answer = linux::getrandom(&mut random, flags);
+        if answer != 16 || random == [0; 16] {
+            eprintln!("FAIL: getrandom should take the flags {flags} (answer={answer})");
+            return Err(112);
+        }
+    }
+    println!("PASS: pipe2, dup3 and getrandom refuse the flags Linux refuses, and do nothing then");
+    Ok(())
+}
+
+/// Linux gives the processors as whole words of 64 bits. It may write more words than they need, with zeros in them;
+/// the port writes one, and leaves what is after it alone. A size that isn't a multiple of 8 is EINVAL, even where it
+/// has room for each processor. (A machine with more than 64 of them, which this check doesn't expect, refuses 8 bytes
+/// as well.)
+#[unconfined]
+fn check_affinity() -> Result<(), u8> {
+    let mut mask: [u8; 24] = [0xAA; 24];
+    for size in [1, 4, 12, 20] {
+        let answer = linux::sched_getaffinity(0, size as u32, &mut mask[..size]);
+        if answer != EINVAL || mask != [0xAA; 24] {
+            eprintln!("FAIL: sched_getaffinity into {size} bytes should be EINVAL (answer={answer}, {mask:?})");
+            return Err(117);
+        }
+    }
+    let answer = linux::sched_getaffinity(0, 24, &mut mask);
+    if answer != 8 || get_u64(&mask, 0) == 0 || mask[8..] != [0xAA; 16] {
+        eprintln!("FAIL: sched_getaffinity should write one word (answer={answer}, {mask:?})");
+        return Err(118);
+    }
+    // Another filler, so that a byte that the call left alone is not the same in both.
+    let mut exact: [u8; 8] = [0x55; 8];
+    let answer = linux::sched_getaffinity(0, 8, &mut exact);
+    if answer != 8 || get_u64(&exact, 0) != get_u64(&mask, 0) {
+        eprintln!("FAIL: sched_getaffinity into one word gives another mask (answer={answer}, {exact:?})");
+        return Err(118);
+    }
+    println!("PASS: sched_getaffinity writes whole words and refuses other sizes");
+    Ok(())
+}
+
+/// `/dev/null` tells whether the port asks the disk too: Darwin's `fsync` answers 0 for it, and only `F_FULLFSYNC`
+/// refuses it, as Linux does.
+#[unconfined]
+fn check_flush() -> Result<(), u8> {
+    let path = b"syscall_verify_flush\0";
+    let _ = linux::unlink(path);
+    let file = linux::open(path, O_RW_CE, 0o600);
+    if file < 0 || linux::write(file as u32, b"abcd") != 4 {
+        eprintln!("FAIL: could not make {path:?} (open answered {file})");
+        return Err(150);
+    }
+    let reading = linux::open(path, 0, 0);
+    let folder = linux::open(b".\0", 0, 0);
+    let null = linux::open(b"/dev/null\0", 2, 0);
+    let mut fds = [0u8; 8];
+    if reading < 0 || folder < 0 || null < 0 || linux::pipe(&mut fds) != 0 {
+        let _ = linux::unlink(path);
+        eprintln!("FAIL: could not open what is to be flushed ({reading}, {folder}, {null})");
+        return Err(151);
+    }
+    let pipe = fds[4] as u32 | (fds[5] as u32) << 8 | (fds[6] as u32) << 16 | (fds[7] as u32) << 24;
+    let mut wrong = 0;
+    for (what, fd, wanted) in [
+        ("a file", file as u32, 0),
+        ("a file that is open to read", reading as u32, 0),
+        ("a folder", folder as u32, 0),
+        ("a pipe", pipe, -22),
+        ("/dev/null", null as u32, -22),
+        ("a closed descriptor", 1000, -9),
+    ] {
+        let (all, data) = (linux::fsync(fd), linux::fdatasync(fd));
+        if all != wanted || data != wanted {
+            eprintln!("FAIL: flush of {what}: fsync={all} fdatasync={data}, wanted {wanted}");
+            wrong += 1;
+        }
+    }
+    let _ = linux::unlink(path);
+    if wrong != 0 {
+        return Err(152);
+    }
+    println!("PASS: fsync and fdatasync flush files and folders and refuse the rest");
+    Ok(())
+}
+
 #[unconfined]
 fn main() -> ExitCode {
     if let Err(code) = check_getcwd() {
@@ -741,6 +1069,21 @@ fn main() -> ExitCode {
         return ExitCode::from(code);
     }
     if let Err(code) = check_utimensat_nsec() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_refused_flags_of_files() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_refused_flags_of_descriptors() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_stat_empty_path() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_affinity() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_flush() {
         return ExitCode::from(code);
     }
     println!("syscall_verify ok");

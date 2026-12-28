@@ -3,6 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """What check_programs.py decides without a compiler."""
 from pathlib import Path
+import errno
+import subprocess
+import sys
 import tempfile
 from tempfile import TemporaryDirectory
 from unittest import mock
@@ -104,6 +107,176 @@ class Verdicts(unittest.TestCase):
             with self.assertRaises(check_programs.Failure):
                 check_programs.expected_output(given, "tests/a")
         self.assertEqual(check_programs.expected_output({}, "tests/a"), b"")
+
+
+class Printing(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="printing test ")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.folder = self.root / "compiler/tests"
+        self.folder.mkdir(parents=True)
+        (self.folder / "stdout").write_bytes(b"ok\n")
+        patcher = patch.object(check_programs, "RATTLE", self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.scratch = self.root / "scratch"
+        self.scratch.mkdir()
+        self.program = self.root / "hello"
+        self.program.write_bytes(b"stand-in")
+        self.builder = unittest.mock.Mock()
+        self.builder.program.return_value = self.program
+
+    def check(self, in_source=False, returncode=0, stdout=b"ok\n"):
+        (self.folder / "BUILD.bazel").write_text(
+            f'printing_test(name="print_me", in_source={in_source!r}, arguments=["one argument"])\n')
+        graph = check_programs.Graph()
+        label = "//compiler/tests:print_me"
+        self.assertTrue(graph.crate(label).is_binary)
+        test = graph.tests[label]
+        with patch.object(check_programs, "run_limited") as run:
+            run.return_value = unittest.mock.Mock(returncode=returncode, stdout=stdout, stderr=b"")
+            check_programs.checks_of(self.builder, test)[label](self.scratch)
+        run.assert_called_once()
+        command = run.call_args.args[0]
+        sources = self.root if in_source else self.scratch / "runfiles"
+        program = self.program if in_source else sources / "compiler/tests/print_me"
+        self.assertEqual(command[0], "/usr/bin/sandbox-exec")
+        self.assertIn("-f", command)
+        profile = command.index("-f")
+        self.assertEqual(command[1:profile:2], ["-D"] * 3)
+        params = [f"PROGRAM={program}", f"SOURCES={sources}", f"SCRATCH={self.scratch}"]
+        self.assertCountEqual(command[2:profile:2], params)
+        self.assertEqual(command[profile + 1:profile + 3], [str(check_programs.MACOS / "printing.sb"), str(program)])
+        return run.call_args
+
+    @unittest.skipUnless(sys.platform == "darwin", "uses the macOS sandbox")
+    def test_printing_can_write_only_in_scratch_and_cannot_bind_a_socket(self):
+        source = Path(__file__).parent / "tests/printing_sandbox.c"
+        probe = self.root / "probe"
+        subprocess.run(["/usr/bin/cc", str(source), "-o", str(probe)], check=True, timeout=60)
+        sibling = self.root / "scratch sibling"
+        sibling.mkdir()
+        folders = (self.scratch, self.folder, sibling)
+
+        # Check all three locations and the loopback bind before applying the profile.
+        control = [str(folder / "control") for folder in folders]
+        self.assertEqual(subprocess.check_output([str(probe), *control], cwd=self.folder, timeout=10), b"0 0 0 0\n")
+
+        markers = [folder / "marker" for folder in folders]
+        output = check_programs.run_in_sandbox(probe, list(map(str, markers)), self.folder,
+                                               self.folder.parent, self.scratch)
+        inside, sources, outside, network = map(int, output.split())
+        self.assertEqual(inside, 0)
+        for operation, result in (("source", sources), ("sibling", outside), ("bind", network)):
+            self.assertIn(result, (errno.EPERM, errno.EACCES), operation)
+        self.assertEqual([p.exists() for p in markers], [True, False, False])
+
+    def test_in_source_gets_the_package_and_the_writable_folder_first(self):
+        call = self.check(in_source=True)
+        self.assertEqual(call.kwargs["cwd"], self.folder)
+        self.assertEqual(call.args[0][-2:], [str(self.scratch), "one argument"])
+
+    def test_a_plain_test_gets_no_extra_argument(self):
+        call = self.check()
+        self.assertEqual(call.kwargs["cwd"], self.scratch / "runfiles")
+        here = call.kwargs["cwd"]
+        self.assertEqual(call.args[0][-2:], [str(here / "compiler/tests/print_me"), "one argument"])
+        self.assertEqual((here / "compiler/tests/stdout").read_bytes(), b"ok\n")
+
+    def test_compare_rejects_a_changed_byte_or_a_nonzero_status(self):
+        for output in [b"ok", b"ok\r\n", b"ok\nmore", b"\xff\n"]:
+            with self.subTest(output=output), self.assertRaises(check_programs.Failure):
+                self.check(in_source=True, stdout=output)
+        with self.assertRaises(check_programs.Failure):
+            self.check(in_source=True, returncode=1)
+
+    def test_a_program_with_more_executables_cannot_pass_on_stdout_alone(self):
+        (self.folder / "runs").mkdir()
+        (self.folder / "runs/another.stdout").touch()
+        with self.assertRaisesRegex(check_programs.Unsupported, "x86-64 Linux executables"):
+            self.check(in_source=True)
+        self.builder.program.assert_not_called()
+
+    def test_a_missing_printed_dependency_fails_instead_of_skipping_the_test(self):
+        (self.folder / "BUILD.bazel").write_text(
+            'printed_crate(name="tables", uses_core=False)\n'
+            'printing_test(name="print_me", deps=[":tables"], uses_core=False)\n')
+        builder = check_programs.Builder(Path(__file__), self.root, 1)
+        builder.graph.read("compiler/tests")
+        test = builder.graph.tests["//compiler/tests:print_me"]
+        with self.assertRaisesRegex(check_programs.Failure, r"//compiler/tests:src/lib\.rt.*generate_sources\.py"):
+            check_programs.check_printing(builder, test, self.scratch)
+        # A different rule using the same builder can still leave this dependency to Bazel.
+        with self.assertRaises(check_programs.Unsupported):
+            builder.crate("//compiler/tests:tables")
+
+    def test_missing_expected_output_is_a_failure(self):
+        (self.folder / "stdout").unlink()
+        with self.assertRaises(check_programs.Failure):
+            self.check(in_source=True)
+
+
+class CaseFiles(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.package = self.root / "compiler/typeck/tests"
+        self.package.mkdir(parents=True)
+        (self.package / "BUILD.bazel").write_text(
+            'load("//bazel:runfiles.bzl", "runfile")\n'
+            'load(":defs.bzl", "program_test")\n'
+            'program_test(name="cases_test", program="//compiler/typeck/tests/run:run_cases",\n'
+            '             args=["core=" + runfile("library/core/src"), "cases=" + runfile("compiler/typeck/tests/cases")],\n'
+            '             data=["//library/core:core_files", "cases/one.rt"])\n')
+        for name in ("library/core/BUILD.bazel", "library/core/src/lib.rt", "compiler/typeck/tests/cases/one.rt",
+                     "compiler/typeck/tests/cases/two.rt"):
+            file = self.root / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(name)
+        patcher = patch.object(check_programs, "RATTLE", self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.builder = unittest.mock.Mock()
+        self.builder.crate.return_value = object()
+        self.label = "//compiler/typeck/tests:cases_test"
+        graph = check_programs.Graph()
+        graph.read("compiler/typeck/tests")
+        self.checks = check_programs.checks_of(self.builder, graph.tests[self.label])
+
+    def test_runs_the_declared_binary_with_its_arguments_and_data(self):
+        for suffix, level in (("_test", []), (".baseline_test", ["--baseline"])):
+            scratch = self.root / suffix
+            scratch.mkdir()
+            with patch.object(check_programs, "run_in_sandbox", return_value=b"") as run:
+                self.checks[self.label + suffix](scratch)
+            self.builder.crate.assert_called_with("//compiler/typeck/tests/run:run_cases")
+            self.builder.program.assert_called_with(self.builder.crate.return_value, level)
+            args = run.call_args.args
+            self.assertEqual(args[1], ["core=library/core/src", "cases=compiler/typeck/tests/cases"])
+            for name in ("library/core/src/lib.rt", "compiler/typeck/tests/cases/one.rt"):
+                self.assertEqual((args[2] / name).read_text(), name)
+            self.assertFalse((args[2] / "compiler/typeck/tests/cases/two.rt").exists())
+
+    def test_a_missing_fixture_is_a_failure(self):
+        (self.package / "cases/one.rt").unlink()
+        with self.assertRaises(check_programs.Failure):
+            self.checks[self.label + "_test"](self.root)
+
+    def test_a_missing_library_filegroup_fails_before_launch(self):
+        (self.root / "library/core/BUILD.bazel").unlink()
+        with self.assertRaisesRegex(check_programs.Failure, "core_files"):
+            self.checks[self.label + "_test"](self.root)
+        self.builder.program.assert_not_called()
+
+    def test_invalid_runfile_paths_are_not_staged(self):
+        with self.assertRaises(check_programs.Failure):
+            check_programs.case_files("//compiler/typeck/tests:../tests/cases/one.rt")
+
+    def test_interpret_cannot_feed_the_program_its_runfiles(self):
+        with self.assertRaises(check_programs.Unsupported):
+            self.checks[self.label + "_interpreter_test"](self.root)
 
 
 if __name__ == "__main__":
