@@ -45,7 +45,11 @@
 //! `h = h0 + h1*2^51 + h2*2^102 + h3*2^153 + h4*2^204`. Because
 //! `2^255 = 19 (mod p)`, whatever goes above limb 4 comes back to limb 0
 //! multiplied by 19. Products are made in `u128`. Each step is one small
-//! function that can later be proved equal to arithmetic mod `p`:
+//! function. `carry`, `add`, `sub`, `reduce`, `mul`, `square` and `mul_small`
+//! are proved equal to arithmetic mod `p`, with no overflow: their text between
+//! the marks `BEGIN fe25519/src/fe25519.rt` and `END fe25519/src/fe25519.rt` is
+//! that of `fe25519/src/fe25519.rt` without its contracts. The other functions
+//! are only tested. What each one does:
 //!
 //! | function | does |
 //! |---|---|
@@ -172,13 +176,112 @@ const BASE_POINT: [u8; KEY_LEN] = {
 /// `(486662 - 2) / 4`, the constant of the ladder (RFC 7748 section 5).
 const A24: u64 = 121_665;
 
-const M: u64 = (1 << 51) - 1;
 /// Every limb passed between the functions below is under this.
 #[cfg(test)]
 const LIMIT: u64 = 1 << 52;
 
-/// A number mod `p` in five limbs of 51 bits (see the module doc).
-type Fe = [u64; 5];
+// BEGIN fe25519/src/fe25519.rt, without its clauses. The test `proved::text_is_that_of_fe25519_rt` checks it.
+/// A number mod `p = 2^255 - 19` in five limbs of 51 bits, least significant first.
+pub(crate) type Fe = [u64; 5];
+
+pub(crate) const M: u64 = (1 << 51) - 1;
+
+/// `4p` limb by limb, `4 * (2^255 - 19)`.
+pub(crate) const FOUR_P: Fe = [(M - 18) * 4, M * 4, M * 4, M * 4, M * 4];
+
+/// One carry pass: moves the bits above 51 of each limb up, and the bits above
+/// 2^255 (times 19, since `2^255 = 19 mod p`) to limb 0. The number mod `p` is
+/// unchanged. Takes limbs below 2^54 and leaves them below 2^52.
+pub(crate) const fn carry(h: &Fe) -> Fe {
+    let v0 = h[0];
+    let v1 = h[1] + (v0 >> 51);
+    let v2 = h[2] + (v1 >> 51);
+    let v3 = h[3] + (v2 >> 51);
+    let v4 = h[4] + (v3 >> 51);
+    let w = (v0 & M) + 19 * (v4 >> 51);
+    [w & M, (v1 & M) + (w >> 51), v2 & M, v3 & M, v4 & M]
+}
+
+/// `a + b`.
+pub(crate) const fn add(a: &Fe, b: &Fe) -> Fe {
+    carry(&[a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3], a[4] + b[4]])
+}
+
+/// `a - b`, as `a + 4p - b` so that no limb goes below 0.
+pub(crate) const fn sub(a: &Fe, b: &Fe) -> Fe {
+    carry(&[
+        a[0] + FOUR_P[0] - b[0],
+        a[1] + FOUR_P[1] - b[1],
+        a[2] + FOUR_P[2] - b[2],
+        a[3] + FOUR_P[3] - b[3],
+        a[4] + FOUR_P[4] - b[4],
+    ])
+}
+
+/// Takes the five sums of products (each below 2^115) to limbs below 2^52. The
+/// carry out of limb 4 is above 2^255: times 19 into limb 0, in u128 since 19
+/// times it may not fit a u64.
+pub(crate) const fn reduce(t: &[u128; 5]) -> Fe {
+    let v0 = t[0];
+    let v1 = t[1] + (v0 >> 51);
+    let v2 = t[2] + (v1 >> 51);
+    let v3 = t[3] + (v2 >> 51);
+    let v4 = t[4] + (v3 >> 51);
+    let w = (v0 & M as u128) + 19 * (v4 >> 51);
+    [
+        (w & M as u128) as u64,
+        (v1 & M as u128) as u64 + (w >> 51) as u64,
+        (v2 & M as u128) as u64,
+        (v3 & M as u128) as u64,
+        (v4 & M as u128) as u64,
+    ]
+}
+
+/// The product of a limb and a limb, the second one perhaps times 19.
+pub(crate) const fn wide(x: u64, y: u64) -> u128 {
+    (x as u128) * (y as u128)
+}
+
+/// `a * b`.
+pub(crate) const fn mul(a: &Fe, b: &Fe) -> Fe {
+    let a0 = a[0];
+    let a1 = a[1];
+    let a2 = a[2];
+    let a3 = a[3];
+    let a4 = a[4];
+    let b0 = b[0];
+    let b1 = b[1];
+    let b2 = b[2];
+    let b3 = b[3];
+    let b4 = b[4];
+    let s1 = 19 * b1;
+    let s2 = 19 * b2;
+    let s3 = 19 * b3;
+    let s4 = 19 * b4;
+    reduce(&[
+        wide(a0, b0) + wide(a1, s4) + wide(a2, s3) + wide(a3, s2) + wide(a4, s1),
+        wide(a0, b1) + wide(a1, b0) + wide(a2, s4) + wide(a3, s3) + wide(a4, s2),
+        wide(a0, b2) + wide(a1, b1) + wide(a2, b0) + wide(a3, s4) + wide(a4, s3),
+        wide(a0, b3) + wide(a1, b2) + wide(a2, b1) + wide(a3, b0) + wide(a4, s4),
+        wide(a0, b4) + wide(a1, b3) + wide(a2, b2) + wide(a3, b1) + wide(a4, b0),
+    ])
+}
+
+/// `a * a`.
+pub(crate) const fn square(a: &Fe) -> Fe {
+    mul(a, a)
+}
+
+/// `a * k` for a `k` below 2^17.
+pub(crate) const fn mul_small(a: &Fe, k: u64) -> Fe {
+    let a0 = a[0];
+    let a1 = a[1];
+    let a2 = a[2];
+    let a3 = a[3];
+    let a4 = a[4];
+    reduce(&[wide(a0, k), wide(a1, k), wide(a2, k), wide(a3, k), wide(a4, k)])
+}
+// END fe25519/src/fe25519.rt
 
 const ZERO: Fe = [0; 5];
 const ONE: Fe = [1, 0, 0, 0, 0];
@@ -195,89 +298,6 @@ fn from_bytes(b: &[u8; 32]) -> Fe {
         ((w(2) >> 25) | (w(3) << 39)) & M,
         (w(3) >> 12) & M,
     ]
-}
-
-/// One carry pass: moves the bits above 51 of each limb up, and the bits above
-/// 2^255 (times 19, since `2^255 = 19 mod p`) to limb 0. The number mod `p` is
-/// unchanged. Takes limbs below 2^54 and leaves them below 2^52.
-fn carry(h: &mut Fe) {
-    let mut c = 0;
-    for limb in h.iter_mut() {
-        *limb += c;
-        c = *limb >> 51;
-        *limb &= M;
-    }
-    h[0] += 19 * c;
-    c = h[0] >> 51;
-    h[0] &= M;
-    h[1] += c;
-}
-
-/// `a + b`.
-fn add(a: &Fe, b: &Fe) -> Fe {
-    let mut h = [0u64; 5];
-    for i in 0..5 {
-        h[i] = a[i] + b[i];
-    }
-    carry(&mut h);
-    h
-}
-
-/// `a - b`, as `a + 4p - b` so that no limb goes below 0.
-fn sub(a: &Fe, b: &Fe) -> Fe {
-    // 4p = 4 * (2^255 - 19), limb by limb.
-    const FOUR_P: Fe = [(M - 18) * 4, M * 4, M * 4, M * 4, M * 4];
-    let mut h = [0u64; 5];
-    for i in 0..5 {
-        h[i] = a[i] + FOUR_P[i] - b[i];
-    }
-    carry(&mut h);
-    h
-}
-
-/// Takes the five sums of products (each below 2^112) to limbs below 2^52.
-fn reduce(t: [u128; 5]) -> Fe {
-    let mut h = [0u64; 5];
-    let mut c = 0u128;
-    for i in 0..5 {
-        let v = t[i] + c;
-        h[i] = (v & u128::from(M)) as u64;
-        c = v >> 51;
-    }
-    // The carry out of limb 4 is above 2^255: times 19 into limb 0, in u128
-    // since it can be 2^62.
-    let v = u128::from(h[0]) + 19 * c;
-    h[0] = (v & u128::from(M)) as u64;
-    h[1] += (v >> 51) as u64;
-    h
-}
-
-/// `a * b`.
-fn mul(a: &Fe, b: &Fe) -> Fe {
-    // 19 * b_j, for the terms that pass 2^255.
-    let s = [0, 19 * b[1], 19 * b[2], 19 * b[3], 19 * b[4]];
-    let m = |x: u64, y: u64| u128::from(x) * u128::from(y);
-    reduce([
-        m(a[0], b[0]) + m(a[1], s[4]) + m(a[2], s[3]) + m(a[3], s[2]) + m(a[4], s[1]),
-        m(a[0], b[1]) + m(a[1], b[0]) + m(a[2], s[4]) + m(a[3], s[3]) + m(a[4], s[2]),
-        m(a[0], b[2]) + m(a[1], b[1]) + m(a[2], b[0]) + m(a[3], s[4]) + m(a[4], s[3]),
-        m(a[0], b[3]) + m(a[1], b[2]) + m(a[2], b[1]) + m(a[3], b[0]) + m(a[4], s[4]),
-        m(a[0], b[4]) + m(a[1], b[3]) + m(a[2], b[2]) + m(a[3], b[1]) + m(a[4], b[0]),
-    ])
-}
-
-/// `a * a`.
-fn square(a: &Fe) -> Fe {
-    mul(a, a)
-}
-
-/// `a * k` for a `k` below 2^17.
-fn mul_small(a: &Fe, k: u64) -> Fe {
-    let mut t = [0u128; 5];
-    for i in 0..5 {
-        t[i] = u128::from(a[i]) * u128::from(k);
-    }
-    reduce(t)
 }
 
 /// `a` squared `n` times, so `a^(2^n)`.
@@ -311,9 +331,7 @@ fn invert(z: &Fe) -> Fe {
 /// The one number in `0..p` that equals `h` mod `p`, as limbs at most `M`, without
 /// a branch on `h`. Takes limbs below 2^52.
 fn freeze(h: &Fe) -> Fe {
-    let mut h = *h;
-    carry(&mut h);
-    carry(&mut h);
+    let h = carry(&carry(h));
     // Now h < 2^255. g = h + 19: if h >= p then g >= 2^255 and the carry out of
     // limb 4 is 1; then h - p is g without that bit. Otherwise h stays. The 0 or
     // 1 is turned into a mask, never into a branch.
@@ -412,6 +430,14 @@ pub fn shared_secret(secret: &[u8; KEY_LEN], peer: &[u8; KEY_LEN]) -> Result<[u8
         return Err(Error::LowOrderPoint);
     }
     Ok(k)
+}
+
+#[cfg(test)]
+mod proved {
+    #[test]
+    fn text_is_that_of_fe25519_rt() {
+        crate::proved::same_text(include_str!("x25519.rs"), include_str!("../fe25519/src/fe25519.rt"), "fe25519/src/fe25519.rt");
+    }
 }
 
 #[cfg(test)]

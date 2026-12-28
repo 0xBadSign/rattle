@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# The field arithmetic of stack/crypto/src/x25519.rs, five limbs of 51 bits modulo 2^255 - 19, with contracts.
+# `bazel build //:fe25519` in stack/crypto checks them. A crate's proofs are its package's proofs/, so it has this
+# folder of its own.
+rattle_library(
+    name = "fe25519",
+    srcs = ["src/fe25519.rt"],
+    root = "src/fe25519.rt",
+    deps = ["@rattle//library/std"],
+)

@@ -80,3 +80,9 @@ alias(
     name = "mont",
     actual = "//mont",
 )
+
+# The field arithmetic of X25519 (5 limbs of 51 bits). Its crate is in fe25519/, for the same reason.
+alias(
+    name = "fe25519",
+    actual = "//fe25519",
+)

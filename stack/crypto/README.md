@@ -5,7 +5,7 @@ random bytes from the operating system and constant-time compare for Rattle.
 
 ## Read this first
 
-This is plain Rust, **tested**, and only these parts are **proved**: the Montgomery arithmetic under P-256 (see [The Montgomery arithmetic of P-256 is proved](#the-montgomery-arithmetic-of-p-256-is-proved)), SHA-256, SHA-384, SHA-512, then
+This is plain Rust, **tested**, and only these parts are **proved**: the field arithmetic of X25519 (see [The field arithmetic of X25519 is proved](#the-field-arithmetic-of-x25519-is-proved)), the Montgomery arithmetic under P-256 (see [The Montgomery arithmetic of P-256 is proved](#the-montgomery-arithmetic-of-p-256-is-proved)), SHA-256, SHA-384, SHA-512, then
 HMAC-SHA-256 on top of SHA-256, HKDF-SHA-256 and PBKDF2-HMAC-SHA-256 on top of that HMAC, the ChaCha20 cipher, Poly1305, the
 ChaCha20-Poly1305 AEAD with the constant-time compare that join the last two, and AES-128-GCM and AES-256-GCM (see [SHA-256 is proved](#sha-256-is-proved),
 [SHA-512 and SHA-384 are proved](#sha-512-and-sha-384-are-proved), [HMAC-SHA-256 is proved](#hmac-sha-256-is-proved),
@@ -481,7 +481,7 @@ What the proof does not say, beyond what the SHA-256, ChaCha20 and Poly1305 proo
   - **`Gcm` has to stay private.** `BlockCipher` is `pub` so that the `aes` crate can implement it. The theorems of `Gcm` hold for any type that keeps the contract of the trait, and nothing stops another crate from writing a type that does not; that cannot reach `Gcm` only because `Gcm` and its methods are `pub(crate)` in `gcm.rs` (they are `pub` in the Rattle text, for the crate `aesgcm`, and the test that compares the two texts reads `pub(crate)` as `pub`) and `Aes128Gcm` and `Aes256Gcm` hold it in a private field.
 
   It is also slow, about a tenth of ChaCha20-Poly1305 ([Speed](#speed-1) has the numbers). That is the price of constant time without the processor's own AES instructions.
-- **What has no crate with a `BUILD.bazel` of its own** (X25519, RSA, the curves, SHA-1) is not proved. The TLS 1.3 key schedule and record layer are, in the next section.
+- **What has no crate with a `BUILD.bazel` of its own** (the X25519 ladder, RSA, the curves, SHA-1) is not proved. The TLS 1.3 key schedule and record layer are, in the next section.
 
 ## The TLS 1.3 key schedule is proved
 
@@ -598,6 +598,51 @@ What the record proof does not say:
   peer sends the record type that it should are not proved. **Constant time and wiping** are not checked either.
 
 Every function of the record text that has a contract ends and never panics (`#[total]`), whatever bytes it is given.
+
+## The field arithmetic of X25519 is proved
+
+Rattle proves the arithmetic modulo `p = 2^255 - 19` that X25519's ladder runs on: the sum, the difference, the
+product, the square and the product by a small number, on five limbs of 51 bits with late carries. It is a crate
+of its own, `fe25519/`, which uses only Rattle's `std`:
+
+- `fe25519/specs/Lib.antt`: `P` is `2^255 - 19`, and `value` is the number that five limbs write,
+  `l0 + l1·2^51 + l2·2^102 + l3·2^153 + l4·2^204`.
+- `fe25519/src/fe25519.rt`: `carry`, `add`, `sub`, `reduce`, `wide`, `mul`, `square` and `mul_small`, with
+  contracts. Every function is `#[total]`: under its `requires` it ends, and nothing overflows. `src/x25519.rs`
+  has the same text without the contracts between its marks `BEGIN fe25519/src/fe25519.rt` and `END
+  fe25519/src/fe25519.rt`, and its test `x25519::proved::text_is_that_of_fe25519_rt` fails if the two differ by
+  anything but the contracts and the header. Change both together.
+- `fe25519/proofs/`: the proofs of the contracts.
+
+A limb bound of `2^52` means: each of the five limbs is below `2^52`.
+
+| Function | What it asks | What Rattle proves of the result |
+|---|---|---|
+| `carry(h)` | limbs of `h` below `2^54` | `value` mod `p` is that of `h` |
+| `add(a, b)` | `a` and `b` below `2^52` | it is `(a + b)` mod `p` |
+| `sub(a, b)` | `a` and `b` below `2^52` | plus `b`, it is `a` mod `p` |
+| `reduce(t)` | five sums below `2^115` | `value` mod `p` is that of `t` |
+| `mul(a, b)`, `square(a)` | limbs below `2^52` | it is `a·b` (or `a·a`) mod `p` |
+| `mul_small(a, k)` | `a` below `2^52`, `k` below `2^17` | it is `a·k` mod `p` |
+
+In every row the result's limbs are below `2^52` again, so the results can be given to the next step.
+
+Check the proof with:
+
+    cd stack/crypto && bazel build //:fe25519
+
+It needs the compiler in `rattle/build/rattle`, as for SHA-256.
+
+What the proof does not say:
+
+- **The proof is about `fe25519/src/fe25519.rt`, not about the Rust the server runs**, as for the Montgomery
+  arithmetic below: the server compiles `src/x25519.rs` with `rustc`, and a test holds the two texts equal but
+  for the contracts.
+- **Only these functions.** `from_bytes`, `to_bytes`, `freeze`, `square_n`, `invert`, `cswap`, the ladder and
+  `shared_secret` have no contracts. So nothing proves that they call these functions with limbs within the
+  bounds (the tests check them), and nothing is proved about RFC 7748.
+- **A result below `2^255 - 19`.** The numbers are right mod `p`; the one number below `p` is made by `freeze`.
+- **Constant time.** Not checked.
 
 ## The Montgomery arithmetic of P-256 is proved
 
@@ -881,8 +926,8 @@ with AES-128, 45.2 against 55.4 with AES-256), and the circuit of 115 gates made
 ## X25519 (RFC 7748)
 
 Step 4 of [the HTTPS plan](../../rfcs/0000-https.md): the key exchange that TLS
-1.3 will use. Plain Rust, `std` only, no `unsafe`. Tested and not proved, and no
-outside review. Each side makes a fresh secret of 32 random bytes (the caller
+1.3 will use. Plain Rust, `std` only, no `unsafe`. Tested, with no outside review;
+of it, only the [field arithmetic](#the-field-arithmetic-of-x25519-is-proved) is proved. Each side makes a fresh secret of 32 random bytes (the caller
 supplies them; the plan's `random` module is step 2), sends `public_key(secret)`,
 and gets the same 32 bytes from `shared_secret` with the other's public key.
 

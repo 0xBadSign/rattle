@@ -1,0 +1,220 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+#![dialect(Rust)]
+
+ghost { from native.List use get_or };
+
+/// A number mod `p = 2^255 - 19` in five limbs of 51 bits, least significant first.
+pub type Fe = [u64; 5];
+
+pub const M: u64 = (1 << 51) - 1;
+
+/// `4p` limb by limb, `4 * (2^255 - 19)`.
+pub const FOUR_P: Fe = [(M - 18) * 4, M * 4, M * 4, M * 4, M * 4];
+
+/// One carry pass: moves the bits above 51 of each limb up, and the bits above
+/// 2^255 (times 19, since `2^255 = 19 mod p`) to limb 0. The number mod `p` is
+/// unchanged. Takes limbs below 2^54 and leaves them below 2^52.
+#[total]
+pub const fn carry(h: &Fe) -> Fe
+    requires { get_or h.now 0 0 < 2 ^ 54 }
+    requires r1 { get_or h.now 1 0 < 2 ^ 54 }
+    requires r2 { get_or h.now 2 0 < 2 ^ 54 }
+    requires r3 { get_or h.now 3 0 < 2 ^ 54 }
+    requires r4 { get_or h.now 4 0 < 2 ^ 54 }
+    ensures { specs.value result % specs.P ≡ specs.value h.now % specs.P }
+    ensures b0 { get_or result 0 0 < 2 ^ 52 }
+    ensures b1 { get_or result 1 0 < 2 ^ 52 }
+    ensures b2 { get_or result 2 0 < 2 ^ 52 }
+    ensures b3 { get_or result 3 0 < 2 ^ 52 }
+    ensures b4 { get_or result 4 0 < 2 ^ 52 }
+{
+    let v0 = h[0];
+    let v1 = h[1] + (v0 >> 51);
+    let v2 = h[2] + (v1 >> 51);
+    let v3 = h[3] + (v2 >> 51);
+    let v4 = h[4] + (v3 >> 51);
+    let w = (v0 & M) + 19 * (v4 >> 51);
+    [w & M, (v1 & M) + (w >> 51), v2 & M, v3 & M, v4 & M]
+}
+
+/// `a + b`.
+#[total]
+pub const fn add(a: &Fe, b: &Fe) -> Fe
+    requires { get_or a.now 0 0 < 2 ^ 52 }
+    requires a1 { get_or a.now 1 0 < 2 ^ 52 }
+    requires a2 { get_or a.now 2 0 < 2 ^ 52 }
+    requires a3 { get_or a.now 3 0 < 2 ^ 52 }
+    requires a4 { get_or a.now 4 0 < 2 ^ 52 }
+    requires c0 { get_or b.now 0 0 < 2 ^ 52 }
+    requires c1 { get_or b.now 1 0 < 2 ^ 52 }
+    requires c2 { get_or b.now 2 0 < 2 ^ 52 }
+    requires c3 { get_or b.now 3 0 < 2 ^ 52 }
+    requires c4 { get_or b.now 4 0 < 2 ^ 52 }
+    ensures { specs.value result % specs.P ≡ (specs.value a.now + specs.value b.now) % specs.P }
+    ensures b0 { get_or result 0 0 < 2 ^ 52 }
+    ensures b1 { get_or result 1 0 < 2 ^ 52 }
+    ensures b2 { get_or result 2 0 < 2 ^ 52 }
+    ensures b3 { get_or result 3 0 < 2 ^ 52 }
+    ensures b4 { get_or result 4 0 < 2 ^ 52 }
+{
+    carry(&[a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3], a[4] + b[4]])
+}
+
+/// `a - b`, as `a + 4p - b` so that no limb goes below 0.
+#[total]
+pub const fn sub(a: &Fe, b: &Fe) -> Fe
+    requires { get_or a.now 0 0 < 2 ^ 52 }
+    requires a1 { get_or a.now 1 0 < 2 ^ 52 }
+    requires a2 { get_or a.now 2 0 < 2 ^ 52 }
+    requires a3 { get_or a.now 3 0 < 2 ^ 52 }
+    requires a4 { get_or a.now 4 0 < 2 ^ 52 }
+    requires c0 { get_or b.now 0 0 < 2 ^ 52 }
+    requires c1 { get_or b.now 1 0 < 2 ^ 52 }
+    requires c2 { get_or b.now 2 0 < 2 ^ 52 }
+    requires c3 { get_or b.now 3 0 < 2 ^ 52 }
+    requires c4 { get_or b.now 4 0 < 2 ^ 52 }
+    ensures { (specs.value result + specs.value b.now) % specs.P ≡ specs.value a.now % specs.P }
+    ensures b0 { get_or result 0 0 < 2 ^ 52 }
+    ensures b1 { get_or result 1 0 < 2 ^ 52 }
+    ensures b2 { get_or result 2 0 < 2 ^ 52 }
+    ensures b3 { get_or result 3 0 < 2 ^ 52 }
+    ensures b4 { get_or result 4 0 < 2 ^ 52 }
+{
+    carry(&[
+        a[0] + FOUR_P[0] - b[0],
+        a[1] + FOUR_P[1] - b[1],
+        a[2] + FOUR_P[2] - b[2],
+        a[3] + FOUR_P[3] - b[3],
+        a[4] + FOUR_P[4] - b[4],
+    ])
+}
+
+/// Takes the five sums of products (each below 2^115) to limbs below 2^52. The
+/// carry out of limb 4 is above 2^255: times 19 into limb 0, in u128 since 19
+/// times it may not fit a u64.
+#[total]
+pub const fn reduce(t: &[u128; 5]) -> Fe
+    requires { get_or t.now 0 0 < 2 ^ 115 }
+    requires r1 { get_or t.now 1 0 < 2 ^ 115 }
+    requires r2 { get_or t.now 2 0 < 2 ^ 115 }
+    requires r3 { get_or t.now 3 0 < 2 ^ 115 }
+    requires r4 { get_or t.now 4 0 < 2 ^ 115 }
+    ensures { specs.value result % specs.P ≡ specs.value t.now % specs.P }
+    ensures b0 { get_or result 0 0 < 2 ^ 52 }
+    ensures b1 { get_or result 1 0 < 2 ^ 52 }
+    ensures b2 { get_or result 2 0 < 2 ^ 52 }
+    ensures b3 { get_or result 3 0 < 2 ^ 52 }
+    ensures b4 { get_or result 4 0 < 2 ^ 52 }
+{
+    let v0 = t[0];
+    let v1 = t[1] + (v0 >> 51);
+    let v2 = t[2] + (v1 >> 51);
+    let v3 = t[3] + (v2 >> 51);
+    let v4 = t[4] + (v3 >> 51);
+    let w = (v0 & M as u128) + 19 * (v4 >> 51);
+    [
+        (w & M as u128) as u64,
+        (v1 & M as u128) as u64 + (w >> 51) as u64,
+        (v2 & M as u128) as u64,
+        (v3 & M as u128) as u64,
+        (v4 & M as u128) as u64,
+    ]
+}
+
+/// The product of a limb and a limb, the second one perhaps times 19.
+#[total]
+pub const fn wide(x: u64, y: u64) -> u128
+    requires { x < 2 ^ 52 }
+    requires small { y < 2 ^ 57 }
+    ensures { result ≡ x * y }
+    ensures bound { result < 2 ^ 109 }
+{
+    (x as u128) * (y as u128)
+}
+
+/// `a * b`.
+#[total]
+pub const fn mul(a: &Fe, b: &Fe) -> Fe
+    requires { get_or a.now 0 0 < 2 ^ 52 }
+    requires a1 { get_or a.now 1 0 < 2 ^ 52 }
+    requires a2 { get_or a.now 2 0 < 2 ^ 52 }
+    requires a3 { get_or a.now 3 0 < 2 ^ 52 }
+    requires a4 { get_or a.now 4 0 < 2 ^ 52 }
+    requires c0 { get_or b.now 0 0 < 2 ^ 52 }
+    requires c1 { get_or b.now 1 0 < 2 ^ 52 }
+    requires c2 { get_or b.now 2 0 < 2 ^ 52 }
+    requires c3 { get_or b.now 3 0 < 2 ^ 52 }
+    requires c4 { get_or b.now 4 0 < 2 ^ 52 }
+    ensures { specs.value result % specs.P ≡ (specs.value a.now * specs.value b.now) % specs.P }
+    ensures b0 { get_or result 0 0 < 2 ^ 52 }
+    ensures b1 { get_or result 1 0 < 2 ^ 52 }
+    ensures b2 { get_or result 2 0 < 2 ^ 52 }
+    ensures b3 { get_or result 3 0 < 2 ^ 52 }
+    ensures b4 { get_or result 4 0 < 2 ^ 52 }
+{
+    let a0 = a[0];
+    let a1 = a[1];
+    let a2 = a[2];
+    let a3 = a[3];
+    let a4 = a[4];
+    let b0 = b[0];
+    let b1 = b[1];
+    let b2 = b[2];
+    let b3 = b[3];
+    let b4 = b[4];
+    let s1 = 19 * b1;
+    let s2 = 19 * b2;
+    let s3 = 19 * b3;
+    let s4 = 19 * b4;
+    reduce(&[
+        wide(a0, b0) + wide(a1, s4) + wide(a2, s3) + wide(a3, s2) + wide(a4, s1),
+        wide(a0, b1) + wide(a1, b0) + wide(a2, s4) + wide(a3, s3) + wide(a4, s2),
+        wide(a0, b2) + wide(a1, b1) + wide(a2, b0) + wide(a3, s4) + wide(a4, s3),
+        wide(a0, b3) + wide(a1, b2) + wide(a2, b1) + wide(a3, b0) + wide(a4, s4),
+        wide(a0, b4) + wide(a1, b3) + wide(a2, b2) + wide(a3, b1) + wide(a4, b0),
+    ])
+}
+
+/// `a * a`.
+#[total]
+pub const fn square(a: &Fe) -> Fe
+    requires { get_or a.now 0 0 < 2 ^ 52 }
+    requires a1 { get_or a.now 1 0 < 2 ^ 52 }
+    requires a2 { get_or a.now 2 0 < 2 ^ 52 }
+    requires a3 { get_or a.now 3 0 < 2 ^ 52 }
+    requires a4 { get_or a.now 4 0 < 2 ^ 52 }
+    ensures { specs.value result % specs.P ≡ (specs.value a.now * specs.value a.now) % specs.P }
+    ensures b0 { get_or result 0 0 < 2 ^ 52 }
+    ensures b1 { get_or result 1 0 < 2 ^ 52 }
+    ensures b2 { get_or result 2 0 < 2 ^ 52 }
+    ensures b3 { get_or result 3 0 < 2 ^ 52 }
+    ensures b4 { get_or result 4 0 < 2 ^ 52 }
+{
+    mul(a, a)
+}
+
+/// `a * k` for a `k` below 2^17.
+#[total]
+pub const fn mul_small(a: &Fe, k: u64) -> Fe
+    requires { get_or a.now 0 0 < 2 ^ 52 }
+    requires a1 { get_or a.now 1 0 < 2 ^ 52 }
+    requires a2 { get_or a.now 2 0 < 2 ^ 52 }
+    requires a3 { get_or a.now 3 0 < 2 ^ 52 }
+    requires a4 { get_or a.now 4 0 < 2 ^ 52 }
+    requires small { k < 2 ^ 17 }
+    ensures { specs.value result % specs.P ≡ (specs.value a.now * k) % specs.P }
+    ensures b0 { get_or result 0 0 < 2 ^ 52 }
+    ensures b1 { get_or result 1 0 < 2 ^ 52 }
+    ensures b2 { get_or result 2 0 < 2 ^ 52 }
+    ensures b3 { get_or result 3 0 < 2 ^ 52 }
+    ensures b4 { get_or result 4 0 < 2 ^ 52 }
+{
+    let a0 = a[0];
+    let a1 = a[1];
+    let a2 = a[2];
+    let a3 = a[3];
+    let a4 = a[4];
+    reduce(&[wide(a0, k), wide(a1, k), wide(a2, k), wide(a3, k), wide(a4, k)])
+}

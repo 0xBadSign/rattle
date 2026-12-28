@@ -1,0 +1,136 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Limbs
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.fe25519.crate.needs use add-returns-goal, carry-returns-goal, mul-returns-goal, reduce-returns-goal
+from Rattle.fe25519.crate.proofs.Limbs use carry-math, item, mul-math, same-mod
+from Rattle.fe25519.specs use P, value
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌, ◌<◌, bit_and
+from native.Bits use bit_and-two-pow-sub-one
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+pub carry-returns {𝓁} : carry-returns-goal {𝓁}
+carry-returns known =
+    let h = known.args.h.now in
+    let x0 = known.element-h.value in
+    let x1 = known.element-h-2.value in
+    let x2 = known.element-h-3.value in
+    let x3 = known.element-h-4.value in
+    let x4 = known.element-h-5.value in
+    let i0 = item h 0 x0 omega known.element-h.is in
+    let i1 = item h 1 x1 omega known.element-h-2.is in
+    let i2 = item h 2 x2 omega known.element-h-3.is in
+    let i3 = item h 3 x3 omega known.element-h-4.is in
+    let i4 = item h 4 x4 omega known.element-h-5.is in
+    let v1 = known.v1.result in
+    let v2 = known.v2.result in
+    let v3 = known.v3.result in
+    let v4 = known.v4.result in
+    let w = known.w.result in
+    let ew : w ≡ x0 % 2 ^ 51 + 19 * (v4 / 2 ^ 51) = rw (known.w.is, bit_and-two-pow-sub-one 51 x0) refl in
+    let e = carry-math x0 x1 x2 x3 x4 v1 v2 v3 v4 w known.v1.is known.v2.is known.v3.is known.v4.is ew in
+    rw (bit_and-two-pow-sub-one 51 w, bit_and-two-pow-sub-one 51 v1, bit_and-two-pow-sub-one 51 v2,
+        bit_and-two-pow-sub-one 51 v3, bit_and-two-pow-sub-one 51 v4, i0, i1, i2, i3, i4)
+      (same-mod _ _ (v4 / 2 ^ 51) e)
+
+pub add-returns {𝓁} : add-returns-goal {𝓁}
+add-returns known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let i0 = item a 0 known.element-a.value omega known.element-a.is in
+    let i1 = item a 1 known.element-a-2.value omega known.element-a-2.is in
+    let i2 = item a 2 known.element-a-3.value omega known.element-a-3.is in
+    let i3 = item a 3 known.element-a-4.value omega known.element-a-4.is in
+    let i4 = item a 4 known.element-a-5.value omega known.element-a-5.is in
+    let j0 = item b 0 known.element-b.value omega known.element-b.is in
+    let j1 = item b 1 known.element-b-2.value omega known.element-b-2.is in
+    let j2 = item b 2 known.element-b-3.value omega known.element-b-3.is in
+    let j3 = item b 3 known.element-b-4.value omega known.element-b-4.is in
+    let j4 = item b 4 known.element-b-5.value omega known.element-b-5.is in
+    let e : known.element-a.value + known.element-b.value + 2 ^ 51 * (known.element-a-2.value + known.element-b-2.value) + 2 ^ 102 * (known.element-a-3.value + known.element-b-3.value) + 2 ^ 153 * (known.element-a-4.value + known.element-b-4.value) + 2 ^ 204 * (known.element-a-5.value + known.element-b-5.value) ≡ value a + value b =
+        omega (i0, i1, i2, i3, i4, j0, j1, j2, j3, j4) in
+    known.carry.ensures.value ∙ ap (λ n. n % P) e
+
+pub reduce-returns {𝓁} : reduce-returns-goal {𝓁}
+reduce-returns known =
+    let t = known.args.t.now in
+    let x0 = known.element-t.value in
+    let x1 = known.element-t-2.value in
+    let x2 = known.element-t-3.value in
+    let x3 = known.element-t-4.value in
+    let x4 = known.element-t-5.value in
+    let i0 = item t 0 x0 omega known.element-t.is in
+    let i1 = item t 1 x1 omega known.element-t-2.is in
+    let i2 = item t 2 x2 omega known.element-t-3.is in
+    let i3 = item t 3 x3 omega known.element-t-4.is in
+    let i4 = item t 4 x4 omega known.element-t-5.is in
+    let v1 = known.add-v1.result in
+    let v2 = known.add-v2.result in
+    let v3 = known.add-v3.result in
+    let v4 = known.add-v4.result in
+    let w = known.add-w.result in
+    let e1 : v1 ≡ x1 + x0 / 2 ^ 51 = rw (known.add-v1.ensures.value, known.shr.ensures.value.1) refl in
+    let e2 : v2 ≡ x2 + v1 / 2 ^ 51 = rw (known.add-v2.ensures.value, known.shr-2.ensures.value.1) refl in
+    let e3 : v3 ≡ x3 + v2 / 2 ^ 51 = rw (known.add-v3.ensures.value, known.shr-3.ensures.value.1) refl in
+    let e4 : v4 ≡ x4 + v3 / 2 ^ 51 = rw (known.add-v4.ensures.value, known.shr-4.ensures.value.1) refl in
+    let ew : w ≡ x0 % 2 ^ 51 + 19 * (v4 / 2 ^ 51) =
+        rw (known.add-w.ensures.value, known.mul.ensures.value, known.shr-5.ensures.value.1, bit_and-two-pow-sub-one 51 x0) refl in
+    let e = carry-math x0 x1 x2 x3 x4 v1 v2 v3 v4 w e1 e2 e3 e4 ew in
+    let q = v4 / 2 ^ 51 in
+    let m0 : bit_and w 2251799813685247 % 2 ^ 64 ≡ w % 2 ^ 51 = rw (bit_and-two-pow-sub-one 51 w) omega in
+    let m1 : bit_and v1 2251799813685247 % 2 ^ 64 ≡ v1 % 2 ^ 51 = rw (bit_and-two-pow-sub-one 51 v1) omega in
+    let m2 : bit_and v2 2251799813685247 % 2 ^ 64 ≡ v2 % 2 ^ 51 = rw (bit_and-two-pow-sub-one 51 v2) omega in
+    let m3 : bit_and v3 2251799813685247 % 2 ^ 64 ≡ v3 % 2 ^ 51 = rw (bit_and-two-pow-sub-one 51 v3) omega in
+    let m4 : bit_and v4 2251799813685247 % 2 ^ 64 ≡ v4 % 2 ^ 51 = rw (bit_and-two-pow-sub-one 51 v4) omega in
+    let c : known.shr-6.result % 2 ^ 64 ≡ w / 2 ^ 51 =
+        omega (known.shr-6.ensures.value.1, e1, e2, e3, e4, ew, i0, i1, i2, i3, i4, known.requires.unnamed-1,
+            known.requires.r1, known.requires.r2, known.requires.r3, known.requires.r4) in
+    let f : (bit_and w 2251799813685247 % 2 ^ 64) + 2 ^ 51 * (bit_and v1 2251799813685247 % 2 ^ 64 + known.shr-6.result % 2 ^ 64) + 2 ^ 102 * (bit_and v2 2251799813685247 % 2 ^ 64) + 2 ^ 153 * (bit_and v3 2251799813685247 % 2 ^ 64) + 2 ^ 204 * (bit_and v4 2251799813685247 % 2 ^ 64) + P * q
+        ≡ x0 + 2 ^ 51 * x1 + 2 ^ 102 * x2 + 2 ^ 153 * x3 + 2 ^ 204 * x4 =
+        omega (e, m0, m1, m2, m3, m4, c) in
+    rw (i0, i1, i2, i3, i4) (same-mod _ _ q f)
+
+pub mul-returns {𝓁} : mul-returns-goal {𝓁}
+mul-returns known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let a0 = known.element-a.value in
+    let a1 = known.element-a-2.value in
+    let a2 = known.element-a-3.value in
+    let a3 = known.element-a-4.value in
+    let a4 = known.element-a-5.value in
+    let b0 = known.element-b.value in
+    let b1 = known.element-b-2.value in
+    let b2 = known.element-b-3.value in
+    let b3 = known.element-b-4.value in
+    let b4 = known.element-b-5.value in
+    let i0 = item a 0 a0 omega known.element-a.is in
+    let i1 = item a 1 a1 omega known.element-a-2.is in
+    let i2 = item a 2 a2 omega known.element-a-3.is in
+    let i3 = item a 3 a3 omega known.element-a-4.is in
+    let i4 = item a 4 a4 omega known.element-a-5.is in
+    let j0 = item b 0 b0 omega known.element-b.is in
+    let j1 = item b 1 b1 omega known.element-b-2.is in
+    let j2 = item b 2 b2 omega known.element-b-3.is in
+    let j3 = item b 3 b3 omega known.element-b-4.is in
+    let j4 = item b 4 b4 omega known.element-b-5.is in
+    let t0 : known.add-4.result ≡ a0 * b0 + a1 * (19 * b4) + a2 * (19 * b3) + a3 * (19 * b2) + a4 * (19 * b1) =
+        rw (known.add-4.ensures.value, known.add-3.ensures.value, known.add-2.ensures.value, known.add.ensures.value, known.wide.ensures.value, known.wide-2.ensures.value, known.wide-3.ensures.value, known.wide-4.ensures.value, known.wide-5.ensures.value, known.s1.is, known.s2.is, known.s3.is, known.s4.is) refl in
+    let t1 : known.add-8.result ≡ a0 * b1 + a1 * b0 + a2 * (19 * b4) + a3 * (19 * b3) + a4 * (19 * b2) =
+        rw (known.add-8.ensures.value, known.add-7.ensures.value, known.add-6.ensures.value, known.add-5.ensures.value, known.wide-6.ensures.value, known.wide-7.ensures.value, known.wide-8.ensures.value, known.wide-9.ensures.value, known.wide-10.ensures.value, known.s2.is, known.s3.is, known.s4.is) refl in
+    let t2 : known.add-12.result ≡ a0 * b2 + a1 * b1 + a2 * b0 + a3 * (19 * b4) + a4 * (19 * b3) =
+        rw (known.add-12.ensures.value, known.add-11.ensures.value, known.add-10.ensures.value, known.add-9.ensures.value, known.wide-11.ensures.value, known.wide-12.ensures.value, known.wide-13.ensures.value, known.wide-14.ensures.value, known.wide-15.ensures.value, known.s3.is, known.s4.is) refl in
+    let t3 : known.add-16.result ≡ a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0 + a4 * (19 * b4) =
+        rw (known.add-16.ensures.value, known.add-15.ensures.value, known.add-14.ensures.value, known.add-13.ensures.value, known.wide-16.ensures.value, known.wide-17.ensures.value, known.wide-18.ensures.value, known.wide-19.ensures.value, known.wide-20.ensures.value, known.s4.is) refl in
+    let t4 : known.add-20.result ≡ a0 * b4 + a1 * b3 + a2 * b2 + a3 * b1 + a4 * b0 =
+        rw (known.add-20.ensures.value, known.add-19.ensures.value, known.add-18.ensures.value, known.add-17.ensures.value, known.wide-21.ensures.value, known.wide-22.ensures.value, known.wide-23.ensures.value, known.wide-24.ensures.value, known.wide-25.ensures.value) refl in
+    let e : known.add-4.result + 2 ^ 51 * (known.add-8.result) + 2 ^ 102 * (known.add-12.result) + 2 ^ 153 * (known.add-16.result) + 2 ^ 204 * (known.add-20.result) + P * (a1 * b4 + a2 * b3 + a3 * b2 + a4 * b1 + 2 ^ 51 * (a2 * b4 + a3 * b3 + a4 * b2) + 2 ^ 102 * (a3 * b4 + a4 * b3) + 2 ^ 153 * (a4 * b4)) ≡ value a * value b =
+        rw (t0, t1, t2, t3, t4, i0, i1, i2, i3, i4, j0, j1, j2, j3, j4) (mul-math a0 a1 a2 a3 a4 b0 b1 b2 b3 b4) in
+    known.reduce.ensures.value ∙ same-mod _ _ (a1 * b4 + a2 * b3 + a3 * b2 + a4 * b1 + 2 ^ 51 * (a2 * b4 + a3 * b3 + a4 * b2) + 2 ^ 102 * (a3 * b4 + a4 * b3) + 2 ^ 153 * (a4 * b4)) e
