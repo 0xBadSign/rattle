@@ -253,3 +253,31 @@ Both images pass the search for the line 510 and LF. The XOR image
 reaches the line for 0 instead. Separate synthetic states exercise
 the buffer guard, an early address match and a wrong file descriptor.
 All checks run in the model.
+
+## Searching after each write
+
+`Darwin.WriteSearch.replay` replaces the remaining intervals of 331
+and 1,284 instructions. After each scripted positive write reply, the
+model must reach a missing instruction in fewer than 2,048 steps. At
+that point it checks the next write against the remaining bytes, or
+checks for an exit request with status zero when the line is complete.
+A missing instruction at the wrong address fails the check.
+
+`preserves_read` keeps the exact final state of each previous success.
+`replay_sound` uses the same startup, read and sum argument with
+`DynamicCompleted` for the final writes and exit. This checks the
+requests under the given replies. Actual delivery, host errors, loading
+and the relation to the source program remain outside this result.
+
+With the two images verified above, run from `arm64-model` after
+`lake build`.
+
+```sh
+lake env lean --run darwin/probes/write_search.lean good.bin mutant.bin
+```
+
+The probe moves one instruction on the return from a write into
+padding. Each return now takes two more steps. The fixed counts fail
+on that copy. Both addition images must pass three reply schedules
+and reject six others. The XOR control reaches 0 instead of 510.
+All runs interpret bytes in the model.
