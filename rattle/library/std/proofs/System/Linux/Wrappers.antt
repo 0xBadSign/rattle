@@ -19517,7 +19517,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
         let can = fact (makes_system_call "sched_setaffinity" (named "sched_setaffinity")) refl
         answer ← performing [ "sent", "filled", "permit", "alive", "thread" ] "after" refl (by_intrinsic refl) (
           lending can τ (free_right λ call. granted.calls call refl) [ with_u32 n0, sending_items (previous_u32 1) (span sent_bytes s2).start n1 ] ⦃allowed = (z.1).2 (system_call "sched_setaffinity" _) as_named⦄
-            [ n0, n1, 1 ] refl ((omega only asked-bytes_3_not_empty, parts2.1), tt) refl
+            [ n0, n1, 1 ] refl ((omega only asked-bytes_3_not_empty, parts2.1), tt) (transport (λ i. let number_1 = nth_number a.models 0 in let number_2 = nth_number a.models 1 in let bytes_3 = case2.1 z.0 i in specs.linux.may_pass "sched_setaffinity" [ number_1, number_2, specs.linux.flag bytes_3 ] ≡ true) asked.may_pass)
             can.stops (may_rest B t suits (z.1).1) [ (sends, s2) ] (cc only (size2)) tt ((lasts2, tt), tt) tt λ _ _. tt)
         r ← obtain "after" itself
         have [ "after" ] [ "permit", "ends", "alive", "thread" ] itself
@@ -19547,7 +19547,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       let can = fact (makes_system_call "sched_setaffinity" (named "sched_setaffinity")) refl
       answer ← performing [ "sent", "filled", "permit", "alive", "thread" ] "after" refl (by_intrinsic refl) (
         lending can τ (free_right λ call. granted.calls call refl) [ with_u32 n0, sending_none (previous_u32 1) ] ⦃allowed = (z.1).2 (system_call "sched_setaffinity" _) as_named⦄
-          [ n0, 0, 0 ] refl tt refl
+          [ n0, 0, 0 ] refl tt (transport (λ i. let number_1 = nth_number a.models 0 in let number_2 = zero1 i in let bytes_3 = case2.1 z.0 i in specs.linux.may_pass "sched_setaffinity" [ number_1, number_2, specs.linux.flag bytes_3 ] ≡ true) asked.may_pass)
           can.stops (may_rest B t suits (z.1).1) [] refl tt (tt, tt) tt λ _ _. tt)
       r ← obtain "after" itself
       have [ "after" ] [ "permit", "ends", "alive", "thread" ] itself
@@ -19605,7 +19605,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
         let can = fact (makes_system_call "sched_setaffinity" (named "sched_setaffinity")) refl
         answer ← performing [ "sent", "filled", "permit", "alive", "thread" ] "after" refl (by_intrinsic refl) (
           lending can τ (own_right x.1 (a.ghost.1).1) [ with_u32 n0, sending_items (previous_u32 1) (span sent_bytes s2).start n1 ] ⦃allowed = (z.1).2 (system_call "sched_setaffinity" _) as_named⦄
-            [ n0, n1, 1 ] refl ((omega only asked-bytes_3_not_empty, parts2.1), tt) refl
+            [ n0, n1, 1 ] refl ((omega only asked-bytes_3_not_empty, parts2.1), tt) (transport (λ i. let number_1 = nth_number a.models 0 in let number_2 = nth_number a.models 1 in let bytes_3 = case2.1 z.0 i in specs.linux.may_pass "sched_setaffinity" [ number_1, number_2, specs.linux.flag bytes_3 ] ≡ true) asked.may_pass)
             can.stops (may_rest B t suits (z.1).1) [ (sends, s2) ] (cc only (size2)) tt ((lasts2, tt), tt) tt (may_append_as x.1 (a.ghost.1).1 z.1.0.1 (λ i. let number_1 = nth_number a.models 0 in let number_2 = nth_number a.models 1 in let bytes_3 = case2.1 z.0 i in (specs.linux.request "sched_setaffinity" [ number_1, number_2, specs.linux.flag bytes_3 ] (specs.linux.if_any bytes_3 (λ it. it.now))))))
         r ← obtain "after" itself
         have [ "after" ] [ "permit", "ends", "alive", "thread" ] itself
@@ -19635,7 +19635,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       let can = fact (makes_system_call "sched_setaffinity" (named "sched_setaffinity")) refl
       answer ← performing [ "sent", "filled", "permit", "alive", "thread" ] "after" refl (by_intrinsic refl) (
         lending can τ (own_right x.1 (a.ghost.1).1) [ with_u32 n0, sending_none (previous_u32 1) ] ⦃allowed = (z.1).2 (system_call "sched_setaffinity" _) as_named⦄
-          [ n0, 0, 0 ] refl tt refl
+          [ n0, 0, 0 ] refl tt (transport (λ i. let number_1 = nth_number a.models 0 in let number_2 = zero1 i in let bytes_3 = case2.1 z.0 i in specs.linux.may_pass "sched_setaffinity" [ number_1, number_2, specs.linux.flag bytes_3 ] ≡ true) asked.may_pass)
           can.stops (may_rest B t suits (z.1).1) [] refl tt (tt, tt) tt (may_append_as x.1 (a.ghost.1).1 z.1.0.1 (λ i. let number_1 = nth_number a.models 0 in let number_2 = zero1 i in let bytes_3 = case2.1 z.0 i in (specs.linux.request "sched_setaffinity" [ number_1, number_2, specs.linux.flag bytes_3 ] (specs.linux.if_any bytes_3 (λ it. it.now))))))
       r ← obtain "after" itself
       have [ "after" ] [ "permit", "ends", "alive", "thread" ] itself

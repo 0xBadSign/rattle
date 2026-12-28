@@ -62,7 +62,10 @@ lib("coord", deps = ["@rattle//library/std"], root = "src/lib.rs", const_eval = 
         expected = {"draw": {"path": ".", "deps": ["shape", "coord", "std"]},
                     "shape": {"path": "shape", "deps": ["coord"]},
                     "coord": {"path": "crates/point", "deps": ["std"], "const_eval": True, "threads": 2}}
-        self.assertEqual(self.preview(), (expected, ""))
+        crates, err = self.preview()
+        self.assertEqual(crates, expected)
+        self.assertEqual([line.strip() for line in err.splitlines()],
+                         ["Skipping %s: another Bazel project starts here" % (self.root / "other")])
         code, _, err = run_cargo_rattle("import-bazel", str(self.root))
         self.assertEqual(code, 0, err)
         self.assertEqual(files(), {**before, self.manifest: self.manifest.read_bytes()})
@@ -126,15 +129,31 @@ open("touched", "w").close()
     def test_a_package_in_a_folder_called_target_is_named(self):
         self.library("real", 'rattle_library(name="real")')
         self.library("tools/target", 'rattle_library(name="hidden")')
+        self.library("target/sub", 'rattle_library(name="deeper")')
         crates, err = self.preview()
         self.assertEqual(set(crates), {"real"})
         self.assertIn(str(self.root / "tools" / "target" / "BUILD.bazel"), err)
+        self.assertIn(str(self.root / "target" / "sub" / "BUILD.bazel"), err)
+
+    def test_only_what_bazel_builds_from_this_root_is_imported(self):
+        self.library("real", 'rattle_library(name="real")')
+        self.library("ignored/inner", 'rattle_library(name="vendored")')
+        self.put(".bazelignore", "# vendored\nignored/\n")
+        self.library("repo", 'rattle_library(name="elsewhere")')
+        self.put("repo/REPO.bazel", "")
+        self.assertEqual(set(self.preview()[0]), {"real"})
+        self.put("MODULE.bazel", 'module(name="m")')
+        code, _, err = run_cargo_rattle("import-bazel", "--dry-run", str(self.root / "real"))
+        self.assertEqual(code, 1, err)
+        self.assertIn("is inside the Bazel project at %s" % self.root, err)
 
     @unittest.skipIf(os.name == "nt", "making a link needs a privilege on Windows")
     def test_no_links_out_of_the_project_even_for_a_missing_destination(self):
         self.library("real", 'rattle_library(name="real")')
         (self.root / "other").symlink_to(self.root / "real", target_is_directory=True)
-        self.assertEqual(set(self.preview()[0]), {"real"})
+        crates, err = self.preview()
+        self.assertEqual(set(crates), {"real"})
+        self.assertIn("%s: a link to a folder is not followed" % (self.root / "other"), err)
         outside = self.root.parent / "outside"
         self.manifest.symlink_to(outside)
         code, _, err = run_cargo_rattle("import-bazel", str(self.root))

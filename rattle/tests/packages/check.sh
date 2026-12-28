@@ -245,5 +245,52 @@ refuses 'the module `other` uses cargo rattle' 'mkdir other
   cp BUILD.bazel Rattle.json other
   printf "bazel_dep(name = \"other\")\nlocal_path_override(module_name = \"other\", path = \"other\")\n" >> MODULE.bazel'
 
+# Project addresses (`from`, rfcs/0000-packages.md)
+again
+program from '"github.com/someone/larger"'
+takes '@larger//larger:larger' bazel query @larger//...
+bazel query --output=build @larger//... > "$work/from.build" 2> /dev/null
+cmp -s "$work/folder.build" "$work/from.build" || { echo '`from` should not change generated targets'; diff "$work/folder.build" "$work/from.build" || true; failed=1; }
+
+again
+by_url
+program from '"example.org/seeds/larger_v1~a.b"'
+takes '@larger//larger:larger' bazel query @larger//...
+! grep -qF 'example.org/seeds/larger_v1~a.b' MODULE.bazel.lock || { echo 'the lock file should not have `from`'; failed=1; }
+
+again
+addr200="github.com/a/$(printf 'b%.0s' $(seq 1 187))"
+program from "\"$addr200\""
+takes '@larger//larger:larger' bazel query @larger//...
+
+refuses 'unknown key `from`' 'package from '\''"github.com/someone/larger"'\'''
+refuses 'non-empty package address' 'program from 1'
+refuses 'non-empty package address' 'program from '\''""'\'''
+refuses 'at most 200' 'program from "\"github.com/a/$(printf '\''b%.0s'\'' $(seq 1 188))\""'
+refuses 'cannot include a protocol' 'program from '\''"https://github.com/someone/larger"'\'''
+refuses 'cannot include a protocol' 'program from '\''"git://github.com/someone/larger"'\'''
+refuses 'cannot include a protocol' 'program from '\''"http:github.com/someone/larger"'\'''
+refuses 'cannot include a protocol' 'program from '\''"HTTPS:github.com/someone/larger"'\'''
+refuses 'lowercase host name followed by `/`' 'program from '\''"github.com"'\'''
+refuses 'cannot include a port' 'program from '\''"github.com:443/someone/larger"'\'''
+refuses 'host with characters other than lowercase' 'program from '\''"GitHub.com/someone/larger"'\'''
+refuses 'host with characters other than lowercase' 'program from '\''"git_hub.com/someone/larger"'\'''
+refuses 'not a domain name with a dot in it' 'program from '\''"localhost/someone/larger"'\'''
+refuses 'not a domain name with a dot in it' 'program from '\''"github..com/someone/larger"'\'''
+refuses 'not a domain name with a dot in it' 'program from '\''".github.com/someone/larger"'\'''
+refuses 'not a domain name with a dot in it' 'program from "\"$(printf '\''a%.0s'\'' $(seq 1 64)).com/someone/larger\""'
+refuses 'not a domain name with a dot in it' 'program from '\''"-github.com/someone/larger"'\'''
+refuses 'not a domain name with a dot in it' 'program from '\''"github-.com/someone/larger"'\'''
+refuses 'looks like an IP address' 'program from '\''"127.0.0.1/someone/larger"'\'''
+refuses 'path that ends in `/`' 'program from '\''"github.com/someone/larger/"'\'''
+refuses 'empty, `.` or `..` part' 'program from '\''"github.com/"'\'''
+refuses 'empty, `.` or `..` part' 'program from '\''"github.com/someone//larger"'\'''
+refuses 'empty, `.` or `..` part' 'program from '\''"github.com/someone/./larger"'\'''
+refuses 'empty, `.` or `..` part' 'program from '\''"github.com/someone/../larger"'\'''
+refuses 'path with characters other than lowercase' 'program from '\''"github.com/Someone/larger"'\'''
+refuses 'path with characters other than lowercase' 'program from '\''"github.com/someone/%20"'\'''
+refuses 'path part that ends in `.git`' 'program from '\''"github.com/someone/larger.git"'\'''
+refuses 'path part that ends in `.git`' 'program from '\''"github.com/someone/larger.git/sub"'\'''
+
 [ "$failed" = 0 ]
 echo "cargo rattle takes the package, and refused $refused others."

@@ -250,6 +250,28 @@ fn a_path_with_other_methods_lists_them() {
 }
 
 #[test]
+fn a_get_route_takes_head_and_advertises_it_once() {
+    let router = Router::new()
+        .route("HEAD", "/status", 1)
+        .route("HEAD", "/item/special", 2)
+        .route("GET", "/item/:id", 3)
+        .route("POST", "/item/:id", 4)
+        .route("HEAD", "/item/first", 5);
+    let find = |method: &str, path: &str| {
+        let request = done(&format!("{method} {path} HTTP/1.1\r\nHost: a\r\n\r\n")).0;
+        router.find_request(&request)
+    };
+    assert_eq!(find("HEAD", "/status"), Found::Route(&1, vec![]));
+    assert_eq!(find("GET", "/status"), Found::NotAllowed(vec!["HEAD".into()]));
+    assert_eq!(find("HEAD", "/item/special"), Found::Route(&2, vec![]));
+    assert_eq!(find("HEAD", "/item/first"), Found::Route(&3, vec![("id".into(), "first".into())]));
+    assert_eq!(find("HEAD", "/item/a%20b"), Found::Route(&3, vec![("id".into(), "a b".into())]));
+    assert_eq!(find("PUT", "/item/special"), Found::NotAllowed(vec!["HEAD".into(), "GET".into(), "POST".into()]));
+    assert_eq!(find("PUT", "/item/42"), Found::NotAllowed(vec!["GET".into(), "POST".into(), "HEAD".into()]));
+    assert_eq!(router.find("HEAD", "/item/42"), Found::NotAllowed(vec!["GET".into(), "POST".into()]));
+}
+
+#[test]
 fn a_fallback_gets_what_no_route_takes_and_never_what_a_route_takes() {
     let router = Router::new().route("GET", "/a/:x", 1).fallback(9).route("PUT", "/b", 2);
     assert_eq!(router.find("GET", "/a/q"), Found::Route(&1, vec![("x".into(), "q".into())]));
@@ -1114,4 +1136,18 @@ fn the_two_roots_have_the_same_modules() {
     assert_eq!(code(include_str!("../test_root.rs")), wanted);
     // Rattle refuses `mod head;` alone, since there is a `head.rt` too. rustc would not notice.
     assert!(code(lib).windows(2).any(|l| l == ["#[path = \"head.rs\"]", "mod head;"]), "lib.rs has to name head.rs");
+}
+
+#[test]
+fn an_origin_is_this_site_by_its_host_and_over_tls_by_its_scheme_too() {
+    use crate::origin::is_this_site;
+    assert!(is_this_site("http://a.example", "a.example", false));
+    assert!(is_this_site("https://A.example:8443", "a.example:8443", false));
+    assert!(is_this_site("https://a.example", "a.example", true));
+    assert!(!is_this_site("http://a.example", "a.example", true));
+    for over_tls in [false, true] {
+        for origin in ["null", "", "https://", "a.example", "https://b.example", "https://a.example.b", "https://a.example/x", "ws://a.example"] {
+            assert!(!is_this_site(origin, "a.example", over_tls), "{origin}");
+        }
+    }
 }

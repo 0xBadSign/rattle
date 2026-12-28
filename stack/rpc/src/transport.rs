@@ -135,6 +135,34 @@ impl HttpTransport {
     }
 }
 
+impl Transport for HttpTransport {
+    fn post(&self, path: &str, content_type: &str, body: Vec<u8>) -> Result<Reply, String> {
+        self.post_with(path, content_type, body, &[])
+    }
+
+    fn post_with(&self, path: &str, content_type: &str, body: Vec<u8>, headers: &[(&str, &str)]) -> Result<Reply, String> {
+        let request = self.request(path, content_type, &body, headers)?;
+        let response = client::send(&request, &self.options).map_err(|e| format!("{e:?}"))?;
+        self.keep_all(&response.headers);
+        Ok(Reply {
+            status: response.status,
+            content_type: response.header("content-type").map(str::to_string),
+            body: response.body,
+        })
+    }
+
+    fn open(&self, path: &str, content_type: &str, body: Vec<u8>, headers: &[(&str, &str)]) -> Result<Opened, String> {
+        let request = self.request(path, content_type, &body, headers)?;
+        let opened = client::open(&request, &self.options).map_err(|e| format!("{e:?}"))?;
+        self.keep_all(&opened.head.headers);
+        Ok(Opened {
+            status: opened.head.status,
+            content_type: opened.head.header("content-type").map(str::to_string),
+            body: Box::new(opened.body),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{HttpTransport, Transport};
@@ -184,33 +212,5 @@ mod tests {
         let transport = HttpTransport::new("http://example.test:8080/prefix/");
         let request = transport.request("/rpc/example?one=two", "application/json", b"[]", &[]).unwrap();
         assert_eq!(request.url().target, "/prefix/rpc/example?one=two");
-    }
-}
-
-impl Transport for HttpTransport {
-    fn post(&self, path: &str, content_type: &str, body: Vec<u8>) -> Result<Reply, String> {
-        self.post_with(path, content_type, body, &[])
-    }
-
-    fn post_with(&self, path: &str, content_type: &str, body: Vec<u8>, headers: &[(&str, &str)]) -> Result<Reply, String> {
-        let request = self.request(path, content_type, &body, headers)?;
-        let response = client::send(&request, &self.options).map_err(|e| format!("{e:?}"))?;
-        self.keep_all(&response.headers);
-        Ok(Reply {
-            status: response.status,
-            content_type: response.header("content-type").map(str::to_string),
-            body: response.body,
-        })
-    }
-
-    fn open(&self, path: &str, content_type: &str, body: Vec<u8>, headers: &[(&str, &str)]) -> Result<Opened, String> {
-        let request = self.request(path, content_type, &body, headers)?;
-        let opened = client::open(&request, &self.options).map_err(|e| format!("{e:?}"))?;
-        self.keep_all(&opened.head.headers);
-        Ok(Opened {
-            status: opened.head.status,
-            content_type: opened.head.header("content-type").map(str::to_string),
-            body: Box::new(opened.body),
-        })
     }
 }

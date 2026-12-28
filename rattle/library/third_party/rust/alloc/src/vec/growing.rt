@@ -117,7 +117,7 @@ impl<T: Drop, const N: usize> Vec<[T; N]> {
     pub fn into_flattened(self) -> Vec<T>
         panics_only_if { 2 ^ usize_bits ≤ length self * N ⊎ bounds-panic }
     {
-        let mut all = Vec::with_capacity(self.len().checked_mul(N).unwrap());
+        let mut all = Vec::with_capacity(self.len().checked_mul(N).expect("vec len overflow"));
         for array in self {
             for element in array {
                 all.push(element);

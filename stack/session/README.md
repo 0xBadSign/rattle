@@ -65,7 +65,7 @@ The value is `base64url(issued || payload) "." base64url(mac)`. `issued` is 8 by
 
 ### What this does not do
 
-**The content is signed, not encrypted.** Whoever has the cookie can read the payload, and the browser's owner has it. Put an identifier in it, never a secret or anything the user may not see. (Encryption needs an AEAD cipher, which `crypto` does not have yet.)
+**The content is signed, not encrypted.** Whoever has the cookie can read the payload, and the browser's owner has it. Put an identifier in it, never a secret or anything the user may not see. (This crate does not encrypt; [`crypto`](../crypto/README.md) has AEAD ciphers.)
 
 **A signed cookie can be played back until it expires.** The value is a bearer token: if it is copied (from a stolen device, a log, an extension), the copy works as long as `max_age` allows, and signing it again changes nothing for the copy. So:
 

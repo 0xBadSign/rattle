@@ -27,6 +27,13 @@ T = "tools/tasks/"
 WF = ".github/workflows/tasks.yml"
 
 CONTROLS = [
+    # --- bot.py: done commands are not read again, and a pull request does not get past a blocker
+    (T + "bot.py", "            if done_at and made < done_at - SETTLE and", "            if False and",
+     "test_bot", "test_commands_that_were_done_are_not_asked_about_again_and_again"),
+    (T + "bot.py", ' and c.get("updated_at") == c["created_at"]:\n                continue', ':\n                continue',
+     "test_bot", "test_an_old_comment_that_an_edit_made_a_command_is_still_done"),
+    (T + "bot.py", '            if v["has_blockers"] and free.blockers(self.c, n):\n                return                           # `/claim` refuses', '            if False:\n                return                           # `/claim` refuses',
+     "test_bot", "test_a_pull_request_does_not_take_a_task_that_waits_for_another"),
     # --- rules.py: what a command, a file list and the hidden state are
     (T + "rules.py", "    elif MANGLED.match(first):", "    elif False:",
      "test_rules", "test_git_bash_turns_the_slash_into_a_windows_path"),
