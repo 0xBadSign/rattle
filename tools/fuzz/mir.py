@@ -5,6 +5,7 @@
 import argparse
 import os
 import subprocess
+import time
 from pathlib import Path
 
 # The crates of the package's build script and their direct dependencies (library/*/BUILD.bazel).
@@ -36,12 +37,21 @@ def main():
     parser.add_argument("--rattle", type=Path, required=True, help="the package's build.sh or build.cmd")
     parser.add_argument("--sources", type=Path, required=True, help="rattle/ at the commit printed by rattle --version")
     parser.add_argument("--out", type=Path, required=True, help="a new folder for the seven .rtm files")
+    parser.add_argument("--timeout", type=float, help="seconds for all the crates together (exit 124 on timeout)")
     args = parser.parse_args()
+    deadline = time.monotonic() + args.timeout if args.timeout is not None else None
     args.out.mkdir(parents=True)
     for name in LIBRARIES:
         source = Path("library", name, "src", "lib.rt")
-        subprocess.run(command(args.rattle.resolve(), name, source, args.out.resolve() / f"{name}.rtm"),
-                       cwd=args.sources, check=True)
+        cmd = command(args.rattle.resolve(), name, source, args.out.resolve() / f"{name}.rtm")
+        remaining = deadline - time.monotonic() if deadline is not None else None
+        if remaining is not None and remaining <= 0:
+            raise SystemExit(124)
+        try:
+            subprocess.run(cmd, cwd=args.sources, check=True, timeout=remaining)
+        except subprocess.TimeoutExpired:
+            # run() has killed and waited for the compiler, not just the script that started it.
+            raise SystemExit(124) from None
 
 
 if __name__ == "__main__":

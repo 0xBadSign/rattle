@@ -10,11 +10,13 @@ Everything is measured one command at a time; the order inside every round is sh
 Each sample is the wall clock and the CPU time of the child (user + system, from wait4).
 """
 import argparse, json, os, platform, random, re, shutil, statistics, subprocess, sys, time
+import tempfile
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROGRAMS = ["sha256", "sieve", "matmul", "nbody", "sort", "wordcount", "binary_trees", "numbers",
-            "csv_sales"]
+            "csv_sales", "lz77", "glob_match", "par_sort"]
+PROGRAM_CPUS = {"par_sort": 4}
 LIBS = "core,os,access,heap,global,alloc,std"
 V3 = "-C target-cpu=x86-64-v3"
 CHECKED = " -C overflow-checks=on -C panic=abort"
@@ -49,7 +51,9 @@ def timed(cmd, env=None, cwd=None, stdout=None, pin=None, perf=False):
         full = ["taskset", "-c", str(pin)] + full
     pf = None
     if perf:
-        pf = f"/tmp/perf.{os.getpid()}.csv"
+        # perf follows a link that stands at this name: the file is made here, new, and only ours
+        fd, pf = tempfile.mkstemp(prefix="perf.", suffix=".csv")
+        os.close(fd)
         full = ["perf", "stat", "-x,", "-o", pf, "-e", "instructions,cycles"] + full
     t0 = time.perf_counter()
     p = subprocess.Popen(full, env=env, cwd=cwd, stdout=stdout or subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -117,7 +121,6 @@ class Bench:
         self.work = os.path.abspath(a.work)
         self.rattle = os.path.join(self.pkg, "rattle")
         self.rng = random.Random(20261223)
-        self.pin = sorted(os.sched_getaffinity(0))[-1] if a.pin else None
         self.programs = a.only.split(",") if a.only else PROGRAMS
         env_info = environment(self.pkg)
         # perf stat is used only where the processor's counters can be read (virtual machines often forbid it)
@@ -255,6 +258,12 @@ class Bench:
 
     def run_stage(self, key, variants, scale, programs=None):
         progs = programs or self.programs
+        env = self.res["environment"]
+        cpus = env.setdefault("program_cpus", {})
+        pins = {}
+        for p in progs:
+            cpus[p] = env["affinity"][:PROGRAM_CPUS.get(p, 1)] if self.a.pin else None
+            pins[p] = ",".join(map(str, cpus[p])) if cpus[p] else None
         combos = [(v, p) for v in variants for p in progs]
         for v, p in combos:
             if not os.path.exists(self.build_cmd(v, p)[2]):
@@ -262,12 +271,12 @@ class Bench:
         self.compare_outputs(key, variants, scale, progs)
         for v, p in combos:                      # warm-up
             for _ in range(self.a.warmup):
-                timed([self.build_cmd(v, p)[2]] + self.run_args(scale, p), pin=self.pin)
+                timed([self.build_cmd(v, p)[2]] + self.run_args(scale, p), pin=pins[p])
         samples = {f"{v}/{p}": [] for v, p in combos}
         for rnd in range(self.a.runs):
             self.rng.shuffle(combos)
             for v, p in combos:
-                r = timed([self.build_cmd(v, p)[2]] + self.run_args(scale, p), pin=self.pin, perf=self.perf and self.a.perf)
+                r = timed([self.build_cmd(v, p)[2]] + self.run_args(scale, p), pin=pins[p], perf=self.perf and self.a.perf)
                 if r["status"] != 0:
                     raise SystemExit(f"run failed {v} {p}")
                 samples[f"{v}/{p}"].append(r)
@@ -362,6 +371,6 @@ if __name__ == "__main__":
     ap.add_argument("--sha-rounds", type=int, default=1)
     ap.add_argument("--only", help="comma separated program names")
     ap.add_argument("--stages", default="builds,sizes,run,debug,diag,proof")
-    ap.add_argument("--no-pin", dest="pin", action="store_false", help="don't pin runs to one CPU")
+    ap.add_argument("--no-pin", dest="pin", action="store_false", help="leave CPU affinity unchanged for program runs")
     ap.add_argument("--no-perf", dest="perf", action="store_false")
     Bench(ap.parse_args()).main()

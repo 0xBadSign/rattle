@@ -208,8 +208,22 @@ smaller. A broken spec or import is a test failure, not the expected refusal.
   gives the denominator, first-turn and final successes, times, tokens and the five most frequent final
   failure categories, based on the first diagnostic, not inferred root causes. Checking a submitted
   program and proof has a 300 s limit. Exceeding it costs one turn and the model gets feedback.
-  A timeout on the reference control or a transport, kit or
-  sandbox failure stops the run without a summary. Do not score incomplete runs.
+  A control timeout or a transport, kit or sandbox failure stops the run without a summary.
+  A failed model call reports the task and round without printing the conversation or spending
+  the turn. Other workers finish their current turn and stop before the next one.
+  Do not score incomplete runs.
+- Set `--model-timeout SECONDS` to a positive integer before starting a model run (default 570).
+  The hosted client gets that limit. The outer process allows 30 seconds more, so a local
+  bundle gets 600 seconds by default. This option does not apply to `--grind`.
+- After an interruption, repeat the same command with `--resume` and the original `--out`.
+  The runner checks `run.json` (including jobs, task order and timeout, assumed 570 for older
+  model runs), each logged package snapshot and the SHA-256 of every reconstructed model prompt.
+  With `--local` it reads the full bundle (including weights) once per invocation and checks
+  its SHA-256 on resume. Older local runs without a bundle digest cannot resume.
+  It rejects incomplete lines and finished runs, skips proved or exhausted tasks and appends
+  from the next round. Use only your own unedited private logs. Prompt hashes cannot authenticate
+  a recorded verdict or the last answer. Both JSON reports count `resumes`. In `summary.json`,
+  `wall_seconds` covers the last invocation and `task_seconds` sums all logged attempts.
 - Report the model, effort, transport, revisions, task set and round budget. The translations have
   [known domain differences](../../rattle/examples/algoveri/README.md). A different model or budget
   does not provide a head-to-head comparison with the published Dafny, Lean or Verus scores.

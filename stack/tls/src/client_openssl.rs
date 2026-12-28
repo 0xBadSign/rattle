@@ -14,7 +14,6 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -24,20 +23,13 @@ use std::time::{Duration, Instant};
 use crate::client::harness::{self, Pinned};
 use crate::client::{ClientConnection, Status};
 use crate::connection::harness::Scripted;
+use crate::connection_openssl::Folder;
 
 const LIMIT: Duration = Duration::from_secs(30);
 
 fn openssl(args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new("openssl").args(args).output().ok()?;
     out.status.success().then_some(out.stdout)
-}
-
-struct Folder(PathBuf);
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 struct Server {
@@ -206,9 +198,7 @@ fn live(ask_for_retry: bool, groups: Option<&str>, mut group: u16, suite: &str) 
         Some(_) => {}
     }
     let groups_name = groups.unwrap_or("any");
-    let name = format!("rattle-tls-client-{}-{ask_for_retry}-{groups_name}-{suite}", std::process::id());
-    let folder = Folder(std::env::temp_dir().join(name));
-    std::fs::create_dir_all(&folder.0).unwrap();
+    let folder = Folder::new(&format!("rattle-tls-client-{ask_for_retry}-{groups_name}-{suite}"));
     let (key_path, cert_path) = (folder.0.join("key.der"), folder.0.join("cert.der"));
     let (key_arg, cert_arg) = (key_path.to_str().unwrap(), cert_path.to_str().unwrap());
     let Some(key) = openssl(&["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-outform", "DER"]) else {

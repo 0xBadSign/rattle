@@ -1,7 +1,8 @@
 // Copyright 2026 Anthropic PBC
+// Modified by the Rattle Foundation contributors, 2026.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Impls that only meet bounds. `vector[index]` goes through the slice.
+//! Explicit calls to `Index` and `IndexMut`. `vector[index]` goes through the slice.
 
 use super::Vec;
 use core::alloc::Allocator;

@@ -132,10 +132,14 @@ def step_of(query, action):
             copy_from = line.split()[2].removesuffix("/.")
         args = args[args.index("logic"):]
     else:
+        # step_cache.sh, which removes antt's cache after the step, runs the compiler for the rules:
+        # bash -c 'exec bash STEP_CACHE RATTLE "$@"' '' ARGS...
+        if len(args) > 4 and args[1] == "-c" and re.fullmatch(r'exec bash \S+/step_cache\.sh \S+/rattle "\$@"', args[2]):
+            args = [args[2].split()[3]] + args[4:]
         if not args[0].endswith("/rattle"):
             die("an action does not start with the compiler: %s" % args[:3])
         args = args[1:]
-    reads = [p for p in query.inputs(action) if not p.endswith("/rattle") and p != "bazel-out/k8-fastbuild/bin/rattle"]
+    reads = [p for p in query.inputs(action) if not p.endswith(("/rattle", "bazel/step_cache.sh"))]
     return {
         "label": query.targets[action["targetId"]],
         "mnemonic": action["mnemonic"],

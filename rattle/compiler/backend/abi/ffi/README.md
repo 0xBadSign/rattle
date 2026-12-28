@@ -17,7 +17,7 @@ A function is `unsafe` unless it is marked `safe`. It takes and returns:
 
 - numbers, `bool` and `char`;
 - raw pointers, references, `NonNull` and `extern "C" fn`, and an `Option` of the last three;
-- `#[repr(C)]` structs with no `align`, and enums with an integer `repr`, whose fields are any of these, arrays or slices. Another crate's private fields aren't checked.
+- `#[repr(C)]` structs with no `align`, and enums with a `repr(C)` or an integer `repr`, whose fields are any of these, arrays or slices. Another crate's private fields aren't checked.
 - Only as such a field: a `#[repr(transparent)]` struct around one of these. If its field is another crate's private one, it has to be a `MaybeUninit`.
 
 The check of this list is tested, and no spec states it.
@@ -95,7 +95,7 @@ The build's target decides, one build at a time. A crate that lists both targets
 
 What this does not do:
 
-- Rattle's own code, which an export calls, and the runtime that it enters through, still use the red zone, and no adapter has unwind data. A program for Windows needs both before it runs there.
+- No adapter has unwind data, and neither has Rattle's own code, so a Windows exception handler cannot walk the frames of a program. In code that is built for Windows, where there is no red zone, nothing is kept below `rsp`. (The backend that builds the Linux stage 0 of the compiler, in `bootstrap/backend`, still stores `rbp` there; it has no Windows target.)
 - No verdict covers a program that has a `"win64"` import or export: the prover refuses it. A `"system"` one is the same in a build for Windows, which no step that proves takes, and is C's in a build for Linux.
 - The `xmm6` to `xmm15` of an export are kept by instructions that the adapters write as bytes, since the assembler can name no `xmm8` to `xmm14`. No proof covers those bytes.
 
