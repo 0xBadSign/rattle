@@ -84,6 +84,12 @@ SHORT_BUGS = [
     ("ARPL says that it raised a level that was already as high", "Insn/General/SegmentInstr.lean",
      "setFlag .zf raised", "setFlag .zf (Bits.ule s.rpl level)", "^arpl_"),
 ]
+SHORT_VECTOR_BUGS = [
+    ("VZEROALL clears more registers than 32-bit code has", "Insn/Xsave/StateInstr.lean",
+     "(List.range (← regs).mode.lowVectors)", "(List.range 16)", "^vex_0f_"),
+    ("32-bit code has the registers that the bit B of VEX and EVEX adds", "Decode/Head.lean",
+     "b := if d.is64Bit then 8 * inverted p 5 1 else 0,", "b := 8 * inverted p 5 1,", "^e?vex_"),
+]
 VECTOR_BUGS = [
     ("an SSE instruction clears the upper half of the register", "Insn/Simd/VecOperand.lean",
      "if encoding == .legacy then readVec 512 v else pure 0#512", "if encoding != encoding then readVec 512 v else pure 0#512", "sse_"),
@@ -140,14 +146,13 @@ WIDE_BUGS = [
 
 
 def forms_of(kind, expected):
-    """The forms for a bug of this kind: those of 64-bit code without vectors, those of 32- and 16-bit code, or those with
-    vectors. There are many of the last two, so if `expected` is for forms and not for what differs, they are only those
-    that it is for."""
+    """The forms for a bug of this kind: those with or without vectors, in 64-bit code or in 32- and 16-bit code. Except for
+    one of BUGS there are many, so if `expected` is for forms and not for what differs, they are only those that it is for."""
     r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "compare.py"), "--list"], capture_output=True, text=True,
                        encoding="utf-8", check=True)
-    vectors = kind in ("vector", "wide")
+    vectors, short = kind in ("vector", "wide", "short vector"), kind.startswith("short")
     some = [n for n in r.stdout.split() if n.startswith(("mmx_", "sse_", "mask_", "vex_", "evex_")) == vectors
-            and (vectors or n.endswith(("_32", "_16")) == (kind == "short"))]
+            and (compare.size_of(n) < 64) == short]
     return ["--form", *(kind != "general" and [n for n in some if re.search(expected, n)] or some)]
 
 
@@ -220,7 +225,8 @@ def main():
     p.add_argument("--part", type=part_of, default=(1, 1), metavar="N/M", help="only the Nth of each M bugs")
     a, given = p.parse_known_args()
     n, m = a.part
-    every = [(bug, kind) for kind, some in [("general", BUGS), ("short", SHORT_BUGS), ("vector", VECTOR_BUGS), ("wide", WIDE_BUGS)]
+    every = [(bug, kind) for kind, some in [("general", BUGS), ("short", SHORT_BUGS), ("short vector", SHORT_VECTOR_BUGS),
+                                        ("vector", VECTOR_BUGS), ("wide", WIDE_BUGS)]
              for bug in some]
     if n > len(every):
         p.error(f"part {n} of {m} has none of the {len(every)} bugs")
@@ -254,7 +260,7 @@ def main():
             return 2
         without = {"wide": "the processor has no AVX-512, or the system does not enable it"} if compare.NO_AVX512 in r.stdout else {}
         if any(compare.NOT_RUN.format(bits) in r.stdout for bits in (32, 16)):
-            without["short"] = "this system does not run 32- and 16-bit code"
+            without["short"] = without["short vector"] = "this system does not run 32- and 16-bit code"
         for bug, kind in bugs:
             if kind in without:
                 print(f"NOT RUN  {bug[0]}\n        {without[kind]}")
