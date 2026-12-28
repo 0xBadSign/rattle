@@ -454,7 +454,13 @@ class Index(unittest.TestCase):
     def test_a_dashed_package_has_crates_with_underscores(self):
         cargo_rattle.check_version_record(self.record(crates=["tokio_util", "tokio_util_more"]), "tokio-util")
         cargo_rattle.check_version_record(self.record("tokio_util", crates=["tokio_util"]), "tokio_util")
-        for crates in (["tokio-util"], ["tokio"], ["tokio_util_more-x"], ["other"]):
+        # RFC 0000 #965/#972: unprefixed crates and `package___crate` are accepted; invalid syntax,
+        # Windows devices, core std crates, and spoofed `other___crate` names are refused.
+        cargo_rattle.check_version_record(self.record(crates=["other", "tokio", "tokio_util___codec"]), "tokio-util")
+        for crates in (["tokio-util"], ["tokio_util_more-x"], ["0tokio"], ["_tokio"], ["tokio_A"],
+                       ["a" * 65], ["con"], ["nul"], ["std"], ["core"],
+                       ["other___codec"], ["tokio_util___"], ["tokio_util____codec"],
+                       ["tokio_util___a___b"], ["tokio_util___a__b"], ["tokio_util___a_"]):
             self.assertEqual(self.refusal(cargo_rattle.check_version_record, self.record(crates=crates),
                                           "tokio-util"), "crates-form", crates)
 
