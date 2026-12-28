@@ -2515,7 +2515,7 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
 
 /// Linux's `fsync` returns when the disk has the data for good. Darwin's leaves it in the disk's cache, and `F_FULLFSYNC`
 /// asks the disk to write that too. `fsync` goes first, since it refuses a closed descriptor, a pipe and a socket with
-/// Linux's numbers, which `F_FULLFSYNC` doesn't. Before macOS 26.5 a pipe and a socket got ENOTSUP from it.
+/// Linux's numbers, which `F_FULLFSYNC` doesn't. Before macOS 26.4 a pipe and a socket got ENOTSUP from it.
 #[partial]
 fn emit_flush(b: &mut CodeBuf) {
     let is_flushed = b.new_label();
