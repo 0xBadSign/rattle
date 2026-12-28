@@ -1,4 +1,4 @@
-# Copyright 2026 Open Rattle contributors
+# Copyright 2026 Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for `cargo rattle audit`: yanked versions and hash mismatches.
@@ -228,7 +228,7 @@ class AuditTests(unittest.TestCase):
                                  encoding="utf-8")
         out, err = self.run_audit(code=0)
         self.assertIn("note: json 0.2.0 is not in the index (skipped)", out)
-        self.assertIn("audit clean (1 package checked)", out)
+        self.assertIn("audit clean (1 package checked, 1 skipped)", out)
 
     def test_version_not_in_index(self):
         """Version not in index is handled cleanly (skipped, no crash)."""
@@ -240,7 +240,7 @@ class AuditTests(unittest.TestCase):
         }})
         out, err = self.run_audit(code=0)
         self.assertIn("note: http 0.2.0 is not in the index (skipped)", out)
-        self.assertIn("audit clean (0 packages checked)", out)
+        self.assertIn("nothing checked (0 checked, 1 skipped)", out)
 
     def test_control_chars_in_yank_reason(self):
         """Untrusted control characters / ANSI escapes in yank reason are neutralized."""
@@ -299,7 +299,59 @@ class AuditTests(unittest.TestCase):
         self.program({"../evil": entry("http", "0.1.0")})
         out, _ = self.run_audit(code=0)
         self.assertIn("not in the index (skipped)", out)
-        self.assertIn("audit clean (0 packages checked)", out)
+        self.assertIn("nothing checked (0 checked, 1 skipped)", out)
+
+    def test_missing_sha256_in_manifest_is_a_finding(self):
+        """A manifest entry missing `sha256` fails audit with exit 1 instead of passing as clean."""
+        self.index.add("http", {"0.1.0": sha_of("http", "0.1.0")})
+        self.program({"http": {"version": "0.1.0", "url": url_of("http", "0.1.0")}})
+        out, _ = self.run_audit(code=1)
+        self.assertIn("INVALID ENTRY: http 0.1.0", out)
+        self.assertIn("sha256", out)
+
+    def test_non_string_sha256_in_manifest_is_a_finding(self):
+        """A manifest entry with a non-string or malformed `sha256` fails audit with exit 1."""
+        self.index.add("http", {"0.1.0": sha_of("http", "0.1.0")})
+        for bad in (12345, "not-a-sha"):
+            with self.subTest(bad=bad):
+                self.program({"http": {"version": "0.1.0", "url": url_of("http", "0.1.0"), "sha256": bad}})
+                out, _ = self.run_audit(code=1)
+                self.assertIn("INVALID ENTRY: http 0.1.0", out)
+                self.assertIn("sha256", out)
+
+    def test_missing_or_malformed_version_in_manifest_is_a_finding(self):
+        """A manifest entry missing or having a malformed `version` fails audit with exit 1."""
+        self.index.add("http", {"0.1.0": sha_of("http", "0.1.0")})
+        for ent in ({"url": url_of("http", "0.1.0"), "sha256": sha_of("http", "0.1.0")},
+                    {"version": "not-a-vers", "url": url_of("http", "0.1.0"), "sha256": sha_of("http", "0.1.0")}):
+            with self.subTest(ent=ent):
+                self.program({"http": ent})
+                out, _ = self.run_audit(code=1)
+                self.assertIn("INVALID ENTRY: http", out)
+                self.assertIn("version", out)
+
+    def test_missing_or_malformed_sha256_in_index_is_refused(self):
+        """An index record without a valid 64-hex `sha256` is refused as `index-invalid`, not blamed on the manifest."""
+        for bad_record in (
+            {"t": "version", "vers": "0.1.0", "url": url_of("http", "0.1.0"),
+             "size": 100, "crates": ["http"], "requires": {}, "license": "Apache-2.0"},
+            {"t": "version", "vers": "0.1.0", "url": url_of("http", "0.1.0"), "sha256": "xyz",
+             "size": 100, "crates": ["http"], "requires": {}, "license": "Apache-2.0"},
+        ):
+            with self.subTest(sha=bad_record.get("sha256")):
+                lines = ['{"t":"owners","github":[{"id":1000001,"login":"someone"}]}',
+                         json.dumps(bad_record, separators=(",", ":"))]
+                path = self.index.folder / "packages" / "ht" / "http.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+                self.program({"http": entry("http", "0.1.0")})
+                _, err = self.run_audit(code=1)
+                self.assertIn("index-invalid", err)
+
+    def test_empty_packages_prints_nothing_to_check(self):
+        self.program({})
+        out, _ = self.run_audit(code=0)
+        self.assertIn("nothing to check", out)
 
     def test_missing_manifest_exits_nonzero(self):
         empty = self.dir / "empty"

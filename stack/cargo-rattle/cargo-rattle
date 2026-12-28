@@ -7083,10 +7083,18 @@ def cmd_audit(args):
     checked = 0
     for name in sorted(packages):
         entry = packages[name]
-        if type(entry) is not dict or "path" in entry:
+        if type(entry) is not dict:
+            findings.append(("INVALID ENTRY", name, "", "entry is not an object"))
+            continue
+        if "path" in entry:
             continue
         vers = entry.get("version")
-        if type(vers) is not str:
+        if type(vers) is not str or not _VERS.fullmatch(vers):
+            findings.append(("INVALID ENTRY", name, "", "missing or malformed `version`"))
+            continue
+        lock_sha = entry.get("sha256")
+        if type(lock_sha) is not str or not _SHA256.fullmatch(lock_sha):
+            findings.append(("INVALID ENTRY", name, vers, "missing or malformed `sha256`"))
             continue
         if not _INDEX_NAME.fullmatch(name):
             notes.append("cargo rattle: note: %s %s is not in the index (skipped)" % (visible(name), visible(vers)))
@@ -7099,10 +7107,12 @@ def cmd_audit(args):
         if record is None:
             notes.append("cargo rattle: note: %s %s is not in the index (skipped)" % (name, visible(vers)))
             continue
-        checked += 1
-        lock_sha = entry.get("sha256")
         index_sha = record.get("sha256")
-        if type(lock_sha) is str and type(index_sha) is str and lock_sha != index_sha:
+        if type(index_sha) is not str or not _SHA256.fullmatch(index_sha):
+            raise Refusal("index-invalid", "the index has a record of %s %s whose sha256 "
+                          "is not in the form that the index requires" % (name, q(vers)))
+        checked += 1
+        if lock_sha != index_sha:
             findings.append(("HASH MISMATCH", name, vers, lock_sha, index_sha))
         if vers in file.yanked:
             reason = file.yank_reasons.get(vers, "")
@@ -7116,12 +7126,27 @@ def cmd_audit(args):
                 _, name, vers, sha1, sha2 = finding
                 print("cargo rattle: HASH MISMATCH: %s %s\n  lock:    %s\n  index:   %s"
                       % (name, vers, q(sha1, 80), q(sha2, 80)))
+            elif kind == "INVALID ENTRY":
+                _, name, vers, detail = finding
+                label = ("%s %s" % (visible(name), visible(vers))) if vers else visible(name)
+                print("cargo rattle: INVALID ENTRY: %s (%s)" % (label, detail))
             else:
                 _, name, vers, reason = finding
                 reason = _search_text(reason) if reason else ""
                 print("cargo rattle: YANKED: %s %s (reason: %s)" % (name, vers, q(reason, 280)))
         sys.exit(1)
-    print("cargo rattle: audit clean (%d package%s checked)" % (checked, "" if checked == 1 else "s"))
+    skipped = len(notes)
+    if checked == 0:
+        if skipped:
+            print("cargo rattle: nothing checked (0 checked, %d skipped)" % skipped)
+        else:
+            print("cargo rattle: nothing to check (0 packages)")
+    elif skipped:
+        print("cargo rattle: audit clean (%d package%s checked, %d skipped)"
+              % (checked, "" if checked == 1 else "s", skipped))
+    else:
+        print("cargo rattle: audit clean (%d package%s checked)"
+              % (checked, "" if checked == 1 else "s"))
 
 
 # ---------------------------------------------------------------------------
