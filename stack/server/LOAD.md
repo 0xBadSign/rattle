@@ -91,7 +91,9 @@ All 150,000 requests of each run were answered. 5,000 a second is far below what
 
 ## Soak
 
-Thirty minutes against `notes`, on the same machine and commit, after the runs above and in the same server process:
+### Thirty minutes
+
+Against `notes`, on the same machine and commit, after the runs above and in the same server process:
 
 ```sh
 out/load soak http://127.0.0.1:18080/health --pid $NOTES_PID -c 16 -r 2000 -d 30m --interval 1m --warmup 5m --new-connections
@@ -104,7 +106,16 @@ out/load soak http://127.0.0.1:18080/health --pid $NOTES_PID -c 16 -r 2000 -d 30
 
 3,600,000 requests were sent, each on a connection of its own, and answered, none failed, and `load soak` passed. Memory read 8.0 MiB at all 31 looks. Latency was 293 us at p50, 554 us at p99, 1.07 ms at p99.9 and 24.5 ms at most.
 
-This is not the eight hours that [the issue](https://github.com/rattle-foundation/rattle/issues/73) asks for, and says nothing about a day.
+### Eight hours
+
+The same command with `-d 8h --interval 5m`, run by a second person on another machine: a Linux container with four processors of an EPYC 9B45, which did other work meanwhile. Commit `6cc05aa604e10c1df437f26a115a146c579fc6cf`, the same server code, built with `rustc` at `opt-level=3`, on 28 December 2026 from 12:58 to 20:58 UTC. [Their report](https://github.com/rattle-foundation/rattle/pull/919#pullrequestreview-6536480992) has these numbers.
+
+| | |
+|---|---|
+| Memory | 4.2 MiB at the start, 4.0 MiB at every look after it |
+| Open files | 4 to 5 |
+| Requests | 57,600,000, each on a connection of its own, all answered with 200 and none sent again |
+| Latency | 150 us at p50, 730 us at p99, 2.7 ms at p99.9, 31.8 ms at most |
 
 ## Not measured
 
