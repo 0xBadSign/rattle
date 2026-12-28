@@ -40,18 +40,23 @@ pub(crate) fn on_large_stack<T: Send + 'static>(
 ) -> T {
     let mut held = hold_one();
     if held.is_none() {
-        *held = start();
+        *held = start().ok();
     }
     if held.is_none() {
         // Another caller's thread will be free soon. The guard goes first, so that nothing waits for this one.
         drop(held);
         held = hold_a_parser();
     }
-    let Some(parser) = &*held else {
-        drop(held);
-        return antt_terms::try_with_large_stack(work).unwrap_or_else(|why| say_and_abort(&why));
-    };
+    run_in_slot(held, work)
+}
 
+fn run_in_slot<T: Send + 'static>(
+    mut held: MutexGuard<'_, Option<Parser>>,
+    work: impl FnOnce(StackBudget) -> T + Send + 'static,
+) -> T {
+    // `end_parsers` may have joined the last parser while we waited. Keep a successful
+    // retry in the pool so that the next caller can wait for it too.
+    let parser = held.get_or_insert_with(|| start().unwrap_or_else(|why| say_and_abort(&why)));
     let reply = Arc::new((Mutex::new(None), Condvar::new()));
     let theirs = reply.clone();
     let job = move |stack| {
@@ -120,16 +125,38 @@ fn hold_a_parser() -> MutexGuard<'static, Option<Parser>> {
 }
 
 /// The system may refuse the thread.
-fn start() -> Option<Parser> {
+fn start() -> std::io::Result<Parser> {
     let (jobs, queue) = channel::<Job>();
     let run = move || {
         let stack = StackBudget::at_thread_entry(STACK_BYTES);
         queue.into_iter().for_each(|job| job(stack));
     };
-    let thread = std::thread::Builder::new().stack_size(STACK_BYTES).spawn(run).ok()?;
-    Some(Parser { jobs, thread })
+    let thread = std::thread::Builder::new()
+        .stack_size(STACK_BYTES)
+        .spawn(run)?;
+    Ok(Parser { jobs, thread })
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[test]
+fn a_replacement_parser_stays_in_its_slot() {
+    // Start where the failed caller has waited and found an empty slot. Check the
+    // lock from inside the job, so the check can't race the end of the job.
+    let slot = Arc::new(Mutex::new(None));
+    let probe = slot.clone();
+    let first = run_in_slot(lock(&slot), move |_| {
+        assert!(matches!(
+            probe.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        ));
+        std::thread::current().id()
+    });
+    let second = run_in_slot(lock(&slot), |_| std::thread::current().id());
+    assert_eq!(second, first);
+    let Parser { jobs, thread } = lock(&slot).take().unwrap();
+    drop(jobs);
+    thread.join().unwrap();
 }
