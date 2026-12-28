@@ -12,6 +12,7 @@ import Darwin.FileSum
 import Darwin.EntryPath
 import Darwin.StartupSearch
 import Darwin.ReadSearch
+import Darwin.WriteSearch
 import Darwin.Write.Examples
 
 /-! Build-failing axiom and layering check over its imported closure, modeled on

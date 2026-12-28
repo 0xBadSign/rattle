@@ -555,8 +555,9 @@ theorem line_sound {t : State} {n : Nat} (ok : checkLine t n = true) :
   simp only [checkLine,Bool.and_eq_true,beq_iff_eq] at ok
   exact ⟨ok.1.1.2,ok.1.2,bytes_ok _ _ ok.2⟩
 
-/-- Shared read and output obligations with explicit startup and read paths. -/
-def TraceFor (moves : Nat → State → State → Prop) (budget : Nat) (route : State → State → Prop) (b : ByteArray) (w : Word) (plan : List Nat) (last : State) : Prop :=
+/-- The completion predicate records the obligations after the first write request. -/
+def TraceWith (completion : List Nat → List (BitVec 8) → State → State → Prop)
+    (moves : Nat → State → State → Prop) (budget : Nat) (route : State → State → Prop) (b : ByteArray) (w : Word) (plan : List Nat) (last : State) : Prop :=
   ∃ s src t,
     Startup.Result (init b) 0xc314 ∧
     route (init b) s ∧ callAt s readTarget = true ∧ s.regs 0 = 3 ∧
@@ -570,7 +571,9 @@ def TraceFor (moves : Nat → State → State → Prop) (budget : Nat) (route : 
     (∃ k < budget, run k src = some t ∧ callAt t writeTarget = true) ∧
     request t (lineBytes (sumOf w)) ∧
     (∀ n ≤ 510, request t (lineBytes n) → sumOf w = n) ∧
-    Completed plan (lineBytes (sumOf w)) t last
+    completion plan (lineBytes (sumOf w)) t last
+
+def TraceFor := TraceWith Completed
 
 def EvidenceFor := TraceFor ReadPath 7000
 
@@ -579,6 +582,31 @@ def Evidence (b : ByteArray) (w : Word) (plan : List Nat) (last : State) : Prop 
 
 def atReadRequest (s : State) : Bool :=
   callAt s readTarget && s.regs 0 == 3 && s.regs 2 == 8 && readReady s
+
+theorem trace_with {completion : List Nat → List (BitVec 8) → State → State → Prop}
+    {moves : Nat → State → State → Prop} {budget : Nat} {route : State → State → Prop} {b : ByteArray}
+    {s t last : State} {w : Word} {plan : List Nat}
+    (entryOk : prefixMatches (init b).code (init b).pc
+      (Startup.words 0xd2986289 0xf2a00009) = true)
+    (steps : route (init b) s) (rdy : atReadRequest s = true)
+    (reach : ∃ u, moves (s.regs 1).toNat (pair s w) u ∧
+      (∃ k < budget, run k u = some t) ∧ callAt t writeTarget = true)
+    (check : checkLine t (sumOf w) = true)
+    (done : request t (lineBytes (sumOf w)) → completion plan (lineBytes (sumOf w)) t last) :
+    TraceWith completion moves budget route b w plan last := by
+  simp [atReadRequest] at rdy
+  obtain ⟨⟨⟨atRead,fd⟩,cap⟩,room⟩ := rdy
+  obtain ⟨src,feedOk,⟨k,lt,runs⟩,called⟩ := reach
+  have pre := read_ready s cap room
+  have req := line_sound check
+  refine ⟨s,src,t,Startup.file_sum_entry _ (matches_loaded _ _ _ entryOk),
+    steps,atRead,fd,cap,pre,pair_return _ w cap pre,?_,feedOk,
+    ⟨k,lt,runs,called⟩,req,?_,done req⟩
+  · intro lib space err cell
+    have len : 2 ≤ (s.regs 2).toNat := by rw [cap]; decide
+    exact accepted_read s lib space err cell w len (Nat.le_trans (Nat.add_le_add_left len _) pre.fits)
+  · intro n bound other
+    exact unique_sum (by unfold sumOf; omega) bound req other
 
 theorem finish_trace {moves : Nat → State → State → Prop} {budget : Nat} {route : State → State → Prop} {b : ByteArray}
     {s t last : State} {w : Word} {plan : List Nat}
@@ -589,19 +617,7 @@ theorem finish_trace {moves : Nat → State → State → Prop} {budget : Nat} {
       (∃ k < budget, run k u = some t) ∧ callAt t writeTarget = true)
     (check : checkLine t (sumOf w) = true)
     (done : observedFinish plan t = some last) : TraceFor moves budget route b w plan last := by
-  simp [atReadRequest] at rdy
-  obtain ⟨⟨⟨atRead,fd⟩,cap⟩,room⟩ := rdy
-  obtain ⟨src,feedOk,⟨k,lt,runs⟩,called⟩ := reach
-  have pre := read_ready s cap room
-  have req := line_sound check
-  refine ⟨s,src,t,Startup.file_sum_entry _ (matches_loaded _ _ _ entryOk),
-    steps,atRead,fd,cap,pre,pair_return _ w cap pre,?_,feedOk,
-    ⟨k,lt,runs,called⟩,req,?_,complete req done⟩
-  · intro lib space err cell
-    have len : 2 ≤ (s.regs 2).toNat := by rw [cap]; decide
-    exact accepted_read s lib space err cell w len (Nat.le_trans (Nat.add_le_add_left len _) pre.fits)
-  · intro n bound other
-    exact unique_sum (by unfold sumOf; omega) bound req other
+  exact trace_with entryOk steps rdy reach check (fun req => complete req done)
 
 theorem finish_evidence {route : State → State → Prop} {b : ByteArray}
     {s t last : State} {w : Word} {plan : List Nat}
