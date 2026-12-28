@@ -85,6 +85,8 @@ class Inputs(unittest.TestCase):
             self.assertEqual(len(docs.split()), 24)
             self.assertEqual(docs.split()[0], docs.split()[-1])
             self.assertEqual(len(queries.split()), 2)
+            old, new = (Path(tmp) / "line_diff.in").read_bytes().split(b"\n\n")
+            self.assertEqual((old, new), (b"check_0();", b"test_0();\n"))
 
 
 class Pinning(unittest.TestCase):

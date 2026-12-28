@@ -162,3 +162,15 @@ with open(os.path.join(out, "inverted_index.in"), "wb") as f:
     f.write(b"\n")
     for _ in range(S(1_000)):
         f.write(f"{r.randrange(1024)} {r.randrange(1024)}\n".encode("ascii"))
+
+r = random.Random(22)
+with open(os.path.join(out, "line_diff.in"), "wb") as f:
+    n = S(3_200)
+    for i in range(n):
+        f.write(f"check_{i}();\n".encode("ascii"))
+    f.write(b"\n")
+    for i in range(n):
+        if i == 0 or r.randrange(12) == 0:
+            f.write(f"test_{i}();\n".encode("ascii"))
+        if i != 0 and r.randrange(10):
+            f.write(f"check_{i}();\n".encode("ascii"))
