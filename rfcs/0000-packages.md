@@ -159,6 +159,8 @@ So a name can be read in only one way: `http__codec` is the package `codec` of a
 
 This RFC has no owners in names, but an index may have them, so `__` in a package's name is kept for an owner. An index without owners can refuse it, and the tools that all indexes share take it.
 
+In an index, a crate's name has at most 64 characters ([the rules of the index](0000-package-index.md#package-file)). That is the whole name, so the owner, the package and the crate share them. A package's name can have 64 too, so one with more than 60 leaves no room for a `___crate`.
+
 The form of a crate's name isn't a rule, because too many packages don't follow it. Of 3,379 packages in one index, apenugon counted 1,455 (43%) with a crate named otherwise. In a registry in Bazel's format, about 50 of 120 modules had no library named after the module ([#706](https://github.com/rattle-foundation/rattle/issues/706)).
 
 The reserved names stay a rule: a package or crate can't take the name of one of the seven crates that come with `std` (`core`, `os`, `access`, `global`, `alloc`, `heap`, `std`). The optional crates in `library/` (`arena`, `bump`, `gpu`, `half`) stay free to use, and `rules.bzl` stops a build if one of them meets a package crate of the same name in one program.

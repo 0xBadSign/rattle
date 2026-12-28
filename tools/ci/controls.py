@@ -901,6 +901,10 @@ CONTROLS = [
      "test_import_bazel", "test_program_library_and_proofs_stay_where_they_are"),
     ("stack/cargo-rattle/cargo-rattle", 'os.walk(here / "target", onerror', 'os.walk(here / "target" / "none", onerror',
      "test_import_bazel", "test_a_package_in_a_folder_called_target_is_named"),
+    # --- cargo-rattle: no foreign marker for a program that was saved while it was built
+    ("stack/cargo-rattle/cargo-rattle", "                if self.unchanged(order):\n                    self.mark_foreign",
+     "                if True:\n                    self.mark_foreign", "test_libc_image",
+     ("test_no_marker_is_left_by_a_save_that_is_undone", "test_a_source_that_was_put_back_after_a_build_read_another_tries_the_short_way")),
     # --- tests that a macro makes are not counted, and that is said
     ("stack/cargo-rattle/cargo-rattle", "                scan.item_calls += 1\n", "                pass\n",
      "test_prove_json", "test_tests_that_a_macro_makes_are_not_passed_over_in_silence"),
@@ -1081,7 +1085,8 @@ CONTROLS = [
     ('stack/cargo-rattle/cargo-rattle', ' or (x[3] is not None and y[3] is not None and x[3] != y[3])', '',
      'test_check_watch', 'test_a_save_with_the_same_size_in_the_same_second_is_seen'),
     ('stack/cargo-rattle/cargo-rattle', 'moved = result.before is not None and snapshots_differ(now, result.before)', 'moved = False',
-     'test_check_watch', ('test_a_save_during_the_check_is_still_checked_again', 'test_a_save_while_the_check_runs_is_checked_at_once_and_only_the_last_state_is_shown')),
+     'test_check_watch', ('test_a_save_during_the_check_is_still_checked_again', 'test_a_save_while_the_check_runs_is_checked_at_once_and_only_the_last_state_is_shown',
+                          'test_watch_rechecks_a_restored_error')),
     ('stack/cargo-rattle/cargo-rattle', '        if self.proc is not None:\n            _kill_tree(self.proc)\n        if self.thread is not None:', '        if self.thread is not None:',
      'test_check_watch', 'test_a_command_beside_the_watch_is_ended_by_cancel_with_its_children'),
     ('stack/cargo-rattle/cargo-rattle', 'text = p("warn", "proof  NOT PROVED")', 'text = p("warn", "proof  PROVED")',
