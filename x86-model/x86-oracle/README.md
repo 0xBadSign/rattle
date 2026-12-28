@@ -147,7 +147,8 @@ code by a far jump, and comes back by another. The code segment starts 32 KB bef
 the stack at the first of the two pages, so RIP and addresses are offsets that differ from what they stand for. The
 second has 64 KB, and its stack is at SP in 16-bit code and at ESP in 32-bit code. An address may have 16 or 32 bits in
 both, and a jump may cut RIP to 16 bits. A case has 8 registers of 32 bits, and the comparison also sees whether their
-upper halves and R8 to R15 stay 0.
+upper halves and R8 to R15 stay 0. Only that of RSP is left out, since an interrupt may change it: on the way back to a
+16-bit stack, Linux leaves a part of an address of its own there.
 
 This needs Linux, and a kernel that lets programs make such segments. Elsewhere the report says that it is left out.
 

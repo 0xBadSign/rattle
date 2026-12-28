@@ -464,6 +464,9 @@ int main(int count, char **arguments) {
 #ifndef _WIN32
     if (bits != 64) use_segments(before_it);
 #endif
+    // Such code only has ESP. The rest of RSP is what Linux leaves there after an interrupt, which is a part of an address
+    // of its own if the stack is a 16-bit one.
+    if (bits != 64) state.r[4] = (uint32_t)state.r[4];
     if (own_stack) state.r[4] -= stack;
     memset(page, 0xCC, length + PAD);
     if (jumps) memset((void *)(uintptr_t)land, 0xCC, PAD);
