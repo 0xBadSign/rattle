@@ -118,3 +118,8 @@ with open(os.path.join(out, "delta_rle.in"), "wb") as f:
             reading += step
             f.write(struct.pack("<I", reading))
         remaining -= length
+
+r = random.Random(16)
+with open(os.path.join(out, "invoice_sort.in"), "wb") as f:
+    for _ in range(S(500_000)):
+        f.write(struct.pack("<III", r.randrange(2000), r.randrange(90), r.randrange(1, 500_001)))

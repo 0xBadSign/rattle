@@ -63,6 +63,9 @@ class Inputs(unittest.TestCase):
             self.assertGreater(len(set(samples)), 1)
             meters = struct.unpack("<30I", (Path(tmp) / "delta_rle.in").read_bytes())
             self.assertTrue(all(0 <= b - a < 8 for a, b in zip(meters, meters[1:])))
+            invoices = list(struct.iter_unpack("<III", (Path(tmp) / "invoice_sort.in").read_bytes()))
+            self.assertEqual(len(invoices), 5)
+            self.assertTrue(all(c < 2000 and d < 90 and 1 <= v <= 500_000 for c, d, v in invoices))
 
 
 class Pinning(unittest.TestCase):
