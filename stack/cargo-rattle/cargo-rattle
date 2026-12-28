@@ -6067,6 +6067,11 @@ class Compiler:
                 parts.append(str(file))
         parts.append("version %s" % facts["version"])
         parts.append("sha256 %s %s" % (facts["exe"], facts["std"]))
+        if self.system == "macOS":
+            # The Mac compiler reads library sources, including modules below each lib.rt.
+            sources = hashlib.sha256()
+            _digest_sources(sources, self.std, self.std)
+            parts.append("library " + sources.hexdigest())
         return "\n".join(parts)
 
 
@@ -7109,6 +7114,25 @@ def plain_sources(package, folder):
     return sorted(found)
 
 
+def _digest_sources(h, package, folder):
+    """Include each source's relative name, location and contents in the build key."""
+    whole, told = Path(package).resolve(), {"."}
+    for rel, path in plain_sources(package, folder):
+        # Where it and each folder on its path really are, too: a folder with two paths has its files in the
+        # hash at one of them only, and the other says no more than which folder it is.
+        new, at = [], Path(rel)
+        while at.as_posix() not in told:  # (each folder once, or a deep one takes the square of its depth)
+            told.add(at.as_posix())
+            new.append(at)
+            at = at.parent
+        h.update(b"%d\0" % len(new))
+        for at in new:
+            place = (folder / at).resolve().relative_to(whole)
+            for name in (at, place):
+                h.update(name.as_posix().encode("utf-8", "surrogateescape") + b"\0")
+        h.update(b"folder" if path.is_dir() else sha256_file(path).encode("ascii"))
+
+
 def source_digest(project, order):
     """One hash of the sources of these crates: every file below each crate's `src/`. Each build asks for it
     before the compiler starts, so it is also where a source that `plain_sources` refuses stops one."""
@@ -7116,21 +7140,7 @@ def source_digest(project, order):
     for name in order:
         crate = project.crates[name]
         h.update(("crate %s %s\n" % (name, crate.kind)).encode("utf-8"))
-        whole, told = Path(crate.package.folder).resolve(), {"."}
-        for rel, path in plain_sources(crate.package.folder, crate.folder / "src"):
-            # Where it and each folder on its path really are, too: a folder with two paths has its files in the
-            # hash at one of them only, and the other says no more than which folder it is.
-            new, at = [], Path(rel)
-            while at.as_posix() not in told:  # (each folder once, or a deep one takes the square of its depth)
-                told.add(at.as_posix())
-                new.append(at)
-                at = at.parent
-            h.update(b"%d\0" % len(new))
-            for at in new:
-                place = (crate.folder / "src" / at).resolve().relative_to(whole)
-                for name in (at, place):
-                    h.update(name.as_posix().encode("utf-8", "surrogateescape") + b"\0")
-            h.update(b"folder" if path.is_dir() else sha256_file(path).encode("ascii"))
+        _digest_sources(h, crate.package.folder, crate.folder / "src")
     return h.hexdigest()
 
 
