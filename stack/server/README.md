@@ -145,7 +145,7 @@ server.serve_async(router, AsyncConfig { loops: 2, workers: 8, ..AsyncConfig::de
 | HTTP/1 | The same bytes in both modes (the tests ask the thread mode and this one for each request and compare), with the same rules for `100 Continue`, keep-alive and `Connection: close` |
 | A `101` | The head is written and the socket is given to `then` on a thread of its own, since it runs blocking code for as long as it likes. Such threads are counted in `async_threads` and bounded by `MAX_UPGRADED`, like the connections |
 | A stop | As for `serve`, except that a connection that waits for a request is closed at once, not within `IDLE_TICK`: its task is woken, so nothing looks at a flag every 50 ms |
-| `accept` fails | The [retry limit](#connections) applies to each loop. There is no thread to start for an ordinary connection |
+| `accept` fails | The [retry limit](#connections) applies to each loop. A loop that reaches it takes no more connections, and the others go on. `serve_async` returns the first such error only when no loop accepts any more, even if a `stop` is what ended the last ones, and it does not wait for the connections that are still open. There is no thread to start for an ordinary connection |
 | HTTP/2 | Not served (`serve` speaks it, see "HTTP/2" above): the 24-byte preface of HTTP/2 with prior knowledge is not an HTTP/1.1 request, so it gets `400` and the connection is closed, and no handler runs. Use `serve` for HTTP/2 |
 | A transport that is not `Plain` | Not served: it sets a connection up with blocking calls. Use `serve` until there is a TLS that can wait without a thread |
 
