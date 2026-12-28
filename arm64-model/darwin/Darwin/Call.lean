@@ -133,7 +133,7 @@ inductive Reply where
 mapped, writable or unused, nor that `space` is enough. The stack-room assumptions themselves are
 trusted, not defined: the stack actually has that much usable room, `space` is enough, and
 `_write` changes no non-library byte outside the stack window `[s.sp - space, s.sp)`
-(`CallContract.mem`, `CLAIM.md` item 4). `space` is settled when the first real stub is proved. -/
+(`CallContract.mem`, `CLAIM.md` item 4). The stub proof also takes `space` as a parameter. -/
 def StackWindowNoWrap (s : State) (space : Nat) : Prop :=
   space ≤ s.sp.toNat
 
