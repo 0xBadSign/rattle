@@ -61,6 +61,40 @@ through the replay interface. It also alters six instruction words in
 separate copies of the file sum
 and requires each replay to fail.
 
+## When the bounds table moves
+
+The compiler from [#892](https://github.com/rattle-foundation/rattle/actions/runs/52285486165)
+still starts at 0x9005c. Its six bounds words moved from offset 0x3725090 to
+0x3729090. Reusing the first compiler’s address would check the wrong bytes.
+
+`Darwin.EntryLayout.layoutReplay` reads the file offset and size of
+`__DATA`. Their sum gives the start of zero-filled storage for these images.
+The [backend](https://github.com/rattle-foundation/rattle/blob/19046324b0737ab402b1e46af5ccc1bef3a8b581/rattle/compiler/backend/arm64/src/lib.rt#L699-L704)
+places 4208 bytes of settings and 32 bytes of signal data before the table.
+The check compares the resulting offset with the two immediate fields in
+the instructions that form X14. It checks the following ADD too.
+
+If replay succeeds, `checked_sound` gives the entry trace and the first
+word of main. `bounds_agree` places all 48 bytes in the declared zero-fill
+range and ties their contents in the final modeled memory to the same
+offset as the instruction fields. The checks use fixed command positions
+and instruction offsets. They assume the preferred base and the same two
+host replies as before. They do not validate arbitrary Mach-O files or
+establish that the loader maps these ranges.
+
+Keep `stage833.bin` and `good.bin` from the preceding example. Use the
+`rattle` file in the second run’s stage-a artifact as `stage892.bin`.
+To rebuild either compiler after the artifact expires, follow the
+[Linux build recipe](https://github.com/rattle-foundation/rattle/pull/871#issuecomment-8143029942)
+in separate fresh source trees. For the second build use
+`19046324b0737ab402b1e46af5ccc1bef3a8b581` for both the checkout and
+`COMMIT`. Check the original two images as above, then run
+
+```sh
+echo '929f5a9d74ca241568fea678241aca9b4d9eb686834f69d07ce5db8f23d6a2c4  stage892.bin' | shasum -a 256 -c -
+lake env lean --run darwin/probes/entry_layout.lean good.bin stage833.bin stage892.bin
+```
+
 ## Scope
 
 The probe uses a synthetic initial state, a fixed image base of
