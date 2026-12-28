@@ -1466,15 +1466,18 @@ fn calls_with_mixed(first: Local, count: u32) -> BodyBuf {
 fn depths_passed(code: &CodeBuf, to: u32) -> Vec<u64> {
     let mut depths = Vec::new();
     for &word in &code.words {
-        for depth in 1u32..4096 {
-            let below = depth as u64;
-            let is_near = below <= 256 && word == ldur(Width::B8, to, FP, -(depth as i64));
-            let is_above_sp = below <= code.frame && word == ldr_uoff(Width::B8, to, SP, (code.frame - below) as u32);
-            // A `bool` that neither reaches has its address in X15.
-            let is_far = to == X0 && word == sub_imm(X15, FP, depth);
-            if is_near || is_above_sp || is_far || word == sub_imm(to, FP, depth) {
-                depths.push(below);
-            }
+        // Each instruction form has at most one depth in 1..4096. Recover it from the immediate,
+        // then check the complete word with the same encoders as before.
+        let imm = (word >> 10) & 4095;
+        let near = 512 - ((word >> 12) & 511);
+        // The encoder keeps only the low twelve bits of the distance above SP.
+        let above = ((code.frame & 4095) + 4096 - imm as u64) & 4095;
+        if near <= 256 && word == ldur(Width::B8, to, FP, -(near as i64)) {
+            depths.push(near as u64);
+        } else if above != 0 && above <= code.frame && word == ldr_uoff(Width::B8, to, SP, imm) {
+            depths.push(above);
+        } else if imm != 0 && (word == sub_imm(to, FP, imm) || (to == X0 && word == sub_imm(X15, FP, imm))) {
+            depths.push(imm as u64);
         }
     }
     depths
