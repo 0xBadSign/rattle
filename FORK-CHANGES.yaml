@@ -2042,3 +2042,4 @@ files:
   - {"path": "rattle/docs/THREAT_MODEL.md", "change": "edited", "why": "Explain which guarantees apply to Apple silicon on macOS (#459)"}
   - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "`antt check`, `report` and `interface` check the project that they read when they looked a folder up, and do not read its file again after that"}
   - {"path": "antt/docs/soundness-record.md", "change": "edited", "why": "Row C126 is shut"}
+  - {"path": "antt/docs/overview.md", "change": "edited", "why": "One open stale answer of the cache fewer (row C126)"}
