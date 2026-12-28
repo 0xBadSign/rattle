@@ -196,3 +196,16 @@ with open(os.path.join(out, "lu_solve.in"), "wb") as f:
         f.write(struct.pack(f"<{n}d", *row))
     for row in matrix:
         f.write(struct.pack("<d", sum(a * x for a, x in zip(row, currents))))
+
+r = random.Random(25)
+width = max(32, round(2400 * math.sqrt(scale)))
+height = max(40, round(3200 * math.sqrt(scale)))
+with open(os.path.join(out, "sobel.in"), "wb") as f:
+    f.write(struct.pack("<II", width, height))
+    for y in range(height):
+        row = bytearray(r.randbytes(width))
+        for x in range(width):
+            page = width // 10 <= x < width * 9 // 10 and height // 10 <= y < height * 9 // 10
+            ink = width // 5 <= x < width * 4 // 5 and height // 5 <= y < height * 4 // 5 and y % 24 < 4
+            row[x] = (220 if page and not ink else 20) + (row[x] & 15)
+        f.write(row)

@@ -98,6 +98,11 @@ class Inputs(unittest.TestCase):
                 row = struct.unpack_from(f"<{n}d", circuit, 8 + i * n * 8)
                 self.assertEqual(sum(row), 100)
                 self.assertTrue(all(x < 0 for j, x in enumerate(row) if i != j))
+            scan = (Path(tmp) / "sobel.in").read_bytes()
+            width, height = struct.unpack_from("<II", scan)
+            self.assertEqual(len(scan), 8 + width * height)
+            self.assertLess(scan[8], 36)
+            self.assertGreaterEqual(scan[8 + width * (height // 2) + width // 8], 220)
 
 
 class Pinning(unittest.TestCase):
