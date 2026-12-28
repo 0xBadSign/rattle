@@ -254,6 +254,41 @@ reaches the line for 0 instead. Separate synthetic states exercise
 the buffer guard, an early address match and a wrong file descriptor.
 All checks run in the model.
 
+## Checking the return from an interrupted write
+
+After the first byte of 510 and LF, let the next write report EINTR.
+Does the retry come from the wide [error return](WRITE.md), with the
+whole table in place? Replaying just errno 4 cannot tell whether the
+entry for 107 agrees with the file.
+
+`Darwin.Interrupted.checkedRetry` adds a check at the return from the
+errno accessor. It compares the 268 bytes as fetched words and checks
+the 216 table bytes separately in data memory. It also requires the
+errno cell and saved pair to be present. The model reads zero for an
+absent byte, so comparing loaded values alone would miss some gaps.
+
+`checkedRetry_sound` gives the same retry state as `retry` and splits
+the trace at the return to the caller. The twelve instructions leave
+code and memory unchanged and return −4. They count against the same
+2048-step search. The modeled writer and accessor still supply the
+replies. Memory preservation starts after the accessor. Neither actual
+delivery nor the host behavior is proved.
+
+More generally, for errno below 2^31, `Darwin.Write.Wide.checkReturn_sound`
+gives −4 exactly for errno 4. The signed result lies between −4095 and
+−1 exactly for errno 1 through 3071. Above the table the wide code adds
+1024 before negating. At 3072 this already gives −4096.
+
+After `lake build`, run from `arm64-model` with the addition image above.
+
+```sh
+lake env lean --run darwin/probes/checked_retry.lean good.bin
+```
+
+Both replays should accept the original and reject a change to the
+entry for EINTR. Changing only the high byte for errno 107 leaves the
+ordinary retry intact. The additional check must reject it.
+
 ## Searching after each write
 
 `Darwin.WriteSearch.replay` replaces the remaining intervals of 331
