@@ -1,19 +1,19 @@
 # Darwin (macOS Apple silicon) library-call contracts
 
 A separate Lean 4 library (`Darwin`) inside `arm64-model/` specifying macOS Apple silicon
-`libSystem.B.dylib` call contracts over `A64.State`, starting with the single row `write`
-(`_write`).
+`libSystem.B.dylib` call contracts over `A64.State`, for `_write` and `_read`.
 
 ## Layout and layering
 
 - `Darwin/Signature.lean` — minimal Darwin signature shapes (`symbol`, `mirName`, `Width`, `Param`).
-- `Darwin/Rows.lean` — the `libSystem` row table (currently the single row `write`).
+- `Darwin/Rows.lean` — the `libSystem` row table for `write` and `read`.
+- `Darwin/Read.lean` — returned prefix, capacity, framing, failure and a short-read witness. See [READ.md](READ.md).
 - `Darwin/Call.lean` — `StackWindowNoWrap`, `Requires`, `CallContract`, and reply/framing lemmas.
   Imports `A64` (`A64.run`, `A64.loaded`, `A64.Returns`), never `A64Test`.
 - `Darwin/Checks.lean` — named satisfiability witnesses and counter-witness refutations.
 - `Darwin/Axioms.lean` — build-failing gate scanning non-internal-detail `Darwin.*` theorems,
   definitions, opaques, and axioms in its imported environment (`Darwin.Signature`, `Darwin.Rows`,
-  `Darwin.Call`, `Darwin.Checks`) to ensure only Lean's core axioms (`propext`,
+  `Darwin.Call`, `Darwin.Checks`, `Darwin.Read`) to ensure only Lean's core axioms (`propext`,
   `Classical.choice`, `Quot.sound`) are used and no `axiom` is declared. A declaration that is
   `private`, or whose name is not under `Darwin`, is not scanned itself: a `sorry` in it is caught
   only when a scanned declaration depends on it. It also checks the imports of loaded `A64.*`

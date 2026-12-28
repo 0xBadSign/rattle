@@ -5,7 +5,7 @@ import Darwin.Signature
 import Darwin.Rows
 
 /-! Processor-level call contract (`CallContract`) and caller obligations (`Requires`) for macOS
-Apple silicon `libSystem.B.dylib` symbols, starting with the single row `write`.
+Apple silicon `libSystem.B.dylib` symbols `_write` and `_read`.
 
 Imports `A64` (`A64.run`, `A64.loaded`, `A64.Returns`) directly — never `A64Test`. The library-row
 relation is named `CallContract` (not `Returns`) so it does not shadow `A64.Returns`.
@@ -75,14 +75,14 @@ def readU32 (s : State) (addr : Word) : BitVec 32 :=
 def argReg (s : State) (k : Nat) : Word :=
   if h : k < 8 then s.regs ⟨k, by omega⟩ else 0#64
 
-/-- Output buffers a row may overwrite, extracted from entry state `s`.
-For the current `Param` cases (`fd`, `inCounted`, `long`), no parameter is an output buffer, so
-this returns `[]`. Output-buffer cases are added here alongside `read`. -/
-def filledBuffers (row : Signature) (_s : State) : List Buffer :=
-  row.params.flatMap fun param =>
+/-- On any return the memory guarantee excludes the entire requested output range.
+Only the returned prefix has specified contents on success. -/
+def filledBuffers (row : Signature) (s : State) : List Buffer :=
+  row.params.zipIdx.flatMap fun (param, index) =>
     match param with
     | .fd => []
     | .inCounted _ => []
+    | .outReceived lenArg => [⟨argReg s index, (argReg s lenArg).toNat⟩]
     | .long => []
 
 /-- Every byte reported in `bytes` is actually present in `t.mem` at the prefix of `b`
@@ -98,7 +98,7 @@ def filledBytesMatch (t : State) : List Buffer → List (List (BitVec 8)) → Pr
   | b :: bs, bytes :: rest => bufferBytes t b bytes ∧ filledBytesMatch t bs rest
   | _, _ => False
 
-/-- Count upper bound imposed by any `inCounted` parameter.
+/-- Both counted buffer kinds bound the result by the requested size. Only `inCounted` adds a Darwin INT_MAX bound.
 `write_reply_bounds` derives and returns `count ≤ darwinIntMax`, and the construction theorems
 `write_of_a64Returns` and `ret_satisfies_write_ok` take `hMax : count ≤ darwinIntMax`. Note that
 `CallContract` permits a bounded success count (`≤ min (argReg s lenArg).toNat darwinIntMax`) even
@@ -109,8 +109,17 @@ def countBounds (s : State) : List Param → Nat → Prop
   | [], _ => True
   | .inCounted lenArg :: rest, count =>
       count ≤ (argReg s lenArg).toNat ∧ count ≤ darwinIntMax ∧ countBounds s rest count
+  | .outReceived lenArg :: rest, count =>
+      count ≤ (argReg s lenArg).toNat ∧ countBounds s rest count
   | .fd :: rest, count => countBounds s rest count
   | .long :: rest, count => countBounds s rest count
+
+/-- Output rows currently describe one buffer. Reject multiple outputs until a
+distribution rule for their counts has been specified. -/
+def replyBytes (t : State) (count : Nat) : List Buffer → List (List (BitVec 8)) → Prop
+  | [], [] => True
+  | [b], [bs] => bs.length = count ∧ bufferBytes t b bs
+  | _, _ => False
 
 /-- Abstract reply of one `libSystem` call. -/
 inductive Reply where
@@ -143,7 +152,7 @@ def resultMatches (row : Signature) (maxErrno : Nat) (s t : State) (errnoAddr : 
   match reply with
   | .ok count filled =>
       countBounds s row.params count ∧
-      filledBytesMatch t (filledBuffers row s) filled ∧
+      replyBytes t count (filledBuffers row s) filled ∧
       match row.width with
       | .long => count < 2 ^ 63 ∧ t.regs 0 = BitVec.ofNat 64 count
       | .int => count < 2 ^ 31 ∧ (t.regs 0).extractLsb' 0 32 = BitVec.ofNat 32 count
