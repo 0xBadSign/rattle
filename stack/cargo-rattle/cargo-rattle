@@ -12447,11 +12447,9 @@ class KeptResults:
         crate = item["crate"]
         if crate.kind == "bin" or not (self.source or self.dest):
             return False
-        if self.job.warnings == "deny" and self.job.contract_lint_flags(item["own"]):
-            return False
         tests = not self.job.leaves_tests(crate)
         key = self.keys[crate.name] = self.key(item, tests)
-        if self.source is None:
+        if self.source is None or (self.job.warnings == "deny" and self.job.contract_lint_flags(item["own"])):
             return False
         # A proof with the tests stands for one without them too, and never the other way round.
         return self.take_entry(item, key, tests) or (not tests and self.take_entry(item, self.key(item, True), tests))
@@ -12676,6 +12674,9 @@ class Prove:
         if not unknown or unknown.group(1) not in ("--lint-contracts", "--lint-contracts-more"):
             return base_argv, ended, None, lint_flags
         self._no_lint_contracts = True
+        if self.warnings == "deny":
+            raise Refused("the compiler does not know `%s`, so `--warnings deny` cannot check contract warnings"
+                          % unknown.group(1), FAILED)
         if self.json is None:
             print("note: the compiler does not know `%s`; contract warnings are off" % unknown.group(1),
                   file=sys.stderr)
@@ -12776,8 +12777,8 @@ class Prove:
         """What follows a step that has ended with `ended`, as `_prove_exec` gives it."""
         status, out_text, err_text = ended
         text = out_text, err_text
-        if lint_flags and status == 0:
-            text = self._parse_contract_warnings(text)
+        if lint_flags:
+            text = self._parse_contract_warnings(text, count=(status == 0))
         if status != 0:
             self.print_text(text)
             if status == _STEP_LIMIT:
@@ -12802,21 +12803,22 @@ class Prove:
                 raise Refused("the %s ended with status 0 and made no %s" % (what, Path(path).name))
         self.ran += 1
 
-    def _parse_contract_warnings(self, text):
-        """Strip the 'nothing to warn of' note and count contract warnings in a passing theorem step.
+    def _parse_contract_warnings(self, text, count=True):
+        """Strip the 'nothing to warn of' note and (on passing steps) count contract warnings.
         Returns (out_text, err_text) with the note stripped from err_text."""
         out_text, err_text = text
         if _CONTRACT_LINT_NOTE.search(err_text):
             err_text = "\n".join(ln for ln in err_text.splitlines() if not _CONTRACT_LINT_NOTE.match(ln))
             if err_text and not err_text.endswith("\n"):
                 err_text += "\n"
-        # Count warning headers emitted by `rattle theorem --lint-contracts`
-        # (e.g. `warning[always_true]: ...`), excluding the trailing summary line.
-        for line in err_text.splitlines():
-            if _CONTRACT_LINT_SUMMARY.match(line):
-                continue
-            if _CONTRACT_LINT_HEAD.match(line):
-                self.contract_warnings += 1
+        if count:
+            # Count warning headers emitted by `rattle theorem --lint-contracts`
+            # (e.g. `warning[always_true]: ...`), excluding the trailing summary line.
+            for line in err_text.splitlines():
+                if _CONTRACT_LINT_SUMMARY.match(line):
+                    continue
+                if _CONTRACT_LINT_HEAD.match(line):
+                    self.contract_warnings += 1
         return out_text, err_text
 
     def cache_before(self, argv, cwd):
@@ -13848,6 +13850,13 @@ class Prove:
             print("note: %s; `cargo rattle status` lists %s"
                   % (" and ".join(parts), "them" if total != 1 else "it"),
                   file=sys.stderr)
+        if self.warnings == "warn":
+            unlinted_taken = sorted(n for n in self.kept.taken
+                                    if n in self.project.crates
+                                    and self.project.crates[n].package is self.project.package)
+            if unlinted_taken:
+                print("note: contract warnings were not checked for %s (taken from `--proved`)"
+                      % ", ".join("`%s`" % n for n in unlinted_taken), file=sys.stderr)
 
 
 # What a step of the compiler ends with: 1 is a refusal, 3 a limit that it met, 4 a file that changed while it
@@ -14070,7 +14079,8 @@ class JsonReport:
             "code": block["code"], "crate": self.crate, "message": block["message"],
             "file": file, "line": line, "column": column, "rendered": self.shown(block["rendered"])})
         self.ids += 1
-        self.errors += 1
+        if block["severity"] != "warning":
+            self.errors += 1
 
     def finish(self, verdict, exit_status, message=None, assumed=None, may_lack=False, alone=None, tests_not_run=None,
                tests_not_proved=None, tests_may_be_more=False, taken=None, axioms=None,

@@ -88,8 +88,7 @@ When `holds` is `true` the values are no run of the program: the facts lack some
 ## The last line
 
 `verdict` is `"proved"`, `"refused"` (a step failed: goals or errors came before), `"timed_out"` (a step ran for
-more than an hour) or `"failed"` (`prove` could not start or was stopped: `message` says why). `exit_status` is
-the status of `cargo rattle prove`. `goals` and `errors` count the lines above. The compiler prints at most 100 errors of a
+more than an hour) or `"failed"` (`prove` could not start or was stopped: `message` says why). `exit_status` is the status of `cargo rattle prove`. `goals` counts `goal` lines above and `errors` counts `error` lines whose `severity` is `"error"` (warnings do not increment `errors`). The compiler prints at most 100 errors of a
 step. When it counted more, the line also has `errors_found`, what it counted, and `errors_listed`, what it printed
 (one error holds all the goals of one function): the lines above are then not all, and a function with no line may
 have open goals. Without such a cut the two keys are not there. Nothing is proved unless the verdict

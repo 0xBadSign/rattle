@@ -16,6 +16,7 @@ from unittest import mock
 from test_build import write
 from test_cargo_rattle import cargo_rattle
 from test_prove import ProveBase, Exec
+from test_prove_kept import ReadingExec
 
 
 class ContractLintBase(ProveBase):
@@ -115,7 +116,37 @@ class TestWarningsWarn(ContractLintBase):
         self.assertIsNotNone(finished)
         self.assertEqual(finished["verdict"], "proved")
         self.assertEqual(finished["exit_status"], 0)
+        self.assertEqual(finished["errors"], 0)
         self.assertEqual(finished.get("contract_warnings"), 1)
+
+    def test_refused_proof_still_strips_nothing_to_warn_note(self):
+        pkg = self.library()
+        original = self.exec.__call__
+
+        def fail_with_note(command, cwd, env, what):
+            if command[1] == "theorem" and "--lint-contracts" in command:
+                return 1, "", "error: `f` has goals that its tactic doesn't prove\n" + self.NOTHING_NOTE
+            return original(command, cwd, env, what)
+
+        self.patch_exec(fail_with_note)
+        status, _, err = self.prove(pkg)
+        self.assertNotEqual(status, 0)
+        self.assertNotIn("found nothing to warn of", err)
+
+    def test_warn_with_proved_notes_unlinted_own_library(self):
+        kept = self.work / "kept"
+        pkg = self.package(self.work / "p", {
+            "low": ("lib", ["std"], {}),
+            "app": ("bin", ["std", "low"], {}),
+        })
+        self.exec = ReadingExec()
+        self.patch_exec(self.exec)
+        status, _, err = self.prove(pkg, "--keep-proved", str(kept))
+        self.assertEqual(status, 0, err)
+        self.assertIn("Kept the results of 1 library", err)
+        status, _, err = self.prove(pkg, "--proved", str(kept))
+        self.assertEqual(status, 0, err)
+        self.assertIn("contract warnings were not checked for `low`", err)
 
     def test_json_fine_contract_has_no_error_lines_and_omits_contract_warnings(self):
         pkg = self.library()
@@ -186,14 +217,46 @@ class TestWarningsDeny(ContractLintBase):
     def test_deny_does_not_bypass_via_proved_cache(self):
         kept = self.work / "kept"
         pkg = self.library()
+        self.exec = ReadingExec()
         self.patch_exec(self.say_warnings)
         # Keep the library under default --warnings warn (succeeds)
         status, _, err = self.prove(pkg, "--keep-proved", str(kept))
         self.assertEqual(status, 0, err)
+        self.assertIn("Kept the results of 1 library", err)
         # Now run with --proved and --warnings deny: must NOT bypass warning enforcement
         status, _, err = self.prove(pkg, "--proved", str(kept), "--warnings", "deny")
         self.assertEqual(status, 101, err)
         self.assertNotIn("Proved", err)
+
+    def test_deny_with_keep_proved_keeps_clean_library(self):
+        kept = self.work / "kept"
+        pkg = self.package(self.work / "p", {
+            "low": ("lib", ["std"], {}),
+            "app": ("bin", ["std", "low"], {}),
+        })
+        self.exec = ReadingExec()
+        self.patch_exec(self.say_nothing)
+        status, _, err = self.prove(pkg, "--warnings", "deny", "--keep-proved", str(kept))
+        self.assertEqual(status, 0, err)
+        self.assertIn("Kept the results of 1 library", err)
+
+    def test_deny_refuses_when_older_compiler_cannot_lint(self):
+        pkg = self.library()
+        original = self.exec.__call__
+
+        def fail_on_lint(command, cwd, env, what):
+            if command[1] == "theorem" and "--lint-contracts" in command:
+                return 1, "", "error: unknown option `--lint-contracts`\n"
+            return original(command, cwd, env, what)
+
+        self.patch_exec(fail_on_lint)
+        status, out, err = self.prove(pkg, "--warnings", "deny", "--message-format", "json")
+        self.assertEqual(status, 101, err)
+        self.assertNotIn("Proved", err)
+        finished = self.finished_line(out)
+        self.assertIsNotNone(finished)
+        self.assertEqual(finished["verdict"], "refused")
+        self.assertTrue(finished.get("contract_lint_skipped"))
 
     def test_deny_with_fine_contract_still_proves(self):
         pkg = self.library()
