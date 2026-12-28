@@ -237,7 +237,34 @@ refuses 'invalid user-provided repo name' 'rename -larger'
 refuses 'a name of lowercase letters, digits, underscores and dashes' 'rename Larger'
 refuses 'a name of lowercase letters, digits, underscores and dashes' 'rename 2larger'
 refuses 'both normalize to the crate name `a_b`' 'set_key Rattle.json "packages" "a-b" '\''{"version": "0.1.0", "path": "larger"}'\''; set_key Rattle.json "packages" "a_b" '\''{"version": "0.1.0", "path": "larger"}'\'''
-refuses "has the name of a crate in Rattle's library" 'rename core'
+for std_name in access alloc core global heap os std; do
+  refuses "has the name of a crate in Rattle's standard library" "rename $std_name"
+  refuses "has the name of a crate in Rattle's standard library" "package crates '{\"larger\": {\"path\": \".\"}, \"$std_name\": {\"path\": \".\"}}'"
+done
+# Optional library crates (`arena`, `bump`, `gpu`, `half`) stay free to use as
+# package/crate names, and packages can still depend on `//library/*` crates.
+for opt_name in arena bump gpu half; do
+  again
+  rename "$opt_name"
+  package name "\"$opt_name\""
+  package crates "{\"$opt_name\": {\"path\": \".\", \"deps\": [\"std\"]}}"
+  takes "@$opt_name//$opt_name:$opt_name" bazel query "@$opt_name//..."
+done
+# When an external package crate (`arena`) and `@rattle//library/arena` meet in
+# the same program, `rules.bzl` stops analysis and names both targets (#706).
+again
+rename arena
+package name '"arena"'
+package crates '{"arena": {"path": ".", "deps": ["std"]}}'
+sed -i 's|"@larger//larger"|"@arena//arena"|; /"@larger\/\/larger_again"/d' BUILD.bazel
+bazel build --nobuild :program 2> "$work/errors" || { echo 'should analyze :program with @arena//arena'; tail -20 "$work/errors"; failed=1; }
+sed -i 's|"@rattle//library/std",|"@rattle//library/std", "@rattle//library/arena",|' BUILD.bazel
+! bazel build --nobuild :program > "$work/out" 2> "$work/errors" && grep -qF 'are both crates named `arena`, so rename one' "$work/errors" ||
+  { echo 'should refuse @arena//arena alongside @rattle//library/arena'; cat "$work/out"; grep -E '^ERROR|Error in' "$work/errors" || true; failed=1; }
+again
+crate deps '["std", "arena"]'
+takes '  deps = ["@rattle//library/core:core", "@rattle//library/std:std", "@rattle//library/arena:arena"],' \
+  bazel query --output=build @larger//larger
 refuses 'has the name of a device of Windows' 'rename con'
 refuses 'so use `crates.from_file` once' 'echo '\''crates.from_file(file = "//:Rattle.json")'\'' >> MODULE.bazel'
 refuses 'the module `other` uses cargo rattle' 'mkdir other

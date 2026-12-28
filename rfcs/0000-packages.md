@@ -146,7 +146,7 @@ A different `sha256` doesn't mean a different project.
 
 ## Names
 
-A crate is known by its name alone, so two crates in one program can't share one ([`rules.bzl`](../rattle/bazel/rules.bzl) has a TODO on it). With packages this would hurt soon. Until crates have ids, a package's name has no underscore, and its crates are named after it: `http`, or `http_` and more. So the part before the first underscore says whose crate it is, and two packages with different names don't clash. A package can't take the name of a crate in our `library/`. A clash with a crate of your own program is an error, as it is today.
+A crate is known by its name alone, so two crates in one program can't share one ([`rules.bzl`](../rattle/bazel/rules.bzl) has a TODO on it). With packages this would hurt soon. Until crates have ids, a package's name has no underscore, and its crates are named after it: `http`, or `http_` and more. So the part before the first underscore says whose crate it is, and two packages with different names don't clash. A package or crate can't take the name of one of the seven crates that come with `std` (`core`, `os`, `access`, `global`, `alloc`, `heap`, `std`); optional crates in `library/` (`arena`, `bump`, `gpu`, `half`) stay free to use, and `rules.bzl` stops a build if one of them meets a package crate of the same name in one program. A clash with a crate of your own program is an error, as it is today.
 
 ## Finding packages
 
