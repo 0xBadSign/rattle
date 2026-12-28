@@ -668,7 +668,7 @@ def write_program_entry(name, entry):
     old = packages.get(name)
     packages[name] = entry
     write_plain(prog, json.dumps(prog_manifest, indent=2) + "\n")
-    return old
+    return old, prog_manifest["packages"]
 
 
 def add_from_index(args):
@@ -683,6 +683,7 @@ def add_from_index(args):
     not trusted, so the record itself is checked to carry that `from` before anything is
     written."""
     name, at, wanted = args.url.partition("@")
+    here = Path.cwd().resolve()
     index = IndexSource(args.index)
     if _INDEX_NAME.fullmatch(name) and (not at or _VERS.fullmatch(wanted)):
         address = None
@@ -722,8 +723,9 @@ def add_from_index(args):
                           % (name, q(vers), q(address, 100)))
     entry = _record_entry(record, name)
     requires = _record_requires(record, name)
-    old = write_program_entry(name, entry)
+    old, packages = write_program_entry(name, entry)
     print("cargo rattle: added %s %s, from the index" % (name, visible(entry["version"])))
+    _note_other_crate_names(name, record)
     if type(old) is dict and old != entry:  # an entry of this name is there already
         print("  it replaces %s %s (%s)"
               % (name, visible(old.get("version")), visible(old.get("path") or old.get("url"))))
@@ -744,6 +746,7 @@ def add_from_index(args):
                                   for k, v in sorted(requires.items()))))
     print("  wrote the entry into %s; nothing was downloaded, and `cargo rattle vendor` or "
           "the build checks the archive against this sha256" % PROGRAM_MANIFEST)
+    _warn_crate_clashes(packages, here, {name}, index)
 
 
 def refuse_add_at_workspace_root():
@@ -837,6 +840,8 @@ def add_folder(given):
         if "url" in old:
             print("  to go back: cargo rattle add %s" % visible(old["url"]))
     print("  a build reads the folder as it is: there is no sha256 to check")
+    _note_other_crate_names(name, manifest)
+    _warn_crate_clashes(program["packages"], here, {name}, None, manifest)
 
 
 def _path_packages_needed(folder, manifest, here, have):
@@ -863,6 +868,218 @@ def _path_packages_needed(folder, manifest, here, have):
             found.append((name, {"version": version, "path": path}))
             todo.append((other, theirs))
     return found
+
+
+def _index_of(args):
+    """The index that `add` reads, as an IndexSource, or None when the command was given no index
+    at all. It is read only for what a record says, so an index that cannot be read is not read
+    here: `lock`, which reads the archives, says what they have."""
+    where = getattr(args, "index", None)
+    if where is None:
+        return None
+    try:
+        return IndexSource(where)
+    except (Refusal, OSError, ValueError):
+        return None
+
+
+def _record_of(name, entry, index):
+    """The index record of the `packages` entry ENTRY, read from INDEX, or None when there is no
+    index, the entry is not from one, or that record is not there."""
+    if index is None or type(entry) is not dict or "path" in entry or "url" not in entry:
+        return None
+    return _version_record(index, name, entry.get("version"))
+
+
+def _version_record(index, name, version):
+    """The record of VERSION of NAME in INDEX, or None when either is not there or cannot be
+    read: what an entry says is not a reason to stop `add`."""
+    if type(name) is not str or type(version) is not str or not _INDEX_NAME.fullmatch(name):
+        return None
+    try:
+        return _release(read_package(index, name), version)
+    except (Refusal, OSError, ValueError):
+        return None
+
+
+def _crates_of(name, entry, index, known, folder, archive=None):
+    """The crate names of the package NAME of the `packages` entry ENTRY, or None when they are not
+    known here. An archive/manifest just read by `add` comes first (replacing any older lock entry);
+    otherwise the index's record of ENTRY's version (or the newest usable one for a transitive dep
+    not in `packages` yet), then a `path` entry's own Rattle.json, and finally the lock file."""
+    if archive is not None:
+        crates = archive.get("crates")
+        if type(crates) is dict:
+            return {k for k in crates if type(k) is str}
+        if type(crates) is list:
+            return {k for k in crates if type(k) is str}
+    record = _record_of(name, entry, index) if entry is not None else _newest_record(index, name)
+    if record is not None and type(record.get("crates")) is list:
+        return {k for k in record["crates"] if type(k) is str}
+    if type(entry) is dict and type(entry.get("path")) is str:
+        try:
+            manifest = read_json(Path(folder) / entry["path"] / MANIFEST)
+        except (OSError, ValueError, Refusal):
+            manifest = None
+        crates = manifest.get("crates") if type(manifest) is dict else None
+        if type(crates) is dict:
+            return {k for k in crates if type(k) is str}
+    if type(known) is dict and type(known.get(name)) is list:
+        return {k for k in known[name] if type(k) is str}
+    return None
+
+
+def _requires_of(name, entry, index, folder):
+    """The `requires` that the package NAME of the entry ENTRY lists: from the index when the
+    entry is from one, else from the folder that a `path` entry holds. None when neither says."""
+    record = _record_of(name, entry, index)
+    if record is not None:
+        requires = record.get("requires")
+        return requires if type(requires) is dict else None
+    if type(entry) is not dict or type(entry.get("path")) is not str:
+        return None
+    try:
+        manifest = read_json((Path(folder) / entry["path"]).resolve() / MANIFEST)
+    except (OSError, ValueError, Refusal):
+        return None
+    requires = manifest.get("requires") if type(manifest) is dict else None
+    return requires if type(requires) is dict else None
+
+
+def _known_crates(folder):
+    """{name: [crate names]} of the packages that the lock file of FOLDER says have crates, or
+    {}. That is what `lock` read from the archives themselves, so it needs no index and no folder;
+    an entry added since then is simply not in it."""
+    try:
+        lock = _read_lock(lock_folder(folder) / LOCK_FILE)
+    except (Refusal, OSError, ValueError):
+        return {}
+    known = {}
+    for record in (lock or {}).get("packages", []):
+        if type(record) is dict and type(record.get("name")) is str \
+                and type(record.get("crates")) is list:
+            known[record["name"]] = record["crates"]
+    return known
+
+
+def _asked_for(name, whole, index, folder):
+    """Why the package NAME is in the graph that a clash names: the program asked for it, or it is
+    required by the packages of that graph that list it."""
+    holders = sorted(holder for holder in sorted(whole) if holder != name
+                     and name in (_requires_of(holder, whole[holder], index, folder) or {}))
+    return "requested directly" if not holders else "required by %s" % ", ".join(holders)
+
+
+def _coming(index, added, held, folder):
+    """{name: [version, [the packages of this graph that ask for it]]} of the packages that
+    `added` needs and `held` (what the manifest holds) does not, as far as the index says: each
+    held package is read at the version written in `held` (not necessarily newest), and transitive
+    deps not yet in `held` are read at their newest usable version."""
+    found, todo, seen = {}, sorted(added), set(added) | set(held)
+    while todo:
+        name = todo.pop(0)
+        if name in held:
+            requires = _requires_of(name, held[name], index, folder)
+        else:
+            record = _newest_record(index, name)
+            requires = record.get("requires") if record is not None else None
+        for dep in sorted(requires) if type(requires) is dict else ():
+            if dep in found:  # already named here: another package of this graph asks for it too
+                if name not in found[dep][1]:
+                    found[dep][1].append(name)
+                continue
+            if dep in seen:  # already in the graph, so nothing new comes of it
+                continue
+            seen.add(dep)
+            found[dep] = [_require_parts(requires[dep])[0], [name]]
+            todo.append(dep)
+    return found
+
+
+def _newest_record(index, name):
+    """The record of the newest usable version of NAME in INDEX, or None. A package that is not in
+    the manifest has no entry to fix its version, so this is the version `update` would add."""
+    if index is None or type(name) is not str or not _INDEX_NAME.fullmatch(name):
+        return None
+    try:
+        file = read_package(index, name)
+    except (Refusal, OSError, ValueError):
+        return None
+    if file is None:
+        return None
+    usable = [v for v in file.versions if _usable(file, v)]
+    return _release(file, max(usable, key=_number)) if usable else None
+
+
+def _joined(names):
+    """`a` and `b`, or `a`, `b` and `c`: package names as the words of one sentence."""
+    shown = ["`%s`" % name for name in sorted(names)]
+    return shown[0] if len(shown) < 2 else (
+        ", ".join(shown[:-1]) + " and " + shown[-1])
+
+
+def _warn_crate_clashes(packages, folder, added, index, archive=None):
+    """`add` does not refuse a package that brings a crate name that another package already has:
+    a program need not link both, and only a build can say which of the two it takes. So each such
+    crate is printed after the entry was written, with the packages that have it and who asked for
+    each. `packages` is the `packages` the entry was written into and `added` the names this
+    command put there, which are asked for directly. A package that what was added needs and the
+    manifest does not hold yet is named too, as not added yet. `archive` is the manifest of an
+    archive or folder this command added, read before anything else, for the package it named. What
+    is not known here is left out, and `lock`, which reads the archives, names it if it finds
+    more."""
+    coming = _coming(index, added, packages, folder)
+    whole = dict(packages)
+    whole.update({name: {"version": found[0]} for name, found in coming.items()})
+    by_crate, known = {}, _known_crates(folder)
+    for name in sorted(whole):
+        # A package that is not in the manifest yet has no entry, so `_crates_of` reads the newest
+        # usable version of it, which is the one `update` would add.
+        just_read = archive if name in added else None
+        for crate in sorted(_crates_of(name, whole[name] if name in packages else None,
+                                       index, known, folder, just_read) or ()):
+            by_crate.setdefault(crate, []).append(name)
+    lines = []
+    for crate in sorted(by_crate):
+        holders = by_crate[crate]
+        if len(holders) < 2:
+            continue
+        quant = "both" if len(holders) == 2 else "all"
+        lines.append("cargo rattle: warning: the packages %s %s provide the crate `%s`; a "
+                     "program links one of them, and the build says which"
+                     % (_joined(holders), quant, visible(crate)))
+        for name in holders:
+            if name in added:
+                why = "requested directly"
+            elif name in packages:
+                why = _asked_for(name, whole, index, folder)
+            else:
+                why = "required by %s, and not in %s yet; `cargo rattle update` adds it" % (
+                    ", ".join(sorted(coming[name][1])), PROGRAM_MANIFEST)
+            lines.append("  %s: %s" % (name, why))
+    for line in lines:
+        print(line)
+
+
+def _note_other_crate_names(name, manifest):
+    """Print the crates of the package's manifest or index record that are named otherwise than
+    the package's own, since a build names a crate by these and not by the package name."""
+    crates = manifest.get("crates") if type(manifest) is dict else None
+    if type(crates) is dict:
+        names = [k for k in crates if type(k) is str]
+    elif type(crates) is list:
+        names = [k for k in crates if type(k) is str]
+    else:
+        return
+    own = {name, name.replace("-", "_")}
+    other = sorted(c for c in names if c not in own)
+    if not other:
+        return
+    word = "crate" if len(other) == 1 else "crates"
+    print("  it has the %s %s; a build names %s by %s, not by the package name"
+          % (word, visible(", ".join("`%s`" % c for c in other)),
+             "it" if len(other) == 1 else "them",
+             "this" if len(other) == 1 else "these"))
 
 
 def cmd_add(args):
@@ -916,6 +1133,8 @@ def cmd_add(args):
     print("  sha256: %s" % digest)
     print("  wrote the entry into %s; Bazel fetches the archive and checks the"
           " hash at build time, so nothing here has to be believed" % PROGRAM_MANIFEST)
+    _note_other_crate_names(name, manifest)
+    _warn_crate_clashes(packages, Path.cwd(), {name}, _index_of(args), manifest)
 
 
 def _removal_manifest(args):
