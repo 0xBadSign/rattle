@@ -237,7 +237,23 @@ refuses 'invalid user-provided repo name' 'rename -larger'
 refuses 'a name of lowercase letters, digits, underscores and dashes' 'rename Larger'
 refuses 'a name of lowercase letters, digits, underscores and dashes' 'rename 2larger'
 refuses 'both normalize to the crate name `a_b`' 'set_key Rattle.json "packages" "a-b" '\''{"version": "0.1.0", "path": "larger"}'\''; set_key Rattle.json "packages" "a_b" '\''{"version": "0.1.0", "path": "larger"}'\'''
-refuses "has the name of a crate in Rattle's library" 'rename core'
+for std_name in access alloc core global heap os std; do
+  refuses "has the name of a crate in Rattle's standard library" "rename $std_name"
+  refuses "has the name of a crate in Rattle's standard library" "package crates '{\"larger\": {\"path\": \".\"}, \"$std_name\": {\"path\": \".\"}}'"
+done
+# Optional library crates (`arena`, `bump`, `gpu`, `half`) stay free to use as
+# package/crate names, and packages can still depend on `//library/*` crates.
+for opt_name in arena bump gpu half; do
+  again
+  rename "$opt_name"
+  package name "\"$opt_name\""
+  package crates "{\"$opt_name\": {\"path\": \".\", \"deps\": [\"std\"]}}"
+  takes "@$opt_name//$opt_name:$opt_name" bazel query "@$opt_name//..."
+done
+again
+crate deps '["std", "arena"]'
+takes '  deps = ["@rattle//library/core:core", "@rattle//library/std:std", "@rattle//library/arena:arena"],' \
+  bazel query --output=build @larger//larger
 refuses 'has the name of a device of Windows' 'rename con'
 refuses 'so use `crates.from_file` once' 'echo '\''crates.from_file(file = "//:Rattle.json")'\'' >> MODULE.bazel'
 refuses 'the module `other` uses cargo rattle' 'mkdir other
