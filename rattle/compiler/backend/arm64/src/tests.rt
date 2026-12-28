@@ -400,13 +400,14 @@ fn called_imports(b: &CodeBuf) -> Vec<u32> {
 }
 
 /// Darwin's `fsync` leaves the data in the disk's cache, and `F_FULLFSYNC` asks the disk to write it. `fsync` has to go
-/// first, for its error numbers, and `fdatasync` needs both calls too.
+/// first, for its error numbers, and `fdatasync` needs both calls too. EOPNOTSUPP (95) of `fsync` becomes EINVAL.
 #[test]
 fn a_flush_goes_on_to_the_disk_itself() {
     for name in ["fsync", "fdatasync"] {
         let b = emit_syscall(name);
         assert!(b.failure().is_none());
         assert_eq!(called_imports(&b), [IMP_FSYNC, IMP_ERROR, IMP_FCNTL, IMP_ERROR, IMP_ERROR]);
+        assert!(has_word(&b, cmn_imm(X0, 95)));
         assert!(has_word(&b, movz(X1, 51, 0)));
         assert_eq!(b.words.iter().filter(|&&word| word == sxt(Width::B32, X0, X0)).count(), 2);
     }

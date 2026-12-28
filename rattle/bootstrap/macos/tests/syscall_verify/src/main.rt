@@ -1007,6 +1007,7 @@ fn check_flush() -> Result<(), u8> {
         return Err(151);
     }
     let pipe = fds[4] as u32 | (fds[5] as u32) << 8 | (fds[6] as u32) << 16 | (fds[7] as u32) << 24;
+    let mut wrong = 0;
     for (what, fd, wanted) in [
         ("a file", file as u32, 0),
         ("a file that is open to read", reading as u32, 0),
@@ -1017,12 +1018,14 @@ fn check_flush() -> Result<(), u8> {
     ] {
         let (all, data) = (linux::fsync(fd), linux::fdatasync(fd));
         if all != wanted || data != wanted {
-            let _ = linux::unlink(path);
             eprintln!("FAIL: flush of {what}: fsync={all} fdatasync={data}, wanted {wanted}");
-            return Err(152);
+            wrong += 1;
         }
     }
     let _ = linux::unlink(path);
+    if wrong != 0 {
+        return Err(152);
+    }
     println!("PASS: fsync and fdatasync flush files and folders and refuse the rest");
     Ok(())
 }
