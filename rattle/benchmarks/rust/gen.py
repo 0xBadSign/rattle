@@ -64,3 +64,14 @@ r = random.Random(9)
 with open(os.path.join(out, "par_sort.in"), "wb") as f:
     for _ in range(S(4_000_000)):
         f.write(struct.pack("<Q", 1_700_000_000_000 + r.randrange(86_400_000)))
+
+r = random.Random(10)
+with open(os.path.join(out, "json_query.in"), "wb") as f:
+    for i in range(S(120_000)):
+        items = []
+        for j in range(4):
+            size = f'"bytes":{r.randrange(1 << 32)}'
+            state = '"state":"complete"' if r.randrange(3) else '"state":"pending"'
+            items.append("{" + (size + "," + state if j % 2 else state + "," + size) + "}")
+        reply = '{"label":"batch \\"%d\\"","data":{"downloads":[%s]}}\n' % (i, ",".join(items))
+        f.write(reply.encode("ascii"))

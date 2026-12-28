@@ -27,6 +27,7 @@ The default run also includes these programs. To run a subset, pass `--only csv_
 | `lz77` | 400,000 HTTP log records | LZ77 round trip, original and compressed sizes and a rolling checksum |
 | `glob_match` | 600,000 ASCII paths | Count and sum of line numbers selected by four wildcard rules (`*` can cross directories) |
 | `par_sort` | 4 million millisecond timestamps | Four worker threads sort chunks, then the main thread merges, checks order and prints the count and a position-weighted checksum |
+| `json_query` | 120,000 JSON replies with four downloads each | Count and total bytes of completed downloads |
 
 For warm-ups and timed runs, every build of `par_sort` uses the first four CPUs in the sorted list of allowed CPUs, or all of them if fewer are available. Each other program uses just the first CPU. The run table reports the CPU count for `par_sort`. In `results.json`, `environment.program_cpus` lists the CPU IDs for each program. With `--no-pin` the runner leaves affinity unchanged and records `null` for each program.
 

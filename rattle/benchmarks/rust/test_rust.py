@@ -33,6 +33,14 @@ class Inputs(unittest.TestCase):
             data = (Path(tmp) / "par_sort.in").read_bytes()
             stamps = struct.unpack("<40Q", data)
             self.assertTrue(all(0 <= t - 1_700_000_000_000 < 86_400_000 for t in stamps))
+            import json
+            reply = json.loads((Path(tmp) / "json_query.in").read_bytes())
+            self.assertEqual(reply["label"], 'batch "0"')
+            downloads = reply["data"]["downloads"]
+            self.assertEqual(len(downloads), 4)
+            self.assertEqual(list(downloads[0]), ["state", "bytes"])
+            self.assertEqual(list(downloads[1]), ["bytes", "state"])
+            self.assertTrue(all(0 <= d["bytes"] < 2**32 for d in downloads))
 
 
 class Pinning(unittest.TestCase):
