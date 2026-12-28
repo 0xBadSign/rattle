@@ -2855,6 +2855,51 @@ def build_owners(ident, login):
     return {"t": "owners", "github": [{"id": ident, "login": login}]}
 
 
+def build_owners_record(accounts):
+    """Build an `owners` record from a non-empty list of `(ident, login)` pairs (or
+    dicts `{"id": ..., "login": ...}`). Validates matching crate_index.py's `_owners_list`:
+    non-empty, each id is an int in [1, MOST_ID], each login matches `_LOGIN`, no
+    duplicate id and no duplicate case-insensitive login. Returns
+    `{"t": "owners", "github": [{"id": ..., "login": ...}, ...]}` with exact key
+    order id then login."""
+    if not accounts:
+        raise Refusal("owners-empty", "an `owners` record needs at least one owner, and "
+                      "a package cannot have none")
+    seen_ids, seen_logins = set(), set()
+    entries = []
+    for account in accounts:
+        if type(account) is dict:
+            ident, login = account.get("id"), account.get("login")
+        else:
+            ident, login = account
+        if type(ident) is not int or not (1 <= ident <= MOST_ID):
+            raise Refusal("owners-form", "`id` has to be a whole number from 1 to %d"
+                          % MOST_ID)
+        if type(login) is not str or not _LOGIN.fullmatch(login):
+            raise Refusal("owners-form", "the login %s has 1 to 39 letters, digits, dashes "
+                          "and underscores" % q(login))
+        if ident in seen_ids or login.lower() in seen_logins:
+            raise Refusal("owners-form", "the account %s (id %d) is already in the owners "
+                          "list" % (q(login), ident))
+        seen_ids.add(ident)
+        seen_logins.add(login.lower())
+        entries.append({"id": ident, "login": login})
+    return {"t": "owners", "github": entries}
+
+
+def build_moved(from_addr, to_addr):
+    """A `moved` line: the project at `from_addr` continues at `to_addr`
+    (RFC 0000, section 1, "For `moved`"). Both addresses are validated with
+    `_address`; a `to` that equals `from` is refused with `moved-same`. The
+    returned record has the exact key order `t`, `from`, `to` that matches
+    `MOVED_KEYS` in crate_index.py."""
+    _address(from_addr, "from")
+    _address(to_addr, "to")
+    if from_addr == to_addr:
+        raise Refusal("moved-same", "`to` is %s, the same address as `from`" % q(to_addr))
+    return {"t": "moved", "from": from_addr, "to": to_addr}
+
+
 # --- Names (V2).
 
 def confusable_key(name):
@@ -3616,7 +3661,7 @@ def _refuse_two_defaults(conflict):
 # What an alias of a project may not run: these change your tools or what you installed. With
 # `--submit`, the commands of _SENDS send something with your own GitHub login.
 _NOT_FOR_A_PROJECT = ("toolchain", "install", "uninstall")
-_SENDS = ("publish", "yank", "unyank")
+_SENDS = ("publish", "yank", "unyank", "owners", "move")
 
 
 def _flag_among(words, flags):
@@ -3992,6 +4037,147 @@ def plan_yank(index, name, vers, reason, undo, who):
     return Plan(name, what, package.data, [record], notes, checked)
 
 
+def _parse_owner_spec(text):
+    """Parse an ID=LOGIN string for --add: 1 to 16 ASCII digits, 1 <= id <= MOST_ID,
+    login matching `_LOGIN`. Returns (ident, login) or raises Refusal."""
+    found = re.fullmatch(r"([0-9]{1,16})=(%s)" % _LOGIN.pattern, text)
+    if not found:
+        raise Refusal("owners-form", "--add has to be ID=LOGIN, your numeric GitHub id "
+                      "and the login you are adding, like 1000001=someone (got %s)"
+                      % q(text))
+    ident = int(found.group(1))
+    if not (1 <= ident <= MOST_ID):
+        raise Refusal("owners-form", "the id %d is not from 1 to %d"
+                      % (ident, MOST_ID))
+    login = found.group(2)
+    return ident, login
+
+
+def _parse_owner_id(text):
+    """Parse a numeric ID string for --remove: 1 to 16 ASCII digits, 1 <= id <= MOST_ID.
+    Returns the id or raises Refusal."""
+    found = re.fullmatch(r"([0-9]{1,16})", text)
+    if not found:
+        raise Refusal("owners-form", "--remove has to be a numeric GitHub id, like 1000001 "
+                      "(got %s)" % q(text))
+    ident = int(found.group(1))
+    if not (1 <= ident <= MOST_ID):
+        raise Refusal("owners-form", "the id %d is not from 1 to %d"
+                      % (ident, MOST_ID))
+    return ident
+
+
+def plan_owners(index, name, *, add=(), remove=(), who=None):
+    """Check a change of the owners of a package and make its new `owners` record."""
+    if not _INDEX_NAME.fullmatch(name):
+        raise Refusal("name-form", "%s is not a package name" % q(name))
+    package = read_package(index, name)
+    if package is None:
+        raise Refusal("owners-unknown", "the index has no package %s" % q(name))
+    existing = [{"id": it["id"], "login": it.get("login", "")} for it in package.owners]
+    notes = []
+    checked = []
+    _must_own(package, name, who, notes, checked)
+    added, removed = [], []
+    for spec in add:
+        added.append(_parse_owner_spec(spec))
+    for spec in remove:
+        if type(spec) is str:
+            removed.append(_parse_owner_id(spec))
+        elif type(spec) is int and 1 <= spec <= MOST_ID:
+            removed.append(spec)
+        else:
+            raise Refusal("owners-form", "--remove has to be a numeric GitHub id from 1 to %d"
+                          % MOST_ID)
+    added_ids = {ident for ident, _ in added}
+    removed_ids = set(removed)
+    if added_ids & removed_ids:
+        raise Refusal("owners-form", "the id %d is both added and removed"
+                      % sorted(added_ids & removed_ids)[0])
+    existing_ids = {it["id"] for it in existing}
+    for ident in sorted(removed_ids - existing_ids):
+        raise Refusal("owners-unknown", "id %d is not an owner of %s"
+                      % (ident, name))
+    result = [{"id": it["id"], "login": it["login"]} for it in existing
+              if it["id"] not in removed_ids]
+    result_ids = {it["id"] for it in result}
+    result_logins = {it["login"].lower() for it in result}
+    for ident, login in added:
+        if ident in result_ids or login.lower() in result_logins:
+            raise Refusal("owners-form", "the account %s (id %d) is already an owner of %s"
+                          % (q(login), ident, name))
+        result_ids.add(ident)
+        result_logins.add(login.lower())
+        result.append({"id": ident, "login": login})
+    record = build_owners_record(result)
+    for ident, login in added:
+        notes.append("the account %s (id %d) must approve the pull request on GitHub, and "
+                     "their GitHub login must match" % (q(login), ident))
+    for ident in sorted(removed_ids):
+        if who is None or ident != who[0]:
+            notes.append("only the author may remove themselves, so the bot will hold "
+                         "the pull request for a maintainer when owner id %d is removed"
+                         % ident)
+    checked.append("the record is valid, and has at least one owner")
+    return Plan(name, "Change owners of %s" % name, package.data, [record], notes,
+                checked)
+
+
+def plan_move(index, name, to_addr, who=None):
+    """Check a move of a package to a new canonical address and make its
+    `moved` record. Both `from` (from the current package's address) and `to`
+    are validated. Refuses when no `from` exists yet, when the move is to the
+    same address, or (on a local folder index) when another package already
+    holds `to_addr` or left it behind in its own `moved` record. Moving back
+    (A -> B -> A on the SAME package) is allowed, since the exclusivity check
+    skips the package being moved."""
+    if not _INDEX_NAME.fullmatch(name):
+        raise Refusal("name-form", "%s is not a package name" % q(name))
+    _address(to_addr, "to")
+    package = read_package(index, name)
+    if package is None:
+        raise Refusal("move-unknown", "the index has no package %s" % q(name))
+    notes, checked = [], []
+    _must_own(package, name, who, notes, checked)
+    if package.address is None:
+        raise Refusal("from-mismatch",
+                      "%s has no `from` address yet; a version carrying `from` has to "
+                      "come before a `moved` record" % q(name))
+    record = build_moved(package.address, to_addr)
+    names = index.names()
+    if names is not None:
+        for other_name in sorted(names):
+            if other_name == name:
+                continue
+            other = read_package(index, other_name)
+            if other is None:
+                continue
+            if package.address == other.address or package.address in other.moved_from:
+                raise Refusal("moved-claimed",
+                              "the left address %s is already listed under %s"
+                              % (q(package.address), q(other_name)))
+            if to_addr in other.moved_from:
+                raise Refusal("moved-claimed",
+                              "the address %s was left by a `moved` record of %s"
+                              % (q(to_addr), q(other_name)))
+            if to_addr == other.address:
+                notes.append("the address %s is also currently listed under %s "
+                             "(the index allows this, and a maintainer reviews every move)"
+                             % (q(to_addr), q(other_name)))
+    notes.append("every `moved` record waits for a maintainer: the bot holds this pull "
+                 "request until a maintainer approves it (moved-needs-human)")
+    if names is None:
+        notes.append("whether another package already lists the left address %s or "
+                     "claimed %s is left to the bot to check (the index is an address, "
+                     "which has no list of files)" % (q(package.address), q(to_addr)))
+    notes.append("older `cargo rattle` releases do not read `moved` records yet: wait "
+                 "until a release that reads `moved` ships before adding one to a live "
+                 "index")
+    checked.append("the `moved` record is valid (%s -> %s)" % (package.address, to_addr))
+    return Plan(name, "Move %s to %s" % (name, to_addr), package.data, [record], notes,
+                checked)
+
+
 # --- Sending it.
 
 def submit_steps(plan):
@@ -4181,6 +4367,38 @@ def cmd_yank(args):
     plan = plan_yank(IndexSource(args.index), args.name, args.version, args.reason, undo,
                      identity(args.owner))
     finish(plan, "%s %s %s" % ("unyank" if undo else "yank", args.name, args.version), args)
+
+
+def cmd_owners(args):
+    """Read-only list mode when neither --add nor --remove was given; mutation mode
+    otherwise."""
+    if not args.add and not args.remove:
+        # Read-only: list current owners.
+        if args.submit:
+            die("--submit needs --add or --remove; without them, `owners` only lists "
+                "current owners")
+        if not _INDEX_NAME.fullmatch(args.name):
+            raise Refusal("name-form", "%s is not a package name" % q(args.name))
+        package = read_package(IndexSource(args.index), args.name)
+        if package is None:
+            raise Refusal("owners-unknown", "the index has no package %s" % q(args.name))
+        encoding = getattr(sys.stdout, "encoding", None)
+        print("cargo rattle: owners of %s" % args.name)
+        for it in package.owners:
+            print("  %s  %s" % (it["id"], _printable(str(it.get("login", "")), encoding)))
+        return
+    # Mutation mode.
+    refuse_submit_elsewhere(args)
+    plan = plan_owners(IndexSource(args.index), args.name, add=args.add, remove=args.remove,
+                       who=identity(args.owner))
+    finish(plan, "owners %s" % args.name, args)
+
+
+def cmd_move(args):
+    refuse_submit_elsewhere(args)
+    plan = plan_move(IndexSource(args.index), args.name, args.to,
+                     who=identity(args.owner))
+    finish(plan, "move %s %s" % (args.name, args.to), args)
 
 
 def run_refusals(fn, args):
@@ -7188,9 +7406,9 @@ def _limit(text):
 
 
 def _repo_id_arg(text):
-    """Parse a --repository-id value: a positive decimal integer up to MOST_ID."""
-    if not re.fullmatch(r"[0-9]+", text):
-        raise argparse.ArgumentTypeError("%r is not a whole number" % text)
+    """Parse a --repository-id value: 1 to 16 ASCII decimal digits, from 1 to MOST_ID."""
+    if not re.fullmatch(r"[0-9]{1,16}", text):
+        raise argparse.ArgumentTypeError("%r is not a whole number from 1 to %d" % (text[:32], MOST_ID))
     number = int(text)
     if not 1 <= number <= MOST_ID:
         raise argparse.ArgumentTypeError("has to be a number from 1 to %d" % MOST_ID)
@@ -20731,19 +20949,77 @@ def installed_sha256(folder):
 
 
 def _compiler_exe(folder):
-    """The compiler in a compiler package: `rattle`, or `rattle.exe` on Windows."""
+    """The compiler in a compiler package: `rattle`, or `rattle.exe` on Windows.
+
+    By `os.path.isfile`, as `which_on_path` does and for the reason written there: `Path.is_file()`
+    raises where a folder cannot be searched up to 3.13, and answers `False` from 3.14. Either way
+    the caller learns "absent" about a file it was never allowed to look at.
+    """
     for name in (("rattle.exe", "rattle") if IS_WINDOWS else ("rattle",)):
-        if (folder / name).is_file():
+        if os.path.isfile(folder / name):
             return folder / name
     return None
 
 
+def _unsearchable(folder):
+    """The outermost folder on the way to `folder`'s parts that cannot be searched, or None.
+
+    By `os.access`, which asks whether the walk may pass, rather than by a read, which is the thing
+    that cannot be done. By `os.path.isdir` to match the read in `_compiler_exe`, though here the
+    two spellings cannot differ: the loop returns at the outermost folder that refuses, so every
+    folder it asks about has searchable ancestors and `Path.is_dir()` would not raise either.
+
+    Every folder above `folder` is asked, not only `folder` and its `std/`. The path arrives
+    absolute, from `--compiler` or from a toolchain, so nothing walked down to it and a refusal
+    above it was never met; a complete package under a shut parent was answered "it has no
+    `rattle`" about files that were on the disk. Outermost first, because that is the folder whose
+    mode has to change.
+
+    `os.path.abspath` and not `resolve()`, which raises a `RuntimeError` on a link that points at
+    itself up to 3.12, where `main` catches only `OSError`.
+
+    On Windows this answers None for anything that exists: `os_access_impl` there reads only the
+    bit `W_OK` stands for, so `X_OK` is never consulted. The refusal this names cannot be seen.
+    """
+    here = Path(os.path.abspath(folder))
+    for path in list(reversed(here.parents)) + [here, here / "std"]:
+        if os.path.isdir(path) and not os.access(path, os.X_OK):
+            return path
+    return None
+
+
 def _compiler_problem(folder):
-    """Why `folder` is not a compiler package, or None."""
+    """Why `folder` cannot be used as a compiler package, or None.
+
+    Each message names what is absent, and does not name a part that is there. The test was an
+    `or` while the message said `and`, so a folder holding one of the two parts was told it held
+    neither; and a part under a folder that cannot be searched reads as absent, so the same
+    sentence was printed about files that were there -- or, up to 3.13, `Path.is_file()` raised
+    and the command ended in a traceback. A folder that refuses is reported as refusing rather
+    than as empty.
+
+    The refusal is reported before the absences, so a shut `std/` hides a `rattle` that is
+    genuinely gone, and the reader meets a second refusal after opening the folder. Naming what
+    cannot be read is the lesser of the two, because the other answer would be a guess.
+    """
     exe = _compiler_exe(folder)
-    if exe is None or not (folder / "std" / "std.rti").is_file():
-        return "it has no `rattle` and `std/std.rti`"
-    if not os.access(exe, os.X_OK):
+    has_std = os.path.isfile(folder / "std" / "std.rti")
+    if exe is None or not has_std:
+        shut = _unsearchable(folder)
+        if shut is not None:
+            return "`%s` cannot be searched, so what it holds cannot be read" % shut
+    if exe is None and not has_std:
+        return "it has no `rattle` and no `std/std.rti`"
+    if exe is None:
+        return "it has no `rattle`"
+    if not has_std:
+        return "it has no `std/std.rti`"
+    # Not on Windows, where `os.access` reads only the bit `W_OK` stands for, against
+    # FILE_ATTRIBUTE_READONLY, so the answer there is about writing rather than running.
+    # `find_program` skips it on Windows too, though it does not say why. What a real Windows host
+    # answers is not measured here: the test that showed this sets `IS_WINDOWS` and runs on a POSIX
+    # machine, where the mode is real.
+    if not IS_WINDOWS and not os.access(exe, os.X_OK):
         return "its `rattle` is not executable"
     return None
 
@@ -21726,6 +22002,32 @@ def main():
             p.add_argument("--undo", action="store_true", help="same as `unyank`")
         _index_flags(p)
         p.set_defaults(fn=lambda a: run_refusals(cmd_yank, a))
+
+    p = sub.add_parser(
+        "owners", help="list or change the owners of a package in the index",
+        description="List the current owners of NAME in the index, or (with --add or "
+                    "--remove) change them. An `owners` record is added to the index's "
+                    "package file. Nothing is sent unless --submit is given.")
+    p.add_argument("name", help="the package name")
+    p.add_argument("--add", action="append", default=[], metavar="ID=LOGIN",
+                   help="add a GitHub account as owner (must approve the pull request)")
+    p.add_argument("--remove", action="append", default=[], metavar="ID",
+                   help="remove a GitHub owner by numeric id (removing someone else "
+                        "waits for a maintainer)")
+    _index_flags(p)
+    p.set_defaults(fn=lambda a: run_refusals(cmd_owners, a))
+
+    p = sub.add_parser(
+        "move", help="move a package in the index to a new `from` address",
+        description="Add a `moved` record to NAME so the project at its current `from` "
+                    "address continues at the new canonical address you give. The left "
+                    "address cannot be listed under another name; every `moved` record "
+                    "waits for a maintainer. Nothing is sent unless --submit is given.")
+    p.add_argument("name", help="the package name")
+    p.add_argument("to", metavar="ADDRESS",
+                   help="the new canonical project address, like github.com/neworg/http")
+    _index_flags(p)
+    p.set_defaults(fn=lambda a: run_refusals(cmd_move, a))
 
     p = sub.add_parser(
         "test", help="run the `#[test]` functions of the package (it proves nothing)",
