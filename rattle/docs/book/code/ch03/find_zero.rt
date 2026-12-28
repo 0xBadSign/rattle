@@ -1,0 +1,25 @@
+ghost { from native.List use get_elem? };
+
+/// Returns the index of a `0` in `items`, or `None` if there is none.
+#[total]
+fn find_zero(items: &[u32]) -> Option<usize>
+    ensures found { (i : ℕ) → result ≡ Some i → get_elem? items.now i ≡ Some 0 }
+    ensures none { result ≡ None → (j : ℕ) → get_elem? items.now j ≢ Some 0 }
+{
+    let mut i = 0;
+    while i < items.len() {
+        if items[i] == 0 {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+#[unconfined]
+fn main() {
+    let with_zero = [4, 7, 0, 2];
+    let without_zero = [4, 7, 2];
+    println!("{:?}", find_zero(&with_zero));
+    println!("{:?}", find_zero(&without_zero));
+}

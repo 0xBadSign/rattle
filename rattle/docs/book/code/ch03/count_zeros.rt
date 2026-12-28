@@ -1,0 +1,19 @@
+/// Counts how many entries in `items` equal `0`.
+#[total]
+fn count_zeros(items: &[u32]) -> usize
+    ensures { result ≡ specs.zeros items.now }
+{
+    let mut count = 0;
+    for &x in items {
+        if x == 0 {
+            count += 1;
+        }
+    }
+    count
+}
+
+#[unconfined]
+fn main() {
+    let samples = [0, 4, 0, 7, 0];
+    println!("{}", count_zeros(&samples));
+}

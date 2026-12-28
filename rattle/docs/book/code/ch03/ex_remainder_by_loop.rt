@@ -1,0 +1,18 @@
+/// Subtracts `step` from `start` until the remaining value is below `step`.
+#[total]
+fn remainder_by_loop(start: u32, step: u32) -> u32
+    requires { 0 < step }
+    ensures { result < step }
+{
+    let mut value = start;
+    while value >= step {
+        value -= step;
+    }
+    value
+}
+
+#[unconfined]
+fn main() {
+    println!("{}", remainder_by_loop(17, 5));
+    println!("{}", remainder_by_loop(3, 5));
+}

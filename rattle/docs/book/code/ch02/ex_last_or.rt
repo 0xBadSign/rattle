@@ -1,0 +1,22 @@
+ghost { from native.List use get_elem? };
+
+/// Returns the last element of `items`, or `fallback` if it is empty.
+#[total]
+fn last_or(items: &[u32], fallback: u32) -> u32
+    ensures empty { length items.now ≡ 0 → result ≡ fallback }
+    ensures present { (v : ℕ) → 0 < length items.now → get_elem? items.now (length items.now - 1) ≡ Some v → result ≡ v }
+{
+    if items.is_empty() {
+        fallback
+    } else {
+        items[items.len() - 1]
+    }
+}
+
+#[unconfined]
+fn main() {
+    let samples = [3, 6, 9];
+    let empty: [u32; 0] = [];
+    println!("{}", last_or(&samples, 0));
+    println!("{}", last_or(&empty, 0));
+}

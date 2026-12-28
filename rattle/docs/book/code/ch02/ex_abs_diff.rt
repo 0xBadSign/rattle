@@ -1,0 +1,18 @@
+/// The non-negative distance between `a` and `b`.
+#[total]
+fn abs_diff(a: u32, b: u32) -> u32
+    ensures ge { b ≤ a → result ≡ a - b }
+    ensures lt { a < b → result ≡ b - a }
+{
+    if a >= b {
+        a - b
+    } else {
+        b - a
+    }
+}
+
+#[unconfined]
+fn main() {
+    println!("{}", abs_diff(12, 7));
+    println!("{}", abs_diff(7, 12));
+}

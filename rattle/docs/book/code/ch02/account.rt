@@ -1,0 +1,33 @@
+/// Reads the current balance.
+#[total]
+fn balance(stored: &u32) -> u32
+    ensures { result ≡ stored.now }
+{
+    *stored
+}
+
+/// Adds `amount` to `stored`, staying within the account cap.
+#[total]
+fn deposit(stored: &mut u32, amount: u32)
+    requires { stored.old + amount ≤ 1_000_000 }
+    ensures { stored.new ≡ stored.old + amount }
+{
+    *stored += amount;
+}
+
+/// Adds two deposits in order, proved solely from `deposit`'s contract.
+#[total]
+fn deposit_twice(stored: &mut u32, first: u32, second: u32)
+    requires { stored.old + first + second ≤ 1_000_000 }
+    ensures { stored.new ≡ stored.old + first + second }
+{
+    deposit(stored, first);
+    deposit(stored, second);
+}
+
+#[unconfined]
+fn main() {
+    let mut total = 100;
+    deposit_twice(&mut total, 50, 25);
+    println!("{}", balance(&total));
+}

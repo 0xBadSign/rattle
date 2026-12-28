@@ -1,0 +1,13 @@
+/// Returns `x + 1` without overflowing a `u8`.
+#[total]
+fn increment(x: u8) -> u8
+    requires { x < 255 }
+    ensures { result ≡ x + 1 }
+{
+    x + 1
+}
+
+#[unconfined]
+fn main() {
+    println!("{}", increment(41));
+}

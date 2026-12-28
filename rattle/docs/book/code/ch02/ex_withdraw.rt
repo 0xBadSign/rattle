@@ -1,0 +1,24 @@
+/// Subtracts `amount` if enough is stored, otherwise leaves `stored` unchanged.
+#[total]
+fn withdraw(stored: &mut u32, amount: u32) -> bool
+    ensures ok_flag { amount ≤ stored.old → result ≡ true }
+    ensures ok_value { amount ≤ stored.old → stored.new ≡ stored.old - amount }
+    ensures refused_flag { stored.old < amount → result ≡ false }
+    ensures refused_value { stored.old < amount → stored.new ≡ stored.old }
+{
+    if *stored >= amount {
+        *stored -= amount;
+        true
+    } else {
+        false
+    }
+}
+
+#[unconfined]
+fn main() {
+    let mut total = 100;
+    let first = withdraw(&mut total, 40);
+    println!("{} {}", first, total);
+    let second = withdraw(&mut total, 80);
+    println!("{} {}", second, total);
+}

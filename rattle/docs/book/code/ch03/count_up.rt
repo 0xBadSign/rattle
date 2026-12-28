@@ -1,0 +1,16 @@
+/// Counts from `0` up to `limit` and returns `limit`.
+#[total]
+fn count_up(limit: u32) -> u32
+    ensures { result ≡ limit }
+{
+    let mut i = 0;
+    while i < limit {
+        i += 1;
+    }
+    i
+}
+
+#[unconfined]
+fn main() {
+    println!("{}", count_up(5));
+}

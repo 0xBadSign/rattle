@@ -1,0 +1,21 @@
+ghost { from native.List use get_elem? };
+
+/// Returns the first reading, or `None` if the slice is empty.
+#[total]
+fn first_reading(readings: &[u32]) -> Option<u32>
+    ensures { result ≡ get_elem? readings.now 0 }
+{
+    if readings.is_empty() {
+        None
+    } else {
+        Some(readings[0])
+    }
+}
+
+#[unconfined]
+fn main() {
+    let samples = [18, 21, 19];
+    let empty: [u32; 0] = [];
+    println!("{:?}", first_reading(&samples));
+    println!("{:?}", first_reading(&empty));
+}

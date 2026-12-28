@@ -1,0 +1,25 @@
+/// Restricts `value` to the inclusive range `low..=high`.
+#[total]
+fn clamp(value: u32, low: u32, high: u32) -> u32
+    requires { low ≤ high }
+    ensures lower { low ≤ result }
+    ensures upper { result ≤ high }
+    ensures kept { (low ≤ value) × (value ≤ high) → result ≡ value }
+    ensures clipped_low { value < low → result ≡ low }
+    ensures clipped_high { high < value → result ≡ high }
+{
+    if value < low {
+        low
+    } else if value > high {
+        high
+    } else {
+        value
+    }
+}
+
+#[unconfined]
+fn main() {
+    println!("{}", clamp(5, 10, 20));
+    println!("{}", clamp(15, 10, 20));
+    println!("{}", clamp(25, 10, 20));
+}

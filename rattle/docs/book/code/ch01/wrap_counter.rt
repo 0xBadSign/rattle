@@ -1,0 +1,11 @@
+/// Advances a wrapping 8-bit counter by 1.
+#[total]
+fn advance(step: u8) -> u8 {
+    step.wrapping_add(1)
+}
+
+#[unconfined]
+fn main() {
+    println!("{}", advance(254));
+    println!("{}", advance(255));
+}

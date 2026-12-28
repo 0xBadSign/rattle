@@ -1,0 +1,19 @@
+/// Counts how many entries in `items` are even.
+#[total]
+fn count_even(items: &[u32]) -> usize
+    ensures { result ≡ specs.evens items.now }
+{
+    let mut count = 0;
+    for &x in items {
+        if x % 2 == 0 {
+            count += 1;
+        }
+    }
+    count
+}
+
+#[unconfined]
+fn main() {
+    let samples = [2, 5, 8, 9, 0];
+    println!("{}", count_even(&samples));
+}

@@ -1,0 +1,14 @@
+/// The number of seconds in `days` whole days plus `hours` hours.
+#[total]
+fn seconds_in(days: u32, hours: u32) -> u32
+    requires { days ≤ 100 }
+    requires { hours < 24 }
+    ensures { result ≡ (days * 24 + hours) * 3600 }
+{
+    (days * 24 + hours) * 3600
+}
+
+#[unconfined]
+fn main() {
+    println!("{}", seconds_in(2, 3));
+}

@@ -1,0 +1,13 @@
+/// Subtracts `fee` from `amount` without underflowing.
+#[total]
+fn subtract_fee(amount: u32, fee: u32) -> u32
+    requires { fee ≤ amount }
+    ensures { result ≡ amount - fee }
+{
+    amount - fee
+}
+
+#[unconfined]
+fn main() {
+    println!("{}", subtract_fee(1000, 250));
+}

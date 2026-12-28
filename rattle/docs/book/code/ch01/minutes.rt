@@ -1,0 +1,15 @@
+/// The number of minutes elapsed since midnight.
+#[total]
+fn minutes_since_midnight(hours: u32, minutes: u32) -> u32
+    requires { hours < 24 }
+    requires { minutes < 60 }
+    ensures { result ≡ hours * 60 + minutes }
+{
+    hours * 60 + minutes
+}
+
+#[unconfined]
+fn main() {
+    println!("{}", minutes_since_midnight(9, 30));
+    println!("{}", minutes_since_midnight(23, 59));
+}

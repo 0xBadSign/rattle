@@ -1,0 +1,24 @@
+/// Adds `step` repeatedly starting from `0` until reaching at least `target`.
+#[total]
+fn next_step_at_least(target: u32, step: u32) -> u32
+    requires { 0 < step }
+    requires { target ≤ 1_000_000 }
+    requires { step ≤ 1_000_000 }
+    ensures lower { target ≤ result }
+    ensures upper { result < target + step }
+{
+    let mut current = 0;
+    loop {
+        if current >= target {
+            break;
+        }
+        current += step;
+    }
+    current
+}
+
+#[unconfined]
+fn main() {
+    println!("{}", next_step_at_least(17, 5));
+    println!("{}", next_step_at_least(0, 5));
+}

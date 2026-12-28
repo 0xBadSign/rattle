@@ -1,0 +1,14 @@
+/// Whether a temperature in Celsius is at or below freezing.
+#[total]
+fn is_freezing(celsius: i32) -> bool
+    ensures cold { celsius ≤ℤ pos 0 → result ≡ true }
+    ensures warm { pos 0 <ℤ celsius → result ≡ false }
+{
+    celsius <= 0
+}
+
+#[unconfined]
+fn main() {
+    println!("{}", is_freezing(-3));
+    println!("{}", is_freezing(12));
+}
