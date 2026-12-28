@@ -73,6 +73,10 @@ files:
   - {"path": "rattle/compiler/antt/proofs/Answers/Send.antt", "change": "edited", "why": "The loop that sends them (#106)"}
   - {"path": "rattle/compiler/proving/prover/src/generated/answers.rt", "change": "edited", "why": "Name what antt may unfold to find values at which a goal fails, and call a function's result `result` there (#106)"}
   - {"path": "rattle/tests/prover/BUILD.bazel", "change": "edited", "why": "The test `values` (#106)"}
+  - {"path": "rattle/tests/dialect/messages/BUILD.bazel", "change": "edited", "why": "The `.o3` and `.baseline` of messages are twins of it (#456)"}
+  - {"path": "rattle/tests/programs/reports/BUILD.bazel", "change": "edited", "why": "The `.o3` and `.baseline` of reports are twins of it (#456)"}
+  - {"path": "rattle/tests/rules/BUILD.bazel", "change": "edited", "why": "Twin and prove test targets for the twins rules (#456)"}
+  - {"path": "rattle/tests/rules/defs.bzl", "change": "edited", "why": "The `twin_test` rule definition (#456)"}
   - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "Say where the values of a refused goal come from and how they read (#106)"}
   - {"path": "antt/crates/antt-text/src/show.rs", "change": "edited", "why": "Tell which projection's label a display leaves out (#106)"}
   - {"path": "antt/crates/antt-elab/src/session/standing.rs", "change": "edited", "why": "A run that keeps no file leaves the record of what was judged as it is, so that a look for values changes nothing in the cache (#106)"}
