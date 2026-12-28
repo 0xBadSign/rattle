@@ -626,9 +626,12 @@ def _crate_ok(crate, name):
     own_crate = name.replace("-", "_")
     if crate != own_crate and (crate in _WINDOWS_DEVICES or crate in _CORE_STDCRATES):
         return False
-    front, sep, tail = crate.partition("___")
-    if sep and (front != own_crate or not tail or tail.startswith("_") or tail.endswith("_") or "__" in tail):
-        return False
+    if "___" in crate and crate != own_crate:
+        if not crate.startswith(own_crate + "___"):
+            return False
+        tail = crate[len(own_crate) + 3:]
+        if not tail or tail.startswith("_") or tail.endswith("_") or "__" in tail:
+            return False
     return True
 
 
