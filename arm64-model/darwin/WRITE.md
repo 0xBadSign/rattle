@@ -19,7 +19,12 @@ The theorem uses the [write contract](CLAIM.md) for a returning call. It assumes
 
 `LoadedStage` assumes the extracted bytes are present in both instruction and data memory, with clearance below the stack. Library-private memory must exclude the saved pair, the translation table and the accessor slot. The proof derives the preservation it needs across the write. The two branch destinations are slot contents. Identifying them with the right library functions depends on X27 and dynamic linking.
 
-The second call has a separate assumption, `ErrorReturn`. It must return the pointer to the four-byte errno cell, preserve its value, preserve SP, code, the frame and the translation table, and resume at the saved link address. The cell must fit without address wrap. The table specifies a byte translation. Its agreement with every Linux error convention is a separate question.
+The second call has a separate assumption, `ErrorReturn`. It must return the pointer to the four-byte errno cell, preserve its value, preserve SP, code and the frame, and resume at the saved link address. The caller theorem separately requires that the accessor preserve the translation table. The cell must fit without address wrap. The table specifies a byte translation. Its agreement with every Linux error convention is a separate question.
+
+The stage-a fixture uses `Shape.compact`, with the restore pair at offset
+212. The separate [file-sum build](https://github.com/rattle-foundation/rattle/pull/858#issuecomment-8140112243)
+uses `Shape.wide` at its two write sites, with the restore pair at offset
+332. Only the compact layout is covered by `stage_write`.
 
 ## Reproducing the fixture
 
