@@ -6,6 +6,7 @@ import Darwin.Rows
 import Darwin.Call
 import Darwin.Checks
 import Darwin.Read
+import Darwin.Write.Wide
 import Darwin.Exit
 import Darwin.Startup
 import Darwin.FileSum
