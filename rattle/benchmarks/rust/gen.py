@@ -64,3 +64,25 @@ r = random.Random(9)
 with open(os.path.join(out, "par_sort.in"), "wb") as f:
     for _ in range(S(4_000_000)):
         f.write(struct.pack("<Q", 1_700_000_000_000 + r.randrange(86_400_000)))
+
+r = random.Random(10)
+with open(os.path.join(out, "json_query.in"), "wb") as f:
+    for i in range(S(120_000)):
+        items = []
+        for j in range(4):
+            size = f'"bytes":{r.randrange(1 << 32)}'
+            state = '"state":"complete"' if r.randrange(3) else '"state":"pending"'
+            items.append("{" + (size + "," + state if j % 2 else state + "," + size) + "}")
+        reply = '{"label":"batch \\"%d\\"","data":{"downloads":[%s]}}\n' % (i, ",".join(items))
+        f.write(reply.encode("ascii"))
+
+r = random.Random(11)
+with open(os.path.join(out, "http_headers.in"), "wb") as f:
+    for i in range(S(400_000)):
+        method = r.choice(["GET", "HEAD", "OPTIONS"])
+        host = r.choice(["api", "static", "www", "shop"]) + ".example"
+        field = "Host: " + host if i % 2 else "hOsT:\t" + host.upper() + " "
+        headers = [field, "Accept: */*", "User-Agent: client/1"]
+        r.shuffle(headers)
+        request = f"{method} /items/{i} HTTP/1.1\r\n" + "\r\n".join(headers) + "\r\n\r\n"
+        f.write(request.encode("ascii"))
