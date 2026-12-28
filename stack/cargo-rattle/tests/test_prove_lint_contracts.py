@@ -123,15 +123,39 @@ class TestWarningsWarn(ContractLintBase):
         pkg = self.library()
         original = self.exec.__call__
 
+        error = "error: `f` has goals that its tactic doesn't prove"
+
         def fail_with_note(command, cwd, env, what):
             if command[1] == "theorem" and "--lint-contracts" in command:
-                return 1, "", "error: `f` has goals that its tactic doesn't prove\n" + self.NOTHING_NOTE
+                return 1, "", (error + "\n\n") * 2 + "found 2 errors\n" + self.NOTHING_NOTE
             return original(command, cwd, env, what)
 
         self.patch_exec(fail_with_note)
         status, _, err = self.prove(pkg)
-        self.assertNotEqual(status, 0)
+        self.assertEqual(status, 101, err)
+        self.assertEqual(err.count(error), 1, err)
+        self.assertIn("found 1 error\n", err)
         self.assertNotIn("found nothing to warn of", err)
+
+    def test_refused_json_keeps_one_error_when_the_lint_note_follows_it(self):
+        pkg = self.library()
+        original = self.exec.__call__
+
+        error = "error: `f` has goals that its tactic doesn't prove"
+
+        def fail_with_note(command, cwd, env, what):
+            if command[1] == "theorem" and "--lint-contracts" in command:
+                return 1, "", (error + "\n\n") * 2 + self.NOTHING_NOTE
+            return original(command, cwd, env, what)
+
+        self.patch_exec(fail_with_note)
+        status, out, err = self.prove(pkg, "--message-format", "json")
+        self.assertEqual(status, 101, err)
+        self.assertNotIn("found nothing to warn of", out + err)
+        self.assertEqual([line["reason"] for line in self.json_lines(out)], ["error", "prove-finished"])
+        finished = self.finished_line(out)
+        self.assertEqual(finished["verdict"], "refused")
+        self.assertEqual(finished["errors"], 1)
 
     def test_warn_with_proved_notes_unlinted_own_library(self):
         kept = self.work / "kept"
