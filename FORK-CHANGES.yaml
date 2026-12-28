@@ -918,7 +918,7 @@ files:
   - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "Declare the modules `host`, `paths` and `windows_link`, which spell a source root for a Windows program (#291) and link one (#291); it lists `x86_64-windows` beside `x86_64-linux` (#291); declare the module `queries`, which answers `--print` (#1151); declare the module `explanations`, for `--explain` (#1151)"}
   - {"path": "rattle/compiler/cli/specs/Allows.antt", "change": "edited", "why": "`queries` reads the compiler's own path, for `--print compiler-path` (#1151)"}
   - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "`print_usage` is now `print`, which also prints the answers to `--print` (#1151)"}
-  - {"path": "rattle/tests/unproved/refusals.sh", "change": "edited", "why": "Test the answers to `--print` and what it refuses (#1151)"}
+  - {"path": "rattle/tests/unproved/refusals.sh", "change": "edited", "why": "Test the answers to `--print` and what it refuses (#1151); check the status and advice when the compiler cannot start its first thread (#517)"}
   - {"path": "rattle/compiler/borrowck/tests/annotations.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
   - {"path": "rattle/compiler/borrowck/tests/binders.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
   - {"path": "rattle/compiler/borrowck/tests/blocks.stderr", "change": "edited", "why": "A borrow error is printed with its code, as `error[CODE]` (#1151)"}
@@ -1589,7 +1589,7 @@ files:
   - {"path": "rattle/library/third_party/rust/std/src/collections/binary_heap.rt", "change": "edited", "why": "Each collection's own `extend` says what it adds (#17)"}
   - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The step `contract-list`, which writes the signature and the contract of each function as JSON (#198)"}
   - {"path": "rattle/compiler/cli/src/render.rt", "change": "edited", "why": "`attributes_len` is public, for the `contract-list` step (#198); An error shows the file's name with no control character, and neither it nor the source line turns the direction"}
-  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "Run the `contract-list` step (#198)"}
+  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "Run the `contract-list` step (#198); tell the user which limits to check if the compiler cannot start its first thread (#517)"}
   - {"path": "rattle/compiler/cli/rattle/BUILD.bazel", "change": "edited", "why": "The `contract-list` step reads what a `$name` stands for in a contract that a macro wrote, so the program depends on `expansion` (#198)"}
   - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "What `contract_list::run` and `contract_list::resolved` may do (#198)"}
   - {"path": "rattle/compiler/driver/src/inspect.rt", "change": "edited", "why": "`Session::definitions`, for the `contract-list` step to ask what other crates can reach (#198)"}
