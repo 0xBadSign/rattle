@@ -22,6 +22,16 @@ def main (args : List String) : IO Unit := do
     unless stdout rest u do throw (IO.userError "remainder")
     unless (retry rest u).isSome == ordinary do throw (IO.userError "unexpected ordinary replay")
     let result := checkedRetry rest u
+    if checked then
+      let some a := seekBoundary (fun v => callAt v errnoTarget) 10 (failed u)
+        | throw (IO.userError "errno call")
+      let w := reply a cell
+      unless Darwin.Write.Wide.checkReturn w 4 do throw (IO.userError "intact return")
+      -- Remove a zero byte so ordinary zero-filled reads cannot detect its absence.
+      for addr in [w.sp.toNat + 15, (w.regs 0).toNat + 3] do
+        unless w.mem addr == some 0 do throw (IO.userError "expected a present zero")
+        let hole := { w with mem := fun i => if i == addr then none else w.mem i }
+        if Darwin.Write.Wide.checkReturn hole 4 then throw (IO.userError "missing byte accepted")
     unless result.isSome == checked do throw (IO.userError "unexpected checked replay")
     if let some z := result then
       unless (observedDynamic [1,2] z).isSome do throw (IO.userError "finish")
