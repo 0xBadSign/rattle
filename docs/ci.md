@@ -1,7 +1,7 @@
 # How CI works
 
-CI answers two questions: is something wrong (in about five minutes), and is it safe to merge (once, in the
-merge queue, for a whole group of changes). Everything is written down in files you can run yourself.
+CI answers two questions: is something wrong (in about five minutes), and is it safe to merge (on the pull
+request today; once the [merge queue](#the-merge-queue) is on, for a whole group of changes). Everything is written down in files you can run yourself.
 
 ## On your machine
 
@@ -20,7 +20,7 @@ When a run fails, its summary page lists each failed step with the one command t
 | 1 | formatting, clippy for the affected crates, repository checks (names, links, Windows paths, secrets, project documents), workflow lint (actionlint, zizmor, `tools/ci/workflow_rules.py`), unit tests of the scripts, the tests of the affected stack crates and of the quick antt crates | about 5 minutes |
 | 2 | only after stage 1 passed, only for the paths concerned: the remaining antt tests in shards of equal measured time, the release build and `antt check lib` (with the proofs in `stack/postgres/src/framing` and `rattle/benchmarks/everyday/spec-checks`, so a change to that crate or that folder selects them too), the planted bugs (`stack/controls.py`) of the stack crates the change reaches, the x86 runner tests | 5 to 15 minutes |
 | 2, Rattle | only once a compiler is pinned (below), only for the Bazel packages and Lean models the change reaches: `rattle-select` asks Bazel which tests and proofs the change reaches, `rattle-tests` runs the tests in shards of even time, `rattle-proofs` the compiler's own proofs after them, `rattle-compiler` builds the compiler from the change when the change is to the compiler, `lean` builds each model whose folder changed | 5 to 120 minutes (estimates) |
-| `ci-ok` | the one required check. Green only if every job the plan required succeeded. A required job that was skipped or cancelled fails it | seconds |
+| `ci-ok` | one of the required checks, the one that sums up `ci.yml`. Green only if every job the plan required succeeded. A required job that was skipped or cancelled fails it | seconds |
 | `description` | the pull request text: `## Soundness` for the trusted base, the model declaration, no key or token in a commit | seconds |
 
 A draft pull request runs stage 1 only. Marking it ready starts stage 2.
@@ -47,6 +47,9 @@ Stage 1 answers in about 9 minutes with a cold cache (a warm one is not measured
 Only a run on `main` can save a cache that other runs read, so `.github/workflows/cache.yml` builds AnTT on every push to `main` (and weekly, because GitHub drops a cache that nothing has read for 7 days) and saves it under the keys that `ci.yml` restores: `antt-release`, `antt-test` and `antt-check`. A push to `main` is never cancelled by a later one; the later run waits, and of several waiting runs only the newest starts. `ci.yml` only restores: its `save-if` is true on `main` only, and it does not run there, so a pull request, a fork's too, writes no cache that `main` or another pull request could read. Until the first run of `cache.yml` has finished on `main`, every run builds AnTT from nothing (about 16 minutes for the release build alone). The caches of the three keys share the 10 GB of the repository with the caches of other workflows; GitHub removes the least recently used first, and `Swatinem/rust-cache` keeps only what it can reuse (no sources of the workspace itself). The size of each cache is not measured yet; the log of `cache.yml` shows it after the first run.
 
 ## The merge queue
+
+**Not switched on yet.** GitHub has no merge queue for `main` today, so what this page says the queue runs, the
+landing gate among it, does not run by itself ([#23](https://github.com/rattle-foundation/rattle/issues/23)). This is the plan the workflows are written for.
 
 A pull request that passed is put in the merge queue. The queue builds it merged into the newest `main`, together
 with the changes queued before it, and runs stage 1 again, the long landing gate (`devloop.sh --landing`, about an
@@ -511,7 +514,7 @@ without a change here. Each job prints `rustc --version` first, so the log says 
 
 ## Who approves
 
-The ruleset asks for a pull request, the required checks (`ci-ok`, `description`, `contracts`), no deletion, no force push and the merge queue. It does not say who approves: that is in GOVERNANCE.md, and the approval settings of the ruleset are off. Enforcing it for the trusted paths is the open step: a small change of its own after the governance change, because `CODEOWNERS` has to lose its `*` line first; then `require_code_owner_review` can be turned on in `rulesets/main.json`.
+`.github/rulesets/main.json` asks for a pull request, the required checks (`ci-ok`, `description`, `contracts`), no deletion, no force push and the merge queue; GitHub's own ruleset has no merge queue today. It does not say who approves: that is in GOVERNANCE.md, and the approval settings of the ruleset are off. Enforcing it for the trusted paths is the open step: a small change of its own after the governance change, because `CODEOWNERS` has to lose its `*` line first; then `require_code_owner_review` can be turned on in `rulesets/main.json`.
 
 ## Settings on GitHub
 
@@ -532,7 +535,7 @@ Three checks, by name: `ci-ok`, `description` and `contracts` (`.github/rulesets
 (`devloop.sh --landing`) is a job of the merge queue only and `ci-ok` is red for a merge group in which `landing` did not
 succeed (`tools/ci/plan.py` lists it as required for `merge_group`). The compiler's proofs (`rattle-compiler`, `rattle-tests`,
 `rattle-proofs`) and the Lean models are required by `ci-ok` as well, once a compiler is pinned: no further name has to be
-listed. Without the merge queue, `ci-ok` on a pull request is all that stands between a change and `main`. The file is what the ruleset should be: the ruleset on GitHub is set by an administrator, and a change to the file takes effect when it is applied there (on 25 December 2026 GitHub's ruleset had no merge queue and asked for `ci-ok` and `description` only).
+listed. Without the merge queue, `ci-ok` on a pull request is all that stands between a change and `main`. The file is what the ruleset should be: the ruleset on GitHub is set by an administrator, and a change to the file takes effect when it is applied there (on 26 December 2026 GitHub's ruleset required the three checks and had no merge queue).
 
 ## Nights on free runners
 

@@ -5,7 +5,7 @@ Scripts for working on this repository: checks to run before a pull request, git
 | File | What it does |
 |---|---|
 | [`check.py`](check.py) | Runs on your machine the repository checks that CI runs: links, names, notes, the scripts' own tests. Start here: `python3 tools/check.py`. It needs Python 3.9 or newer, and it says which steps it could not run. |
-| [`hooks/`](hooks) | Optional git hooks. `bash tools/hooks/install.sh` copies them into your clone's `.git/hooks`. Do not point `core.hooksPath` at the folder: Git would then run the hooks of whatever branch you check out. |
+| [`hooks/`](hooks) | Optional git hooks. `bash tools/hooks/install.sh` copies them into your clone's `.git/hooks`. Do not point `core.hooksPath` at the folder: Git would then run the hooks of whatever branch you check out. A hook says what it did not run. The pre-push hook runs the planted bugs of the CI tools only with `RATTLE_HOOKS_TRUST=1`, because they run code of the tree: set it when you have read the change. CI runs them for every pull request that changes a workflow or `tools/ci/`. |
 | [`no-core-in-checkout.sh`](no-core-in-checkout.sh) | Fails if a large core dump lies in the checkout. The pre-commit hook calls it. |
 | [`bench/`](bench) | Measures builds and programs with `perf stat -e instructions:u` (one file per commit) and compares two commits against a limit. |
 | [`bisect/`](bisect) | Finds the optimizer's pass, and the function, that broke a program built with `-O3`. |

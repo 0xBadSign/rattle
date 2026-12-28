@@ -64,6 +64,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if body is None:
             self.send_error(404)
             return
+        if isinstance(body, str) and body.startswith("->"):
+            self.send_response(302)
+            self.send_header("Location", body[2:])
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -419,6 +425,26 @@ class DockerTests(unittest.TestCase):
         flags = " ".join(crater.SAFE)
         for needle in ("--network none", "--cap-drop ALL", "no-new-privileges"):
             self.assertIn(needle, flags)
+
+
+class Redirects(unittest.TestCase):
+    setUp, tearDown = FetchTests.setUp, FetchTests.tearDown
+    """An address that an answer sends on to obeys the same rule as the one that was asked."""
+
+    def redirected(self, to):
+        Handler.files["/idx/a/good-0.2.0.zip"] = "->" + to
+        return {e["name"]: e for e in crater.fetch(self.base, self.out, crater.Client(pause=0, tries=1), log=lambda m: None)}["good"]
+
+    def test_a_redirect_to_another_host_is_not_followed(self):
+        Handler.files["/idx/a/moved.zip"] = b"archive of good"
+        entry = self.redirected("http://localhost:%d/idx/a/moved.zip" % self.server.server_port)
+        self.assertIn("redirected to an address that is not allowed", entry.get("error", ""))
+        self.assertFalse([p for p, _ in Handler.seen if p.endswith("moved.zip")])
+        self.assertFalse((self.out / "archives" / "good-0.2.0.zip").exists())
+
+    def test_a_redirect_on_the_index_host_is_followed(self):
+        Handler.files["/idx/a/moved.zip"] = b"archive of good"
+        self.assertNotIn("error", self.redirected("http://127.0.0.1:%d/idx/a/moved.zip" % self.server.server_port))
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ A handler gets a `Call`: the parsed `request`, the route's decoded `params`, the
 | Handler panics | 500, and the server keeps serving (built with rustc; a program built with Rattle aborts on a panic) |
 | Handler built with `fallible` returns `Err(Failure)` | 500, the connection stays open, and the server keeps serving, under rustc and under Rattle |
 | More than 256 connections open that are not switched (see "Switching protocols") | 503 straight away |
-| The system has no file descriptor, memory or thread for one more connection | `accept` is tried again after a short wait, and a connection that gets no thread is answered 503; the server keeps serving. Only `ACCEPT_FAILURES` (600) failed accepts in a row, about a minute, end `serve`, with the last error |
+| The system has no file descriptor, memory or thread for one more connection | `accept` is tried again after a short wait, for as long as the shortage lasts, and a connection that gets no thread is answered 503; the server keeps serving, and a client that waits for a descriptor is served when a connection has closed. Only `ACCEPT_FAILURES` (600) failed accepts in a row for any other reason, about a minute, end `serve`, with the last error |
 | Client that takes over 10 s to send one request (from its first byte), or to take one response (the waiting counts over the whole answer, however many pieces it has), however slowly it keeps going; or idle for 10 s between requests; or one that begins requests and completes none for 20 s | Connection closed. A head that comes in small pieces is searched once, not again from its start for each piece |
 | `Expect: 100-continue` (HTTP/1.1) with a body | `100 Continue` before the body is read, unless the request gets its final answer at once (413, 404, 405) or some of the body has come already (RFC 9110 section 10.1.1) |
 | `HEAD` | No body. A `GET` route also takes `HEAD` and lists it in `Allow`. For a separate `HEAD` handler, register it before `GET`: the first matching route wins |
@@ -48,7 +48,7 @@ The same port speaks HTTP/2 with prior knowledge ([RFC 9113 section 3.3](https:/
 | Malformed request (RFC 9113 sections 8.2, 8.3) | `RST_STREAM` `PROTOCOL_ERROR`, the handler never runs. Malformed is: an upper-case name, a connection-specific field, `te` other than `trailers`, a pseudo-field late, twice or unknown, a missing `:method`, `:scheme` or `:path`, a `:path` that is not an absolute path, a NUL, CR or LF in a value or a blank at its ends, a bad `:authority`, a `host` that differs from it, a wrong `content-length` |
 | `CONNECT` / more than 100 fields / body over 1 MiB | 501 / 431 / 413 (a body over the limit also gets `RST_STREAM` `NO_ERROR` after the answer, section 8.1, so the client stops sending) |
 | Streamed body that fails or is not as long as promised | `RST_STREAM` `INTERNAL_ERROR`, never `END_STREAM`: the client sees a cut body, never a wrong one that looks whole |
-| `101` | 501: there is no upgrade in HTTP/2, and a WebSocket over it (RFC 8441) is not built |
+| `101`, or another status under 200 | 501: an interim answer can't be the last one, there is no upgrade in HTTP/2, and a WebSocket over it (RFC 8441) is not built |
 | Handler panics | 500 on that stream; the connection goes on |
 | Protocol error by the client | `GOAWAY` and the connection ends. Requests that had arrived but were not answered yet are dropped, so the stream named in `last_stream` may not have been answered |
 | Stop | `GOAWAY` `NO_ERROR` once the request in hand is answered; the deadline cuts what is left |
@@ -80,7 +80,7 @@ server.serve_async(router, AsyncConfig { loops: 2, workers: 8, ..AsyncConfig::de
 | Everything above in the first tables | The same, in the same order: a request gets the same bytes in both modes (the tests ask the thread mode and this one for each request and compare), and the limits, timeouts (`AsyncConfig::timeout`, `TIMEOUT` by default), `100 Continue`, keep-alive, `Connection: close` and the 100 requests of a connection are the ones of `serve` |
 | A `101` | The head is written and the socket is given to `then` on a thread of its own, since it runs blocking code for as long as it likes. Such threads are counted in `async_threads` and bounded by `MAX_UPGRADED`, like the connections |
 | A stop | As for `serve`, except that a connection that waits for a request is closed at once, not within `IDLE_TICK`: its task is woken, so nothing looks at a flag every 50 ms |
-| `accept` fails | As for `serve`: tried again after a short wait, and only `ACCEPT_FAILURES` in a row end it. There is no thread to start for a connection, so that case does not occur |
+| `accept` fails | As for `serve`: tried again after a short wait; a lack of room never ends the server, and only `ACCEPT_FAILURES` failures in a row for another reason do. There is no thread to start for a connection, so that case does not occur |
 | HTTP/2 | Not served (`serve` speaks it, see "HTTP/2" above): the 24-byte preface of HTTP/2 with prior knowledge is not an HTTP/1.1 request, so it gets `400` and the connection is closed, and no handler runs. Use `serve` for HTTP/2 |
 | A transport that is not `Plain` | Not served: it sets a connection up with blocking calls. Use `serve` until there is a TLS that can wait without a thread |
 
