@@ -113,6 +113,9 @@ class Base(unittest.TestCase):
         system = mock.patch.object(cargo_rattle, "IS_WINDOWS", self.windows)
         system.start()
         self.addCleanup(system.stop)
+        disk = mock.patch.object(cargo_rattle, "_ignores_case", lambda folder: False)
+        disk.start()
+        self.addCleanup(disk.stop)
         self._tmp = tempfile.TemporaryDirectory(prefix="cargo-rattle-build-")
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name).resolve()
@@ -141,8 +144,8 @@ class Base(unittest.TestCase):
             return run_cargo_rattle(*argv)
 
     def clean(self, folder, *argv):
-        """`clean` as the system that this really is. The tests pretend to be Linux (see `windows`), but the lock that `prove`
-        keeps is a POSIX file, which Windows has not: `clean` takes the Linux road only on Linux."""
+        """`clean` as the system that this really is. The tests pretend to be Linux (see `windows`), but Windows removes no
+        file that is open, and `clean` holds the locks of `prove` open while it removes the folder everywhere else."""
         with mock.patch.object(cargo_rattle, "IS_WINDOWS", os.name == "nt"):
             return self.run_in(folder, "clean", *argv)
 
