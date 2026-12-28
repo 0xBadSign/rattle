@@ -379,6 +379,53 @@ class Steps(ProveBase):
         self.assertTrue((pkg / "target" / "prove" / "bin" / "app").is_file())
 
 
+class LongCommands(unittest.TestCase):
+    """Windows starts no command line of 32,767 characters, so such a step gets its words from a file."""
+
+    def started(self, words, windows=True):
+        """What stands for the command [`rattle.exe`, *WORDS], and the bytes of its file of words."""
+        with mock.patch.object(cargo_rattle, "IS_WINDOWS", windows):
+            with cargo_rattle._startable(["rattle.exe"] + words, "proof of `app`") as command:
+                if command[1:] == words:
+                    return None
+                self.assertEqual(command[0], "rattle.exe")
+                self.assertEqual(len(command), 2)
+                self.assertTrue(command[1].startswith("@"), command[1])
+                file = Path(command[1][1:])
+                text = file.read_bytes()
+        self.assertFalse(file.exists())
+        return text
+
+    def test_only_a_command_that_is_too_long_gets_a_file(self):
+        longest = 32766 - len("rattle.exe ")
+        self.assertIsNone(self.started(["a" * longest]))
+        self.assertEqual(self.started(["a" * (longest + 1)]), b"a" * (longest + 1) + b"\n")
+        self.assertIsNone(self.started(["a" * 100000], windows=False))
+
+    def test_a_character_outside_the_first_plane_counts_twice(self):
+        self.assertIsNone(self.started(["\U0001f600" * 16000]))
+        self.assertIsNotNone(self.started(["\U0001f600" * 16384]))
+
+    def test_each_word_is_a_line_as_it_is(self):
+        words = ["theorem", "--antt", "a b=c d.antt", "@x", '"', "\u00e4", "b" * 40000]
+        self.assertEqual(self.started(words), "".join(w + "\n" for w in words).encode("utf-8"))
+
+    def test_a_word_that_is_no_line_is_refused(self):
+        for word in ("", "a\nb", "a\rb", "a\0b", "a\udc80"):
+            with self.subTest(word=word), self.assertRaises(SystemExit) as stop:
+                self.started([word, "b" * 40000])
+            self.assertIn("cannot stand in a file of words", str(stop.exception.code))
+
+    def test_a_compiler_that_knows_no_file_of_words_is_named(self):
+        long = ["rattle.exe", "b" * 40000]
+        with mock.patch.object(cargo_rattle, "IS_WINDOWS", True), \
+                mock.patch.object(cargo_rattle, "_prove_wait", lambda *_: (1, "", "usage: rattle STEP\n")):
+            with self.assertRaises(SystemExit) as stop:
+                cargo_rattle._prove_exec(long, ".", {}, "proof of `std`")
+            self.assertIn("needs a newer compiler package", str(stop.exception.code))
+            self.assertEqual(cargo_rattle._prove_exec(long[:1] + ["a"], ".", {}, "x")[0], 1)
+
+
 class ConstantsOfDependencies(ProveBase):
     """A constant of a type that a crate below describes (`str`, `Option`) needs the codegen interface of
     that crate in every step that runs the crate's constants: the contracts and the theorems, as in the
