@@ -106,3 +106,15 @@ with open(os.path.join(out, "formula.in"), "wb") as f:
 r = random.Random(14)
 with open(os.path.join(out, "huffman.in"), "wb") as f:
     f.write(bytes(r.choices(range(16), weights=[256 // (i + 1) for i in range(16)], k=S(2_000_000))))
+
+r = random.Random(15)
+with open(os.path.join(out, "delta_rle.in"), "wb") as f:
+    remaining = S(3_000_000)
+    reading = 100_000
+    while remaining:
+        step = r.randrange(8)
+        length = min(remaining, r.choice([1, 2, 5, 20, 60, 360]))
+        for _ in range(length):
+            reading += step
+            f.write(struct.pack("<I", reading))
+        remaining -= length

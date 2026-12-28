@@ -61,6 +61,8 @@ class Inputs(unittest.TestCase):
             self.assertEqual(len(samples), 20)
             self.assertLess(max(samples), 16)
             self.assertGreater(len(set(samples)), 1)
+            meters = struct.unpack("<30I", (Path(tmp) / "delta_rle.in").read_bytes())
+            self.assertTrue(all(0 <= b - a < 8 for a, b in zip(meters, meters[1:])))
 
 
 class Pinning(unittest.TestCase):
