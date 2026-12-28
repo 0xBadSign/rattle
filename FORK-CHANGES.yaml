@@ -662,6 +662,7 @@ files:
   - {"path": "rattle/compiler/proving/proof-terms/src/callees/statics.rt", "change": "edited", "why": "Say how long a text or a table may be, and to split it (#453)"}
   - {"path": "rattle/compiler/proving/proof-terms/tests/unsupported/data/src/statics.rt", "change": "edited", "why": "Test the new limit for bytes, and the old one with `u16` (#453)"}
   - {"path": "rattle/tests/prover/imports/statics.sh", "change": "edited", "why": "Use a table of `u16`, since one of bytes may now be longer (#453)"}
+  - {"path": "rattle/compiler/proving/proof-terms/src/callees/statics/values.rt", "change": "edited", "why": "Read a long string in a static from the MIR in place of writing it out, and say how much a value with an invariant may hold (#930)"}
   - {"path": "rattle/compiler/backend/codegen/common/graph/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/codegen/optimizing/passes/columns/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/codegen/quick/ir/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
