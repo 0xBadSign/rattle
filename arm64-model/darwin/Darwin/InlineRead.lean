@@ -116,4 +116,73 @@ theorem sum_request_sound {s t : State} {w : Word} (h : sumRequest s w = some t)
   simp [atReadRequest] at ready
   exact pair_return _ w ready.1.2 (read_ready s ready.1.2 ready.2)
 
+/-- The load executed and put this particular byte in its destination register. -/
+def LoadedByte (buf addr : Nat) (s q : State) (value : BitVec 8) : Prop :=
+  ∃ p size rt rn imm, (∃ k < 1024, run k s = some p) ∧ step p = some q ∧
+    (p.code p.pc.toNat >>= decode) = some (.ldrPart size rt rn imm) ∧
+    size.val = 0 ∧ rt.val ≠ 31 ∧ (dataAddress p rn (BitVec.ofNat 64 imm)).toNat = addr ∧
+    p.mem addr = some value ∧ q.regs rt = value.zeroExtend 64 ∧
+    ∀ i < 2, p.mem (buf+i) = s.mem (buf+i) ∧ q.mem (buf+i) = s.mem (buf+i)
+
+theorem loaded_byte {buf i : Nat} {s q r : State} (hit : Load buf (buf+i) s q)
+    (idx : i < 2) (same : q.mem (buf+i) = r.mem (buf+i))
+    {x : Word} (pos : x.toNat = buf+i) :
+    LoadedByte buf (buf+i) s q (A64.readByte r x) := by
+  obtain ⟨p,steps,load,⟨sz,rt,rn,imm,v,op,size,dst,addr,mem,reg⟩,keep⟩ := hit
+  have eq := (keep i idx).1.trans ((keep i idx).2.symm.trans same)
+  have read : A64.readByte r x = v := by simp [A64.readByte,pos,←eq,mem]
+  rw [read]
+  exact ⟨p,sz,rt,rn,imm,steps,load,op,size,dst,addr,mem,reg,keep⟩
+
+/-- Instantiate both load witnesses from one successful two-byte read. -/
+theorem reply_loads {s r u : State} {lo hi : BitVec 8}
+    (pre : ReadRequires privateCell 4096 s cell) (cap : s.regs 2 = 8)
+    (post : ReadReturn privateCell 4096 107 s r cell (.ok 2 [[lo,hi]]))
+    (path : Moves (s.regs 1).toNat r u) :
+    let buf := (s.regs 1).toNat
+    ∃ e c a, (∃ k < 1024, run k r = some e) ∧ atEOF buf e = true ∧
+      (∃ k < 1024, run k (reply e 0) = some c) ∧ atClose c = true ∧
+      LoadedByte buf buf (reply c 0) a lo ∧ LoadedByte buf (buf+1) a u hi := by
+  obtain ⟨e,c,a,ke,he,kc,hc,one,two,keep⟩ := path
+  -- Carry the first byte back across the second load.
+  have first : a.mem (s.regs 1).toNat = r.mem (s.regs 1).toNat := by
+    obtain ⟨_, _, _, _, k⟩ := two
+    exact (k 0 (by decide)).2.symm.trans (keep 0 (by decide))
+  have bytes := (read_bytes pre post).2
+  have fits := pre.fits
+  rw [cap] at fits
+  have addr (i : Nat) (h : i < 2) :
+      (s.regs 1 + BitVec.ofNat 64 i).toNat = (s.regs 1).toNat + i := by
+    rw [BitVec.toNat_add,BitVec.toNat_ofNat,Nat.mod_eq_of_lt (show i < 2^64 by omega)]
+    apply Nat.mod_eq_of_lt
+    change (s.regs 1).toNat + 8 ≤ 2^64 at fits
+    omega
+  refine ⟨e,c,a,ke,he,kc,hc,?_,?_⟩
+  · have w := loaded_byte (i := 0) one (by decide) first (addr 0 (by decide))
+    rw [bytes 0 (by simp)] at w
+    exact w
+  · have w := loaded_byte (i := 1) two (by decide) (keep 1 (by decide)) (addr 1 (by decide))
+    rw [bytes 1 (by simp)] at w
+    exact w
+
+/-- The two destination writes hold the two bytes of this same successful read.
+    The requested decimal line is checked separately, without a dataflow claim. -/
+theorem sum_loads {s t : State} {w : Word} (ok : sumRequest s w = some t) :
+    let buf := (s.regs 1).toNat
+    let lo := w.extractLsb' 0 8
+    let hi := w.extractLsb' 8 8
+    atReadRequest s = true ∧
+    ReadReturn privateCell 4096 107 s (pair s w) cell (.ok 2 [[lo,hi]]) ∧
+    (∃ e c a u, (∃ k < 1024, run k (pair s w) = some e) ∧ atEOF buf e = true ∧
+      (∃ k < 1024, run k (reply e 0) = some c) ∧ atClose c = true ∧
+      LoadedByte buf buf (reply c 0) a lo ∧ LoadedByte buf (buf+1) a u hi ∧
+      (∃ k < 7136, run k u = some t) ∧ callAt t writeTarget = true) ∧
+    request t (lineBytes (sumOf w)) := by
+  obtain ⟨ready,post,⟨u,path,k,write⟩,line⟩ := sum_request_sound ok
+  refine ⟨ready,post,?_,line⟩
+  simp [atReadRequest] at ready
+  obtain ⟨e,c,a,pe,he,pc,hc,one,two⟩ :=
+    reply_loads (read_ready s ready.1.2 ready.2) ready.1.2 post path
+  exact ⟨e,c,a,u,pe,he,pc,hc,one,two,k,write⟩
+
 end Darwin.InlineRead
