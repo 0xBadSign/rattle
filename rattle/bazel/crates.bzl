@@ -266,9 +266,12 @@ def _package_impl(rctx):
             fail("%s has the name of a device of Windows" % what)
         if name in _STD_CRATES:
             fail("%s has the name of a crate in Rattle's standard library" % what)
-        front, separator, tail = name.partition("___")
-        if separator and (front != crate_prefix or not tail or tail.startswith("_") or tail.endswith("_") or "__" in tail):
-            fail("%s has to start with `%s` before `___`, followed by a crate name" % (what, crate_prefix))
+        if "___" in name and name != crate_prefix:
+            if not name.startswith(crate_prefix + "___"):
+                fail("%s has to start with `%s` before `___`, followed by a crate name" % (what, crate_prefix))
+            tail = name[len(crate_prefix) + 3:]
+            if not tail or tail.startswith("_") or tail.endswith("_") or "__" in tail:
+                fail("%s has to start with `%s` before `___`, followed by a crate name" % (what, crate_prefix))
         _check_keys(what, crate, ["path"], _SETTINGS.keys())
 
         for path, source in _sources(_crate_folder(what, package, crate["path"])).items():
