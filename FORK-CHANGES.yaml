@@ -2040,5 +2040,5 @@ files:
   - {"path": "rattle/library/std/src/lang/rust/borrow.rt", "change": "edited", "why": "A `Vec` is borrowed as a slice through its own methods, since `AsSlice` is for any allocator (#786)"}
   - {"path": "rattle/library/std/README.md", "change": "edited", "why": "`dbg!` prints its place now"}
   - {"path": "rattle/docs/THREAT_MODEL.md", "change": "edited", "why": "Explain which guarantees apply to Apple silicon on macOS (#459)"}
-  - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "`antt check`, `report` and `interface` go on with the project in which they looked a folder up, and do not read its file again"}
+  - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "`antt check`, `report` and `interface` check the project that they read when they looked a folder up, and do not read its file again after that"}
   - {"path": "antt/docs/soundness-record.md", "change": "edited", "why": "Row C126 is shut"}
