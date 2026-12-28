@@ -144,3 +144,11 @@ with open(os.path.join(out, "lru_cache.in"), "wb") as f:
         base = (i // 100_000) * 1024
         page = (base + r.randrange(2048)) % 65536 if r.randrange(5) else r.randrange(65536)
         f.write(struct.pack("<H", page))
+
+r = random.Random(20)
+n = max(2, S(80_000))
+with open(os.path.join(out, "routes.in"), "wb") as f:
+    f.write(f"{n}\n".encode("ascii"))
+    for i in range(n):
+        for step in [1, r.randrange(1, n), r.randrange(1, n), r.randrange(1, n)]:
+            f.write(f"{i} {(i + step) % n} {r.randrange(1, 61)}\n".encode("ascii"))

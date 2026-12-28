@@ -76,6 +76,11 @@ class Inputs(unittest.TestCase):
             pages = struct.unpack("<30H", (Path(tmp) / "lru_cache.in").read_bytes())
             self.assertTrue(any(p < 2048 for p in pages))
             self.assertTrue(any(p >= 2048 for p in pages))
+            roads = (Path(tmp) / "routes.in").read_text(encoding="ascii").splitlines()
+            self.assertEqual((roads[0], len(roads)), ("2", 9))
+            for road in roads[1:]:
+                a, b, cost = map(int, road.split())
+                self.assertTrue(a != b and 1 <= cost <= 60)
 
 
 class Pinning(unittest.TestCase):
