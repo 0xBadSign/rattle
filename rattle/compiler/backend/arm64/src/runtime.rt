@@ -1899,6 +1899,21 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             b.emit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);
         }
+        CallKind::Link => {
+            // Darwin's `link` follows a symbolic link in the first path, and Linux's links the symbolic link itself.
+            // Darwin's `linkat` does that too, without AT_SYMLINK_FOLLOW.
+            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit(mov_sp(FP, SP));
+            b.emit(mov_reg(X3, X1));
+            b.emit(mov_reg(X1, X0));
+            b.emit(movn(X0, 1, 0)); // -2 = Darwin AT_FDCWD
+            b.emit(movn(X2, 1, 0)); // -2 = Darwin AT_FDCWD
+            b.emit(movz(X4, 0, 0));
+            b.call_import(IMP_LINKAT);
+            check_int_error(&mut b);
+            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit(RET);
+        }
         CallKind::Linkat => {
             // AT_SYMLINK_FOLLOW is 0x400 on Linux and 0x40 on Darwin. Darwin has no AT_EMPTY_PATH (0x1000), and
             // an empty name answers ENOENT with it too.
