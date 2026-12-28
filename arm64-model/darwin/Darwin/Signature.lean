@@ -34,8 +34,8 @@ inductive Width where
   | long
   deriving DecidableEq, Repr
 
-/-- Parameter shapes read by `Darwin.Call` for the current row table (`write`).
-Additional cases (e.g., `outReceived` for `read`, `cString` for `openat`) are added alongside
+/-- Parameter shapes read by `Darwin.Call` for the current row table (`write` and `read`).
+Additional cases (e.g., `cString` for `openat`) are added alongside
 their rows. -/
 inductive Param where
   /-- A file descriptor passed in the low 32 bits of an argument register. -/
@@ -43,6 +43,8 @@ inductive Param where
   /-- Input buffer pointer whose length is in argument register `lenArg`; on success the return
   count is at most `min (argReg s lenArg) darwinIntMax`. -/
   | inCounted (lenArg : Nat)
+  /-- A single output buffer whose valid prefix has the returned byte count. -/
+  | outReceived (lenArg : Nat)
   /-- A 64-bit `size_t` / `long` argument. -/
   | long
   deriving DecidableEq, Repr
@@ -50,7 +52,7 @@ inductive Param where
 /-- One row of the macOS `libSystem.B.dylib` table. Every field here is read by `Darwin.Call`
 or row lookup (`symbol`, `mirName`, `width`, `params`).
 
-**Trusted:** Each row is part of the trusted claim in `CLAIM.md`. -/
+**Trusted:** See `CLAIM.md` for write and `READ.md` for read. -/
 structure Signature where
   /-- Mach-O imported symbol name in `libSystem.B.dylib` (e.g. `"_write"`). -/
   symbol : String

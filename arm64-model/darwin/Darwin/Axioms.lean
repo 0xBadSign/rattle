@@ -5,12 +5,13 @@ import Darwin.Signature
 import Darwin.Rows
 import Darwin.Call
 import Darwin.Checks
+import Darwin.Read
 
 /-! Build-failing axiom and layering check over its imported closure, modeled on
 `win-model/win-user/lean/WinUser/Axioms.lean`.
 
 1. Scans non-internal-detail `Darwin.*` theorems, definitions, opaques, and axioms in the imported
-   environment (`Darwin.Signature`, `Darwin.Rows`, `Darwin.Call`, `Darwin.Checks`) and fails
+   environment (`Darwin.Signature`, `Darwin.Rows`, `Darwin.Call`, `Darwin.Checks`, `Darwin.Read`) and fails
    `lake build` if any is an `axiom` or rests on an axiom outside Lean's core three (`propext`,
    `Classical.choice`, `Quot.sound`) — catching `sorry` and `native_decide` in those declarations
    and in whatever they depend on. A declaration that is `private`, or whose name is not under
