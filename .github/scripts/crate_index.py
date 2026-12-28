@@ -163,7 +163,7 @@ CODES = {
     "url-host": ("V4", "refuse", "the host of `url` is not in hosts.txt"),
     "commit-form": ("V1", "refuse", "`commit` is not 40 or 64 lowercase hex digits"),
     "folder-form": ("V1", "refuse", "`folder` is not a valid relative repository path: 1 to 200 characters, no leading or trailing `/`, no empty/./.. segments, only [A-Za-z0-9._~-]"),
-    "repository-id-form": ("V1", "refuse", "`repository_id` is not a positive whole number from 1 to 9223372036854775807"),
+    "repository-id-form": ("V1", "refuse", "`repository_id` is not a positive whole number from 1 to 9007199254740991"),
     "repository-id-changed": ("V3", "hold", "a new version names a repository_id that differs from the one before it"),
     # The builder (section 1: "The validator builds the record from [the manifest]").
     "manifest-form": ("build", "refuse", "a manifest that is not an object of the keys crates.bzl takes"),
@@ -484,11 +484,11 @@ def _folder(value, field, where):
 
 
 def _repository_id(value, field, where):
-    """A positive whole number from 1 to (1 << 63) - 1, not a bool."""
+    """A positive whole number from 1 to MOST_ID (same exact-JSON bound as GitHub owner ids), not a bool."""
     if type(value) is bool or type(value) is not int:
         raise refuse("repository-id-form", "%s: `%s` has to be a whole number" % (where, field))
-    if value < 1 or value > (1 << 63) - 1:
-        raise refuse("repository-id-form", "%s: `%s` is %d, and has to be from 1 to %d" % (where, field, value, (1 << 63) - 1))
+    if value < 1 or value > MOST_ID:
+        raise refuse("repository-id-form", "%s: `%s` is %d, and has to be from 1 to %d" % (where, field, value, MOST_ID))
     return value
 
 
@@ -500,8 +500,9 @@ def _folder_from(folder, from_address):
     suffix = "/" + folder.lower()
     if not from_address.lower().endswith(suffix):
         return False
+    host = from_address.split("/", 1)[0]
     remaining_slashes = from_address.count("/") - folder.count("/")
-    min_slashes = 3 if from_address.startswith("github.com/") else 2
+    min_slashes = 3 if host == "github.com" else 2
     if remaining_slashes < min_slashes:
         return False
     return True

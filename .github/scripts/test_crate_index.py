@@ -2886,6 +2886,32 @@ class ProvenanceFields(unittest.TestCase):
                     B.check_record(make_rec(addr, folder), "http", "test")
                 self.assertEqual(caught.exception.code, "folder-form")
 
+    def test_repository_id_boundary_round_trip(self):
+        """`MOST_ID` round-trips through build_version and parse_line; `MOST_ID + 1` is refused."""
+        manifest = {"name": "http", "version": "0.1.0", "crates": {"http": {"path": "."}}, "requires": {}}
+        line = B.build_version(
+            manifest,
+            from_address="github.com/someone/http",
+            repository_id=B.MOST_ID,
+            url="https://github.com/someone/http/releases/download/v0.1.0/http-0.1.0.zip",
+            sha256="2" * 64,
+            size=48211,
+            license="Apache-2.0",
+        )
+        rec = B.parse_line(line[:-1], "http", "test")
+        self.assertEqual(rec["repository_id"], B.MOST_ID)
+        with self.assertRaises(B.Stop) as caught:
+            B.build_version(
+                manifest,
+                from_address="github.com/someone/http",
+                repository_id=B.MOST_ID + 1,
+                url="https://github.com/someone/http/releases/download/v0.1.0/http-0.1.0.zip",
+                sha256="2" * 64,
+                size=48211,
+                license="Apache-2.0",
+            )
+        self.assertEqual(caught.exception.code, "repository-id-form")
+
 
 if __name__ == "__main__":
     unittest.main()
