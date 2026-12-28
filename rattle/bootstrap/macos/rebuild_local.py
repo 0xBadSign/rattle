@@ -39,7 +39,9 @@ def main():
             print(f"Building stage {stage} with {compiler}", flush=True)
             prev = compiler
             compiler, _ = build_rattle.build_rattle_stage(
-                prev, Path(tmp) / str(stage), jobs=jobs, dylib_source=library)
+                prev, Path(tmp) / str(stage), jobs=jobs, dylib_source=library,
+                # The installed compiler may be older than this tree.
+                target=None if stage == 1 else build_rattle.TARGET)
             sp.run(["codesign", "--verify", compiler], check=True)
             run("check_native.py", compiler)
         if not filecmp.cmp(prev, compiler, shallow=False):

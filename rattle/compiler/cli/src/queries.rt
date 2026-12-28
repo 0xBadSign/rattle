@@ -3,9 +3,9 @@
 
 //! What `rattle --version`, `rattle --print` and `rattle --explain` tell about the compiler itself. They run no step.
 
-use crate::arguments::{TARGETS, parse_feature, parse_name};
+use crate::arguments::{TARGETS, parse_feature, parse_name, parse_target};
 use crate::explanations::EXPLANATIONS;
-use driver::{Configuration, Tests};
+use driver::{Configuration, Target, Tests};
 
 /// The answer, if that is what the command line asks for. A later word may be an option's value.
 #[unconfined]
@@ -98,13 +98,14 @@ fn compiler_path() -> Result<String, String> {
 fn conditions(options: &[String]) -> Result<String, String> {
     let (mut krate, mut tests) = ("", Tests::Erased);
     let (mut features, mut without_debug_assertions) = (Vec::new(), Vec::new());
+    let mut target = Target::X86_64Linux;
     let mut words = options.iter();
     while let Some(word) = words.next() {
         if word.as_str() == "--tests" {
             tests = Tests::Kept;
             continue;
         }
-        if !matches!(word.as_str(), "--crate-name" | "--feature" | "--no-debug-assertions") {
+        if !matches!(word.as_str(), "--crate-name" | "--feature" | "--no-debug-assertions" | "--target") {
             return Err(format!("error: `--print cfg` doesn't take `{word}`"));
         }
         let Some(value) = words.next() else {
@@ -112,6 +113,7 @@ fn conditions(options: &[String]) -> Result<String, String> {
         };
         match word.as_str() {
             "--crate-name" => krate = parse_name(value.as_str())?,
+            "--target" => target = parse_target(value.as_str())?,
             "--feature" => features.push(parse_feature(value.as_str())?),
             _ => without_debug_assertions.push(parse_name(value.as_str())?),
         }
@@ -121,6 +123,7 @@ fn conditions(options: &[String]) -> Result<String, String> {
     }
 
     let mut configuration = Configuration::without_features(tests);
+    configuration.target = target;
     for (owner, name) in features {
         if owner == krate {
             configuration.features.push(String::from(name));

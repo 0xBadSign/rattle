@@ -20,6 +20,8 @@
 //!
 //! - `sched_getaffinity` — whole words, and the sizes that Linux refuses.
 //!
+//! - `fsync`, `fdatasync` — a file and a folder are flushed, and what has nothing to flush is refused.
+//!
 //! The lseek test creates a 1 MB sparse file (ftruncate, one byte at the end)
 //! so that SEEK_DATA from 0 must skip the hole and SEEK_HOLE from 0 must land
 //! at 0.  Darwin has SEEK_DATA=4 and SEEK_HOLE=3 (Linux: 3 and 4).  If the
@@ -984,6 +986,85 @@ fn check_affinity() -> Result<(), u8> {
     Ok(())
 }
 
+/// `/dev/null` tells whether the port asks the disk too: Darwin's `fsync` answers 0 for it, and only `F_FULLFSYNC`
+/// refuses it, as Linux does.
+#[unconfined]
+fn check_flush() -> Result<(), u8> {
+    let path = b"syscall_verify_flush\0";
+    let _ = linux::unlink(path);
+    let file = linux::open(path, O_RW_CE, 0o600);
+    if file < 0 || linux::write(file as u32, b"abcd") != 4 {
+        eprintln!("FAIL: could not make {path:?} (open answered {file})");
+        return Err(150);
+    }
+    let reading = linux::open(path, 0, 0);
+    let folder = linux::open(b".\0", 0, 0);
+    let null = linux::open(b"/dev/null\0", 2, 0);
+    let mut fds = [0u8; 8];
+    if reading < 0 || folder < 0 || null < 0 || linux::pipe(&mut fds) != 0 {
+        let _ = linux::unlink(path);
+        eprintln!("FAIL: could not open what is to be flushed ({reading}, {folder}, {null})");
+        return Err(151);
+    }
+    let pipe = fds[4] as u32 | (fds[5] as u32) << 8 | (fds[6] as u32) << 16 | (fds[7] as u32) << 24;
+    let mut wrong = 0;
+    for (what, fd, wanted) in [
+        ("a file", file as u32, 0),
+        ("a file that is open to read", reading as u32, 0),
+        ("a folder", folder as u32, 0),
+        ("a pipe", pipe, -22),
+        ("/dev/null", null as u32, -22),
+        ("a closed descriptor", 1000, -9),
+    ] {
+        let (all, data) = (linux::fsync(fd), linux::fdatasync(fd));
+        if all != wanted || data != wanted {
+            eprintln!("FAIL: flush of {what}: fsync={all} fdatasync={data}, wanted {wanted}");
+            wrong += 1;
+        }
+    }
+    let _ = linux::unlink(path);
+    if wrong != 0 {
+        return Err(152);
+    }
+    println!("PASS: fsync and fdatasync flush files and folders and refuse the rest");
+    Ok(())
+}
+
+/// `link` with a symbolic link makes another name of that link, even if it leads nowhere. macOS's own `link` follows it.
+#[unconfined]
+fn check_link_of_symbolic() -> Result<(), u8> {
+    let file = b"link_file\0";
+    let symbolic = b"link_symbolic\0";
+    let other = b"link_other\0";
+    let mut buffer: [u8; STAT_SIZE] = [0; STAT_SIZE];
+    let mut second: [u8; STAT_SIZE] = [0; STAT_SIZE];
+    for path in [&file[..], &symbolic[..], &other[..]] {
+        let _ = linux::unlink(path);
+    }
+    // First to a file that is there, and then to none.
+    made_long_ago(file, 119)?;
+    for _ in 0..2 {
+        if linux::symlink(file, symbolic) != 0 {
+            eprintln!("FAIL: could not make {symbolic:?}");
+            return Err(119);
+        }
+        let answer = linux::link(symbolic, other);
+        let first = linux::lstat(symbolic, &mut buffer);
+        let found = linux::lstat(other, &mut second);
+        // Both names are there and have one device and inode, the first 16 bytes. The kind of the file is in the upper
+        // half of the second byte of its mode: 0xA0 for a symbolic link.
+        if answer != 0 || first != 0 || found != 0 || buffer[..16] != second[..16] || second[25] & 0xF0 != 0xA0 {
+            eprintln!("FAIL: link should make another name of the symbolic link (answer={answer}, lstat={first}, {found})");
+            return Err(119);
+        }
+        for path in [&file[..], &symbolic[..], &other[..]] {
+            let _ = linux::unlink(path);
+        }
+    }
+    println!("PASS: link does not follow a symbolic link");
+    Ok(())
+}
+
 #[unconfined]
 fn main() -> ExitCode {
     if let Err(code) = check_getcwd() {
@@ -1035,6 +1116,12 @@ fn main() -> ExitCode {
         return ExitCode::from(code);
     }
     if let Err(code) = check_affinity() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_flush() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_link_of_symbolic() {
         return ExitCode::from(code);
     }
     println!("syscall_verify ok");

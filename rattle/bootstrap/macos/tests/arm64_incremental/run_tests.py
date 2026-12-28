@@ -463,12 +463,12 @@ fn main() -> ExitCode {
 SQLITE_V1 = SQLITE_V0.replace('fn tag() -> &\'static str { "sqlite-v0" }', 'fn tag() -> &\'static str { "sqlite-v1-edited" }')
 
 
-def prepare_prebuilt_std(rattle: Path, lib_dir: Path, out_dir: Path, jobs: int) -> None:
+def prepare_prebuilt_std(rattle: Path, lib_dir: Path, target: str, out_dir: Path, jobs: int) -> None:
     if all((out_dir / f"{n}.{ext}").is_file() for n, _ in STD_CRATES for ext in ("rti", "rtc", "rtb")):
         return
     out_dir.mkdir(parents=True, exist_ok=True)
     for name, deps in STD_CRATES:
-        flags = ["--crate-name", name, "--threads", str(jobs), "--library-crates", LIBRARY_CRATES]
+        flags = ["--target", target, "--crate-name", name, "--threads", str(jobs), "--library-crates", LIBRARY_CRATES]
         for d in deps:
             flags += ["--interface", str(out_dir / f"{d}.rti"), "--codegen-interface", str(out_dir / f"{d}.rtc")]
         src = str(lib_dir / f"{name}/src/lib.rt")
@@ -556,11 +556,12 @@ def run_suite_local(rattle: Path, lib_dir: Path, target: str, std_cache: Path | 
     with tempfile.TemporaryDirectory(prefix=f"rattle-arm64-inc-{target}-") as tmp:
         tmp_dir = Path(tmp)
         if std_cache is not None:
-            prepare_prebuilt_std(rattle, lib_dir, std_cache, jobs)
+            std_cache = std_cache / target
+            prepare_prebuilt_std(rattle, lib_dir, target, std_cache, jobs)
             specs = std_specs(std_cache, lib_dir)
         else:
             pre_dir = tmp_dir / "std_pre"
-            prepare_prebuilt_std(rattle, lib_dir, pre_dir, jobs)
+            prepare_prebuilt_std(rattle, lib_dir, target, pre_dir, jobs)
             specs = std_specs(pre_dir, lib_dir)
 
         src = tmp_dir / "main.rt"

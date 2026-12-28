@@ -4,6 +4,7 @@
 //! The command line.
 
 use crate::{host, paths};
+pub use driver::Target;
 use driver::Tests;
 use limits::{CompilationConfig, EffortConfig};
 use runtime::RuntimeConfig;
@@ -25,7 +26,7 @@ lists their codes.
   target-list      each name that --target takes, with the default first
   compiler-path    the file that this compiler runs from
   cfg              each condition that holds in a crate's `.rs` files, as `cfg(..)` takes it; it
-                   reads --feature, --no-debug-assertions and --tests as a step does
+                   reads --target, --feature, --no-debug-assertions and --tests as a step does
 
 steps:
   build NAME=ROOT[,DEPENDENCY]...
@@ -193,8 +194,9 @@ options of link and verdict:
   --stack-size BYTES   the stack size to use when `ulimit -s` is too large (default: 8 MiB)
   --table-space BYTES  room for the tables that generic code builds (default: 256 MiB)
 
-option of the steps that read source and write no proof (interface, codegen-interface, shims,
-mir, bodies, expand, test-list, contract-list, and object with --baseline or -O3), and of link:
+option of the steps that read source and write no proof (build, interface, codegen-interface, shims,
+mir, bodies, expand, lint, test-list, contract-list, and object with --baseline or -O3), of link,
+arm64-link and verdict:
   --target NAME     x86_64-linux (default), or x86_64-windows, for which a file NAME.windows.rt
                     takes the place of NAME.rt where both are there. A step that makes or checks
                     a proof refuses it, since nothing models Windows yet. build takes it only in a
@@ -204,7 +206,17 @@ mir, bodies, expand, test-list, contract-list, and object with --baseline or -O3
                     theorem. With an `--image` it is a DLL, whose functions the program calls in C's
                     convention. The other programs refuse the target. For object -O3 it only makes
                     the optimizing generator keep nothing below the stack pointer, since Windows
-                    has no red zone; the bodies it reads are those of `bodies --target x86_64-windows`
+                    has no red zone; the bodies it reads are those of `bodies --target x86_64-windows`.
+                    Of these steps, all but object and link also take arm64-macos and aarch64-linux.
+                    Their files are NAME.arm64-macos.rt and NAME.aarch64-linux.rt, and a module that
+                    has one of them needs one for each target but x86_64-linux. For arm64-macos
+                    `cfg`, std::env::consts and std's error numbers, flags and signals are macOS's.
+                    For aarch64-linux all of them are x86_64-linux's. Give each step of one program
+                    the same target. Only interfaces and bodies say theirs. A step that makes or
+                    checks a proof refuses an interface of another target. A `build` refuses
+                    interfaces and bodies of another target, if either target is one of these two.
+                    arm64-link and interpret take a mix, and the program then has values of both
+                    targets
 
 option of theorem, and of verdict with no --image:
   --processor NAME  x86-64-v3 (default) or x86-64-v4+vbmi2+vnni+vpopcntdq, which needs VBMI
@@ -240,14 +252,6 @@ pub enum Step {
     Verdict,
     TestList,
     ContractList,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Target {
-    Arm64Macos,
-    Arm64Linux,
-    X86_64Linux,
-    X86_64Windows,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -472,10 +476,7 @@ impl<'a> Arguments<'a> {
             return Err(String::from("error: only -O3 takes a `--profile`"));
         }
         check_unproved(arguments.step, allows_unproved)?;
-        let checks_proofs = matches!(
-            arguments.step,
-            Step::Logic | Step::Contracts | Step::Theorem | Step::Typing | Step::Verdict
-        );
+        let checks_proofs = arguments.checks_proofs();
         if arguments.proof_step_limit.is_some() && !checks_proofs {
             return Err(String::from("error: only proof steps take `--step-limit`"));
         }
@@ -716,20 +717,19 @@ impl<'a> Arguments<'a> {
         }
     }
 
-    /// A step that makes or checks a proof refuses Windows, so that no Windows source stands behind a verdict. A
-    /// step that reads no source has nothing for the target to change, so it refuses it too, except `link`, which
-    /// is parsed so that `link_windows` can take it (the other programs refuse it when they link), with or without an
-    /// `--image`, which for Windows is a DLL.
+    /// Every step takes `x86_64-linux`. Each other target says here which steps take it, so that no other step makes
+    /// the x86-64 result for it.
     fn check_target(&self, links_windows: bool) -> Result<(), String> {
-        // Only these steps make ARM64 code. Any other would take the target and give the x86-64 result.
-        if matches!(self.target, Target::Arm64Macos | Target::Arm64Linux)
-            && !matches!(self.step, Step::Build | Step::Arm64Link | Step::Verdict)
-        {
-            return Err(String::from(
-                "error: only `build`, `arm64-link` and `verdict` take an ARM64 `--target` (`arm64-macos` or `aarch64-linux`), and this step would give the x86-64 result",
-            ));
+        match self.target {
+            Target::X86_64Linux => Ok(()),
+            Target::X86_64Windows => self.check_windows(links_windows),
+            Target::Arm64Macos | Target::Arm64Linux => self.check_arm64(),
         }
-        let reads_source = match self.step {
+    }
+
+    /// Whether the target decides the step's files and conditions. No level of `object` but these two takes one.
+    fn reads_source(&self) -> bool {
+        match self.step {
             Step::Build
             | Step::Interface
             | Step::CodegenInterface
@@ -751,17 +751,33 @@ impl<'a> Arguments<'a> {
             | Step::Theorem
             | Step::Typing
             | Step::Verdict => false,
-        };
-        if self.is_windows && matches!(self.step, Step::Build) {
+        }
+    }
+
+    /// `object` writes only x86-64 code.
+    fn check_arm64(&self) -> Result<(), String> {
+        let takes_arm64 = matches!(self.step, Step::Arm64Link | Step::Verdict)
+            || (self.reads_source() && !matches!(self.step, Step::Object));
+        if !takes_arm64 {
+            return Err(String::from(
+                "error: only `build`, `arm64-link`, `verdict` and the steps that read source and write no code and no proof take an ARM64 `--target` (`arm64-macos` or `aarch64-linux`), and this step would give the x86-64 result",
+            ));
+        }
+        Ok(())
+    }
+
+    /// A step that makes or checks a proof refuses Windows, so that no Windows source stands behind a verdict. A
+    /// step that reads no source has nothing for the target to change, so it refuses it too, except `link`, which
+    /// is parsed so that `link_windows` can take it (the other programs refuse it when they link), with or without an
+    /// `--image`, which for Windows is a DLL.
+    fn check_windows(&self, links_windows: bool) -> Result<(), String> {
+        if matches!(self.step, Step::Build) {
             self.check_windows_build(links_windows)?;
         }
-        if !self.is_windows || reads_source || matches!(self.step, Step::Link) {
+        if self.reads_source() || matches!(self.step, Step::Link) {
             return Ok(());
         }
-        if matches!(
-            self.step,
-            Step::Logic | Step::Contracts | Step::Theorem | Step::Typing | Step::Verdict
-        ) {
+        if self.checks_proofs() {
             return Err(String::from(
                 "error: this step makes or checks a proof, and no model of Windows or proof of how it relates to Rattle exists yet, so it refuses `--target x86_64-windows`",
             ));
@@ -796,6 +812,14 @@ impl<'a> Arguments<'a> {
             ));
         }
         Ok(())
+    }
+
+    /// Whether the step makes or checks a proof.
+    pub fn checks_proofs(&self) -> bool {
+        matches!(
+            self.step,
+            Step::Logic | Step::Contracts | Step::Theorem | Step::Typing | Step::Verdict
+        )
     }
 
     fn check_processor(&self) -> Result<(), String> {
@@ -1055,7 +1079,7 @@ impl<'a> Arguments<'a> {
             "--seed" => self.seed = Some(parse_amount(value)?),
             "--target" => {
                 self.target = parse_target(value)?;
-                self.is_windows = matches!(self.target, Target::X86_64Windows);
+                self.is_windows = self.target.is_windows();
             }
             "--cpu" => self.cpu = Some(parse_cpu(value)?),
             "--dynamic-linker" => self.dynamic_linker = Some(value),
@@ -1298,7 +1322,7 @@ pub(crate) const TARGETS: &[(&str, Target)] = &[
     ("arm64-linux", Target::Arm64Linux),
 ];
 
-fn parse_target(word: &str) -> Result<Target, String> {
+pub(crate) fn parse_target(word: &str) -> Result<Target, String> {
     for &(name, target) in TARGETS {
         if name == word {
             return Ok(target);
