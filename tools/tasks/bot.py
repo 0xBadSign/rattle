@@ -1,9 +1,10 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""The task bot: take, release, assign and split issues, and keep the leases honest.
+"""The task bot: take, share, release, assign and split issues, and keep the leases honest.
 
 State lives on GitHub: the assignee says WHO holds a task; one status comment of the bot, with a
-hidden machine-readable line, says since when and for how long; the label `claimed` is for search.
+hidden machine-readable line, says since when and for how long, and which of several assignees leads and
+which part each helper has; the label `claimed` is for search.
 Every step re-reads the live issue before it writes, and every command is processed from the
 issue's own comment list in the order of the comment ids, so the first comment wins whatever order
 the workflow runs happen to start in (GitHub does not promise first in, first out). A command is
@@ -14,6 +15,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import api
+import board
 import free
 import rules
 
@@ -108,10 +110,22 @@ class Bot:
             lines.append(f"A reminder went out on {state['reminded'][:10]}. Without news here or on the pull request it is freed {rules.grace(state, self.cfg)} days later.")
         else:
             lines.append(f"It is freed after {state['lease']} quiet days and a reminder. A comment of the holder here, or a push or comment on their pull request, counts as news.")
-        lines.append("`/release` gives it back.")
+        if rules.team(state) or state.get("part"):
+            lines.append("\n".join([board.row("Who", "Part", "Files", "Pull request"), board.row("---", "---", "---", "---"),
+                                    self.share_row(h, state, " (leads)")] + [self.share_row(t["who"], t) for t in rules.team(state)]))
+        if len(rules.team(state)) < self.cfg["team_helpers"]:
+            lines.append("Want to work on it too? Comment `/join` and the part you take, like `/join the tests`.")
+        lines.append("`/release` gives it back." + (" `/leave` ends your part." if rules.team(state) else ""))
         if state.get("files") is False:
             lines.append("There is no `Files:` line in the issue, so overlap with other work cannot be checked.")
         return "\n\n".join(lines) + "\n\n" + rules.encode_state({k: v for k, v in state.items() if k != "files"})
+
+    def share_row(self, who, e, role=""):
+        """One line of the table: a person, their part, its files and their pull request."""
+        paths = e.get("paths") or []
+        files = ", ".join(f"`{rules.defang(p, 60, markdown=False)}`" for p in paths[:3]) + (" and more" if len(paths) > 3 else "")
+        return board.row(board.person(who) + role, board.cell(e.get("part") or "the rest" if role else e.get("part") or ""), files,
+                         f"#{e['pr']}" if e.get("pr") else "")
 
     def write_state(self, n, comments, state):
         body = self.render(state)
@@ -122,15 +136,18 @@ class Bot:
             self.c.patch(f"/issues/comments/{sc['id']}", {"body": body})
             sc["body"] = body
 
-    def put_on(self, n, who):
-        """Make `who` the only assignee. GitHub drops a login it cannot assign without an error, so check."""
-        cur = [a["login"] for a in self.issue(n).get("assignees", [])]
-        others = [a for a in cur if a != who]
+    def add_person(self, n, who):
+        """Assign `who` as well. GitHub drops a login it cannot assign without an error, so check. Returns all assignees."""
+        done = [a["login"] for a in self.c.post(f"/issues/{n}/assignees", {"assignees": [who]}).get("assignees", [])]
+        if who not in done:
+            raise Refusal(f"GitHub cannot assign {who} here: only members and people who commented on the issue can be assigned.")
+        return done
+
+    def put_on(self, n, who, helpers=()):
+        """Make `who` and the helpers the only assignees."""
+        others = [a for a in self.add_person(n, who) if a != who and a not in helpers]
         if others:
             self.c.delete(f"/issues/{n}/assignees", {"assignees": others})
-        done = self.c.post(f"/issues/{n}/assignees", {"assignees": [who]})
-        if who not in [a["login"] for a in done.get("assignees", [])]:
-            raise Refusal(f"GitHub cannot assign {who} here: only members and people who commented on the issue can be assigned.")
 
     def take_off(self, n, comments):
         cur = [a["login"] for a in self.issue(n).get("assignees", [])]
@@ -150,14 +167,25 @@ class Bot:
         self.write_state(n, comments, state)
         self.c.post(f"/issues/{n}/labels", {"labels": [self.cfg["claim_label"]]})
 
+    def hand_over(self, n, comments, state, who, keep_old, files, cid=None):
+        """Make `who` the one who leads; the helpers stay, and the old holder too when `keep_old`."""
+        new = rules.led_by(state, who, self.now(), self.cfg["lease_days"], keep_old)
+        if cid:
+            new["passed"] = cid
+        self.put_on(n, who, [h["who"] for h in rules.team(new)])
+        self.write_state(n, comments, {**new, "files": files})
+        self.c.post(f"/issues/{n}/labels", {"labels": [self.cfg["claim_label"]]})
+
     # ------------------------------------------------------------ facts about a claim
 
     def last_seen(self, n, holder, comments, state):
+        """The newest sign of life of the holder, or of a helper when `state` is their entry of the team."""
         times = [rules.parse_time(c["created_at"]) for c in comments
                  if (c.get("user") or {}).get("login") == holder and not self.by_bot(c)]
         linked = state.get("pr") if state else None
         for p in self.prs():
-            says = n in rules.closes((p.get("body") or "") + "\n" + (p.get("title") or ""), self.c.repo)
+            text = (p.get("body") or "") + "\n" + (p.get("title") or "")
+            says = n in rules.closes(text, self.c.repo) or n in rules.part_of(text, self.c.repo)
             if p["user"]["login"] == holder and (says or p["number"] == linked):
                 times.append(rules.parse_time(p["updated_at"]))
         return max(times) if times else None
@@ -233,13 +261,15 @@ class Bot:
             keep = state if state and state.get("holder") == who else rules.new_state(who, self.now(), lease)
             self.write_state(n, comments, {**keep, "lease": lease, "files": bool(v["files"])})
             return None
+        if rules.entry(state, who) and who in v["assignees"]:
+            raise Refusal(f"@{who} you already work on #{n} with {holder}. `/join` and a few words change your part.")
         if holder:
-            if state and state.get("holder") == holder and self.free_on(n, holder, comments, state) <= self.now():
+            if state and state.get("holder") == holder and not rules.team(state) and self.free_on(n, holder, comments, state) <= self.now():
                 self.take_off(n, comments)           # its lease ran out and the scheduled run has not come yet
             else:
                 until = rules.day(self.free_on(n, holder, comments, state)) if state and state.get("holder") == holder else None
                 when = f"until {until} if it stays quiet" if until else "for now"
-                raise Refusal(f"@{who} #{n} is held by [{holder}](https://github.com/{holder}) {when}. Ask there if you can share the work, or pick another." + self.more(v))
+                raise Refusal(f"@{who} #{n} is held by [{holder}](https://github.com/{holder}) {when}. To work on it together, comment `/join` and the part you take, like `/join the tests`. Or pick another." + self.more(v))
         if v["has_blockers"]:
             bl = free.blockers(self.c, n)
             if bl:
@@ -258,9 +288,17 @@ class Bot:
         return None
 
     def held_and_allowed(self, who, n, member):
-        """The other tasks that `who` holds, and how many they may hold."""
-        mine = [r["number"] for r in self.c.paged("/issues", state="open", assignee=who) if "pull_request" not in r and r["number"] != n]
-        return mine, rules.limit_for(self.merged(who), member, self.cfg)
+        """The other tasks that `who` holds, and how many they may hold. Helping with a task is not holding it."""
+        allowed = rules.limit_for(self.merged(who), member, self.cfg)
+        return self.assigned(who, n, allowed, helping=False), allowed
+
+    def assigned(self, who, n, allowed, helping):
+        """The other open tasks that `who` helps with, or holds. Who leads is in the status comment, one more request for
+        each task, so it is read only when the plain count reaches the limit."""
+        mine = [r for r in self.c.paged("/issues", state="open", assignee=who) if "pull_request" not in r and r["number"] != n]
+        if len(mine) >= allowed:
+            mine = [r for r in mine if (self.holder_of(free.view(r, self.cfg), self.state_of(self.comments(r["number"]))[0]) != who) == helping]
+        return [r["number"] for r in mine]
 
     def over_limit(self, who, n, member):
         mine, allowed = self.held_and_allowed(who, n, member)
@@ -271,24 +309,117 @@ class Bot:
         v = free.view(raw, self.cfg)
         state, _ = self.state_of(comments)
         holder = self.holder_of(v, state)
+        if state and state.get("passed") == c["id"]:
+            return None                          # a run that stopped before its reaction has passed the task on already
         if not holder:
             raise Refusal(f"@{who} nobody holds #{n}, so there is nothing to release.")
+        if holder != who and rules.entry(state, who):
+            return self.do_leave(raw, comments, c, cmd, member)
         if holder != who and not member:
             raise Refusal(f"@{who} #{n} is held by {holder}. Only they or a member can release it.")
+        helpers = [h["who"] for h in rules.team(state) if h["who"] in v["assignees"]]
+        if holder == who and helpers:
+            return self.next_leads(n, comments, state, helpers[0], bool(v["files"]), c["id"])
         self.take_off(n, comments)
+        return None
+
+    def next_leads(self, n, comments, state, who, files, cid=None):
+        """The holder is gone and a helper is there: the work goes on under them instead of being free to start again."""
+        old = state["holder"]
+        self.hand_over(n, comments, state, who, False, files, cid)
+        return f"@{who} {old} no longer works on #{n}, so you lead it now. `/assign @name` passes it to another helper, `/release` gives it back."
+
+    # ------------------------------------------------------------ a team on one task
+
+    def do_join(self, raw, comments, c, cmd, member):
+        who, n = c["user"]["login"], raw["number"]
+        v = free.view(raw, self.cfg)
+        self.refuse_if_closed(v, who)
+        self.refuse_if_tracking(v, who)
+        state, _ = self.state_of(comments)
+        holder = self.holder_of(v, state)
+        if not holder:
+            raise Refusal(f"@{who} nobody holds #{n} yet. `/claim` takes it, and others can `/join` you.")
+        if not state or state.get("holder") != holder:
+            raise Refusal(f"@{who} #{n} was given to {holder} by hand, so I do not keep its parts. Ask {holder}; a member can write `/assign @{holder}` to open it for helpers.")
+        part, paths, err = rules.parse_share(cmd.arg)
+        if err:
+            raise Refusal(f"@{who} {err}. Like this: `/join the tests` or `/join the tests | files: tests/http/`." + self.parts_taken(state))
+        mine = rules.entry(state, who) if who in v["assignees"] else None
+        if mine is state:
+            state = {**state, "part": part, "paths": paths}
+        elif mine:
+            state = {**state, "team": [{**h, "part": part, "paths": paths} if h is mine else h for h in rules.team(state)]}
+        else:
+            state = rules.without(state, who)         # an old entry of somebody who was taken off by hand
+            if len(rules.team(state)) >= self.cfg["team_helpers"]:
+                raise Refusal(f"@{who} #{n} has {self.cfg['team_helpers']} helpers already, which is the most. Ask {holder} to `/split` it." + self.more(v))
+            allowed = self.cfg["member_claims"] if member else self.cfg["helps"]
+            helps = self.assigned(who, n, allowed, helping=True)
+            if len(helps) >= allowed:
+                raise Refusal(f"@{who} you already help with " + ", ".join(f"#{m}" for m in helps[:5]) + f", and {allowed} at a time is the limit. `/leave` one first.")
+            self.add_person(n, who)
+            state = {**state, "team": rules.team(state) + [rules.new_helper(who, self.now(), self.cfg["lease_days"], part, paths)]}
+        self.write_state(n, comments, {**state, "files": bool(v["files"])})
+        near = [f"{h.get('who') or holder}'s part on `{rules.defang(hit[0], 80, markdown=False)}`" for h in [state] + rules.team(state)
+                if (h.get("who") or holder) != who for hit in [rules.shared_paths(paths, h.get("paths") or [])] if hit]
+        near += self.overlaps({**v, "files": paths}, who, [])
+        text = "" if mine else f"@{holder} [{who}](https://github.com/{who}) joins you on #{n} and takes: {rules.defang(part)}. The comment above lists who does what. `/remove @name` takes somebody off."
+        if near:
+            text += (" " if text else f"@{who} ") + "Heads up, the same files are in " + "; ".join(near[:5]) + ". Talk to them before you start."
+        return text or None
+
+    def parts_taken(self, state):
+        taken = [f"{h.get('who') or state['holder']}: {rules.defang(h['part'])}" for h in [state] + rules.team(state) if h.get("part")]
+        return " Taken so far: " + "; ".join(taken) + "." if taken else ""
+
+    def do_leave(self, raw, comments, c, cmd, member):
+        who, n = c["user"]["login"], raw["number"]
+        v = free.view(raw, self.cfg)
+        state, _ = self.state_of(comments)
+        if self.holder_of(v, state) == who:
+            return self.do_release(raw, comments, c, cmd, member)
+        if not rules.entry(state, who):
+            raise Refusal(f"@{who} you are not on #{n}, so there is nothing to leave.")
+        self.drop_helper(n, comments, state, who, bool(v["files"]))
+        return None
+
+    def drop_helper(self, n, comments, state, who, files):
+        self.c.delete(f"/issues/{n}/assignees", {"assignees": [who]})
+        state = rules.without(state, who)
+        self.write_state(n, comments, {**state, "files": files})
+        return state
+
+    def do_remove(self, raw, comments, c, cmd, member):
+        who, n = c["user"]["login"], raw["number"]
+        v = free.view(raw, self.cfg)
+        state, _ = self.state_of(comments)
+        if self.holder_of(v, state) != who and not member:
+            raise Refusal(f"@{who} only the holder or a member can take somebody off. `/leave` ends your own part.")
+        target = rules.target_login(cmd.arg)
+        mine = next((h for h in rules.team(state) if target and h["who"].lower() == target.lower()), None)
+        if not mine:
+            raise Refusal(f"@{who} write `/remove @name` with the login of a helper on #{n}. `/release` frees the whole task.")
+        self.drop_helper(n, comments, state, mine["who"], bool(v["files"]))
         return None
 
     def do_assign(self, raw, comments, c, cmd, member):
         who, n = c["user"]["login"], raw["number"]
         v = free.view(raw, self.cfg)
-        if not member:
-            raise Refusal(f"@{who} only a member can give a task to someone else. `/claim` takes it for you.")
         target = rules.target_login(cmd.arg)
+        state, _ = self.state_of(comments)
+        helper = next((h["who"] for h in rules.team(state) if target and h["who"].lower() == target.lower() and h["who"] in v["assignees"]), None)
+        leads = self.holder_of(v, state) == who
+        if not member and not (leads and helper):
+            raise Refusal(f"@{who} only a member can give a task to someone else, and its holder can pass it to a helper. `/claim` takes it for you.")
         if not target:
             raise Refusal(f"@{who} write `/assign @name` with one login.")
         self.refuse_if_closed(v, who)
         self.refuse_if_tracking(v, who)
-        self.give(n, comments, target, self.cfg["lease_days"], files=bool(v["files"]))
+        if rules.team(state):
+            self.hand_over(n, comments, state, helper or target, leads, bool(v["files"]))
+        else:
+            self.give(n, comments, target, self.cfg["lease_days"], files=bool(v["files"]))
         return None
 
     def do_split(self, raw, comments, c, cmd, member):
@@ -323,6 +454,9 @@ class Bot:
                  for i, p in enumerate(parts) if p.after]
         if waits:
             text += " " + "; ".join(waits) + "."
+        helpers = [h["who"] for h in rules.team(state) if h["who"] in v["assignees"]]
+        if helpers:
+            text += " " + ", ".join(f"@{h}" for h in helpers) + ": comment `/claim` on the part that is yours."
         if holder:
             self.take_off(n, comments)
             if keep is not None:
@@ -407,7 +541,8 @@ class Bot:
                     self.c.post(f"/issues/{made[i]['number']}/dependencies/blocked_by", {"issue_id": blocker["id"]})
         return made
 
-    HANDLERS = {"claim": "do_claim", "release": "do_release", "assign": "do_assign", "split": "do_split"}
+    HANDLERS = {"claim": "do_claim", "release": "do_release", "assign": "do_assign", "split": "do_split",
+                "join": "do_join", "leave": "do_leave", "remove": "do_remove"}
 
     # ------------------------------------------------------------ one issue
 
@@ -518,15 +653,23 @@ class Bot:
         if not state and self.cfg["claim_label"] not in v["labels"]:
             return                                # given by hand on the web: no lease, a person takes it back by hand
         holder = self.holder_of(v, state)
-        if not state or state.get("holder") != holder:
-            state = rules.new_state(holder, self.now(), self.cfg["lease_days"])
-            self.write_state(n, comments, {**state, "files": bool(v["files"])})
+        files = bool(v["files"])
+        gone = [h["who"] for h in rules.team(state) if h["who"] not in v["assignees"]]
+        if not state or state.get("holder") != holder or gone:
+            for who in gone:                      # somebody took a helper off by hand
+                state = rules.without(state, who)
+            if not state or state.get("holder") != holder:
+                state = rules.led_by(state, holder, self.now(), self.cfg["lease_days"])
+            self.write_state(n, comments, {**state, "files": files})
         if self.cfg["claim_label"] not in v["labels"]:
             self.c.post(f"/issues/{n}/labels", {"labels": [self.cfg["claim_label"]]})
+        for h in list(rules.team(state)):
+            state = self.helper_lease(n, comments, state, h, files)
         last = self.last_seen(n, holder, comments, state)
         step, _, reminded = rules.lease_step(state, last, self.now(), self.cfg)
-        files = bool(v["files"])
-        if step == "free":
+        if step == "free" and rules.team(state):
+            self.c.post(f"/issues/{n}/comments", {"body": self.next_leads(n, comments, state, rules.team(state)[0]["who"], files)})
+        elif step == "free":
             self.take_off(n, comments)
             self.c.post(f"/issues/{n}/comments", {"body": f"@{holder} I freed #{n} after {state['lease']} quiet days and a reminder. Comment `/claim` to take it again."})
         elif step == "remind":
@@ -535,15 +678,37 @@ class Bot:
         elif state.get("reminded") and not reminded:
             self.write_state(n, comments, {**state, "reminded": None, "files": files})
 
+    def helper_lease(self, n, comments, state, h, files):
+        """The lease of one helper, so that a part is not kept by somebody who went away. Returns the new state."""
+        who = h["who"]
+        step, _, reminded = rules.lease_step(h, self.last_seen(n, who, comments, h), self.now(), self.cfg)
+        if step == "free":
+            state = self.drop_helper(n, comments, state, who, files)
+            self.c.post(f"/issues/{n}/comments", {"body": f"@{who} I took you off #{n} after {h['lease']} quiet days and a reminder, so your part is free. `/join` brings you back."})
+            return state
+        if step == "remind":
+            self.c.post(f"/issues/{n}/comments", {"body": f"@{who} your part of #{n} has been quiet for {h['lease']} days. Comment here or push to your pull request to keep it, or it is free in {rules.grace(h, self.cfg)} days. `/leave` frees it now."})
+            new = {**h, "reminded": rules.iso(self.now())}
+        elif h.get("reminded") and not reminded:
+            new = {**h, "reminded": None}
+        else:
+            return state
+        state = {**state, "team": [new if x["who"] == who else x for x in rules.team(state)]}
+        self.write_state(n, comments, {**state, "files": files})
+        return state
+
     def pull_requests(self):
-        """A pull request that says `Fixes #N`: tell it who holds N, or make its author the holder of a free N."""
+        """A pull request that says `Fixes #N`: tell it who holds N, or make its author the holder of a free N.
+        One that says `Part of #N` is only noted, and only for somebody who works on N."""
         for pr in self.prs():
             if self.is_bot(pr["user"]):
                 continue
-            for n in rules.closes((pr.get("body") or "") + "\n" + (pr.get("title") or ""), self.c.repo):
-                self.attempt(f"pull request #{pr['number']} and #{n}", self.link_pull_request, pr, n)
+            text = (pr.get("body") or "") + "\n" + (pr.get("title") or "")
+            fixes = rules.closes(text, self.c.repo)
+            for n in fixes + [m for m in rules.part_of(text, self.c.repo) if m not in fixes]:
+                self.attempt(f"pull request #{pr['number']} and #{n}", self.link_pull_request, pr, n, n in fixes)
 
-    def link_pull_request(self, pr, n):
+    def link_pull_request(self, pr, n, fixes=True):
         author = pr["user"]["login"]
         try:
             raw = self.issue(n)
@@ -557,9 +722,15 @@ class Bot:
         comments = self.comments(n)
         state, _ = self.state_of(comments)
         holder = self.holder_of(v, state)
-        if holder == author:
-            if state and state.get("pr") != pr["number"]:
-                self.write_state(n, comments, {**state, "pr": pr["number"], "files": bool(v["files"])})
+        mine = rules.entry(state, author) if author in v["assignees"] else None
+        if holder == author or mine:
+            if mine and mine.get("pr") not in [p["number"] for p in self.prs()]:     # one of several stays the linked one
+                new = {**mine, "pr": pr["number"]}
+                if mine is not state:
+                    new = {**state, "team": [new if h is mine else h for h in rules.team(state)]}
+                self.write_state(n, comments, {**new, "files": bool(v["files"])})
+            return
+        if not fixes:
             return
         if holder is None:
             if self.over_limit(author, n, pr.get("author_association") in MEMBERS):
@@ -573,7 +744,7 @@ class Bot:
             except Refusal:
                 text, kind = f"Thanks for the pull request. #{n} is free: comment `/claim` there so that nobody else starts it.", "invite"
         else:
-            text, kind = f"Thanks for the pull request. #{n} is held by [{holder}](https://github.com/{holder}). Please say hello there so that you do not do the same work twice. If they have gone quiet it frees by itself.", "taken"
+            text, kind = f"Thanks for the pull request. #{n} is held by [{holder}](https://github.com/{holder}). Please say hello there so that you do not do the same work twice; `/join` and your part puts you on it too. If they have gone quiet it frees by itself.", "taken"
         marker = f"<!-- tasks:pr issue={n} kind={kind} -->"
         if any(self.by_bot(c) and marker in c.get("body", "") for c in self.comments(pr["number"])):
             return
