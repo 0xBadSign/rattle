@@ -1175,6 +1175,85 @@ class StatusTests(ProveBase):
         self.assertNotIn("app::b::f", states)
         self.assertEqual(self.report()["summary"]["tests"], 1)
 
+    def test_cfg_any_test_or_feature_on_mod_impl_trait_and_inner_is_not_counted_as_tests(self):
+        # Regression test for #993: `cfg(any(test, feature = "x"))` can hold in a non-test build,
+        # so functions inside must be listed (with doubt from the cfg) instead of counted as tests.
+        src_m = (
+            '#[cfg(any(test, feature = "x"))]\n'
+            "mod checks {\n"
+            "    pub fn no_contract(x: u32) -> u32 { x }\n"
+            "}\n"
+            "pub struct S;\n"
+            '#[cfg(any(test, feature = "x"))]\n'
+            "impl S {\n"
+            "    pub fn helper() -> u32 { 1 }\n"
+            "}\n"
+            '#[cfg(any(test, feature = "x"))]\n'
+            "trait T {\n"
+            "    fn default_fn() -> u32 { 2 }\n"
+            "}\n"
+        )
+        src_inner = '#![cfg(any(test, feature = "x"))]\npub fn inner_fn() -> u32 { 3 }\n'
+        states = self.trap(
+            {
+                "src/main.rt": self.main_with("mod m;\nmod inner_mod;"),
+                "src/m.rs": src_m,
+                "src/inner_mod.rs": src_inner,
+            },
+            ["good", "main", "m-checks-no_contract", "m-impl-S-helper", "m-T-default_fn", "inner_mod-inner_fn"],
+        )
+        report = self.report()
+        self.assertEqual(report["summary"]["tests"], 0, report)
+        for name in (
+            "app::m::checks::no_contract",
+            "app::m::S::helper",
+            "app::m::T::default_fn",
+            "app::inner_mod::inner_fn",
+        ):
+            self.assertIn(name, states, states)
+            self.assertEqual(states[name], "no-contract", states)
+        notes = {f["name"]: f["notes"] for c in report["crates"] for f in c["functions"]}
+        self.assertTrue(any("cfg(any(test," in n for n in notes["app::m::checks::no_contract"]), notes)
+        self.assertTrue(any("cfg(any(test," in n for n in notes["app::inner_mod::inner_fn"]), notes)
+
+    def test_cfg_is_test_only_boolean_combinations(self):
+        # `cfg(all(test, ...))` and equivalent forms remain test-only; `any(test, ...)` and
+        # non-test or unsatisfiable predicates do not.
+        src_m = (
+            "#[cfg(all(test, unix))]\n"
+            "mod a { pub fn t1() {} }\n"
+            "#[cfg(all(test, not(windows)))]\n"
+            "mod b { pub fn t2() {} }\n"
+            "#[cfg(any(test, all(test, unix)))]\n"
+            "mod c { pub fn t3() {} }\n"
+            "#[cfg(not(test))]\n"
+            "mod d { pub fn non_test1() {} }\n"
+            "#[cfg(all(test, not(test)))]\n"
+            "mod e { pub fn non_test2() {} }\n"
+            '#[cfg(test = "1")]\n'
+            "mod f { pub fn non_test3() {} }\n"
+            '#[cfg(all(test, feature = r#"x"#))]\n'
+            "mod g { pub fn t4() {} }\n"
+            '#[cfg(any(test, feature = "x"))]\n'
+            "#[total]\n"
+            "pub fn standalone_fn() { loop {} }\n"
+        )
+        states = self.trap(
+            {"src/main.rt": self.main_with("mod m;"), "src/m.rs": src_m},
+            ["good", "main", "m-standalone_fn"],
+        )
+        report = self.report()
+        self.assertEqual(report["summary"]["tests"], 4, report)
+        for test_name in ("app::m::a::t1", "app::m::b::t2", "app::m::c::t3", "app::m::g::t4"):
+            self.assertNotIn(test_name, states, states)
+        for non_test in ("app::m::d::non_test1", "app::m::e::non_test2", "app::m::f::non_test3"):
+            self.assertIn(non_test, states, states)
+        # Standalone fn under `cfg(any(test, feature = "x"))` keeps a doubt from `_doubt_of`
+        # and is never silently marked proved.
+        self.assertEqual(states["app::m::standalone_fn"], "unproved", states)
+        notes = {f["name"]: f["notes"] for c in report["crates"] for f in c["functions"]}
+        self.assertTrue(any("cfg(any(test," in n for n in notes["app::m::standalone_fn"]), notes)
+
 
 FOREIGN = 'unsafe extern "C" {\n    safe fn getpid() -> u32;\n}\n'
 # the macro's text has no `extern` in front of the block: the call passes it
