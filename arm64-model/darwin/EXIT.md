@@ -39,3 +39,23 @@ the six-word tail. Its parent checks normal termination, the status byte
 and an atexit marker. The immediate-exit control must omit the marker.
 This exercises the isolated sequence with the host library. It does not
 run the entire stage A image or validate the dynamic loader.
+
+## Returning from main
+
+In the same stage-a image, four words at 0x9027c call the function at
+X27 + 0x90000 and put the address of the exit tail in LR. The five
+words at 0x90048 keep the low byte of X0, reload X19 and X20, reset SP
+from X29, restore the frame pointer and LR, and return. The next five
+instructions take that byte to the exit service.
+
+`linked_return` connects those two stretches through the saved link.
+It assumes the body reaches the epilogue with unchanged code and X27,
+an aligned frame pointer, the original link at X29 + 8 and the resolved
+exit slot. It proves neither the execution of the body nor the origin
+of the value in X0. The epilogue result and the normal status depend
+only on its low byte. An interrupted or diverging exit need not
+produce a status. The model's zero default for missing bytes still
+applies, so a word equality alone does not establish mapping.
+
+`frame_result` supplies a synthetic frame and status 42. In `bad_frame`,
+changing X29 by one makes the load through SP fail.

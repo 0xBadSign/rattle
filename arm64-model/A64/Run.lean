@@ -25,6 +25,24 @@ theorem run_of_decode {s : State} {w : BitVec 32} {i : Instr} (n : Nat)
   rw [run, step_of_decode hw hi ok]
   rfl
 
+/-- Concatenate successful runs at the exact intermediate state. -/
+theorem run_join {s t u : State} {m n : Nat}
+    (first : run m s = some t) (second : run n t = some u) :
+    run (m + n) s = some u := by
+  induction m generalizing s with
+  | zero =>
+    simp [run] at first
+    subst s
+    simpa using second
+  | succ k ih =>
+    rw [Nat.succ_add,run]
+    rw [run] at first
+    cases h : step s with
+    | none => simp [h] at first
+    | some a =>
+      simp [h] at first
+      exact ih first
+
 def loaded (code : Nat → Option (BitVec 32)) : Word → List (BitVec 32) → Prop
   | _, [] => True
   | pc, w :: ws => code pc.toNat = some w ∧ loaded code (pc + 4) ws
