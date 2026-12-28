@@ -10,7 +10,7 @@ use crate::data::{Interner, only_function};
 use crate::emit::{Home, atomic_width, compile_function, place_homes, read_variant, refuse_missing};
 use crate::arm64::{
     BASE_REG, Cond, FP, LIMIT_REG, LR, NOP, RET, SP, X0, X1, X2, X4, X6, X9, X10, X11, X12, X13, X15, X16, X17, X19, X20,
-    XZR, add_imm, add_reg, adr, b_cond, b_rel, bl_rel, blr, br, brk, cbz, cmn_imm, cmp_imm, cmp_reg, csel, ldp_off,
+    XZR, add_imm, add_reg, adr, b_cond, b_rel, bl_rel, blr, br, brk, cbnz, cbz, cmn_imm, cmp_imm, cmp_reg, csel, cset, ldp_off,
     ldr_uoff, ldur, lsr_imm, mov_reg, mov_sp, movk, movn, movz, mul, orr_reg, stp_off, stp_pre, str_uoff, sub_imm,
     sub_reg, sub_sp_reg, sxt, uxt,
 };
@@ -95,7 +95,7 @@ fn a_branch_to_a_bound_label_is_not() {
     assert!(b.failure().is_none());
 }
 
-/// A conditional branch has 19 bits, so the farthest label that it reaches is 262,143 words ahead.
+/// A conditional branch has 19 bits, so the farthest labels that it reaches are 262,143 words ahead and 262,144 back.
 fn conditional_over(words: usize) -> CodeBuf {
     let mut b = CodeBuf::new();
     let label = b.new_label();
@@ -112,12 +112,129 @@ fn conditional_over(words: usize) -> CodeBuf {
 
 #[test]
 fn a_conditional_branch_reaches_262143_words() {
-    assert!(conditional_over(262143).failure().is_none());
+    let b = conditional_over(262143);
+    assert!(b.failure().is_none());
+    assert_eq!(b.words.len(), 262143);
+    assert_eq!(b.words[0], b_cond(Cond::Eq, 262143));
 }
 
 #[test]
-fn a_conditional_branch_does_not_reach_262144_words() {
-    assert!(conditional_over(262144).failure().is_some());
+fn a_conditional_branch_over_262144_words_becomes_the_opposite_one_over_a_b() {
+    let b = conditional_over(262144);
+    assert!(b.failure().is_none());
+    assert_eq!(b.words.len(), 262145);
+    assert_eq!(b.words[..3], [b_cond(Cond::Ne, 2), b_rel(262144), NOP]);
+}
+
+fn pad(b: &mut CodeBuf, words: usize) {
+    for _ in 0..words {
+        b.emit(NOP);
+    }
+}
+
+#[test]
+fn each_conditional_branch_has_its_opposite() {
+    for (write, opposite) in [
+        ((|b, to| b.b_cond(Cond::Hi, to)) as fn(&mut CodeBuf, usize), b_cond(Cond::Ls, 2)),
+        (|b, to| b.cbz(X6, to), cbnz(X6, 2)),
+        (|b, to| b.cbnz(X6, to), cbz(X6, 2)),
+        (|b, to| b.test(true, to), cbz(X0, 2)),
+        (|b, to| b.test(false, to), cbnz(X0, 2)),
+    ] {
+        let mut b = CodeBuf::new();
+        let (back, ahead) = (b.new_label(), b.new_label());
+        b.bind(back);
+        write(&mut b, ahead);
+        pad(&mut b, 300000);
+        write(&mut b, back);
+        b.bind(ahead);
+        b.resolve_labels();
+        assert!(b.failure().is_none());
+        assert_eq!(b.words.len(), 300004);
+        assert_eq!(b.words[..2], [opposite, b_rel(300003)]);
+        assert_eq!(b.words[300002..], [opposite, b_rel(-300003)]);
+    }
+}
+
+/// A label that is this many words back.
+fn conditional_back(words: usize) -> CodeBuf {
+    let mut b = CodeBuf::new();
+    let label = b.new_label();
+    b.bind(label);
+    pad(&mut b, words);
+    b.b_cond(Cond::Eq, label);
+    b.resolve_labels();
+    assert!(b.failure().is_none());
+    b
+}
+
+#[test]
+fn a_conditional_branch_reaches_one_word_more_back_than_ahead() {
+    assert_eq!(conditional_back(262144).words[262144..], [b_cond(Cond::Eq, -262144)]);
+    assert_eq!(conditional_back(262145).words[262145..], [b_cond(Cond::Ne, 2), b_rel(-262146)]);
+}
+
+/// `-O3` branches on the flags in place of a boolean that it would make of them.
+#[test]
+fn a_far_branch_on_the_flags_has_its_opposite_too() {
+    for (is_taken_if, opposite) in [(true, Cond::Le), (false, Cond::Gt)] {
+        let mut b = CodeBuf::new();
+        let far = b.new_label();
+        b.emit(cmp_imm(X1, 5));
+        b.emit(cset(X0, Cond::Gt));
+        b.test(is_taken_if, far);
+        pad(&mut b, 300000);
+        b.bind(far);
+        b.simplify_copies();
+        b.resolve_labels();
+        assert!(b.failure().is_none());
+        assert_eq!(b.words[..4], [cmp_imm(X1, 5), b_cond(opposite, 2), b_rel(300001), NOP]);
+    }
+}
+
+/// The first branch reaches its label until the second one, which doesn't, gets longer.
+#[test]
+fn a_branch_that_gets_longer_can_put_another_out_of_reach() {
+    let mut b = CodeBuf::new();
+    let (near, far) = (b.new_label(), b.new_label());
+    b.cbz(X1, near);
+    b.cbz(X2, far);
+    pad(&mut b, 262141);
+    b.bind(near);
+    pad(&mut b, 10);
+    b.bind(far);
+    b.resolve_labels();
+    assert!(b.failure().is_none());
+    assert_eq!(b.words[..5], [cbnz(X1, 2), b_rel(262144), cbnz(X2, 2), b_rel(262152), NOP]);
+    assert_eq!(b.words.len(), 262155);
+}
+
+#[test]
+fn what_comes_after_a_longer_branch_moves_with_it() {
+    let mut b = CodeBuf::new();
+    let (far, near) = (b.new_label(), b.new_label());
+    b.cbz(X1, far);
+    b.cbz(X2, near);
+    b.load_item_offset(X4, ItemKey { kind: KIND_RUNTIME, id: 0, extra: 0 }, 0);
+    b.bind(near);
+    b.emit(RET);
+    pad(&mut b, 300000);
+    b.bind(far);
+    b.resolve_labels();
+    assert!(b.failure().is_none());
+    assert_eq!(b.fixups[0].word_idx, 3);
+    assert_eq!(b.words[..6], [cbnz(X1, 2), b_rel(300005), cbz(X2, 3), movz(X4, 0, 0), movk(X4, 0, 1), RET]);
+}
+
+#[test]
+fn an_address_that_is_too_far_is_still_refused() {
+    let mut b = CodeBuf::new();
+    let label = b.new_label();
+    b.adr_label(X1, label);
+    pad(&mut b, 262144);
+    b.bind(label);
+    b.resolve_labels();
+    assert!(b.failure().is_some());
 }
 
 #[test]
