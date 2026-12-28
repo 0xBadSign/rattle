@@ -95,6 +95,33 @@ echo '929f5a9d74ca241568fea678241aca9b4d9eb686834f69d07ce5db8f23d6a2c4  stage892
 lake env lean --run darwin/probes/entry_layout.lean good.bin stage833.bin stage892.bin
 ```
 
+## Which instructions wrote the table?
+
+An endpoint check alone can succeed when a slot already contains the
+expected bytes. The optional `Darwin.EntryStores.fused` replay checks
+six stores on the path from the mapping reply to the signal request.
+It uses the same entry steps for the store checks and the endpoint.
+`fused_eq` relates the result to checking the stores separately and
+then running the layout replay.
+
+For an accepted replay, `all_slots` gives a step for each of the six
+slots. At that step the fetched instruction decodes as a 64-bit store
+through X14. The model writes the expected word to the slot and
+preserves all bytes outside that slot for that step. This makes no
+claim about other instructions' writes or how often a slot is written.
+
+Using the images above, run
+
+```sh
+lake env lean --run darwin/probes/entry_stores.lean good.bin stage833.bin stage892.bin
+```
+
+For each store in the file sum, the probe substitutes a NOP and pads
+the input through the table. With zero padding the endpoint check
+fails. With the missing word prefilled it passes, while the store
+check still fails. These are synthetic inputs to the raw memory model.
+The probe never executes the modified images on the host.
+
 ## Scope
 
 The probe uses a synthetic initial state, a fixed image base of
