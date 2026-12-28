@@ -10,6 +10,6 @@ pub fn wrap_add(value: u32, addend: u32, limit: u32) -> Option<u32>
     if limit == 0 {
         None
     } else {
-        Some(value % limit + addend)
+        Some((((value as u64) % (limit as u64)) + (addend as u64)) as u32)
     }
 }

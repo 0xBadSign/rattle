@@ -75,6 +75,6 @@
     "right": "(Err(NoRoom), 100, 18446744073709551615)",
     "wrong": "(Err(NoRoom), 70, 18446744073709551615)"
   },
-  "until_zero": {"call": "until_zero(&[1, 0, 2])", "right": "1", "wrong": "3"},
+  "until_zero": {"call": "until_zero(&[1, 0, 2])", "right": "Some(1)", "wrong": "Some(3)"},
   "wrap_add": {"call": "wrap_add(50, 70, 60)", "right": "Some(0)", "wrong": "Some(120)"}
 }

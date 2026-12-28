@@ -4,12 +4,12 @@
 /// Wrong on purpose: it walks the grid column by column, as a picture stored the other way round.
 #[total]
 pub fn cell_index(row: u32, column: u32, width: u32) -> Option<u32>
-    ensures invalid { result ≡ None ↔ width ≤ column }
-    ensures placed { column < width → result ≡ Some (row * width + column) }
+    ensures invalid { result ≡ None ↔ ((width ≤ column) ⊎ (2 ^ 32 ≤ row * width + column)) }
+    ensures placed { column < width → row * width + column < 2 ^ 32 → result ≡ Some (row * width + column) }
 {
     if column >= width {
         None
     } else {
-        Some(row + column * width)
+        u32::try_from((row as u64) + (column as u64) * (width as u64)).ok()
     }
 }

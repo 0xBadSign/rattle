@@ -3,14 +3,15 @@
 
 /// Wrong on purpose: it skips the zeros and goes on adding, as if a gap were only nothing.
 #[total]
-pub fn until_zero(readings: &[u32]) -> u32
-    ensures { result ≡ specs.sum_before_zero readings.now }
+pub fn until_zero(readings: &[u32]) -> Option<u32>
+    ensures fits { specs.sum_before_zero readings.now < 2 ^ 32 → result ≡ Some (specs.sum_before_zero readings.now) }
+    ensures overflow { 2 ^ 32 ≤ specs.sum_before_zero readings.now → result ≡ None }
 {
-    let mut total = 0;
+    let mut total: u32 = 0;
     for &reading in readings {
         if reading != 0 {
-            total += reading;
+            total = total.checked_add(reading)?;
         }
     }
-    total
+    Some(total)
 }

@@ -6,9 +6,9 @@
 pub enum Timer {
     /// Not counting.
     Idle,
-    /// Counting down.
+    /// Counting up.
     Running,
-    /// Counting down, held.
+    /// Counting up, held.
     Paused,
 }
 
