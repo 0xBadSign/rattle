@@ -26,6 +26,7 @@ mod encode;
 pub mod merge;
 pub mod patch;
 pub mod pointer;
+mod scan;
 pub mod schema;
 pub mod wire;
 
