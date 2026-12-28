@@ -1,21 +1,24 @@
 # The x86 model against a processor
 
 Runs x86-64 instructions, one or a few in a row, on the processor of this machine and in the Lean model, and compares
-the exception, the status flags, the registers, the vector registers, RIP and 32 bytes of memory
-after them. Anyone can run it, and the report names the processor. Issue [#137](https://github.com/rattle-foundation/rattle/issues/137).
+the exception, the status flags, the registers, the vector registers, RIP and 80 bytes of memory after them. Anyone can
+run it, and the report names the processor. Issue [#137](https://github.com/rattle-foundation/rattle/issues/137).
 
     lake build                                          # in x86-model/x86-oracle/
     python3 compare.py                                  # 500 cases for each form, seed 1
     python3 compare.py --form sar_i --count 5000 --seed 7
-    python3 plant.py                                    # 29 planted bugs in the model, all must be found
+    python3 plant.py                                    # 33 planted bugs in the model, all must be found
+    python3 plant.py --part 1/3                         # the first of each three
 
 It needs Lean (through elan), Python 3.10 or later and a C compiler that takes GNU assembly (`gcc` or `clang`),
-on Linux or Windows. On Windows, git must check out symbolic links, since parts of the model are links.
+on Linux or Windows. `plant.py` also needs a processor with AVX and AVX2, and leaves out two
+bugs if it has no AVX-512. On Windows, git must check out symbolic links, since parts of the model are links.
 
 | File | Contents |
 |---|---|
 | `cpu.c` | Sets the flags, registers and memory, runs the instructions of a case, and prints them after it |
 | `Main.lean` | Decodes the same bytes with the model, runs them in 64-bit user mode, and prints what it allows |
+| `Checks.lean` | Checks `Main.lean` itself where no case can show a mistake, each time it is built |
 | `compare.py` | Makes the cases, runs both, compares, and reports by form |
 | `plant.py` | Checks that a wrong model is noticed, and that the forms with several instructions notice some too |
 
@@ -56,7 +59,7 @@ instruction's meaning ran.
 
 ## What is compared
 
-Whether the instruction raises an exception and which, all six status flags, all 16 registers, RIP, and 32 bytes of
+Whether the instruction raises an exception and which, all six status flags, all 16 registers, RIP, and 80 bytes of
 memory, for 32 mnemonics in 139 forms and in 8, 16, 32 and 64 bits. `--list` names the forms.
 
 | Forms | Operands |
@@ -96,13 +99,14 @@ and pairs that carry, overflow or cancel exactly.
 A jump lands on code that notes which of the two places it is: the next instruction, or where the case says that the
 instruction may go. That is up to 64 KB before or after it, or in a page that only an offset of 32 bits or a full
 address reaches. Anywhere else are INT3 instructions, which stop the run. For a call or a return, RSP points into the
-32 bytes of memory. In every other case it is the program's own, and the comparison only sees whether it moved.
+80 bytes of memory. In every other case it is the program's own, and the comparison only sees whether it moved.
 
-The memory is 16 bytes at the end of a page and 16 at the start of the next, and an operand is anywhere in it, so
-many are misaligned or lie in both pages. With LOCK they stay inside one page, since Linux may slow down or stop a
-program that locks across two cache lines. The address is a base, an index with a scale, both, a constant or relative
-to RIP, with a displacement of no, one or four bytes, in 64 and in 32 bits. The registers of the address may be
-operands too. `cpu.c` also checks that nothing else in the two pages changed.
+The memory is 16 bytes at the end of a page and 64 at the start of the next. An operand is anywhere in it, but more
+often near the end of the page or aligned, so many are misaligned or lie in both pages, and each size can also be
+aligned. With LOCK they stay inside one page, since Linux may slow down or stop a program that locks across two cache
+lines. The address is a base, an index with a scale, both, a constant or relative to RIP, with a displacement of no, one
+or four bytes, in 64 and in 32 bits. The registers of the address may be operands too. `cpu.c` also checks that nothing
+else in the two pages changed.
 
 A division by zero, or with a quotient that does not fit, raises #DE. About a third of the divisions do, and many
 of the others have the largest or the lowest quotient that fits. The system gives `cpu.c` the registers and flags
@@ -120,22 +124,35 @@ the case is made.
 
 ## Vectors
 
-These cases are not written by hand. `x86-oracle encodings` lists each way to encode an instruction with SSE or VEX in the
-opcode maps, by prefix, W, vector length and digit, if CPUID reports its features. `compare.py` fills in the opcode,
-registers or memory, and a constant. There are at least 8 cases for each encoding, or one for each 50 of `--count`. That
-includes BMI, AES, SHA and the like, as far as they are written that way.
+These cases are not written by hand. `x86-oracle encodings` lists each way to encode an instruction with SSE or VEX in
+the opcode maps, by prefix, W, vector length and digit, if CPUID reports its features. The forms `mask_` are the VEX
+instructions that work on the masks of AVX-512. `compare.py` fills in the opcode, registers or memory, and a constant.
+There are at least 8 cases for each encoding, or one for each 50 of `--count`. That includes BMI, AES, SHA and the like,
+as far as they are written that way.
 
-A case has MXCSR and the lower 256 bits of all 16 vector registers, and these are compared too. The lanes have 8 to 64
-bits, often with a number at an edge: zeros, denormals, infinities, NaNs, or numbers near 1 that round. MXCSR has any
-rounding, DAZ, FTZ, flags that are already set, and at times an exception unmasked, which then raises #XM. A misaligned
-operand of an SSE instruction raises #GP.
+A case has MXCSR, all 32 vector registers of 512 bits and the 8 masks, and these are compared too. So an SSE instruction
+has to keep the bits above 128, and one with VEX to clear them. Without AVX-512 it is the lower 256 bits of 16
+registers, and the report says so. The lanes have 8 to 64 bits, often with a number at an edge: zeros, denormals,
+infinities, NaNs, or numbers near 1 that round. MXCSR has any rounding, DAZ, FTZ, flags that are already set, and at
+times an exception unmasked, which then raises #XM. A misaligned operand of an SSE instruction raises #GP.
 
-The model says how long an instruction is and whether it stays in the registers and the 32 bytes, and only then it runs.
-A case that is left out for that could hide a bug, so an operand that has to stay inside, at the start of the window or
-of a gather, is compared even if the model says that it does not. The report ends with the encodings that have too few
-cases, and why.
+The model says how long an instruction is and whether it stays in the registers and the 80 bytes, and only then it runs.
+A case that is left out for that could hide a bug, so an operand that has to stay inside is compared even if the model
+says that it does not. That is one of a gather, or one where a whole vector would fit in the window. The report ends
+with the encodings that have too few cases, and why. One without any case counts as a difference, unless it is among
+those that `NO_CASES` in `compare.py` expects or `LEFT_OUT` does not try. A line that is not in the opcode maps at all
+is not noticed.
 
-A dot product may give any NaN among its inputs, and the model then allows each of them (`open: registers or memory`).
+Only two kinds of instructions may leave a part of a vector open (`open: registers or memory`). A dot product may give
+any NaN among its inputs, and each element of the result has to be one that the model allows, not a mix of two. After
+EXTRQ and INSERTQ the upper half of the register is undefined, and all of it if the field passes bit 63. Every other case
+that the model leaves open is a difference, but for PCMPESTRM and PCMPESTRI with VEX: AMD's processors may take the lengths
+from 32 or 64 bits there, so only cases where that comes to the same are kept.
+
+AMD's manual lets some instructions do a part, such as setting flags, and then start again. The model does, and the
+comparison follows it to the end. If one of these faults with #XM on AMD (HADDPS, HSUBPD and the like, DPPS, DPPD), it may
+have flagged more in MXCSR than what it faults for, and so may VCVTPS2PH. The flags of MXCSR may then be any that the
+model allows.
 
 ## What is not
 
@@ -145,7 +162,6 @@ the prefix 66: AMD then cuts RIP to 16 bits, where no program can have code. Tha
 since nothing else uses the memory. The model starts from the decoded bytes, and each address is its own translation,
 so its fetch and its page walks are not reached.
 
-Of vectors, that is EVEX with its masks and 512 bits, MMX, AMX, the estimates RCP and RSQRT, for which the manual only bounds
-the error, and MASKMOVDQU, which the model can do in too many ways to try. The upper half of a 512-bit register is not
-looked at. No case has vectors in a row of instructions, an operand relative to RIP with a vector, or bit 17 of MXCSR,
-which only AMD has.
+Of vectors, that is EVEX, MMX, AMX, the estimates RCP and RSQRT, for which the manual only bounds the error, and
+MASKMOVDQU, which the model can do in too many ways to try. No case has vectors in a row of instructions, an operand
+relative to RIP with a vector, or bit 17 of MXCSR, which only AMD has.

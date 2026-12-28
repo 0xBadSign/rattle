@@ -66,6 +66,8 @@ pub enum Error {
     /// A type or a future holds itself by value.
     InfiniteType,
     TypeTooLarge,
+    /// Its `repr` asks for a layout that isn't MIR's.
+    Misfit(field_order::Misfit),
     /// The backend gives no code for the item.
     Refused(codegen::Refusal),
     /// The crate doesn't list the target that code is being made for.
@@ -193,6 +195,7 @@ impl Error {
             Error::Syntax(syntax::Error::ChainedComparison) => Some("chained-comparison"),
             Error::Elaborate(elaborate::Error::NotExhaustive, _) | Error::MissingVariants { .. } =>
                 Some("missing-arm"),
+            Error::Elaborate(elaborate::Error::Refutable, _) => Some("refutable-pattern"),
             _ => None,
         }
     }

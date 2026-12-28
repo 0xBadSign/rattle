@@ -225,7 +225,8 @@ class ProofKitTests(unittest.TestCase):
             status, _, detail, remedy = cargo_rattle._doctor_check_prove_kit(None)
         self.assertEqual(status, "skip")
         self.assertIn("Linux", detail)
-        self.assertIn("wsl --install", remedy)
+        self.assertIn("on a Linux computer", remedy)
+        self.assertIn("WSL 2 has not been tried", remedy)
 
 
 class MemoryTests(unittest.TestCase):

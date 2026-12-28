@@ -6,9 +6,11 @@
 //! Each guard is tested in one place only, so that a planted bug in it
 //! (`stack/controls.py`) fails exactly one test.
 
+mod secure;
+
 use crate::error::Error;
 use crate::resp::{command, Limits, Parser, Value};
-use crate::{Config, Connection, Options};
+use crate::{Config, Connection, Options, Ttl};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::thread::JoinHandle;
@@ -461,16 +463,36 @@ fn an_empty_command_is_an_empty_array() {
 
 // ---- the fake server ----
 
+/// What a `Peer` talks through: a socket, or TLS over one (`secure`).
+trait Channel: Read + Write {
+    fn set_timeout(&mut self, timeout: Duration);
+    /// Ends the server's side as one that is gone does: nothing is said first.
+    fn cut(&mut self);
+}
+
+impl Channel for TcpStream {
+    fn set_timeout(&mut self, timeout: Duration) {
+        self.set_read_timeout(Some(timeout)).unwrap();
+    }
+    fn cut(&mut self) {
+        self.shutdown(Shutdown::Write).unwrap();
+    }
+}
+
 /// The server side of one connection, run by a script on its own thread.
 /// The parser stays alive between commands: several commands can arrive in
 /// one write (pipelining), and the bytes past the first command must survive
 /// until the next `read_command`.
 struct Peer {
-    stream: TcpStream,
+    stream: Box<dyn Channel>,
     parser: Parser,
 }
 
 impl Peer {
+    fn new(stream: impl Channel + 'static) -> Peer {
+        Peer { stream: Box::new(stream), parser: Parser::new(Limits::default()) }
+    }
+
     /// Reads one command (an array of bulk strings) and gives its arguments.
     fn read_command(&mut self) -> Vec<Vec<u8>> {
         let mut chunk = [0u8; 4096];
@@ -499,7 +521,7 @@ impl Peer {
         if self.parser.has_pending() {
             return false;
         }
-        self.stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        self.stream.set_timeout(Duration::from_secs(5));
         let mut one = [0u8; 1];
         matches!(self.stream.read(&mut one), Ok(0))
     }
@@ -512,13 +534,18 @@ struct Fake {
 
 impl Fake {
     fn start(script: impl FnOnce(&mut Peer) + Send + 'static) -> Fake {
+        Fake::raw(|stream| script(&mut Peer::new(stream)))
+    }
+
+    /// A server whose script gets the socket itself.
+    fn raw(script: impl FnOnce(TcpStream) + Send + 'static) -> Fake {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let thread = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
             let _ = stream.set_nodelay(true);
-            script(&mut Peer { stream, parser: Parser::new(Limits::default()) });
+            script(stream);
         });
         Fake { port, thread }
     }
@@ -1020,7 +1047,7 @@ fn a_server_that_closes_the_connection_gives_an_io_error() {
     let fake = Fake::start(|p| {
         let _ = p.read_command();
         // Close without replying.
-        let _ = p.stream.shutdown(Shutdown::Both);
+        p.stream.cut();
     });
     let mut conn = connect(&fake);
     let result = conn.get("key");
@@ -1049,6 +1076,155 @@ fn a_password_is_sent_before_hello() {
     let conn = Connection::connect(&config, &options()).unwrap();
     drop(conn);
     fake.finish();
+}
+
+// ---- hashes, lists, sets and keys ----
+
+/// Reads one command, checks its words and sends the reply.
+fn exchange(p: &mut Peer, words: &[&str], reply: &[u8]) {
+    let expected: Vec<Vec<u8>> = words.iter().map(|w| w.as_bytes().to_vec()).collect();
+    assert_eq!(p.read_command(), expected);
+    p.send(reply);
+}
+
+#[test]
+fn hash_helpers_send_their_commands_and_read_their_replies() {
+    let fake = Fake::start(|p| {
+        exchange(p, &["HSET", "user", "name", "alice"], &integer(1));
+        exchange(p, &["HSET", "user", "name", "bob"], &integer(0));
+        exchange(p, &["HGET", "user", "name"], &bulk(b"bob"));
+        exchange(p, &["HGET", "user", "age"], &null_bulk());
+        exchange(p, &["HGETALL", "user"], &array(&[bulk(b"name"), bulk(b"bob"), bulk(b"city"), bulk(b"Lyon")]));
+        exchange(p, &["HGETALL", "nobody"], &array(&[]));
+        exchange(p, &["HDEL", "user", "name", "city"], &integer(2));
+        assert!(p.closed());
+    });
+    let mut conn = connect(&fake);
+    assert!(conn.hset("user", "name", b"alice").unwrap());
+    assert!(!conn.hset("user", "name", b"bob").unwrap());
+    assert_eq!(conn.hget("user", "name").unwrap(), Some(b"bob".to_vec()));
+    assert_eq!(conn.hget("user", "age").unwrap(), None);
+    assert_eq!(conn.hgetall("user").unwrap(), vec![
+        (b"name".to_vec(), b"bob".to_vec()),
+        (b"city".to_vec(), b"Lyon".to_vec()),
+    ]);
+    assert_eq!(conn.hgetall("nobody").unwrap(), Vec::new());
+    assert_eq!(conn.hdel("user", &["name", "city"]).unwrap(), 2);
+    drop(conn);
+    fake.finish();
+}
+
+#[test]
+fn list_helpers_send_their_commands_and_read_their_replies() {
+    let fake = Fake::start(|p| {
+        exchange(p, &["RPUSH", "queue", "a", "bc"], &integer(2));
+        exchange(p, &["LPUSH", "queue", "z"], &integer(3));
+        exchange(p, &["LRANGE", "queue", "0", "-1"], &array(&[bulk(b"z"), bulk(b"a"), bulk(b"bc")]));
+        exchange(p, &["LPOP", "queue"], &bulk(b"z"));
+        exchange(p, &["RPOP", "queue"], &bulk(b"bc"));
+        exchange(p, &["LPOP", "empty"], &null_bulk());
+        assert!(p.closed());
+    });
+    let mut conn = connect(&fake);
+    assert_eq!(conn.rpush("queue", &[b"a", b"bc"]).unwrap(), 2);
+    assert_eq!(conn.lpush("queue", &[b"z"]).unwrap(), 3);
+    assert_eq!(conn.lrange("queue", 0, -1).unwrap(), vec![b"z".to_vec(), b"a".to_vec(), b"bc".to_vec()]);
+    assert_eq!(conn.lpop("queue").unwrap(), Some(b"z".to_vec()));
+    assert_eq!(conn.rpop("queue").unwrap(), Some(b"bc".to_vec()));
+    assert_eq!(conn.lpop("empty").unwrap(), None);
+    drop(conn);
+    fake.finish();
+}
+
+#[test]
+fn set_and_key_helpers_send_their_commands_and_read_their_replies() {
+    let fake = Fake::start(|p| {
+        exchange(p, &["SADD", "tags", "x", "y"], &integer(2));
+        exchange(p, &["SISMEMBER", "tags", "x"], &integer(1));
+        exchange(p, &["SMEMBERS", "tags"], &array(&[bulk(b"x"), bulk(b"y")]));
+        exchange(p, &["SREM", "tags", "x"], &integer(1));
+        exchange(p, &["EXISTS", "tags"], &integer(1));
+        exchange(p, &["EXISTS", "none"], &integer(0));
+        exchange(p, &["PTTL", "none"], &integer(-2));
+        exchange(p, &["PTTL", "tags"], &integer(-1));
+        exchange(p, &["PTTL", "session"], &integer(1500));
+        assert!(p.closed());
+    });
+    let mut conn = connect(&fake);
+    assert_eq!(conn.sadd("tags", &[b"x", b"y"]).unwrap(), 2);
+    assert!(conn.sismember("tags", b"x").unwrap());
+    assert_eq!(conn.smembers("tags").unwrap(), vec![b"x".to_vec(), b"y".to_vec()]);
+    assert_eq!(conn.srem("tags", &[b"x"]).unwrap(), 1);
+    assert!(conn.exists("tags").unwrap());
+    assert!(!conn.exists("none").unwrap());
+    assert_eq!(conn.ttl("none").unwrap(), Ttl::Missing);
+    assert_eq!(conn.ttl("tags").unwrap(), Ttl::Persistent);
+    assert_eq!(conn.ttl("session").unwrap(), Ttl::Expires(Duration::from_millis(1500)));
+    drop(conn);
+    fake.finish();
+}
+
+#[test]
+fn resp3_maps_and_sets_are_read_by_the_helpers() {
+    let fake = Fake::start(|p| {
+        exchange(p, &["HELLO", "3"], b"%1\r\n$5\r\nproto\r\n:3\r\n");
+        exchange(p, &["HGETALL", "user"], b"%1\r\n$4\r\nname\r\n$3\r\nbob\r\n");
+        exchange(p, &["SMEMBERS", "tags"], b"~1\r\n$1\r\nx\r\n");
+        exchange(p, &["RPOP", "empty"], b"_\r\n");
+        assert!(p.closed());
+    });
+    let mut conn = Connection::connect(&fake.config().resp3(), &options()).unwrap();
+    assert_eq!(conn.hgetall("user").unwrap(), vec![(b"name".to_vec(), b"bob".to_vec())]);
+    assert_eq!(conn.smembers("tags").unwrap(), vec![b"x".to_vec()]);
+    assert_eq!(conn.rpop("empty").unwrap(), None);
+    drop(conn);
+    fake.finish();
+}
+
+#[test]
+fn a_hash_reply_with_a_field_and_no_value_is_a_protocol_error() {
+    let fake = Fake::start(|p| {
+        exchange(p, &["HGETALL", "user"], &array(&[bulk(b"name")]));
+        assert!(p.closed());
+    });
+    let mut conn = connect(&fake);
+    let result = conn.hgetall("user");
+    assert!(matches!(result, Err(Error::Protocol(_))), "{result:?}");
+    assert!(!conn.is_usable());
+    drop(conn);
+    fake.finish();
+}
+
+#[test]
+fn a_list_reply_with_a_null_element_is_a_protocol_error() {
+    let fake = Fake::start(|p| {
+        exchange(p, &["LRANGE", "queue", "0", "1"], &array(&[bulk(b"a"), null_bulk()]));
+        assert!(p.closed());
+    });
+    let mut conn = connect(&fake);
+    let result = conn.lrange("queue", 0, 1);
+    assert!(matches!(result, Err(Error::Protocol(_))), "{result:?}");
+    assert!(!conn.is_usable());
+    drop(conn);
+    fake.finish();
+}
+
+#[test]
+fn a_refused_sign_in_keeps_the_code_and_not_the_servers_words() {
+    for (reply, kept) in [
+        ("ERR unknown command 'AUTH', with args beginning with: 'pencil' ", "ERR the server refused AUTH"),
+        ("WRONGPASS invalid username-password pair", "WRONGPASS the server refused AUTH"),
+        ("pencil is not a password", "ERR the server refused AUTH"),
+    ] {
+        let fake = Fake::start(move |p| {
+            assert_eq!(p.read_command(), vec![b"AUTH".to_vec(), b"pencil".to_vec()]);
+            p.send(&err(reply));
+        });
+        let error = Connection::connect(&fake.config().password("pencil"), &options()).err().expect("the server refused");
+        assert_eq!(error, Error::Server(kept.to_string()));
+        assert!(!format!("{error} {error:?}").contains("pencil"), "{error:?}");
+        fake.finish();
+    }
 }
 
 #[test]

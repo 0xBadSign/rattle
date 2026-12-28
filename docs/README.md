@@ -5,6 +5,7 @@
 | What Rattle is, and to try it | [README](../README.md), then [the guide](../rattle/docs/GUIDE.md) |
 | To write a first proof | [Your first proof](../antt/docs/first-proof.md), then [the primer](../antt/docs/primer.md) |
 | What works on which system | [Platforms and proof levels](platforms.md), [the roadmap](../ROADMAP.md) |
+| Whether to use it for real work | [Using Rattle for real work](production.md) |
 | What is trusted, and the known holes | [Threat model](../rattle/docs/THREAT_MODEL.md) |
 | What exactly a `Proved` verdict says | [What "proved" means](../rattle/docs/WHAT-IS-PROVED.md) |
 | To take a task, or split one | [Tasks](tasks.md) |

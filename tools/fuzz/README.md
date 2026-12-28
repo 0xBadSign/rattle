@@ -13,16 +13,35 @@ It needs Python 3.12 or newer, rustc, and a Rattle package. Builds run one at a 
 build, called `default` in the output. `--baseline-every N` also builds every Nth seed with `--baseline`, `--o3-every N` with
 `-O3` and `--whole-program-every N` with `-O3 --whole-program`; the last two take much longer than the default build.
 
+## Comparing the interpreter
+
+Preview 3 for Linux has `rattle mir` and `rattle interpret`. Its standard library contains the interfaces and compiled bodies,
+but no MIR. Use the `rattle/` sources at the **commit shown by the package's `rattle --version`**. Make a fresh directory of
+library MIR once for that package, then pass it to either runner.
+
+    python3 tools/fuzz/mir.py --rattle PACKAGE/build.sh --sources MATCHING_CHECKOUT/rattle --out library-mir
+    python3 tools/fuzz/run.py --rattle PACKAGE/build.sh --seeds 50 --interp-every 1 --std-mir library-mir
+    python3 tools/fuzz/night.py --rattle PACKAGE/build.sh --out night --interp-every 3 --std-mir library-mir
+
+`--interp-every N` adds the first seed and every Nth seed after it, even across chunks. Zero (the default) skips interpretation.
+The runner requires the compiler beside the build script and all seven library `.rtm` files. Without `--std-mir` it looks for
+them in the package's `std` directory. The sources must match the package even if a different revision happens to compile.
+
+The `interp` row compares rustc with the same program lowered with checks and Rust casts. The interpreter prints the program's
+output and writes its outcome separately. A successful command can still report a nonzero program exit or a panic. A user abort
+must match the rustc panic below. An unavailable system call counts as `refused`, a timeout or exhausted step budget as `slow`,
+and a fault, deadlock, missing or unknown outcome, or failed interpreter command as `crashed`. The private night keeps the report.
+
 ## What a run says
 
 | Word | Meaning |
 |---|---|
 | `same` | same output, same end |
-| `differs` | a miscompilation, or a difference that nobody has written down yet |
+| `differs` | different output or end, including a compiled program that hangs when rustc's finishes |
 | `crashed` | the compiler failed without refusing the program |
 | `refused` | Rattle says no to a program that rustc accepts. A gap in the dialect, counted apart |
-| `slow` | a build passed `--build-timeout` |
-| `generator` | rustc refused the program: a fault of `generate.py` |
+| `slow` | either build timed out, the reference program timed out, or the interpreter ran out of time or steps |
+| `generator` | rustc refused the program or the reference program ended abnormally |
 
 A seed that is not `same` is kept in `fuzz-out/seed-N/`: `p.rt`, `p.rs` and `report.txt`. The same seed gives the same program
 as long as `generate.py` is unchanged, so keep the files, not only the number.
@@ -88,18 +107,50 @@ makes the program that it made before they were added (`test_fuzz.py`, `BEFORE_T
 
 ## Planted faults, a smaller program, a night
 
-- `plant.py` holds eleven faults that a faulty compiler could have (a tree's depth that takes the shallower side, a generic function that applies its function once too few, an `impl FnMut` that hands out the old state, a struct update that ignores its base, an atomic add that leaves out a term; and a shift that says "overflow" one amount too late, a float cast that wraps
-  instead of saturating, a `?` that does not return, an inclusive range that stops one short at the type's last value, an exit status cut
-  to three bits, a cut panic message). `test_fuzz.py` builds each program with rustc twice (as it is, and with the fault) and checks that
-  the group the fault belongs to finds it, and that no other group and not the base writes the text that the fault looks for.
+To measure the twenty planted faults over the same seed budget as a night, use `first_seed` and `seeds` from its `result.json`.
+For example, for a budget of 4096 programs starting at zero, run
+
+    python3 tools/fuzz/plant.py --start 0 --seeds 4096
+
+This replays the ordinary mix of groups. For each fault it reports the first seed that exposes it or `missed`, then the total.
+The command skips unchanged sources and stops looking for a fault once caught. It builds a clean program and each applicable
+rewrite separately with rustc, sharing the clean run within a seed. Only different stdout, exit status or panic line or message
+counts. A failed build, timeout or abnormal termination stops the measurement. The score measures the generator against simulated
+faults. It says nothing about how many faults a Rattle release has.
+
+- `plant.py` covers shifts, casts, `?`, ranges, exit codes, panic messages, recursion, generics, returned closures, struct updates
+  and threads. The other nine faults narrow an `f64` initializer, capture a value late, omit a destructor, swap the operands of
+  a tuple match, reverse evaluation order, ignore a slice offset, cut a string at a zero byte, truncate a constant and lose a
+  store through a reborrow. `test_fuzz.py` also runs each fault with only its group enabled and checks the base and every
+  other group separately for accidental matches.
 - `reduce.py` makes a program that differs small: whole items and statements first, then the insides of the blocks that stay, until
   nothing more goes (at most `--max-builds` builds, `--max-minutes` minutes). A candidate counts only if rustc builds it and Rattle
-  differs in the same kind of way. `python3 tools/fuzz/reduce.py --rattle BUILD --file fuzz-out/seed-N/p.rs --level=-O3` (with `=`: argparse takes a bare `-O3` for an option).
-- `night.py` is one night of a few minutes with a new seed (far above the seeds of `nightly-fuzz.yml`): three levels of build, a difference
-  made small, `summary.md` and `result.json`. It is for a machine of our own; nothing public runs it.
+  differs in the same kind of way (output, exit status, panic or a compiled program that hangs).
+  Use `python3 tools/fuzz/reduce.py --rattle BUILD --file fuzz-out/seed-N/p.rs --level=-O3`
+  (with `=`: argparse takes a bare `-O3` for an option). For an interpreter difference use `--level=interp --std-mir library-mir`
+  with the same package and library MIR as the run. Each candidate gets fresh program MIR and an interpreter outcome of its own.
+  A refusal, build timeout, interpreter timeout or interpreter crash does not count as a difference.
+- `night.py` is for a machine of our own. It starts far above the seeds of `nightly-fuzz.yml`, builds every program plain,
+  every second with `-O3` and every fourth also with `-O3 --whole-program`. It checks each chunk of eight seeds against
+  `run.py`'s final table. A seed without a reference result skips its scheduled builds and interpretation.
+  A `generator` result alone does not spoil a chunk with a compiled comparison. A timeout on rustc's side (`rustc slow`) does.
+  A difference or crash gives status `1`, even if a later chunk fails. Otherwise incomplete or inconsistent results,
+  a chunk without a compiled comparison, a `slow` result, or a whole night with interpretation requested but no interpreter
+  comparison give `2`. Only `same` and `differs` count as comparisons. `summary.md` and `result.json` count complete
+  chunks and say what went wrong. A new run replaces those two summaries but appends its output to `log.txt`,
+  starting with the date, first seed and directory for that run.
+- The private night tries to reduce the first three seeds with differences, one level per seed, with `--reduce-minutes`
+  minutes each. `summary.md` gives the commands to repeat the attempts (on Windows, in PowerShell). In `found/seed-N/`,
+  `reduce.txt` holds the log and `reduced/` holds `p.rs` and `p.rt` on success. If `found/` already exists, the night
+  leaves it alone and uses a fresh `found-…/` directory. `result.json` names the directory in `found` and lists successful
+  reductions in `reduced`. Nothing files an issue or uploads the programs.
 - The public night is `nightly-fuzz.yml` (`tools/ci/free_night.py`): it builds every program plain, every fourth with `-O3` and every eighth
-  also with `-O3 --whole-program`, on Linux and Windows. It shows only that it is red and the seeds in its summary, never a program, a reduced
-  program or its output, neither as an artifact nor in the log; we reduce a difference ourselves, privately, with `reduce.py`, because a wrong translation can also touch a proved program.
+  also with `-O3 --whole-program`, on Linux and Windows. Each Linux shard makes the seven library MIR files once, within its 50 minutes,
+  from `prove/source` in the same release as the compiler, not from the checkout,
+  and compares the interpreter with rustc on the first seed and every eighth seed after it. A refusal is counted separately. Missing MIR,
+  a timeout, or a Linux shard without an interpreter comparison makes the night red. Only `result.json` goes into an artifact. The public
+  summary gives counts and seed ranges, never a program, its output or the compiler's diagnostics. We investigate differences privately
+  because a wrong translation can also touch a proved program.
 
 Not yet: `async`, unions (Rattle refuses them), integer overflow in constants that rustc rejects, anything that reads a file or the clock,
-`let` chains, panics inside threads, trait objects with generics and `where` clauses together. Rattle's interpreter is not compared.
+`let` chains, panics inside threads, trait objects with generics and `where` clauses together.

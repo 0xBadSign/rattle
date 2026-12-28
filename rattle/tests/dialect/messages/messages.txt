@@ -32,6 +32,6 @@ attempt to shift left with overflow
 panicked at tests/dialect/messages/src/main.rs:37:29:
 attempt to subtract with overflow
 panicked at tests/dialect/messages/src/main.rs:39:19:
-range out of bounds
+range end index 2 out of range for slice of length 2
 panicked at tests/dialect/messages/src/main.rs:42:25:
 the size must not be zero

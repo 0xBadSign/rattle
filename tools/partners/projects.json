@@ -4,7 +4,7 @@
     {
       "name": "bob",
       "address": "https://github.com/Bndrwe/bob.git",
-      "commit": "fa751c580499ac53bb37fe0824a94208cdcaca1f",
+      "commit": "15cc13363489359fd4ac5b5d5375e63a1a848ca9",
       "layout": "third_party",
       "targets": [
         ["//:bob"],
@@ -34,10 +34,10 @@
     {
       "name": "proven",
       "address": "https://github.com/proven-api/Proven.git",
-      "commit": "15221728cbb5aa00c300eca778729f62c7eac98f",
+      "commit": "2791921df438ba3052342447daa0cf2194df7da5",
       "layout": "module",
       "targets": [
-        ["//toolchain/m1/app:inventory"],
+        ["//interop/voting:voting"],
         ["//runtime:runtime"]
       ]
     }

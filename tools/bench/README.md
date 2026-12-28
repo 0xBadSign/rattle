@@ -1,10 +1,11 @@
 # tools/bench
 
-Measure compiler builds and compiled programs in user-space instructions (`perf stat -e instructions:u`),
-record proof times and fallback counts per crate, write one JSON file per commit, and compare two commits
-to name what moved by more than a limit.
+Measure compiler builds and compiled programs in user-space instructions (`perf stat -e instructions:u`,
+or wall-clock seconds via `--counter wall` when hardware PMU counters are unavailable), record proof
+times and O3 baseline-generator fallback counts per crate, write one JSON file per commit, and compare
+two commits to name what moved by more than a limit.
 
-    python3 tools/bench/measure.py --suite SUITE.json --out-dir results/
+    python3 tools/bench/measure.py --suite tools/bench/suite.json --out-dir results/
     python3 tools/bench/compare.py results/BASE.json results/HEAD.json --limit 2.0
     python3 -m unittest discover -s tools/bench -p 'test_*.py'
 
@@ -207,8 +208,22 @@ smaller. A broken spec or import is a test failure, not the expected refusal.
   gives the denominator, first-turn and final successes, times, tokens and the five most frequent final
   failure categories, based on the first diagnostic, not inferred root causes. Checking a submitted
   program and proof has a 300 s limit. Exceeding it costs one turn and the model gets feedback.
-  A timeout on the reference control or a transport, kit or
-  sandbox failure stops the run without a summary. Do not score incomplete runs.
+  A control timeout or a transport, kit or sandbox failure stops the run without a summary.
+  A failed model call reports the task and round without printing the conversation or spending
+  the turn. Other workers finish their current turn and stop before the next one.
+  Do not score incomplete runs.
+- Set `--model-timeout SECONDS` to a positive integer before starting a model run (default 570).
+  The hosted client gets that limit. The outer process allows 30 seconds more, so a local
+  bundle gets 600 seconds by default. This option does not apply to `--grind`.
+- After an interruption, repeat the same command with `--resume` and the original `--out`.
+  The runner checks `run.json` (including jobs, task order and timeout, assumed 570 for older
+  model runs), each logged package snapshot and the SHA-256 of every reconstructed model prompt.
+  With `--local` it reads the full bundle (including weights) once per invocation and checks
+  its SHA-256 on resume. Older local runs without a bundle digest cannot resume.
+  It rejects incomplete lines and finished runs, skips proved or exhausted tasks and appends
+  from the next round. Use only your own unedited private logs. Prompt hashes cannot authenticate
+  a recorded verdict or the last answer. Both JSON reports count `resumes`. In `summary.json`,
+  `wall_seconds` covers the last invocation and `task_seconds` sums all logged attempts.
 - Report the model, effort, transport, revisions, task set and round budget. The translations have
   [known domain differences](../../rattle/examples/algoveri/README.md). A different model or budget
   does not provide a head-to-head comparison with the published Dafny, Lean or Verus scores.
@@ -217,25 +232,31 @@ smaller. A broken spec or import is a test failure, not the expected refusal.
 
 On Linux, with the compiler in `rattle/build/rattle`:
 
-    (cd rattle && bazel build --output_groups=code //library/{core,os,access,heap,global,alloc,std})
+    (cd rattle && bazel build --config=small-disk --output_groups=code //library/{core,os,access,heap,global,alloc,std} && bazel build --config=small-disk --define checked=off //bazel:checked_linux_logic)
     python3 tools/bench/nightly.py --results DIR
 
-This measures `suite.json` (six programs: their builds at `-O3` without proofs, and their runs), compares with the
-last night that passed, and ends in `PASS` or `FAIL`. Keep `DIR` from one night to the next. A night fails when
-something is more than 2% slower, fails or is gone; after a failure, delete `DIR/baseline.json` to accept the new
-numbers. The baseline moves with each night that passes, so several changes below 2% can add up unnoticed.
-The suite has no proofs yet.
+This measures `suite.json`:
+- **builds**: six programs built at `-O3` without proofs (`bank`, `game_of_life`, `matmul`, `poly_eval`, `prime_explorer`, `sequences`), recording instructions (or wall-clock seconds under `--counter wall`) and O3 baseline-generator fallback counts (`O3 declined N of M functions` summary lines, per-function `is left to the baseline generator` notes, and whole-build retry notes such as `so the library isn't optimized`, `so nothing is optimized`, or `so nothing is specialized or inlined`; CLI flags like `--no-fallback` are ignored),
+- **programs**: running those six compiled binaries,
+- **proofs**: eight Bazel proof targets run in dependency order (`core`, `std`, then the six programs), recording wall-clock seconds and any O3 fallback counts: `matmul` (`rattle_binary(o3 = True)`) compiles its proved verdict at O3, `core` and `std` (`rattle_library`) have their O3 `code` output group pre-built by the prerequisite step above so their entries measure proof time, and the five `first_programs` targets (`bank`, `game_of_life`, `poly_eval`, `prime_explorer`, `sequences`) use `program_test` in dev mode with `--no-fallback` (no `.o3` proof target is declared in their `BUILD.bazel` files, so their O3 fallback coverage comes from `builds`).
+
+The prerequisites build the library `.rti` files with `--output_groups=code` (so `builds` has its inputs without pre-proving the library) and `//bazel:checked_linux_logic` (so shared logic checking is not billed to the first proof crate).
+
+`nightly.py` compares the new run against `DIR/baseline.json` (the last night that passed) and ends in `PASS` or `FAIL`. Keep `DIR` from one night to the next. Under `--counter perf` (default), a night fails when build/program instructions move past `--limit` (default `2.0`%), proof wall-clock seconds move past `--proof-limit` (default `10.0`%, or pass `--proof-limit none` to display proof times without gating on noisy hosted runners), fallbacks increase past `--fallbacks-limit` (default `0`), or an entry fails or is gone. Under `--counter wall`, build, program, and proof times default to display-only (`none`), so timing deltas are shown in the report without failing the night while a failed entry, a missing entry, or a new fallback still fails (`--limit` and `--proof-limit` still accept explicit percentages if desired). After a failure, delete `DIR/baseline.json` to accept the new numbers. Pass `--report FILE` to write a Markdown comparison report. The baseline moves with each night that passes, so several changes below the limit can add up unnoticed.
+
+In CI, [`.github/workflows/nightly-bench.yml`](../../.github/workflows/nightly-bench.yml) runs `nightly.py` once a night on `main` (and by hand) through four jobs (`changed`, `compiler`, `bench`, `report`), keeping `bench-baseline` across passing runs on `main` (paginating artifacts and failing on any API or download error) and uploading `bench-results` for 90 days. It probes `perf stat -x , -e instructions:u -- true` for a numeric count (not just exit status 0, which a VM without vPMU can return alongside `<not supported>`): when PMU counting works it runs `--counter perf --limit 2.0 --proof-limit none`, and otherwise `--counter wall --limit none --proof-limit none`.
 
 ## Suite file format
 
 A JSON object with optional `builds`, `programs`, and `proofs` maps. Each entry is a command list, a shell
-string, or `{"cmd": [...], "cwd": "...", "env": {...}}`. Proof entries may also set `fallback_pattern`
-(a regular expression matched against stdout and stderr).
+string, or `{"cmd": [...], "cwd": "...", "env": {...}}`. Proof entries run in JSON insertion order (so base
+libraries are proved and cached before leaf programs) and may also set `fallback_pattern` (a regular expression
+matched against stdout and stderr).
 
 ## Exit status
 
-- `measure.py`: `0` all benchmarks succeeded, `1` at least one failed, `2` bad arguments or missing `perf`.
+- `measure.py`: `0` all benchmarks succeeded, `1` at least one failed, `2` bad arguments or missing `perf` (under `--counter perf`).
 - `compare.py`: `0` nothing moved past the limit (and no failures), `1` something moved past the limit or failed
-  (with `--regressions-only`, only regressions and failures exit `1`), `2` unreadable input.
+  (with `--regressions-only`, only regressions and failures exit `1`), `2` unreadable input or mismatched `event` counters.
 
 `compare.py` also exits 1 for a benchmark that is in the base file only; `--allow-removed` says that it is meant.

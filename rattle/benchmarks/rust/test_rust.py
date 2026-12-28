@@ -1,0 +1,84 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+"""Checks of the Rust comparison that need neither compiler."""
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from argparse import Namespace
+from pathlib import Path
+from unittest.mock import patch
+
+if __package__:
+    from . import bench, report, test_report
+else:
+    import bench, report, test_report
+
+HERE = Path(__file__).resolve().parent
+
+
+class Inputs(unittest.TestCase):
+    def test_generated_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([sys.executable, "-B", str(HERE / "gen.py"), tmp, "0.00001"], check=True)
+            logs = (Path(tmp) / "lz77.in").read_bytes().splitlines()
+            self.assertEqual(len(logs), 4)
+            for i, line in enumerate(logs):
+                self.assertRegex(line, rb"^%d GET /\S+ HTTP/1\.1 (200|304|404) \d+$" % i)
+            paths = (Path(tmp) / "glob_match.in").read_text(encoding="ascii").splitlines()
+            self.assertEqual(len(paths), 6)
+            for i, path in enumerate(paths):
+                self.assertRegex(path, r"^[a-z]+/%d[/.]" % i)
+            data = (Path(tmp) / "par_sort.in").read_bytes()
+            stamps = struct.unpack("<40Q", data)
+            self.assertTrue(all(0 <= t - 1_700_000_000_000 < 86_400_000 for t in stamps))
+
+
+class Pinning(unittest.TestCase):
+    def check_stage(self, affinity, pin, expected):
+        env = {"affinity": affinity, "perf_counters_usable": {}}
+        args = Namespace(pkg=".", work=".", only="sort,par_sort", pin=pin, warmup=1, runs=1, perf=False, sha_rounds=1)
+        with patch.object(bench, "environment", return_value=env):
+            driver = bench.Bench(args)
+        with (patch.object(driver, "build_cmd", side_effect=lambda v, p: (None, None, driver.src(p))),
+              patch.object(driver, "compare_outputs"), patch.object(driver, "log"),
+              patch.object(bench, "timed", return_value={"status": 0, "wall": 1}) as timed):
+            driver.run_stage("run", ["rattle-O3"], "big")
+        self.assertEqual(driver.res["environment"]["program_cpus"], expected)
+        calls = [(Path(c.args[0][0]).stem, c.kwargs["pin"]) for c in timed.call_args_list]
+        masks = [(p, ",".join(map(str, cpus)) if cpus else None) for p, cpus in expected.items()]
+        self.assertEqual(calls[:2], masks)       # warm-up
+        self.assertCountEqual(calls[2:], masks)  # shuffled round
+
+    def test_first_allowed_cpu_or_four(self):
+        self.check_stage([0, 2, 4, 5, 7], True, {"sort": [0], "par_sort": [0, 2, 4, 5]})
+
+    def test_fewer_than_four_allowed(self):
+        self.check_stage([3, 6], True, {"sort": [3], "par_sort": [3, 6]})
+
+    def test_no_pin(self):
+        self.check_stage([2, 4], False, {"sort": None, "par_sort": None})
+
+    def test_both_tables_use_the_recorded_count(self):
+        r = test_report.make(["sort", "par_sort"])
+        for cpus, count in [([2, 3, 6, 9], "four CPUs"), ([3, 6], "two CPUs"), ([2], "one CPU")]:
+            r["environment"]["program_cpus"] = {"sort": cpus[:1], "par_sort": cpus}
+            for text in (report.text_tables(r), test_report.page(r)):
+                self.assertIn(f"par_sort was pinned to {count}. Each other program was pinned to one CPU.", text)
+        r["args"]["pin"] = False
+        r["environment"]["program_cpus"] = {"sort": None, "par_sort": None}
+        for text in (report.text_tables(r), test_report.page(r)):
+            self.assertIn("CPU affinity was left unchanged", text)
+            self.assertNotIn("was pinned", text)
+
+    def test_table_note_only_for_measured_programs(self):
+        r = test_report.make(["sort"])
+        r["environment"]["program_cpus"] = {"sort": [0], "par_sort": [0, 1, 2, 3]}
+        for text in (report.text_tables(r), test_report.page(r)):
+            self.assertNotIn("par_sort", text)
+        r = test_report.make(["par_sort"])
+        r["environment"]["program_cpus"] = {"par_sort": [0, 1, 2, 3]}
+        for text in (report.text_tables(r), test_report.page(r)):
+            self.assertIn("par_sort was pinned to four CPUs.", text)
+            self.assertNotIn("Each other program", text)

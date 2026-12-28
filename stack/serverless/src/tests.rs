@@ -3,11 +3,12 @@ use http::response::Response;
 use http::router::Router;
 use json::Value;
 use server::{Call, Handler};
-use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 fn handler(f: impl Fn(&Call) -> Response + Send + Sync + 'static) -> Handler {
     Box::new(f)
@@ -125,6 +126,29 @@ fn fields_that_could_smuggle_a_line_are_refused_before_the_app() {
     assert_eq!(invoke(r#"{"rawPath":"/"}"#, &router), Err(BadEvent::Missing("requestContext.http.method")));
 }
 
+/// The next connection. Panics if none comes in ten seconds, so that a loop
+/// which skips a post fails its test instead of hanging it.
+fn accept(listener: &TcpListener) -> TcpStream {
+    let limit = Duration::from_secs(10);
+    let deadline = Instant::now() + limit;
+    listener.set_nonblocking(true).unwrap();
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                // On some systems the stream is nonblocking like its listener.
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(limit)).unwrap();
+                return stream;
+            }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                assert!(Instant::now() < deadline, "a connection is missing: the loop made fewer than expected");
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err(e) => panic!("accept: {e}"),
+        }
+    }
+}
+
 /// A stand-in for the Lambda runtime API: hands out `events` in order (each
 /// a request id and a body), then records each post as (path, body).
 fn runtime_api(events: Vec<(&'static str, String)>, connections: usize) -> (String, thread::JoinHandle<Vec<(String, String)>>) {
@@ -134,11 +158,12 @@ fn runtime_api(events: Vec<(&'static str, String)>, connections: usize) -> (Stri
         let mut events = events.into_iter();
         let mut posts = Vec::new();
         for _ in 0..connections {
-            let (mut stream, _) = listener.accept().unwrap();
+            let mut stream = accept(&listener);
             let mut bytes = Vec::new();
             let mut buf = [0u8; 4096];
             let (head_end, length) = loop {
                 let n = stream.read(&mut buf).unwrap();
+                assert_ne!(n, 0, "the request was cut");
                 bytes.extend_from_slice(&buf[..n]);
                 let text = String::from_utf8_lossy(&bytes).into_owned();
                 if let Some(end) = text.find("\r\n\r\n") {
@@ -151,6 +176,7 @@ fn runtime_api(events: Vec<(&'static str, String)>, connections: usize) -> (Stri
             };
             while bytes.len() < head_end + length {
                 let n = stream.read(&mut buf).unwrap();
+                assert_ne!(n, 0, "the request was cut");
                 bytes.extend_from_slice(&buf[..n]);
             }
             let text = String::from_utf8(bytes).unwrap();
@@ -258,8 +284,8 @@ fn a_typed_handler_answers_and_goes_on_after_each_bad_event() {
         [
             ("id-1/response", r#"{"quotient":0.25}"#),
             ("id-2/error", r#"{"errorMessage":"Text(Refused { at: 0, why: \"not a value\" })","errorType":"BadEvent"}"#),
-            ("id-3/error", r#"{"errorMessage":"Shape(Mismatch(\"missing field\"))","errorType":"BadEvent"}"#),
-            ("id-4/error", r#"{"errorMessage":"Shape(Mismatch(\"expected a number\"))","errorType":"BadEvent"}"#),
+            ("id-3/error", r#"{"errorMessage":"Shape(Mismatch { why: \"missing field\", field: Some(\"divisor\") })","errorType":"BadEvent"}"#),
+            ("id-4/error", r#"{"errorMessage":"Shape(Mismatch { why: \"expected a number\", field: Some(\"divisor\") })","errorType":"BadEvent"}"#),
             ("id-5/error", r#"{"errorMessage":"the divisor must not be negative","errorType":"HandlerError"}"#),
             // 0 / 0 is NaN, which JSON does not have.
             ("id-7/response", r#"{"quotient":null}"#),
@@ -278,7 +304,7 @@ fn a_typed_handler_ends_when_the_runtime_api_refuses() {
         let event = r#"{"dividend":1,"divisor":4}"#;
         let next = format!("HTTP/1.1 200 OK\r\nLambda-Runtime-Aws-Request-Id: id-1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{event}", event.len());
         for reply in [next.as_str(), "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"] {
-            let (mut stream, _) = listener.accept().unwrap();
+            let mut stream = accept(&listener);
             let mut request = Vec::new();
             let mut buf = [0u8; 4096];
             // The post ends with the answer's `}`, and `next` with an empty line.

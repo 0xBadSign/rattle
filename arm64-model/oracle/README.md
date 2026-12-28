@@ -183,3 +183,14 @@ instruction cannot supply an extra byte. The stub negates the result.
 This checks one linked stub at the supplied address. It neither runs the
 load in the model nor checks what libSystem returns. The portable tests use
 a captured stub in a small synthetic Mach-O layout.
+
+## The top byte of an address
+
+`tag_probe.c` is the test that settles whether the processor, under this operating system, ignores the top byte
+of an address (the model does not drop it yet; see `../README.md`). It does a load, a store, a `BR` and a `RET`
+through an address with the tag `0x2A` in bits 63 to 56 and prints `PROBE <what> ignored` or `PROBE <what>
+FAULT signal N at ADDRESS`, then a verdict. On `ubuntu-24.04-arm` it has to say `all-ignored`. What `macos-15`
+says decides: `all-ignored` puts the same rule in the model for both systems; `none-ignored` puts it in for Linux
+only, behind a setting of the state; `mixed` needs one setting for data and one for code. When the rule goes in,
+the five rows with `tagged` in their identifier return to `test/hardware/cases.tsv`, and `inputs.py` makes tagged
+bases again. `.github/workflows/arm64-oracle.yml` runs the probe on both runners and prints its lines.
