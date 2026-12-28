@@ -96,10 +96,11 @@ class Mem:
     """An operand in the window, addressed in any way that 64-bit code has without RSP and without FS or GS.
     Making it changes the registers of its address, so the other operands come first."""
 
-    def __init__(self, regs, size, plain=False, whole=False):
+    def __init__(self, regs, size, plain=False, whole=False, step=1):
         """`plain`: only registers that need no REX prefix, which AH, CH, DH and BH exclude. `whole`: inside one
-        cache line, since Linux may slow down or stop a program that locks across two."""
-        self.size, length = size, size // 8
+        cache line, since Linux may slow down or stop a program that locks across two. `step`: what a displacement
+        of one byte counts, as with EVEX."""
+        self.size, length, self.step = size, size // 8, step
         places = [at for at in range(8 * WORDS - length + 1) if not whole or not at < EDGE < at + length]
         # Often near the end of the page, where an operand may lie in both, or aligned, as some instructions need.
         near = [at for at in places if at < 2 * EDGE]
@@ -124,16 +125,18 @@ class Mem:
             disp = address - sum(regs[n] * by for n, by in ((self.base, 1), (self.index, scale)) if n is not None)
             self.wide |= not -128 <= disp < 128
             return disp
-        bits = 32 if self.wide else 8
+        bits, unit = (32, 1) if self.wide else (8, self.step)
         disp = rnd.choice([0, number(bits), rnd.getrandbits(bits)])
-        disp -= (disp >> bits - 1) << bits
+        disp = (disp - ((disp >> bits - 1) << bits)) * unit
         if self.kind == "both" and self.base != self.index:
             regs[self.base] = address - disp - regs[self.index] * scale
         else:  # one register counts `times`, so the displacement gives way until that divides the rest
             times = {"base": 1, "index": scale, "both": 1 + scale}[self.kind]
-            step = 1 if disp < 0 else -1
-            while (address - disp) % times:
-                disp += step
+            steps = [n * (unit if disp < 0 else -unit) for n in range(times)]
+            disp += next((n for n in steps if (address - disp - n) % times == 0), 0)
+            if (address - disp) % times:  # no displacement of one byte does it
+                self.wide = True
+                return self.aim(regs)
             only = self.index if self.base is None else self.base
             regs[only] = (address - disp) // times
             if self.kind == "index":  # the scale shifts the highest bits out
@@ -163,7 +166,7 @@ class Mem:
             mod = 2
         else:
             mod = 1 if self.disp or low == 5 else 0
-        disp = little(self.disp, 32 if self.wide else 8) if self.wide or mod else b""
+        disp = little(self.disp, 32) if self.wide else little(self.disp // self.step, 8) if mod else b""
         return bytes([mod << 6 | reg | rm[0], *rm[1:]]) + disp
 
     def get(self, regs):
@@ -186,12 +189,13 @@ class Case:
         """`land` is where the instruction may jump to, or 0. `starts` is where in `code` each instruction starts.
         `vectors` is what `VECTOR_NAMES` says, for one of its numbers."""
         self.starts, self.vectors = starts, list(vectors)
+        self.estimate, self.given = None, ""  # the vector register for one, and what it had after the processor ran
         self.form, self.code, self.text, self.regs, self.flags, self.land = form, code, text, regs, flags, land
 
     def line(self):
         ends = [*self.starts[1:], len(self.code)]
         code = ".".join(self.code[a:b].hex() for a, b in zip(self.starts, ends, strict=True))
-        return f"{code} {self.land:x} {self.flags:x} " + " ".join(f"{r:x}" for r in self.regs + self.vectors)
+        return f"{code} {self.land:x} {self.flags:x} " + " ".join(f"{r:x}" for r in self.regs + self.vectors) + self.given
 
 
 def number(size):
@@ -680,25 +684,32 @@ class Encoding:
     """One way to write a vector instruction, as `x86-oracle encodings` prints it."""
 
     def __init__(self, line):
-        rule, first, count, self.kind, self.prefix, self.w, long, digit, modrm, self.place = line.split()
+        rule, first, count, self.kind, self.prefix, self.w, long, digit, modrm, self.place, step, element = line.split()
         self.rule, self.first, self.count, self.long = int(rule), int(first, 16), int(count), int(long)
         self.digit = None if digit == "-" else int(digit)
         self.modrm = None if modrm == "-" else int(modrm, 16)
+        self.step, self.element = int(step), None if element == "-" else int(element)
+        # Each lane has an address of its own. With VEX a vector register says which lanes, and with EVEX a mask.
+        self.gathers = self.kind in ("vex", "evex") and self.first in (*range(0xF3890, 0xF3894), *SCATTERS)
         self.escape = {0xF: b"\x0F", 0xF38: b"\x0F\x38", 0xF3A: b"\x0F\x3A"}.get(self.first >> 8)
 
     def form(self):
         return self.kind + "_" + (self.escape.hex() if self.escape else f"map{self.first >> 8}")
 
     def __str__(self):
-        parts = [f"{self.first:X}", "SSE" if self.kind == "sse" else f"VEX.{256 if self.long else 128}", self.prefix.upper()]
+        written = {"sse": "SSE", "evex": f"EVEX.{128 << self.long}"}.get(self.kind, f"VEX.{128 << self.long}")
+        parts = [f"{self.first:X}", written, self.prefix.upper()]
         parts += [f"W{self.w}"] * (self.w != "-") + [f"/{self.digit}"] * (self.digit is not None)
         return " ".join(parts + [{"r": "register", "m": "memory", "-": ""}[self.place]]).strip()
 
 
-# These are not tried. For RCP and RSQRT with their scalar forms the model gives one exact result. The other two are
-# MASKMOVQ and MASKMOVDQU.
-BOUNDED, MANY_WAYS = "the manual only bounds the error", "the model can do it in too many ways"
-LEFT_OUT = {0xF52: BOUNDED, 0xF53: BOUNDED, 0xFF7: MANY_WAYS}
+# These are not tried: MASKMOVQ and MASKMOVDQU.
+LEFT_OUT = {0xFF7: "the model can do it in too many ways"}
+# Estimates of 1 / x and 1 / sqrt(x), for which the manual only bounds the error. The model gets the processor's result.
+ESTIMATES = (0xF52, 0xF53, 0xF384C, 0xF384D, 0xF384E, 0xF384F, 0x64C, 0x64D, 0x64E, 0x64F)
+SCATTERS = range(0xF38A0, 0xF38A4)
+# These read a general register. With EVEX some of AMD's processors may misread RSP (erratum 1513), so it is none there.
+FROM_GENERAL = (0xF2A, 0xF6E, 0xF7B, 0xFC4, 0xF387A, 0xF387B, 0xF387C, 0xF3A20, 0xF3A22, 0x52A, 0x56E, 0x57B)
 # What may have no cases, by the reason. Intel's manual lets a scalar instruction with VEX.L set do anything, and AMD's has
 # VPERMQ and VPERMPD only with W set, so the model does not decode these.
 SCALAR = (0xF10, 0xF11, 0xF2A, 0xF2C, 0xF2D, 0xF51, 0xF58, 0xF59, 0xF5A, 0xF5C, 0xF5D, 0xF5E, 0xF5F, 0xFC2)
@@ -716,7 +727,7 @@ NO_AVX512 = "no masks or 512-bit registers are compared, since the processor has
 OUTSIDE, ON_MMX = "it reaches memory outside the window", "it uses the MMX registers"
 OTHER_STATE, MORE_OPEN = "it asks for more than registers and memory", "one instruction leaves more open than flags"
 VECTOR_FORMS = ["sse_0f", "sse_0f38", "sse_0f3a", "mask_0f", "mask_0f3a", "vex_0f", "vex_0f38", "vex_0f3a",
-                "vex_map5", "vex_map6", "vex_map7"]
+                "vex_map5", "vex_map6", "vex_map7", "evex_0f", "evex_0f38", "evex_0f3a", "evex_map5", "evex_map6"]
 
 
 def float_number(size):
@@ -752,98 +763,131 @@ def control():
     return masks | rnd.randrange(4) << 13 | (rnd.random() < .2) << 6 | (rnd.random() < .2) << 15 | rnd.getrandbits(6)
 
 
-def gathered(e, regs, vectors, w, mask):
-    """ModRM without the register field and SIB for a gather, the bits for the prefix, and whether each lane has an address
-    in the window. It has unless the index register is also `mask`, which picks lanes by their highest bits."""
-    base, index, shift = rnd.choice([n for n in NUMBERS if n & 7 != 5]), rnd.randrange(16), rnd.randrange(4)
+def gathered(e, regs, vectors, w, mask, apart):
+    """ModRM without the register field and SIB for a gather or scatter, the numbers of the base and the index, and whether
+    each lane has an address in the window. With VEX it has unless the index register is also `mask`, which picks lanes by
+    their highest bits. `apart`: no two lanes overlap."""
+    base, shift = rnd.choice([n for n in NUMBERS if n & 7 != 5]), rnd.randrange(4)
+    index, bits = rnd.randrange(32 if e.kind == "evex" else 16), 128 << e.long if e.kind == "evex" else 256
     size, wide = 64 if e.first & 1 else 32, 64 if w else 32  # of an index and of a lane
     at = rnd.randint(0, 8 * WORDS - wide // 8)
+    lanes = [rnd.randint(-(at >> shift), 8 * WORDS - wide // 8 - at >> shift) % (1 << size) for _ in range(bits // size)]
+    if apart:
+        used, shift = bits // max(size, wide), min(shift, 2)
+        places = rnd.sample(range(8 * WORDS // (wide // 8)), used)
+        at = rnd.randrange(8 * WORDS // (wide // 8)) * wide // 8
+        lanes[:used] = [(place * wide // 8 - at >> shift) % (1 << size) for place in places]
+        at += rnd.randint(0, 8 * WORDS - (max(places) + 1) * wide // 8)
     regs[base] = WINDOW + at
-    lanes = [rnd.randint(-(at >> shift), 8 * WORDS - wide // 8 - at >> shift) % (1 << size) for _ in range(256 // size)]
     picked = [rnd.getrandbits(1) << wide - 1 | rnd.getrandbits(wide - 1) for _ in range(256 // wide)]
-    for n, values, lane in (index, lanes, size), (mask, picked, wide):
-        vectors[1 + n] = vectors[1 + n] >> 256 << 256 | sum(v << lane * i for i, v in enumerate(values))
-    return bytes([4, shift << 6 | (index & 7) << 3 | base & 7]), index >> 3 << 1 | base >> 3, index != mask
+    for n, values, lane in [(index, lanes, size)] + [(mask, picked, wide)] * (e.kind == "vex"):
+        vectors[1 + n] = vectors[1 + n] >> bits << bits | sum(v << lane * i for i, v in enumerate(values))
+    return bytes([4, shift << 6 | (index & 7) << 3 | base & 7]), base, index, e.kind == "evex" or index != mask
 
 
-def candidate(e, count):
+def candidate(e, count, amd=False):
     """A case with `count` numbers of vectors for the encoding `e`, perhaps one that is no instruction or reaches other
-    memory, and whether it is known to stay in the window: a whole vector would fit there, whatever the operand is. The
-    code ends with four bytes that may be too many, since only the model knows here whether the instruction has a
-    constant, or two as EXTRQ does."""
+    memory, and whether it is known to stay in the window: a whole vector would fit there, whatever the operand is. AMD's
+    manual lets a scatter store lanes that overlap in any order, so with `amd` none do. The code ends with four bytes that
+    may be too many, since only the model knows here whether the instruction has a constant, or two as EXTRQ does."""
     wide = count == AVX512
     regs, size = registers(), 512 if wide else 256
     vectors = [control()] + [rnd.getrandbits(size) for _ in range(32 if wide else 16)]
     vectors += [number(64) for _ in range(count - len(vectors))]
     opcode = bytes([(e.first + rnd.randrange(e.count)) & 0xFF])
-    gather = e.kind == "vex" and 0xF3890 <= e.first <= 0xF3893
-    in_memory = not gather and e.modrm is None and (e.place == "m" or e.place == "-" and rnd.random() < .5)
-    third = rnd.choice([0, rnd.randrange(16)])  # VEX.vvvv; an instruction with two operands needs 0
+    evex, some = e.kind == "evex", 32 if e.kind == "evex" else 16  # how many registers it can name
+    in_memory = not e.gathers and e.modrm is None and (e.place == "m" or e.place == "-" and rnd.random() < .5)
+    plain = rnd.random() < .2  # an operand less, and nothing else that some encodings refuse
+    third = 0 if plain and not e.gathers else rnd.choice([0, rnd.randrange(some)])  # vvvv; two operands need 0
     w = rnd.getrandbits(1) if e.w == "-" else int(e.w)
-    if gather:
-        address, extended, inside = gathered(e, regs, vectors, w, third)
+    # EVEX has a mask, and zeroes the other lanes or keeps them. Its bit b is a broadcast or, on registers, a rounding mode in
+    # place of the length, which is then 512 bits or that of a scalar.
+    mask = rnd.randrange(8) if e.gathers or not plain and rnd.random() < .7 else 0
+    zero, special, length = mask and rnd.random() < .4, not plain and rnd.random() < .35, e.long
+    if in_memory:
+        special = special and e.element is not None
+    elif special and evex:
+        length = rnd.randrange(4)
+    upper = 0  # the highest bit of a register number in the place of ModRM.rm, or of an index
+    if e.gathers:
+        address, base, index, inside = gathered(e, regs, vectors, w, third, amd and e.first in SCATTERS)
+        extended, upper = (index >> 3 & 1) << 1 | base >> 3, index >> 4
+        third = 0 if evex else third
     elif in_memory:
-        rm = Mem(regs, rnd.choice([8, 32, 64, 128, 256, 256, 256]))
+        step = e.element if special else e.step
+        rm = Mem(regs, 8 * step if evex else rnd.choice([8, 32, 64, 128, 256, 256, 256]), step=step)
         while rm.kind == "rip":  # that counts from the end of the instruction, which is not known yet
-            rm = Mem(regs, rm.size)
-        inside = rm.at + (16 << e.long) <= 8 * WORDS
+            rm = Mem(regs, rm.size, step=step)
+        inside, extended = rm.at + (16 << e.long) <= 8 * WORDS, rm.rex()
         if rnd.random() < .7:
             fill(regs, 0, 64 * WORDS, vector(64 * WORDS))
     else:
-        inside = True
-        rm = Reg(rnd.randrange(16) if e.modrm is None else e.modrm & 7, 64)
-    reg = rnd.randrange(16) if e.digit is None else e.digit
+        inside, number_of_rm = True, rnd.randrange(some) if e.modrm is None else e.modrm & 7
+        if amd and evex and e.first in FROM_GENERAL and number_of_rm & 15 == 4:
+            number_of_rm += 1
+        extended = (number_of_rm >> 4) << 1 | number_of_rm >> 3 & 1
+    reg = rnd.randrange(some) if e.digit is None else e.digit
     if e.modrm is not None:
         reg = e.modrm >> 3 & 7
-    if not gather:
-        extended = rm.rex()
     # The operands have lanes near an edge, and register 0, which some instructions take without a field for it. Those of
     # a gather are made already, but for the vector that it changes. The others hold any bits, which is much faster.
-    for n in {reg} if gather else {0, reg, third} if in_memory else {0, reg, third, rm.number}:
-        if not gather or n not in (address[1] >> 3 & 7 | extended >> 1 << 3, third):
+    for n in {reg} if e.gathers else {0, reg, third} if in_memory else {0, reg, third, number_of_rm}:
+        if not e.gathers or n not in (index, third):
             vectors[1 + n] = vector(size)
+    prefix = ["np", "66", "F3", "F2"].index(e.prefix)
     if e.kind == "sse":
         rex = w << 3 | reg >> 3 << 2 | extended
         start = {"66": b"\x66", "F3": b"\xF3", "F2": b"\xF2"}.get(e.prefix, b"")
         start += (bytes([0x40 | rex]) if rex or rnd.random() < .1 else b"") + e.escape
     else:
-        low = (third ^ 15) << 3 | e.long << 2 | ["np", "66", "F3", "F2"].index(e.prefix)
-        high = (reg >> 3 ^ 1) << 7
-        if e.escape == b"\x0F" and not w and not extended and rnd.random() < .5:
-            start = bytes([0xC5, high | low])
+        number_of_map = {b"\x0F": 1, b"\x0F\x38": 2, b"\x0F\x3A": 3}.get(e.escape, e.first >> 8)
+        high, low = (reg >> 3 & 1 ^ 1) << 7 | (extended ^ 3) << 5, (third & 15 ^ 15) << 3 | prefix
+        if evex:
+            start = bytes([0x62, high | (reg >> 4 ^ 1) << 4 | number_of_map, w << 7 | low | 4,
+                           bool(zero) << 7 | length << 5 | special << 4 | ((upper | third >> 4) ^ 1) << 3 | mask])
+        elif e.escape == b"\x0F" and not w and not extended and rnd.random() < .5:
+            start = bytes([0xC5, high & 0x80 | low | e.long << 2])
         else:
-            number_of_map = {b"\x0F": 1, b"\x0F\x38": 2, b"\x0F\x3A": 3}.get(e.escape, e.first >> 8)
-            start = bytes([0xC4, high | (extended ^ 3) << 5 | number_of_map, w << 7 | low])
+            start = bytes([0xC4, high | number_of_map, w << 7 | low | e.long << 2])
     start = b"\x67" * (in_memory and rm.narrow) + start + opcode
-    if gather:
+    if e.gathers:
         code = start + bytes([address[0] | (reg & 7) << 3, address[1]])
     elif in_memory:
         code = start + rm.modrm(reg, 0)
     else:
-        code = start + (rm.modrm(reg, 0) if e.modrm is None else bytes([e.modrm]))
+        code = start + bytes([0xC0 | (reg & 7) << 3 | number_of_rm & 7 if e.modrm is None else e.modrm])
     # A register 4 may be RSP, which cpu.c only leaves alone if it is not 0.
-    if 4 in (reg, third) or not in_memory and not gather and rm.number == 4:
+    if 4 in (reg & 15, third & 15) or not in_memory and not e.gathers and number_of_rm & 15 == 4:
         regs[4] = number(64) or 1
-    other = "gather" if gather else rm if in_memory else rm.number
+    other = f"gather, index {index}" if e.gathers else rm if in_memory else number_of_rm
     text = f"{e}, opcode {opcode.hex()}, reg {reg}, rm {other}, vvvv {third}, W{w}"
+    if evex:
+        text += f", mask {mask}" + ", zeroing" * bool(zero) + f", b, L'L {length}" * special
     code += bytes(rnd.getrandbits(rnd.choice([2, 3, 5, 8])) for _ in range(4))
-    return Case(e.form(), code, text, regs, flags(), vectors=vectors), inside
+    case = Case(e.form(), code, text, regs, flags(), vectors=vectors)
+    if e.first in ESTIMATES:
+        case.estimate = reg
+    return case, inside
 
 
 def vector_cases(oracle, name, cpuid, forms, count, seed, vectors):
-    """`count` cases, with `vectors` numbers of vectors, for each encoding of these forms that the processor has. The model says which candidates are
-    instructions that stay in registers and the window; no others can run. The cases, and for each encoding with fewer
-    than `count` how many it has and why candidates were left out."""
+    """`count` cases, with `vectors` numbers of vectors, for each encoding of these forms that the processor has. The model
+    says which candidates are instructions that stay in registers and the window; no others can run. The cases, and for
+    each encoding with fewer than `count` how many it has and why candidates were left out."""
     r = run([oracle, "encodings", name, cpuid], [])
     if r.returncode:
         raise HarnessError(f"the model does not list its encodings: status {r.returncode}\n{r.stderr[-500:]}")
-    left = [e for e in map(Encoding, r.stdout.splitlines()) if e.form() in forms and (e.kind != "mask" or vectors == AVX512)]
+    every = [Encoding(line) for line in r.stdout.splitlines()]
+    if unknown := {e.form() for e in every} - set(VECTOR_FORMS):
+        raise HarnessError(f"no form has the encodings of {', '.join(sorted(unknown))}")
+    left = [e for e in every
+            if e.form() in forms and (e.kind not in ("mask", "evex") or vectors == AVX512)]
     missing = [(e, 0, LEFT_OUT[e.first]) for e in left if e.first in LEFT_OUT]
     left = [e for e in left if e.first not in LEFT_OUT]
     rnd.seed(f"{seed}/vectors/" + "/".join(forms))
     got, why = {e: [] for e in left}, {e: {} for e in left}  # the reasons, the last one last
-    for _ in range(12):
-        tried = [(e, *candidate(e, vectors)) for e in left for _ in range(2 * (count - len(got[e])) + 4)]
+    for turn in range(40):
+        tried = [(e, *candidate(e, vectors, name == "amd")) for e in left for _ in range(2 * (count - len(got[e])) + 4)]
         if not tried:
             break
         lengths = run([oracle, "length", name, cpuid], [], "".join(c.code.hex() + "\n" for _, c, _ in tried)).stdout.split()
@@ -868,8 +912,9 @@ def vector_cases(oracle, name, cpuid, forms, count, seed, vectors):
                 why[e]["another rule decodes it"] = True
             elif len(got[e]) < count:
                 got[e].append(c)
-        left = [e for e in left if len(got[e]) < count]
-    missing += [(e, len(got[e]), ", or ".join(why[e])) for e in left]
+        # Where even 12 turns gave no case there are none, as a rule.
+        left = [e for e in left if len(got[e]) < count and (got[e] or turn < 12)]
+    missing += [(e, len(cases), ", or ".join(why[e])) for e, cases in got.items() if len(cases) < count]
     return [c for cases in got.values() for c in cases], missing
 
 
@@ -959,11 +1004,15 @@ def on_model(oracle, name, cpuid, cases):
             raise HarnessError(f"the model gave {len(got)} answers to {len(part)} cases, status {r.returncode}\n"
                                + r.stderr[-1500:])
         lines[n::count] = got
+    return [parsed(case, line) for case, line in zip(cases, lines, strict=True)]
+
+
+def parsed(case, line):
+    """The answer in a line of the model. If the processor may choose, that is one with all the others at its end."""
+    if line.startswith("! "):
+        return line[2:]
     answers = []
-    for case, line in zip(cases, lines, strict=True):
-        if line.startswith("! "):
-            answers.append(line[2:])
-            continue
+    for line in line.split(" | "):
         rules, exception, *x = line.split()
         size = 1 + len(names(len(case.vectors)))
         each = int(x.pop(2 * size)) if len(x) > 2 * size else None
@@ -971,8 +1020,9 @@ def on_model(oracle, name, cpuid, cases):
         if len(x) < 2 * size or len(x) % size:
             raise HarnessError(f"the model gave {len(x)} numbers: {line[:200]}")
         answers.append((exception, *states[:2], [tuple(map(int, rule.split("."))) for rule in rules.split(",")],
-                        (each, states[2:]) if each else None))
-    return answers
+                        (each, states[2:]) if each else None, []))
+    answers[0][5].extend(answers[1:])
+    return answers[0]
 
 
 def differences(real, answer):
@@ -980,7 +1030,12 @@ def differences(real, answer):
     after a flag that is open decided what a later instruction did."""
     if isinstance(answer, str):
         return [f"no answer: {answer}"], 0, False
-    (raised, real), (expected, every, some, _, outcomes) = real, answer
+    if answer[5]:
+        each = [differences(real, (*one[:5], [])) for one in [answer, *answer[5]]]
+        none = f"nor is it another of the model's {len(each)} outcomes"
+        wrong = [] if any(not w for w, _, _ in each) else [*each[0][0], none]
+        return wrong, 0, True
+    (raised, real), (expected, every, some, _, outcomes, _) = real, answer
     known = names(len(real) - 1 - len(NAMES))
     wrong = [f"exception: processor {raised}, model {expected}"] * (raised != expected)
     wrong += [f"{known[i]}: processor {real[1 + i]:#x}, model {every[1 + i]:#x}" + (" (or more)" if every[1 + i] != some[1 + i] else "")
@@ -1122,6 +1177,9 @@ def main():
                 cases += more
                 missing += few
         real = on_processor(program, cases)
+    for c, (_, after) in zip(cases, real, strict=True):
+        if c.estimate is not None:
+            c.given = f" ={after[-len(c.vectors):][1 + c.estimate]:x}"
     print(f"processor: {processor}\n"
           f"seed {a.seed}, {a.count} cases for each form, or {each} for each encoding of a vector form")
     if len(held) == 1:
