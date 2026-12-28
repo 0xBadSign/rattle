@@ -65,6 +65,20 @@ def check_compiler_path(compiler, folder):
     print('compiler-path OK', flush=True)
 
 
+def check_null_input(compiler, folder):
+    """An empty source stays empty when the driver checks its inputs again."""
+    alias = folder / 'null.rt'
+    alias.symlink_to('/dev/null')
+    for target in ('arm64-macos', 'x86_64-linux'):
+        for i, source in enumerate(('/dev/null', alias)):
+            output = folder / f'empty-{target}-{i}.interface'
+            sp.run([compiler, 'interface', '--target', target, '--crate-name', 'empty',
+                    '--output', output, source], cwd=folder, check=True, timeout=30)
+            if not output.stat().st_size:
+                raise SystemExit(f'empty interface for {source} on {target}')
+    print('null input OK', flush=True)
+
+
 def check_current_exe(compiler, folder, args):
     """Exercise a retry, a short read and an ordinary symlink in a native program."""
     lib = TESTS.parents[2] / 'library'
@@ -625,6 +639,7 @@ def main():
     compiler = parser.parse_args().compiler.resolve()
     with tempfile.TemporaryDirectory() as temp:
         check_compiler_path(compiler, Path(temp))
+        check_null_input(compiler, Path(temp))
         check_debug_info(compiler, Path(temp))
         for args in (['--baseline'], ['-O3', '--whole-program', '--no-fallback']):
             check(compiler, Path(temp), 'smoke', args, 55, b'Hello from native Rattle ARM64 on macOS!\n')
