@@ -437,6 +437,69 @@ class AddAndUpdateResolverTests(unittest.TestCase):
             self.assertIn("github.com/someone/ascii", proc.stdout + proc.stderr)
             self.assertIn("no `from` address", proc.stdout + proc.stderr)
 
+    def test_workspace_member_from_mismatch_with_index_refused(self):
+        """A real workspace member asking for `ascii` from one address is refused when the index lists another."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index = root / "index"
+            write_index_pkg(index, "ascii", [
+                make_version_record("ascii", "0.2.0", from_addr="github.com/other/ascii", sha="1" * 64),
+            ])
+            ws = root / "ws"
+            ws.mkdir()
+            member = ws / "member1"
+            member.mkdir()
+            (member / "Rattle.json").write_text(
+                json.dumps({
+                    "name": "member1",
+                    "version": "0.1.0",
+                    "requires": {"ascii": {"version": "0.2.0", "from": "github.com/someone/ascii"}},
+                    "crates": {"member1": {"path": "."}},
+                }) + "\n",
+                encoding="utf-8",
+            )
+            (ws / "Rattle.json").write_text(
+                json.dumps({"workspace": {"members": ["member1"]}}) + "\n",
+                encoding="utf-8",
+            )
+            code, out, err = run_cli("update", "--index", str(index), cwd=ws)
+            self.assertNotEqual(code, 0)
+            msg = out + err
+            self.assertIn("github.com/someone/ascii", msg)
+            self.assertIn("github.com/other/ascii", msg)
+
+    def test_workspace_two_members_disagreeing_on_from_refused(self):
+        """Two members of one workspace asking for the same package under different `from` addresses are refused."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index = root / "index"
+            write_index_pkg(index, "ascii", [
+                make_version_record("ascii", "0.2.0", from_addr="github.com/someone/ascii", sha="1" * 64),
+            ])
+            ws = root / "ws"
+            ws.mkdir()
+            for member_name, addr in (("member1", "github.com/someone/ascii"), ("member2", "github.com/other/ascii")):
+                d = ws / member_name
+                d.mkdir()
+                (d / "Rattle.json").write_text(
+                    json.dumps({
+                        "name": member_name,
+                        "version": "0.1.0",
+                        "requires": {"ascii": {"version": "0.2.0", "from": addr}},
+                        "crates": {member_name: {"path": "."}},
+                    }) + "\n",
+                    encoding="utf-8",
+                )
+            (ws / "Rattle.json").write_text(
+                json.dumps({"workspace": {"members": ["member1", "member2"]}}) + "\n",
+                encoding="utf-8",
+            )
+            code, out, err = run_cli("update", "--index", str(index), cwd=ws)
+            self.assertNotEqual(code, 0)
+            msg = out + err
+            self.assertIn("github.com/someone/ascii", msg)
+            self.assertIn("github.com/other/ascii", msg)
+
 
 if __name__ == "__main__":
     unittest.main()

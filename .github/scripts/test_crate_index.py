@@ -204,7 +204,8 @@ class Vectors(unittest.TestCase):
 class Builder(unittest.TestCase):
     def build(self, vector):
         text = vector["manifest_text"] if "manifest_text" in vector else json.dumps(vector["manifest"])
-        return B.build_version(B.read_manifest(text), **vector["args"])
+        args = {("from_address" if k == "from" else k): v for k, v in vector["args"].items()}
+        return B.build_version(B.read_manifest(text), **args)
 
     def test_every_build_vector(self):
         for vector in BUILDS:
@@ -2486,6 +2487,304 @@ class HeaderLines(unittest.TestCase):
         start = time.monotonic()
         self.assertIsNone(B._HEADER_LINE.fullmatch(b"X-A:" + b" " * 1500 + b"\x01"))
         self.assertLess(time.monotonic() - start, 1)
+
+
+class Rfc723FromAndRequires(unittest.TestCase):
+    """RFC #723: `from` in version records and object-form `requires` with `{"version", "from"}`."""
+
+    def test_address_problem_valid_addresses(self):
+        valid = [
+            "github.com/someone/http",
+            "github.com/someone/ascii",
+            "example.org/sse_events",
+            "gitlab.com/owner/repo/subfolder",
+            "codeberg.org/user/project-v2",
+            "a.io/x",
+            "maraca.dev/seeds/hex_codec~1.0",
+        ]
+        for addr in valid:
+            with self.subTest(addr=addr):
+                self.assertIsNone(B.from_address_problem(addr))
+
+    def test_address_problem_invalid_addresses(self):
+        invalid = [
+            "",
+            "my.domain.io",  # missing path
+            "https://github.com/someone/http",
+            "HTTPS://github.com/someone/http",
+            "github.com:443/someone/http",
+            "127.0.0.1/someone/http",
+            "github.com/someone/HTTP",
+            "github.com/someone/http/",
+            "github.com//double",
+            "github.com/./dot",
+            "github.com/../parent",
+            "github.com/someone/http.git",
+            "github.com/someone/foo bar",
+            "github.com/someone/foo+bar",
+            "github.com/someone/foo%20bar",
+            "github.com/" + "a" * 200,
+        ]
+        for addr in invalid:
+            with self.subTest(addr=addr):
+                self.assertIsNotNone(B.from_address_problem(addr), addr)
+
+    def test_legacy_and_new_requires_formats_pass_validation(self):
+        """Legacy string `requires` validates cleanly."""
+        old = B.MemTree(VALID)
+        new_data = change_files(VALID, {
+            "packages/ht/http.json": {
+                "append": '{"t":"version","vers":"0.2.0","url":"https://github.com/someone/http/releases/download/v0.2.0/http-0.2.0.zip","sha256":"' + "2" * 64 + '","size":50000,"crates":["http"],"requires":{"ascii":"0.2.0"},"description":"HTTP/1.1","license":"Apache-2.0"}\n',
+            },
+        })
+        verdict = B.check(old, B.MemTree(new_data), author=1000001, recent_new_names=0)
+        self.assertEqual(verdict.status, "ok")
+
+    def test_new_form_requires_with_from_passes_validation(self):
+        """New RFC #723 object-form `requires` with matching `from` passes validation."""
+        base = dict(VALID)
+        base["packages/as/ascii.json"] = (
+            '{"t":"owners","github":[{"id":1000001,"login":"someone"}]}\n'
+            '{"t":"version","vers":"0.2.0","from":"github.com/someone/ascii","url":"https://github.com/someone/ascii/releases/download/v0.2.0/ascii-0.2.0.zip","sha256":"' + "1" * 64 + '","size":9120,"crates":["ascii"],"requires":{},"description":"ASCII","license":"Apache-2.0"}\n'
+        ).encode("utf-8")
+        old = B.MemTree(base)
+        new_data = change_files(base, {
+            "packages/ht/http.json": {
+                "append": '{"t":"version","vers":"0.2.0","from":"github.com/someone/http","url":"https://github.com/someone/http/releases/download/v0.2.0/http-0.2.0.zip","sha256":"' + "2" * 64 + '","size":50000,"crates":["http"],"requires":{"ascii":{"version":"0.2.0","from":"github.com/someone/ascii"}},"description":"HTTP/1.1","license":"Apache-2.0"}\n',
+            },
+        })
+        verdict = B.check(old, B.MemTree(new_data), author=1000001, recent_new_names=0)
+        self.assertEqual(verdict.status, "ok")
+
+    def test_new_form_requires_against_legacy_target_without_from_refused(self):
+        """An addressed `requires` cannot name a legacy target version that has no `from`."""
+        old = B.MemTree(VALID)
+        new_data = change_files(VALID, {
+            "packages/ht/http.json": {
+                "append": '{"t":"version","vers":"0.2.0","url":"https://github.com/someone/http/releases/download/v0.2.0/http-0.2.0.zip","sha256":"' + "2" * 64 + '","size":50000,"crates":["http"],"requires":{"ascii":{"version":"0.2.0","from":"github.com/someone/ascii"}},"description":"HTTP/1.1","license":"Apache-2.0"}\n',
+            },
+        })
+        verdict = B.check(old, B.MemTree(new_data), author=1000001, recent_new_names=0)
+        self.assertEqual(verdict.status, "refuse")
+        self.assertEqual(verdict.code, "from-mismatch")
+        self.assertIn("no `from` address", verdict.detail)
+
+    def test_new_form_requires_with_mismatched_from_refused(self):
+        """New object-form `requires` with `from` that doesn't match the target's address is refused."""
+        base = dict(VALID)
+        base["packages/as/ascii.json"] = (
+            '{"t":"owners","github":[{"id":1000002,"login":"other"}]}\n'
+            '{"t":"version","vers":"0.2.0","from":"github.com/other/ascii","url":"https://github.com/other/ascii/releases/download/v0.2.0/ascii-0.2.0.zip","sha256":"' + "1" * 64 + '","size":9120,"crates":["ascii"],"requires":{},"description":"ASCII","license":"Apache-2.0"}\n'
+        ).encode("utf-8")
+        old = B.MemTree(base)
+        new_data = change_files(base, {
+            "packages/ht/http.json": {
+                "append": '{"t":"version","vers":"0.2.0","url":"https://github.com/someone/http/releases/download/v0.2.0/http-0.2.0.zip","sha256":"' + "2" * 64 + '","size":50000,"crates":["http"],"requires":{"ascii":{"version":"0.2.0","from":"github.com/someone/ascii"}},"description":"HTTP/1.1","license":"Apache-2.0"}\n',
+            },
+        })
+        verdict = B.check(old, B.MemTree(new_data), author=1000001, recent_new_names=0)
+        self.assertEqual(verdict.status, "refuse")
+        self.assertEqual(verdict.code, "from-mismatch")
+        self.assertIn("github.com/someone/ascii", verdict.detail)
+        self.assertIn("github.com/other/ascii", verdict.detail)
+
+    def test_requires_object_with_invalid_from_refused(self):
+        """An object-form `requires` entry with a malformed `from` address is refused at V1."""
+        record = {
+            "t": "version",
+            "vers": "0.2.0",
+            "url": "https://github.com/someone/http/releases/download/v0.2.0/http-0.2.0.zip",
+            "sha256": "2" * 64,
+            "size": 50000,
+            "crates": ["http"],
+            "requires": {"ascii": {"version": "0.2.0", "from": "https://github.com/someone/ascii"}},
+            "license": "Apache-2.0",
+        }
+        with self.assertRaises(B.Stop) as caught:
+            B.check_record(record, "http", "test")
+        self.assertEqual(caught.exception.code, "address-form")
+
+    def test_build_version_and_check_manifest_with_from(self):
+        """V6 `build_version` and `check_manifest` preserve `from` and object-form `requires`."""
+        manifest = {
+            "name": "http",
+            "version": "0.2.0",
+            "crates": {"http": {"path": "."}},
+            "requires": {"ascii": {"from": "github.com/someone/ascii", "version": "0.2.0"}},
+        }
+        line = B.build_version(
+            manifest,
+            url="https://github.com/someone/http/releases/download/v0.2.0/http-0.2.0.zip",
+            sha256="2" * 64,
+            size=50000,
+            license="Apache-2.0",
+            from_address="github.com/someone/http",
+        )
+        record = B.parse_line(line[:-1], "http", "test")
+        self.assertEqual(record["from"], "github.com/someone/http")
+        self.assertEqual(list(record["requires"]["ascii"]), ["version", "from"])
+        B.check_manifest(manifest, "http", "0.2.0", record)
+
+    def test_version_record_with_from_validates(self):
+        """A version record with a valid `from` field passes validation."""
+        record = {
+            "t": "version",
+            "vers": "0.2.0",
+            "from": "github.com/someone/http",
+            "url": "https://github.com/someone/http/releases/download/v0.2.0/http-0.2.0.zip",
+            "sha256": "2" * 64,
+            "size": 50000,
+            "crates": ["http"],
+            "requires": {},
+            "license": "Apache-2.0",
+        }
+        # This should not raise
+        B.check_record(record, "http", "test")
+
+    def test_version_record_with_invalid_from_refused(self):
+        """A version record with an invalid `from` field is refused."""
+        record = {
+            "t": "version",
+            "vers": "0.2.0",
+            "from": "https://github.com/someone/http",
+            "url": "https://github.com/someone/http/releases/download/v0.2.0/http-0.2.0.zip",
+            "sha256": "2" * 64,
+            "size": 50000,
+            "crates": ["http"],
+            "requires": {},
+            "license": "Apache-2.0",
+        }
+        with self.assertRaises(B.Stop) as caught:
+            B.check_record(record, "http", "test")
+        self.assertEqual(caught.exception.code, "address-form")
+
+    def test_one_name_one_address_enforced(self):
+        """Once a version sets an address, subsequent versions must carry the same one."""
+        owners = {"t": "owners", "github": [{"id": 1000001, "login": "alice"}]}
+        rec1 = {"t": "version", "vers": "0.1.0", "from": "github.com/alice/http", "url": "https://github.com/alice/http/releases/download/v0.1.0/http-0.1.0.zip", "sha256": "a" * 64, "size": 1024, "crates": ["http"], "requires": {}, "license": "Apache-2.0"}
+        rec2_same = {"t": "version", "vers": "0.1.1", "from": "github.com/alice/http", "url": "https://github.com/alice/http/releases/download/v0.1.1/http-0.1.1.zip", "sha256": "b" * 64, "size": 1024, "crates": ["http"], "requires": {}, "license": "Apache-2.0"}
+        rec2_diff = {"t": "version", "vers": "0.1.1", "from": "github.com/bob/http", "url": "https://github.com/bob/http/releases/download/v0.1.1/http-0.1.1.zip", "sha256": "b" * 64, "size": 1024, "crates": ["http"], "requires": {}, "license": "Apache-2.0"}
+        rec2_omitted = {"t": "version", "vers": "0.1.2", "url": "https://github.com/alice/http/releases/download/v0.1.2/http-0.1.2.zip", "sha256": "c" * 64, "size": 1024, "crates": ["http"], "requires": {}, "license": "Apache-2.0"}
+
+        good_data = (B.dumps(owners) + "\n" + B.dumps(rec1) + "\n" + B.dumps(rec2_same) + "\n").encode("utf-8")
+        state = B.parse_file(good_data, "http", "test")
+        self.assertEqual(state.address, "github.com/alice/http")
+
+        bad_data = (B.dumps(owners) + "\n" + B.dumps(rec1) + "\n" + B.dumps(rec2_diff) + "\n").encode("utf-8")
+        with self.assertRaises(B.Stop) as ctx:
+            B.parse_file(bad_data, "http", "test")
+        self.assertEqual(ctx.exception.code, "from-mismatch")
+        self.assertIn("one name in an index belongs to one address", ctx.exception.detail)
+
+        omitted_data = (B.dumps(owners) + "\n" + B.dumps(rec1) + "\n" + B.dumps(rec2_omitted) + "\n").encode("utf-8")
+        with self.assertRaises(B.Stop) as ctx2:
+            B.parse_file(omitted_data, "http", "test")
+        self.assertEqual(ctx2.exception.code, "from-mismatch")
+        self.assertIn("omits `from`", ctx2.exception.detail)
+
+    def test_requires_object_with_invalid_key_order_refused(self):
+        """A `requires` object with keys in the wrong order is refused."""
+        record = {
+            "t": "version",
+            "vers": "0.2.0",
+            "url": "https://github.com/someone/http/releases/download/v0.2.0/http-0.2.0.zip",
+            "sha256": "2" * 64,
+            "size": 50000,
+            "crates": ["http"],
+            "requires": {"ascii": {"from": "github.com/someone/ascii", "version": "0.2.0"}},  # wrong order
+            "license": "Apache-2.0",
+        }
+        with self.assertRaises(B.Stop) as caught:
+            B.check_record(record, "http", "test")
+        self.assertEqual(caught.exception.code, "requires-form")
+
+    def test_requires_object_with_missing_from_refused(self):
+        """A `requires` object missing `from` is refused."""
+        record = {
+            "t": "version",
+            "vers": "0.2.0",
+            "url": "https://github.com/someone/http/releases/download/v0.2.0/http-0.2.0.zip",
+            "sha256": "2" * 64,
+            "size": 50000,
+            "crates": ["http"],
+            "requires": {"ascii": {"version": "0.2.0"}},  # missing from
+            "license": "Apache-2.0",
+        }
+        with self.assertRaises(B.Stop) as caught:
+            B.check_record(record, "http", "test")
+        self.assertEqual(caught.exception.code, "requires-form")
+
+    def test_requires_object_with_extra_key_refused(self):
+        """A `requires` object with an extra key is refused."""
+        record = {
+            "t": "version",
+            "vers": "0.2.0",
+            "url": "https://github.com/someone/http/releases/download/v0.2.0/http-0.2.0.zip",
+            "sha256": "2" * 64,
+            "size": 50000,
+            "crates": ["http"],
+            "requires": {"ascii": {"version": "0.2.0", "from": "github.com/someone/ascii", "extra": 1}},
+            "license": "Apache-2.0",
+        }
+        with self.assertRaises(B.Stop) as caught:
+            B.check_record(record, "http", "test")
+        self.assertEqual(caught.exception.code, "requires-form")
+
+    def test_lint_accepts_and_checks_object_form_requires(self):
+        """Whole-index `lint()` handles object-form `requires` without TypeError and enforces `from` match."""
+        ascii_ok = (
+            '{"t":"owners","github":[{"id":1000001,"login":"someone"}]}\n'
+            '{"t":"version","vers":"0.2.0","from":"github.com/someone/ascii","url":"https://github.com/someone/ascii/releases/download/v0.2.0/ascii-0.2.0.zip","sha256":"' + "1" * 64 + '","size":9120,"crates":["ascii"],"requires":{},"license":"Apache-2.0"}\n'
+        ).encode("utf-8")
+        http_with_obj_req = (
+            '{"t":"owners","github":[{"id":1000001,"login":"someone"}]}\n'
+            '{"t":"version","vers":"0.2.0","from":"github.com/someone/http","url":"https://github.com/someone/http/releases/download/v0.2.0/http-0.2.0.zip","sha256":"' + "2" * 64 + '","size":50000,"crates":["http"],"requires":{"ascii":{"version":"0.2.0","from":"github.com/someone/ascii"}},"license":"Apache-2.0"}\n'
+        ).encode("utf-8")
+        good_tree = dict(VALID)
+        good_tree["packages/as/ascii.json"] = ascii_ok
+        good_tree["packages/ht/http.json"] = http_with_obj_req
+        verdict = B.lint(B.MemTree(good_tree))
+        self.assertEqual(verdict.status, "ok")
+
+        # Mismatched target `from` in lint() -> refused with from-mismatch
+        bad_tree = dict(good_tree)
+        bad_tree["packages/as/ascii.json"] = ascii_ok.replace(b"github.com/someone/ascii", b"github.com/other/ascii")
+        with self.assertRaises(B.Stop) as caught:
+            B.lint(B.MemTree(bad_tree))
+        self.assertEqual(caught.exception.code, "from-mismatch")
+
+        # Missing target `from` (legacy record) in lint() -> refused with from-mismatch
+        legacy_tree = dict(VALID)
+        legacy_tree["packages/ht/http.json"] = http_with_obj_req
+        with self.assertRaises(B.Stop) as caught2:
+            B.lint(B.MemTree(legacy_tree))
+        self.assertEqual(caught2.exception.code, "from-mismatch")
+
+    def test_build_cli_from_option(self):
+        """`crate_index.py build --from ADDRESS` writes a valid record carrying `from`."""
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "Rattle.json"
+            manifest.write_text(json.dumps({
+                "name": "http",
+                "version": "0.1.0",
+                "crates": {"http": {"path": "."}},
+                "requires": {"ascii": {"version": "0.2.0", "from": "github.com/someone/ascii"}},
+            }), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(HERE / "crate_index.py"), "build", str(manifest),
+                 "--from", "github.com/someone/http",
+                 "--url", "https://github.com/someone/http/releases/download/v0.1.0/http-0.1.0.zip",
+                 "--sha256", "2" * 64,
+                 "--size", "48211",
+                 "--license", "Apache-2.0"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            rec = B.parse_line(proc.stdout.rstrip("\n").encode("utf-8"), "http", "cli")
+            self.assertEqual(rec["from"], "github.com/someone/http")
+            self.assertEqual(rec["requires"]["ascii"], {"version": "0.2.0", "from": "github.com/someone/ascii"})
 
 
 if __name__ == "__main__":
