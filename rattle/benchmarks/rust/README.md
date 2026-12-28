@@ -41,6 +41,7 @@ The default run also includes these programs. To run a subset, pass `--only csv_
 | `inverted_index` | 60,000 documents of 24 terms and 1,000 two term queries | Distinct document matches and sum of matching document numbers across queries |
 | `line_diff` | A 3,200 line file and a revision with insertions and deletions | Counts and sums of line numbers for a shortest edit script |
 | `utf8_words` | 1 million UTF-8 words with mixed scripts and separators | Whitespace separated word count, scalar count in words and longest word in scalars |
+| `lu_solve` | A 480 by 480 strictly diagonally dominant resistance matrix and voltage vector | Weighted sum of mesh currents rounded to microamps |
 
 For warm-ups and timed runs, every build of `par_sort` uses the first four CPUs in the sorted list of allowed CPUs, or all of them if fewer are available. Each other program uses just the first CPU. The run table reports the CPU count for `par_sort`. In `results.json`, `environment.program_cpus` lists the CPU IDs for each program. With `--no-pin` the runner leaves affinity unchanged and records `null` for each program.
 

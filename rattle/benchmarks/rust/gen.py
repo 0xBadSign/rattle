@@ -181,3 +181,18 @@ spaces = [" ", "\t", "\r\n", "\u00a0", "\u2003", "\u3000", "  "]
 with open(os.path.join(out, "utf8_words.in"), "wb") as f:
     for _ in range(S(1_000_000)):
         f.write((r.choice(tokens) + r.choice(spaces)).encode("utf-8"))
+
+r = random.Random(24)
+n = max(4, round(480 * scale ** (1 / 3)))
+matrix = [[0] * n for _ in range(n)]
+for i in range(n):
+    for j in range(i):
+        matrix[i][j] = matrix[j][i] = -r.randrange(1, 10)
+currents = [1 + (i * 37) % 101 for i in range(n)]
+with open(os.path.join(out, "lu_solve.in"), "wb") as f:
+    f.write(struct.pack("<Q", n))
+    for i, row in enumerate(matrix):
+        row[i] = 100 - sum(row)  # One private resistor per mesh.
+        f.write(struct.pack(f"<{n}d", *row))
+    for row in matrix:
+        f.write(struct.pack("<d", sum(a * x for a, x in zip(row, currents))))

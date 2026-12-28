@@ -91,6 +91,13 @@ class Inputs(unittest.TestCase):
             self.assertEqual(len(text.split()), 10)
             self.assertTrue(any(c.isspace() and not c.isascii() for c in text))
             self.assertGreater(len(text.encode("utf-8")), len(text))
+            circuit = (Path(tmp) / "lu_solve.in").read_bytes()
+            n, = struct.unpack_from("<Q", circuit)
+            self.assertEqual(len(circuit), 8 * (1 + n * n + n))
+            for i in range(n):
+                row = struct.unpack_from(f"<{n}d", circuit, 8 + i * n * 8)
+                self.assertEqual(sum(row), 100)
+                self.assertTrue(all(x < 0 for j, x in enumerate(row) if i != j))
 
 
 class Pinning(unittest.TestCase):

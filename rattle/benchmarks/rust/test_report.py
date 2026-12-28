@@ -80,7 +80,7 @@ class Page(unittest.TestCase):
     def test_added_programs_in_both_tables_and_alone(self):
         added = ["csv_sales", "lz77", "glob_match", "par_sort", "json_query", "http_headers", "ini_merge",
                  "formula", "huffman", "delta_rle", "invoice_sort", "radix_sort", "merge_logs", "lru_cache",
-                 "routes", "inverted_index", "line_diff", "utf8_words"]
+                 "routes", "inverted_index", "line_diff", "utf8_words", "lu_solve"]
         self.assertEqual(report.PROGRAMS, PROGS + added)
         for progs in [report.PROGRAMS, added, PROGS]:
             r = make(progs)
