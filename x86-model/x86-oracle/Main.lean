@@ -33,7 +33,7 @@ processor choose between whole outcomes, there is such a line for each, with ` |
 `x86-oracle rules` prints a line `COUNT TEXT` for each line of the opcode maps, in order: how many opcodes it has,
 and the opcodes with what selects the line.
 `x86-oracle encodings VENDOR CPUID` prints `RULE FIRST COUNT ENCODING PREFIX W LENGTH DIGIT MODRM PLACE SCALE ELEMENT`
-for each way to encode a vector instruction with MMX, SSE, VEX or EVEX that the processor has the features for.
+for each way in 64-bit code, or with `short` after it in 32- and 16-bit code, to encode a vector instruction with MMX, SSE, VEX or EVEX that the processor has the features for.
 `x86-oracle length VENDOR CPUID` reads code and prints how long its first instruction is, or 0. -/
 
 open X86
@@ -568,12 +568,16 @@ def together (vectors : Vectors) (all : List Path) : Except String String := do
     | _, _ => []
   return " ".intercalate (",".intercalate rules :: (exception.map toString).getD "none" :: (both ++ either).map hex ++ outcomes)
 
+/-- The size that is in front of the code, and the code. -/
+def sizeAndCode (s : String) : CodeSize × String :=
+  match s.splitOn ":" with
+  | ["32", code] => (.code32, code)
+  | ["16", code] => (.code16, code)
+  | _ => (.code64, s)
+
 def answer (h : Held) (line : String) : Except String String := do
   let code :: _ :: rest := line.splitOn " " | .error "a line without two fields"
-  let (size, code) : CodeSize × String := match code.splitOn ":" with
-    | ["32", code] => (.code32, code)
-    | ["16", code] => (.code16, code)
-    | _ => (.code64, code)
+  let (size, code) := sizeAndCode code
   let some parts := (code.splitOn ".").mapM (parseBytes ·.toList) | .error "the bytes cannot be read"
   let (codeEnd, code) := parts.foldl (init := (codeStart size, [])) fun (at_, all) one => (at_ + one.length, all ++ [(at_, one)])
   let (given, rest) := match rest.getLast?.map (·.toList) with
@@ -607,9 +611,9 @@ def masks : List Feature := [.avx512f, .avx512bw, .avx512dq]
 def tilesOrApx : List Feature :=
   [.amxTile, .amxInt8, .amxBf16, .amxFp16, .amxComplex, .amxFp8, .amxAvx512, .amxMovrs, .apxNciNddNf]
 
-/-- The lengths of vectors that `v` has in 64-bit mode, if `cpu` has the features. What works on tiles or needs APX has
+/-- The lengths of vectors that `v` has in 64-bit code, or with `short` in 32- and 16-bit code, if `cpu` has the features. What works on tiles or needs APX has
 none: `registers` has that state disabled, whatever the system does. -/
-def vectorLengths (cpu : CpuModel) (l : Decode.Line) (v : Decode.Variant) : List Insn.Length :=
+def vectorLengths (cpu : CpuModel) (short : Bool) (l : Decode.Line) (v : Decode.Variant) : List Insn.Length :=
   let known (length : Insn.Length) := v.conditions.all fun
     | .has f => cpu.has f && !tilesOrApx.contains f
     | .hasUnless512 f => length matches .v512 || cpu.has f
@@ -617,7 +621,9 @@ def vectorLengths (cpu : CpuModel) (l : Decode.Line) (v : Decode.Variant) : List
     | .avx10Aux => 2 ≤ cpu.avx10Version || cpu.has .avx10 && cpu.has .avx10Aux
     | .amd => cpu.vendor == .amd
     | .intel => cpu.vendor == .intel
-    | .not64 | .apx | .rex2 => false
+    | .not64 => short
+    | .only64 | .w .size64 => !short
+    | .apx | .rex2 => false
     | _ => true
   -- Map 4 is all of APX.
   if l.first / 256 == 4 then [] else
@@ -629,10 +635,10 @@ def displacements (length : Insn.Length) (v : Decode.Variant) : List String :=
     [toString (Decode.DecodeM.operandBytes (16 * 2 ^ length.code) v.tuple),
       ((Decode.DecodeM.broadcastBytes v.tuple).map toString).getD "-"]
 
-def encodings (cpu : CpuModel) : List String :=
+def encodings (cpu : CpuModel) (short : Bool) : List String :=
   -- An MMX form that needs one of two features is two variants, which are the same here.
   Decode.lines.zipIdx.flatMap fun (l, n) => List.eraseDups <| l.variants.flatMap fun v =>
-    (vectorLengths cpu l v).map fun length =>
+    (vectorLengths cpu short l v).map fun length =>
       let pick (f : Decode.When → Option String) := (v.conditions.findSome? f).getD "-"
       let onMasks := v.encoding == .vex && masks.any fun f => v.conditions.contains (.has f)
       " ".intercalate ([toString n, conditionText.hexNat l.first, toString l.count,
@@ -647,8 +653,9 @@ def encodings (cpu : CpuModel) : List String :=
         pick fun | .register => some "r" | .memory => some "m" | _ => none] ++ displacements length v)
 
 def lengthOf (cpu : CpuModel) (line : String) : Nat :=
-  let code := (parseBytes line.toList).getD []
-  let d := dialect (registers [] 0#64 .avx512 []) cpu
+  let (size, code) := sizeAndCode line
+  let code := (parseBytes code.toList).getD []
+  let d := dialect (registers [] 0#64 .avx512 [] size) cpu
   ((List.range' 1 (min code.length Decode.maxLength)).find? fun n => (decodeBytes d (code.take n)).isSome).getD 0
 
 partial def loop (answer : String → String) (input output : IO.FS.Stream) : IO Unit := do
@@ -678,11 +685,14 @@ def main (arguments : List String) : IO UInt32 := do
   | ["rules"] => do
     for l in Decode.lines do IO.println s!"{l.count} {ruleText l}"
     return 0
-  | ["encodings", name, cpuid] => start name cpuid fun h => h.cpus.head?.forM fun cpu => (encodings cpu).forM IO.println
+  | ["encodings", name, cpuid] =>
+    start name cpuid fun h => h.cpus.head?.forM fun cpu => (encodings cpu false).forM IO.println
+  | ["encodings", name, cpuid, "short"] =>
+    start name cpuid fun h => h.cpus.head?.forM fun cpu => (encodings cpu true).forM IO.println
   | ["length", name, cpuid] => start name cpuid fun h => h.cpus.head?.forM fun cpu => streams (toString ∘ lengthOf cpu)
   | [name] => start name "" (streams ∘ answered)
   | [name, cpuid] => start name cpuid (streams ∘ answered)
   | _ => do
     IO.eprintln "usage: x86-oracle VENDOR|CHIP [CPUID], \
-      family SIGNATURE, rules, encodings VENDOR CPUID, or length VENDOR CPUID"
+      family SIGNATURE, rules, encodings VENDOR CPUID [short], or length VENDOR CPUID"
     return 2

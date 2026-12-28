@@ -8,12 +8,12 @@ memory after them. Anyone can run it, and the report names the processor. Issue
     lake build                                          # in x86-model/x86-oracle/
     python3 compare.py                                  # 500 cases for each form, 250 in 32- and 16-bit code, seed 1
     python3 compare.py --form sar_i --count 5000 --seed 7
-    python3 plant.py                                    # 51 planted bugs in the model, all must be found
+    python3 plant.py                                    # 53 planted bugs in the model, all must be found
     python3 plant.py --part 1/3                         # the first of each three
 
 It needs Lean (through elan), Python 3.10 or later and a C compiler that takes GNU assembly (`gcc` or `clang`), on Linux
 or Windows. `plant.py` also needs a processor with AVX and AVX2, and leaves out seven bugs if it has no AVX-512, and
-eight where 32- and 16-bit code does not run. On Windows, git must check out symbolic links, since parts of the model
+ten where 32- and 16-bit code does not run. On Windows, git must check out symbolic links, since parts of the model
 are links.
 
 | File | Contents |
@@ -128,7 +128,8 @@ the case is made.
 
 ## 32- and 16-bit code
 
-Every form above is there two more times, for code of these sizes: `add_rr_32`, `add_rr_16`. So are these, for what
+Every form is there two more times, for code of these sizes: `add_rr_32`, `add_rr_16`, and `sse_0f_32` for
+[vectors](#vectors). So are these, for what
 64-bit code has not:
 
 | Forms | Instructions |
@@ -154,6 +155,10 @@ This needs Linux, and a kernel that lets programs make such segments. Elsewhere 
 
 The manual lets PUSH of a segment register with 32 bits write all of them or only the lower half, and AMD's lets AAA and
 AAS carry from AL into AH or not. The case then has to end in one of the ways that the model has, as a whole.
+
+With vectors, such code can name 8 registers, and the case has all 16 or 32, since the others have to stay as they are.
+Some bits of a VEX or EVEX prefix belong to register numbers above 7, and the processor ignores them here. Some cases
+have one of these changed.
 
 ## Vectors
 
@@ -212,7 +217,7 @@ VFIXUPIMM may treat its exceptions as masked. VREDUCE and VSCALEF may flag one m
 RSP as an operand, FS and GS, every exception but that of a division, of BOUND and those of vectors above, far jumps, and
 the order of memory accesses. So a jump to an address that is not canonical, which faults, is left out, and so is one
 with the prefix 66 in 64-bit code: AMD then cuts RIP to 16 bits, where no program can have code. That LOCK is atomic
-can't be seen either, since nothing else uses the memory. In 32- and 16-bit code there are no vectors yet, no access
+can't be seen either, since nothing else uses the memory. In 32- and 16-bit code there is no access
 beyond the end of a segment, and nothing that loads a segment register. The model runs it in long mode, not in the
 protected or real mode of a 32-bit system. The model starts from the decoded bytes, and each
 address is its own translation, so its fetch and its page walks are not reached.
