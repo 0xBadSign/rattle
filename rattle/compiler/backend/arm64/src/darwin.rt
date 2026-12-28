@@ -229,6 +229,10 @@ pub const IMP_TIME: u32 = 109;
 pub const IMP_TIMES: u32 = 110;
 pub const IMP_UTIME: u32 = 111;
 
+/// What `RT_LIMIT` calls, in this order. Only a program that C calls has these, in the next free slots.
+/// They have slots of their own even if the program declares the same symbols, since those can be from its `--image`.
+pub const LIMIT_IMPORTS: [&str; 3] = ["_pthread_self", "_pthread_get_stackaddr_np", "_pthread_get_stacksize_np"];
+
 pub const F_GETFL: u32 = 3;
 
 /// The most bytes that one call moves, as on Linux (`MAX_RW_COUNT`), where a call that asks for more moves up to this
