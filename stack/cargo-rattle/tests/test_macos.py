@@ -35,6 +35,39 @@ def on_a_mac():
 
 @mock.patch.dict(os.environ, RATTLE_STD="")
 class MacTests(unittest.TestCase):
+    def test_a_change_below_the_mac_library_root_rebuilds_the_program(self):
+        built = []
+
+        def run(job, command, *rest, **keywords):
+            built.append(module.read_bytes())
+            Path(command[command.index("--output") + 1]).write_bytes(built[-1])
+            return 0, "", ""
+
+        with tempfile.TemporaryDirectory() as tmp, on_a_mac(), _cwd(Path(tmp)):
+            package = Path(tmp) / "package"
+            package.mkdir()
+            compiler = _compiler(package)
+            root = compiler.std / "std" / "src"
+            (root / "lib.rt").write_text("pub mod env;\n", encoding="utf-8")
+            module = root / "env.rt"
+            old, new = b"pub const K: u8 = 1;\n", b"pub const K: u8 = 2;\n"
+            module.write_bytes(old)
+            code, out, err = run_cargo_rattle("new", "hello")
+            self.assertEqual(code, 0, out + err)
+            with _cwd(Path(tmp) / "hello"), mock.patch.object(m.Build, "run", run):
+                def build_twice():
+                    for _ in range(2):
+                        code, out, err = run_cargo_rattle("build", "--compiler", str(package))
+                        self.assertEqual(code, 0, out + err)
+
+                build_twice()
+                self.assertEqual(built, [old])
+                was = module.stat()
+                module.write_bytes(new)
+                os.utime(module, ns=(was.st_atime_ns, was.st_mtime_ns))
+                build_twice()
+                self.assertEqual(built, [old, new])
+
     def test_the_package_names_a_mac_and_the_target_is_arm64_macos(self):
         with on_a_mac():
             self.assertEqual(m.compiler_names(), ("rattle", "rattle-aarch64-macos", "arm64-macos"))
