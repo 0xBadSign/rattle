@@ -170,13 +170,18 @@ Use its target (the frame save, before ASLR), which varies with the build.
 ```sh
 # From arm64-model, substituting your call target for this example.
 python3 -I oracle/map_errno.py ./app 0x10000c7dc
-python3 -I oracle/test_functions.py TestMapErrno
+python3 -I oracle/test_functions.py TestMapErrno TestCappedWrite
 ```
 
-The reader checks the two X27-relative calls against the import slots for
+The reader accepts two byte-table layouts. The original stub has 51 words.
+The 55-word stub adds four instructions to cap the count in X2 at `0x7ffff000`.
+A stub with a halfword table will fail this check.
+
+It checks the two X27-relative calls against the import slots for
 `_write` and `___error` reported by `xcrun dyld_info -fixups`. It checks the
 instructions around the table and all 108 bytes from `map_errno` in the
-Mac backend's `runtime.rt`. For example, byte 60 is 110. The unsigned
+Mac backend's [`runtime.rt`](https://github.com/rattle-foundation/rattle/blob/1940ed03f991212b02ed3c80e7adab3115756113/rattle/compiler/backend/arm64/src/runtime.rt#L55-L92).
+For example, byte 60 is 110. The unsigned
 branch after `cmp x0, #107` skips the load for 108, so the following
 instruction cannot supply an extra byte. The stub negates the result.
 
