@@ -6,7 +6,7 @@ You still need to review the contracts and specifications, including any `lemmas
 
 ## What a verified build guarantees
 
-Assuming that the trusted base is correct, every run of a verified executable:
+Assuming that the trusted base is correct, every run of a verified x86-64 Linux executable:
 
 - Has no undefined behavior, for any input and any thread schedule.
 - Meets `main`'s contract, including never panicking if the contract says so.
@@ -16,22 +16,13 @@ A verified program can still abort by running out of a resource, such as stack, 
 
 We make no claims about time, memory usage or side channels, and a contract about IO describes a program's system calls rather than what ends up on disk. Rattle makes no guarantees for a program that's built without proofs, where even safe code can corrupt memory.
 
-## Apple silicon running macOS
+## Executables for macOS on Apple silicon
 
-The guarantees above for verified x86-64 Linux executables do not carry
-over to an ARM64 Mac build of the same sources. Treat the Mac preview's
-machine code as tested and unproved.
+The guarantees above depend on the executable's target. Checking proofs for the same sources on x86-64 Linux does not establish freedom from undefined behavior, compliance with the contract or termination for the ARM64 macOS executable. The machine that builds the program alone cannot tell you which guarantees apply. Running a Linux executable in a virtual machine or emulator still requires the [machine assumptions](#the-machine) below.
 
-The [A64 model](../../arm64-model/README.md) describes individual
-instructions within its scope. A theorem about particular bytes applies
-only to those bytes under its stated assumptions. For example, a proof
-that stops at a call to `_write` leaves open how macOS starts the program,
-how the loader resolves the call and how many bytes the library writes.
-A successful run on one Mac cannot establish those facts for every run.
+The [A64 model](../../arm64-model/README.md) describes a subset of the processor's instructions. A proof about particular bytes holds under the assumptions of that proof. For example, a proof up to a call to `_write` leaves open how the loader resolves the call and how many bytes the library writes. A successful test on a Mac cannot establish those facts for every run.
 
-[Issue #459](https://github.com/rattle-foundation/rattle/issues/459) tracks
-the remaining work, including library calls, threads and the connection
-between the source program and its emitted code.
+[Issue #459](https://github.com/rattle-foundation/rattle/issues/459) tracks program startup, library calls, threads and the proof connecting the program to its ARM64 machine code.
 
 ## What is trusted
 
