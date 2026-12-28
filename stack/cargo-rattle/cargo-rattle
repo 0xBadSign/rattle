@@ -4152,15 +4152,24 @@ def plan_move(index, name, to_addr, who=None):
             other = read_package(index, other_name)
             if other is None:
                 continue
-            if to_addr == other.address or to_addr in other.moved_from:
+            if package.address == other.address or package.address in other.moved_from:
                 raise Refusal("moved-claimed",
-                              "the address %s is already listed under %s"
+                              "the left address %s is already listed under %s"
+                              % (q(package.address), q(other_name)))
+            if to_addr in other.moved_from:
+                raise Refusal("moved-claimed",
+                              "the address %s was left by a `moved` record of %s"
                               % (q(to_addr), q(other_name)))
+            if to_addr == other.address:
+                notes.append("the address %s is also currently listed under %s "
+                             "(the index allows this, and a maintainer reviews every move)"
+                             % (q(to_addr), q(other_name)))
     notes.append("every `moved` record waits for a maintainer: the bot holds this pull "
                  "request until a maintainer approves it (moved-needs-human)")
     if names is None:
-        notes.append("whether another package already uses %s is left to the bot to check "
-                     "(the index is an address, which has no list of files)" % q(to_addr))
+        notes.append("whether another package already lists the left address %s or "
+                     "claimed %s is left to the bot to check (the index is an address, "
+                     "which has no list of files)" % (q(package.address), q(to_addr)))
     notes.append("older `cargo rattle` releases do not read `moved` records yet: wait "
                  "until a release that reads `moved` ships before adding one to a live "
                  "index")

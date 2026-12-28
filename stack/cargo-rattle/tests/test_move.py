@@ -252,8 +252,10 @@ class MoveRemote(Case):
         lines = [l for l in out.splitlines() if l.startswith("{")]
         self.assertEqual(len(lines), 1)
         self.assertIn('{"t":"moved","from":"%s","to":"%s"}' % (OLD, NEW), out)
-        # Notes: remote check + maintainer hold + older rattle.
+        # Notes: remote check (names both left and target addresses) + maintainer hold + older rattle.
         self.assertIn("left to the bot to check", out)
+        self.assertIn(OLD, out)
+        self.assertIn(NEW, out)
         self.assertIn("waits for a maintainer", out)
         self.assertIn("moved-needs-human", out)
 
@@ -290,14 +292,48 @@ class MoveRefusals(Case):
         self.make_http_from(OLD)
         self.refused(self.move("http", OLD), "moved-same", "same address")
 
-    def test_moving_to_an_address_owned_by_another_package_is_refused(self):
-        """`moved-claimed`: another package's current address is `to`."""
+    def test_leaving_an_address_owned_by_another_package_is_refused(self):
+        """`moved-claimed`: another package currently holds `package.address` (the address
+        being left). Both `cargo rattle move` and `crate_index.py check` refuse it."""
+        self.make_http_from(OLD)
+        self.make_ascii_from(OLD)
+        self.refused(self.move("http", NEW), "moved-claimed", "left address")
+        # Confirm crate_index.py check refuses the same move with moved-claimed.
+        moved = ('{"t":"moved","from":"%s","to":"%s"}\n' % (OLD, NEW)).encode("utf-8")
+        new_bytes = (self.index / "packages" / "ht" / "http.json").read_bytes() + moved
+        code, text = self.validate(new_bytes, author=1000001, login="someone")
+        self.assertEqual(code, 1, text)
+        self.assertIn("moved-claimed", text)
+
+    def test_leaving_an_address_in_another_packages_moved_from_is_refused(self):
+        """`moved-claimed`: another package left `package.address` in its `moved_from`."""
+        self.make_http_from(OLD)
+        write_package(self.index, "ascii", [
+            '{"t":"owners","github":[{"id":1000001,"login":"someone"}]}',
+            version_line("ascii", "0.1.0", OLD),
+            json.dumps({"t": "moved", "from": OLD, "to": THIRD},
+                       separators=(",", ":")),
+        ])
+        self.refused(self.move("http", NEW), "moved-claimed", "left address")
+
+    def test_moving_to_an_address_owned_by_another_package_notes_and_holds(self):
+        """Another package currently holds `to`: `cargo rattle move` emits a note and
+        succeeds, matching `crate_index.py check` which holds (`moved-needs-human`)."""
         self.make_http_from(OLD)
         self.make_ascii_from(NEW)
-        self.refused(self.move("http", NEW), "moved-claimed", "already listed under")
+        status, out, err = self.move("http", NEW, owner=SOMEONE)
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("also currently listed under", out)
+        self.assertIn("ascii", out)
+        new_bytes = (self.index / "packages" / "ht" / "http.json").read_bytes() + self.entry(out)
+        code, text = self.validate(new_bytes, author=1000001, login="someone")
+        self.assertEqual(code, 2, text)
+        self.assertIn("hold", text)
+        self.assertIn("moved-needs-human", text)
 
     def test_moving_to_an_address_left_by_another_packages_moved_is_refused(self):
-        """`moved-claimed`: another package's `moved_from` holds `to` (not its current address)."""
+        """`moved-claimed`: another package's `moved_from` holds `to` (not its current address).
+        Both `cargo rattle move` and `crate_index.py check` refuse it."""
         self.make_http_from(OLD)
         # ascii moved away from LEFT to NEW, so LEFT is in ascii.moved_from (and ascii.address == NEW).
         left = "github.com/someone/ascii"
@@ -307,7 +343,12 @@ class MoveRefusals(Case):
             json.dumps({"t": "moved", "from": left, "to": NEW},
                        separators=(",", ":")),
         ])
-        self.refused(self.move("http", left), "moved-claimed", "already listed under")
+        self.refused(self.move("http", left), "moved-claimed", "left by a `moved` record")
+        moved = ('{"t":"moved","from":"%s","to":"%s"}\n' % (OLD, left)).encode("utf-8")
+        new_bytes = (self.index / "packages" / "ht" / "http.json").read_bytes() + moved
+        code, text = self.validate(new_bytes, author=1000001, login="someone")
+        self.assertEqual(code, 1, text)
+        self.assertIn("moved-claimed", text)
 
     def test_submit_on_another_registry_is_refused(self):
         """`refuse_submit_elsewhere` fires before any read: `--submit` on a
