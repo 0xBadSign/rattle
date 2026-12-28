@@ -52,6 +52,11 @@ class Inputs(unittest.TestCase):
             self.assertEqual(config.count("limit0 = "), 2)
             self.assertEqual(config.count("limit1 = "), 1)
             self.assertEqual(config.count("limit32 = "), 1)
+            formulas = (Path(tmp) / "formula.in").read_bytes().splitlines()
+            self.assertEqual(len(formulas), 2)
+            for expr in formulas:
+                self.assertEqual(sorted(c for c in expr if c >= 65), list(b"ABC"))
+                self.assertEqual(len(expr), 7)
 
 
 class Pinning(unittest.TestCase):

@@ -78,7 +78,8 @@ class CommandLine(unittest.TestCase):
 
 class Page(unittest.TestCase):
     def test_added_programs_in_both_tables_and_alone(self):
-        added = ["csv_sales", "lz77", "glob_match", "par_sort", "json_query", "http_headers", "ini_merge"]
+        added = ["csv_sales", "lz77", "glob_match", "par_sort", "json_query", "http_headers", "ini_merge",
+                 "formula"]
         self.assertEqual(report.PROGRAMS, PROGS + added)
         for progs in [report.PROGRAMS, added, PROGS]:
             r = make(progs)

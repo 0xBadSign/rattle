@@ -95,3 +95,10 @@ with open(os.path.join(out, "ini_merge.in"), "wb") as f:
             f.write(f"\n[service{i}]\n".encode("ascii"))
             for k in keys:
                 f.write(f"limit{k} = {r.randrange(10000)}\n".encode("ascii"))
+
+r = random.Random(13)
+with open(os.path.join(out, "formula.in"), "wb") as f:
+    for _ in range(S(250_000)):
+        k = r.randrange(1, 10)
+        expr = r.choice([f"AB+{k}*C-", f"A{k}B+*C+", f"BC*A{k}+-", f"CAB-*{k}+"])
+        f.write((expr + "\n").encode("ascii"))
