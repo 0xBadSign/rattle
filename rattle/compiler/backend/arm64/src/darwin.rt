@@ -3,6 +3,8 @@
 
 //! Apple Silicon Darwin / libSystem.B.dylib imports, foreign dylib imports, and syscall table.
 
+use crate::numbers::{darwin_signal, linux_signal};
+
 pub const LIBSYSTEM_IMPORTS: [&str; 112] = [
     "_exit",                                 //  0
     "___error",                              //  1
@@ -273,36 +275,9 @@ pub fn darwin_value(table: Translated, linux: u32) -> u32 {
             4 => 3,
             other => other,
         },
-        // `signal.h`. Linux (x86-64): BUS 7, USR1 10, USR2 12, STKFLT 16, CHLD 17, CONT 18, STOP 19, TSTP 20,
-        // URG 23, IO 29, PWR 30, SYS 31. Darwin: EMT 7, BUS 10, SYS 12, URG 16, STOP 17, TSTP 18, CONT 19,
-        // CHLD 20, IO 23, INFO 29, USR1 30, USR2 31. Darwin has nothing for STKFLT and PWR.
-        Translated::Signal => match linux {
-            7 => 10,
-            10 => 30,
-            12 => 31,
-            16 => NO_SUCH_NUMBER,
-            17 => 20,
-            18 => 19,
-            19 => 17,
-            20 => 18,
-            23 => 16,
-            29 => 23,
-            30 => NO_SUCH_NUMBER,
-            31 => 12,
-            other => other,
-        },
-        // The row above, read backwards. Linux has nothing for Darwin's EMT and INFO: they become a number with
-        // no name, and not the one of another signal.
-        Translated::WaitSignal => {
-            let mut n: u32 = 0;
-            while n < 32 {
-                if darwin_value(Translated::Signal, n) == linux {
-                    return n;
-                }
-                n = n.wrapping_add(1);
-            }
-            NO_SUCH_NUMBER
-        }
+        Translated::Signal => darwin_signal(linux),
+        // The other way: here `linux` is Darwin's number.
+        Translated::WaitSignal => linux_signal(linux),
         // `time.h`. Linux: REALTIME 0, MONOTONIC 1, PROCESS_CPUTIME_ID 2, THREAD_CPUTIME_ID 3, MONOTONIC_RAW 4,
         // REALTIME_COARSE 5, MONOTONIC_COARSE 6, BOOTTIME 7. Darwin: REALTIME 0, MONOTONIC_RAW 4,
         // MONOTONIC_RAW_APPROX 5, MONOTONIC 6, UPTIME_RAW 8, PROCESS_CPUTIME_ID 12, THREAD_CPUTIME_ID 16. The
@@ -394,6 +369,7 @@ pub enum CallKind {
     Statx,
     Utimensat,
     NoFlags(u32),
+    Link,
     Linkat,
     Renameat2,
     Vectored(u32),
@@ -540,7 +516,7 @@ pub fn lookup_syscall(name: &str) -> CallKind {
         "sched_getaffinity" => CallKind::SchedAffinity,
         "report" => CallKind::Report,
         "symlink" => CallKind::DirectInt(IMP_SYMLINK),
-        "link" => CallKind::DirectInt(IMP_LINK),
+        "link" => CallKind::Link,
         "readlink" => CallKind::Readlink,
         "truncate" => CallKind::DirectInt(IMP_TRUNCATE),
         "chown" => CallKind::DirectInt(IMP_CHOWN),

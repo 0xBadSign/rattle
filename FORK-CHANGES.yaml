@@ -605,7 +605,7 @@ files:
   - {"path": "rattle/tests/library/paths/paths.rt", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it: it expects `/` as the separator and Unix path rules (`/usr/lib`)."}
   - {"path": "rattle/tests/library/paths/shared.rt", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it: it uses Unix paths such as `/c`, and expects `/` as the separator."}
   - {"path": "rattle/tests/library/paths/tree.rt", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it: it makes a file whose name is the byte `\\xff`, which is not UTF-8 and which Windows refuses."}
-  - {"path": "rattle/tests/library/process/variables.rs", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it: it expects `.so` and `lib` as the suffix and prefix of a shared library (`env::consts`)."}
+  - {"path": "rattle/tests/library/process/variables.rs", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it, and the Windows tests leave it out."}
   - {"path": "rattle/tests/programs/linux/others/src/main.rt", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it: it makes raw Linux system calls (`pipe`, `tee`, `splice`, `select`, `renameat2`, `fstat`)."}
   - {"path": "rattle/tests/programs/linux/unclaimed/src/main.rt", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it: it makes raw Linux system calls with every kind of parameter."}
   - {"path": "rattle/tests/programs/variants.sh", "change": "edited", "why": "A `contract_mutations` check: six planted bugs in the lending, shapes and impl_trait programs that the prover must refuse"}
@@ -1552,3 +1552,65 @@ files:
   - {"path": "rattle/tests/unproved/tables.sh", "change": "edited", "why": "Count all 64 linker layouts in Bash so a failed seq command cannot skip them."}
   - {"path": "rattle/tests/unproved/stale.sh", "change": "edited", "why": "Preserve the stale library edits with the Bash and sed shipped on macOS."}
   - {"path": "antt/crates/antt-formats/src/rows.rs", "change": "edited", "why": "Refuse an interface number past u32::MAX and an unknown fixity word (anthropics/rattle#1560, #244)"}
+  - {"path": "rattle/library/std/src/fs/path.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/std/src/fs/status.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/std/src/fs/working.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/std/src/net/dns/exchange.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/std/src/os/linux/fs.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/std/src/thread/parallelism.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/third_party/rust/std/src/fs/control.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/third_party/rust/std/src/fs/directory.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/third_party/rust/std/src/fs/links.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/third_party/rust/std/src/fs/tree.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/third_party/rust/std/src/io/error.rt", "change": "edited", "why": "`Error::from_linux` and `linux_error`, which `std` itself uses"}
+  - {"path": "rattle/library/third_party/rust/std/src/net/socket/options.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/third_party/rust/std/src/os/fd/owned.rt", "change": "edited", "why": "`std` uses its own names for Linux's numbers"}
+  - {"path": "rattle/library/third_party/rust/std/src/os/unix/net/address.rt", "change": "edited", "why": "The length of a socket's path is in `os.rt`"}
+  - {"path": "rattle/compiler/cli/src/header.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: the first line has the target, and `check_for_proof` refuses it"}
+  - {"path": "rattle/compiler/cli/src/disk.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: writes it"}
+  - {"path": "rattle/compiler/cli/src/exports.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: bodies say it too"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/fresh.rt", "change": "edited", "why": "Checks the target of an export that it reads"}
+  - {"path": "rattle/compiler/cli/rattle/src/bodies.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: bodies say it too, and `read_own` returns it"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: also one made over such an interface; a step that makes or checks a proof refuses both kinds of interface"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: `checks_proofs` names the steps that refuse one"}
+  - {"path": "rattle/compiler/cli/rattle/src/testing.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: `--if-io-tests` of a step that makes a proof refuses one"}
+  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: `has_io_test` takes the arguments"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "An interface for another target than x86-64 Linux says so: which steps refuse one, and which take a mix"}
+  - {"path": "rattle/compiler/driver/src/lib.rt", "change": "edited", "why": "The target's own `std::env::consts`: exports `Target`"}
+  - {"path": "rattle/compiler/driver/src/session.rt", "change": "edited", "why": "The target's own `std::env::consts`: holds the modules that the target's rules for files refused"}
+  - {"path": "rattle/compiler/driver/src/modules.rt", "change": "edited", "why": "The target's own `std::env::consts`: `Session::set_target` in place of `set_windows`; `NAME.arm64-macos.rt` and `NAME.aarch64-linux.rt` beside `NAME.windows.rt`; a target with no file of its own beside one of them is an error, and so is a file whose word is a wrong one for the target"}
+  - {"path": "rattle/compiler/driver/src/modules/again.rt", "change": "edited", "why": "The target's own `std::env::consts`: asks the configuration for the target"}
+  - {"path": "rattle/compiler/driver/src/modules/asked.rt", "change": "edited", "why": "The target's own `std::env::consts`: a module that a macro declares, and that has no file for the target, is an error that names the file"}
+  - {"path": "rattle/compiler/resolve/src/collect/source.rt", "change": "edited", "why": "The target's own `std::env::consts`: `Unread` has every module of an expansion that no file was read for, and says which may be asked for"}
+  - {"path": "rattle/third_party/rust/compiler/resolve/src/collect.rt", "change": "edited", "why": "The target's own `std::env::consts`: the same"}
+  - {"path": "rattle/compiler/driver/src/outputs.rt", "change": "edited", "why": "The target's own `std::env::consts`: what `#![targets]` is checked against names every target"}
+  - {"path": "rattle/compiler/driver/src/scope.rt", "change": "edited", "why": "The target's own `std::env::consts`: asks the configuration for the target"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The target's own `std::env::consts`: the driver's `Target`; the steps that read source and write no code and no proof take the ARM64 targets; `check_target` names every target"}
+  - {"path": "rattle/compiler/cli/src/messages.rt", "change": "edited", "why": "The target's own `std::env::consts`: the error for a missing file of the target"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "The target's own `std::env::consts`: tells the session the target"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/crates.rt", "change": "edited", "why": "The target's own `std::env::consts`: each crate of `build` keeps its target"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/jobs.rt", "change": "edited", "why": "The target's own `std::env::consts`: tells the session the target"}
+  - {"path": "rattle/library/std/src/env.rt", "change": "edited", "why": "The target's own `std::env::consts`: `consts` is a file, so that each target has its own"}
+  - {"path": "rattle/tests/unproved/refusals.sh", "change": "edited", "why": "The target's own `std::env::consts`: which steps take an ARM64 `--target`, and a missing file of the target"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "The target's own `std::env::consts`: `--target` of an ARM64 target for the steps that read source, and its files"}
+  - {"path": "rattle/tests/library/process/variables.rs", "change": "edited", "why": "The target's own `std::env::consts`: `tests/dialect/conditions/targets` checks them for each target, so this program doesn't print them"}
+  - {"path": "rattle/tests/library/process/variables.stdout", "change": "edited", "why": "The target's own `std::env::consts`: `tests/dialect/conditions/targets` checks them for each target, so this program doesn't print them"}
+  - {"path": "rattle/compiler/cli/src/header.rt", "change": "edited", "why": "An ARM64 `build` refuses a crate that was built for another target"}
+  - {"path": "rattle/compiler/cli/src/disk.rt", "change": "edited", "why": "An ARM64 `build` refuses a crate that was built for another target"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "An ARM64 `build` refuses a crate that was built for another target"}
+  - {"path": "rattle/compiler/cli/specs/Allows.antt", "change": "edited", "why": "An ARM64 `build` refuses a crate that was built for another target: `disk::open_layouts` and `disk::read_interface` have no caller any more, so their rows go"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/crates.rt", "change": "edited", "why": "An ARM64 `build` refuses a crate that was built for another target"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/jobs.rt", "change": "edited", "why": "An ARM64 `build` refuses a crate that was built for another target"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/schedule.rt", "change": "edited", "why": "An ARM64 `build` refuses a crate that was built for another target"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/kept.rt", "change": "edited", "why": "An ARM64 `build` refuses a crate that was built for another target"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "An ARM64 `build` refuses a crate that was built for another target"}
+  - {"path": "rattle/compiler/syntax/expand/src/conditions.rt", "change": "edited", "why": "The target's own values in `cfg`: a table of values for each target, which decides `unix` and `windows` too"}
+  - {"path": "rattle/tests/unproved/refusals.sh", "change": "edited", "why": "The target's own values in `cfg`: `--print cfg --target`"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "The target's own values in `cfg`: `cfg` of the ARM64 targets, `std`'s numbers there, and `--print cfg --target`"}
+  - {"path": "rattle/compiler/driver/src/modules.rt", "change": "edited", "why": "The target's own values in `cfg`: the comment of `set_target`"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The target's own values in `cfg`: the help of `--target` and of `--print cfg`"}
+  - {"path": "rattle/compiler/cli/rattle/src/proved.rt", "change": "edited", "why": "A verdict for an ARM64 target names the target, and its files that no theorem read"}
+  - {"path": "rattle/compiler/cli/rattle/src/hosted.rt", "change": "edited", "why": "Gives what the theorems were made from to the note on ARM64 verdicts"}
+  - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "Gives what the theorems were made from to the note on ARM64 verdicts"}
+  - {"path": "rattle/compiler/cli/rattle/src/inputs.rt", "change": "edited", "why": "Tells where the crate's modules are, for the note on ARM64 verdicts"}
+  - {"path": "rattle/tests/prover/files/BUILD.bazel", "change": "edited", "why": "Runs `passed_over.sh`"}

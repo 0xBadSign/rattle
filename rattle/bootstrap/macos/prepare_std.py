@@ -36,7 +36,7 @@ def key_for(compiler):
 
 def compile_library(compiler, directory):
     for name, deps in CRATES.items():
-        flags = ["--crate-name", name, "--library-crates", ",".join(CRATES)]
+        flags = ["--target", "arm64-macos", "--crate-name", name, "--library-crates", ",".join(CRATES)]
         for dep in deps:
             flags += ["--interface", directory / f"{dep}.rti",
                       "--codegen-interface", directory / f"{dep}.rtc"]

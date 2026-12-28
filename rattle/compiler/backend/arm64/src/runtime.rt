@@ -7,6 +7,7 @@
 use crate::arm64::*;
 use crate::buf::*;
 use crate::darwin::*;
+use crate::numbers::{LAST_ERROR, ONLY_DARWINS, OPEN_FLAGS, linux_error};
 use crate::linux_runtime::{
     LINUX_IMP_PTHREAD_GETSPECIFIC, LINUX_IMP_PTHREAD_KEY_CREATE, LINUX_IMP_PTHREAD_SETSPECIFIC,
 };
@@ -53,31 +54,28 @@ pub fn emit_overflow() -> CodeBuf {
 
 // ---- Darwin errno conversion (-1 -> -linux_errno)
 
-/// Linux's number for each of Darwin's errors, four to a word. An error that Linux doesn't have gives the
-/// nearest one that it has.
-const LINUX_ERRORS: [u32; 27] = [
-    0x0302_0100, 0x0706_0504, 0x230A_0908, 0x0F0E_0D0C, 0x1312_1110, 0x1716_1514,
-    0x1B1A_1918, 0x1F1E_1D1C, 0x0B22_2120, 0x5958_7273, 0x5D5C_5B5A, 0x6160_5F5E,
-    0x6564_6362, 0x6968_6766, 0x6D6C_6B6A, 0x2428_6F6E, 0x0B27_7170, 0x4274_7A57,
-    0x4747_4747, 0x1626_2547, 0x0505_0D0D, 0x0808_084B, 0x2A2B_7D08, 0x484A_3D54,
-    0x3C3F_433D, 0x265F_3E47, 0x0169_8283,
-];
-
-/// X0 holds Darwin's number of an error, and then Linux's. It uses X9.
+/// X0 holds Darwin's number of an error, and then Linux's, from `linux_error`. It uses X9.
 #[partial]
 fn map_errno(b: &mut CodeBuf) {
     let start = b.new_label();
+    let foreign = b.new_label();
     let done = b.new_label();
-    b.emit(cmp_imm(X0, 107));
-    b.b_cond(Cond::Hi, done);
-    b.emit(adr(X9, 8)); // the table, after the next instruction
+    b.emit(cmp_imm(X0, LAST_ERROR));
+    b.b_cond(Cond::Hi, foreign);
+    b.emit(adr(X9, 8)); // the table, two numbers to a word, after the next instruction
     b.b(start);
-    for word in LINUX_ERRORS {
-        b.emit(word);
+    let mut darwin: u32 = 0;
+    while darwin <= LAST_ERROR {
+        b.emit(linux_error(darwin) | (linux_error(darwin.wrapping_add(1)) << 16));
+        darwin = darwin.wrapping_add(2);
     }
     b.bind(start);
     b.emit(add_reg(X9, X9, X0));
-    b.emit(ldr_uoff(Width::B8, X0, X9, 0));
+    b.emit(add_reg(X9, X9, X0));
+    b.emit(ldr_uoff(Width::B16, X0, X9, 0));
+    b.b(done);
+    b.bind(foreign);
+    b.emit(add_imm(X0, X0, ONLY_DARWINS));
     b.bind(done);
 }
 
@@ -496,17 +494,9 @@ fn emit_openat_body(b: &mut CodeBuf) {
     b.emit(mov_reg(X9, X2));
     b.emit(movz(X11, 3, 0));
     b.emit(and_reg(X10, X9, X11)); // O_ACCMODE
-    map_flag(b, 0x40, 0x200);       // O_CREAT
-    map_flag(b, 0x80, 0x800);       // O_EXCL
-    map_flag(b, 0x200, 0x400);      // O_TRUNC
-    map_flag(b, 0x100, 0x2_0000);   // O_NOCTTY
-    map_flag(b, 0x400, 0x8);        // O_APPEND
-    map_flag(b, 0x800, 0x4);        // O_NONBLOCK
-    map_flag(b, 0x1000, 0x40_0000);     // O_DSYNC
-    map_flag(b, 0x10_0000, 0x80);       // O_SYNC
-    map_flag(b, 0x1_0000, 0x10_0000);   // O_DIRECTORY
-    map_flag(b, 0x2_0000, 0x100);       // O_NOFOLLOW
-    map_flag(b, 0x8_0000, 0x100_0000);  // O_CLOEXEC
+    for (linux, darwin) in OPEN_FLAGS {
+        map_flag(b, u64::from(linux), u64::from(darwin));
+    }
     b.emit(mov_reg(X2, X10));
     b.call_import(IMP_OPENAT);
     check_int_error(b);
@@ -1895,6 +1885,21 @@ pub fn emit_syscall(name: &str) -> CodeBuf {
             fix_dirfd(&mut b, X0);
             b.emit(movz(X3, 0, 0));
             b.call_import(slot);
+            check_int_error(&mut b);
+            b.emit(ldp_post(FP, LR, SP, 2));
+            b.emit(RET);
+        }
+        CallKind::Link => {
+            // Darwin's `link` follows a symbolic link in the first path, and Linux's links the symbolic link itself.
+            // Darwin's `linkat` does that too, without AT_SYMLINK_FOLLOW.
+            b.emit(stp_pre(FP, LR, SP, -2));
+            b.emit(mov_sp(FP, SP));
+            b.emit(mov_reg(X3, X1));
+            b.emit(mov_reg(X1, X0));
+            b.emit(movn(X0, 1, 0)); // -2 = Darwin AT_FDCWD
+            b.emit(movn(X2, 1, 0)); // -2 = Darwin AT_FDCWD
+            b.emit(movz(X4, 0, 0));
+            b.call_import(IMP_LINKAT);
             check_int_error(&mut b);
             b.emit(ldp_post(FP, LR, SP, 2));
             b.emit(RET);

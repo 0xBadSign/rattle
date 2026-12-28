@@ -1030,6 +1030,41 @@ fn check_flush() -> Result<(), u8> {
     Ok(())
 }
 
+/// `link` with a symbolic link makes another name of that link, even if it leads nowhere. macOS's own `link` follows it.
+#[unconfined]
+fn check_link_of_symbolic() -> Result<(), u8> {
+    let file = b"link_file\0";
+    let symbolic = b"link_symbolic\0";
+    let other = b"link_other\0";
+    let mut buffer: [u8; STAT_SIZE] = [0; STAT_SIZE];
+    let mut second: [u8; STAT_SIZE] = [0; STAT_SIZE];
+    for path in [&file[..], &symbolic[..], &other[..]] {
+        let _ = linux::unlink(path);
+    }
+    // First to a file that is there, and then to none.
+    made_long_ago(file, 119)?;
+    for _ in 0..2 {
+        if linux::symlink(file, symbolic) != 0 {
+            eprintln!("FAIL: could not make {symbolic:?}");
+            return Err(119);
+        }
+        let answer = linux::link(symbolic, other);
+        let first = linux::lstat(symbolic, &mut buffer);
+        let found = linux::lstat(other, &mut second);
+        // Both names are there and have one device and inode, the first 16 bytes. The kind of the file is in the upper
+        // half of the second byte of its mode: 0xA0 for a symbolic link.
+        if answer != 0 || first != 0 || found != 0 || buffer[..16] != second[..16] || second[25] & 0xF0 != 0xA0 {
+            eprintln!("FAIL: link should make another name of the symbolic link (answer={answer}, lstat={first}, {found})");
+            return Err(119);
+        }
+        for path in [&file[..], &symbolic[..], &other[..]] {
+            let _ = linux::unlink(path);
+        }
+    }
+    println!("PASS: link does not follow a symbolic link");
+    Ok(())
+}
+
 #[unconfined]
 fn main() -> ExitCode {
     if let Err(code) = check_getcwd() {
@@ -1084,6 +1119,9 @@ fn main() -> ExitCode {
         return ExitCode::from(code);
     }
     if let Err(code) = check_flush() {
+        return ExitCode::from(code);
+    }
+    if let Err(code) = check_link_of_symbolic() {
         return ExitCode::from(code);
     }
     println!("syscall_verify ok");

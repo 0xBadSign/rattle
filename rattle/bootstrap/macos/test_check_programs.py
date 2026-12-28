@@ -7,6 +7,8 @@ import errno
 import subprocess
 import sys
 import tempfile
+from tempfile import TemporaryDirectory
+from unittest import mock
 import unittest
 from unittest.mock import patch
 
@@ -91,6 +93,20 @@ class Verdicts(unittest.TestCase):
     def test_the_first_line_that_differs_is_named(self):
         self.assertEqual(check_programs.first_difference(b"a\nb\nc", b"a\nx\nc"), "line 2 is b'b', not b'x'")
         self.assertEqual(check_programs.first_difference(b"a", b"a\nb"), "line 2 is None, not b'b'")
+
+    def test_a_file_for_the_mac_stands_in_for_the_expected_output(self):
+        with TemporaryDirectory() as folder, mock.patch.object(check_programs, "RATTLE", Path(folder)):
+            place = Path(folder) / "tests/a"
+            place.mkdir(parents=True)
+            (place / "x.stdout").write_bytes(b"36")
+            given = {"output": "x.stdout"}
+            self.assertEqual(check_programs.expected_output(given, "tests/a"), b"36")
+            (place / "x.arm64-macos.stdout").write_bytes(b"63")
+            self.assertEqual(check_programs.expected_output(given, "tests/a"), b"63")
+            (place / "x.arm64-macos.stdout").write_bytes(b"36")
+            with self.assertRaises(check_programs.Failure):
+                check_programs.expected_output(given, "tests/a")
+        self.assertEqual(check_programs.expected_output({}, "tests/a"), b"")
 
 
 class Printing(unittest.TestCase):
