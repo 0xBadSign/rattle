@@ -14,17 +14,8 @@ relation is named `CallContract` (not `Returns`) so it does not shadow `A64.Retu
 
 - **External call outside `A64`:** `A64` stays a processor model that knows nothing about an
   operating system; external calls are joined by `CallContract` at call boundaries.
-- **Stack-window no-wrap (`StackWindowNoWrap s space`) and `space`:** `StackWindowNoWrap` says
-  only that `s.sp.toNat - space` does not truncate at `0`, so the window `[s.sp - space, s.sp)` of
-  `CallContract.mem` has `space` bytes. The stack-room assumptions themselves are trusted, not
-  defined: the stack actually has that much usable room, `space` is enough for `_write`, and
-  `_write` changes no non-library byte outside the stack window `[s.sp - space, s.sp)`
-  (`CallContract.mem`, `CLAIM.md` item 4). `space` is left as a parameter to be settled when the
-  first real stub is proved (the canary probe in `probes/probe_write_call.S` measures surviving
-  canary differences below `SP` only — restored or identical writes are invisible — recording
-  `W9_WRITE_FAIL_STACK_BYTES=80 WINDOW=65536`, `W8_WRITE_OK_X0=2 FRAME_OK=1 OK_STACK_BYTES=0`,
-  and `W10_ERROR_FN_STACK_BYTES=0 WINDOW=65536` in `probes/output/p3.txt`, which does not justify
-  `space` beyond "at least these surviving differences were seen").
+- `StackWindowNoWrap` only rules out arithmetic underflow. For the trusted stack assumptions
+  see `CLAIM.md`, item 4.
 - **Parameterized `maxErrno : Nat`:** The `errno` upper bound is a parameter of `CallContract`
   rather than a hardcoded SDK `ELAST` (`probes/output/p2.txt` records `ELAST=107` on macOS
   27.0.1 / Apple clang 21.0.0; `106` on older SDKs is not checked here). `resultMatches` also
@@ -88,8 +79,11 @@ def argReg (s : State) (k : Nat) : Word :=
 For the current `Param` cases (`fd`, `inCounted`, `long`), no parameter is an output buffer, so
 this returns `[]`. Output-buffer cases are added here alongside `read`. -/
 def filledBuffers (row : Signature) (_s : State) : List Buffer :=
-  match row.params with
-  | _ => []
+  row.params.flatMap fun param =>
+    match param with
+    | .fd => []
+    | .inCounted _ => []
+    | .long => []
 
 /-- Every byte reported in `bytes` is actually present in `t.mem` at the prefix of `b`
 (`b.start.toNat + i` for `i < bytes.length`), and `bytes.length ≤ b.len`. -/
@@ -115,7 +109,8 @@ def countBounds (s : State) : List Param → Nat → Prop
   | [], _ => True
   | .inCounted lenArg :: rest, count =>
       count ≤ (argReg s lenArg).toNat ∧ count ≤ darwinIntMax ∧ countBounds s rest count
-  | _ :: rest, count => countBounds s rest count
+  | .fd :: rest, count => countBounds s rest count
+  | .long :: rest, count => countBounds s rest count
 
 /-- Abstract reply of one `libSystem` call. -/
 inductive Reply where
