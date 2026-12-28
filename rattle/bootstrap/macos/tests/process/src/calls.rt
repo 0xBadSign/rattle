@@ -4,6 +4,7 @@
 //! ends by itself: only by `exit_group_at_once` does it lose what it wrote through C. So `kept` is all that this
 //! prints. The exit code is 42, or the number of the first check that failed.
 
+use std::signal::Signal;
 use std::os::linux;
 use std::os::unproved;
 use std::process::{Command, ExitCode};
@@ -118,6 +119,17 @@ fn main() -> ExitCode {
     if unsafe { unproved::set_signal_action(19, &action) } != -22 { return ExitCode::from(24); }
     action[0] = 1;
     if unsafe { unproved::set_signal_action(10, &action) } != ENOSYS { return ExitCode::from(11); }
+    // The public API uses Darwin's numbers. The raw mask checks below use Linux's.
+    for (signal, number) in [
+        (Signal::Hangup, 1u32), (Signal::Interrupt, 2), (Signal::Quit, 3),
+        (Signal::User1, 30), (Signal::User2, 31), (Signal::Terminate, 15), (Signal::WindowChange, 28),
+    ] {
+        if signal.number() != number { return ExitCode::from(70); }
+        if Signal::from_number(number) != Some(signal) { return ExitCode::from(71); }
+    }
+    for number in [0u32, 7, 10, 12, 29, 32, 0xffff_ffca, 0xffff_ffcc, 0xffff_ffff] {
+        if Signal::from_number(number).is_some() { return ExitCode::from(72); }
+    }
     let failed = check_signal_mask();
     if failed != 0 { return ExitCode::from(failed); }
 
