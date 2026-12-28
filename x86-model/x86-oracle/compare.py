@@ -871,7 +871,7 @@ class Encoding:
     def __str__(self):
         written = {"mmx": "MMX", "sse": "SSE"}.get(self.kind) or f"{'EVEX' if self.kind == 'evex' else 'VEX'}.{128 << self.long}"
         parts = [f"{self.first:X}", written, self.prefix.upper()]
-        parts += [f"in {self.bits}-bit code"] * (self.bits < 64)
+        parts += [f"{self.bits}-bit code"] * (self.bits < 64)
         parts += [f"W{self.w}"] * (self.w != "-") + [f"/{self.digit}"] * (self.digit is not None)
         return " ".join(parts + [{"r": "register", "m": "memory", "-": ""}[self.place]]).strip()
 
