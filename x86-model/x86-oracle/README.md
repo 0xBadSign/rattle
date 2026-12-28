@@ -160,8 +160,8 @@ take the lengths from 32 or 64 bits there, so only cases where that comes to the
 
 AMD's manual lets some instructions do a part, such as setting flags, and then start again. The model does, and the
 comparison follows it to the end. If one of these faults with #XM on AMD (HADDPS, HSUBPD and the like, DPPS, DPPD), it may
-have flagged more in MXCSR than what it faults for, and so may VCVTPS2PH. The flags of MXCSR may then be any that the
-model allows.
+have flagged more in MXCSR than what it faults for. So may VCVTPS2PH and the instructions of FP16 that round to 16 bits.
+The flags of MXCSR may then be any that the model allows.
 
 For a few instructions with EVEX the manual lets the processor choose, and the case has to end in one of the ways that
 the model has, as a whole. An aligned move whose mask has no lane may fault or not if its operand is misaligned.
@@ -176,6 +176,6 @@ atomic can't be seen either, since nothing else uses the memory. The model start
 address is its own translation, so its fetch and its page walks are not reached.
 
 Of vectors, that is MMX, AMX, APX, and MASKMOVDQU, which the model can do in too many ways to try. No case has vectors
-in a row of instructions, an operand relative to RIP with a vector, or bit 17 of MXCSR, which only AMD has. The forms
-`evex_map5` and `evex_map6` have not run on a processor yet. Some of what AVX10.2 adds has no answer from the model
-where its manual leaves a choice, and would count as a difference there.
+in a row of instructions, an operand relative to RIP with a vector, or bit 17 of MXCSR, which only AMD has. FP16 has run
+on Granite Rapids, but AVX10.2 on no processor yet. Some of what that adds has no answer from the model where its manual
+leaves a choice, and would count as a difference there.

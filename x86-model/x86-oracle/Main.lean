@@ -353,15 +353,26 @@ def choosesOutcome (d : Decode.Dialect) (rule : Nat × Nat) (code : List Byte) :
     [0x0F28, 0x0F29, 0x0F6F, 0x0F7F, 0x0F3A54, 0x0F3A55, 0x0F3A56, 0x0F3A57, 0x0F382C, 0x0F382D, 0x62C,
       0x62D].contains (firstOpcode rule)
 
+/-- Whether the results of the rule are 16-bit floats that can overflow or underflow. Conversions with FP16 share opcodes
+with those to other formats, and the prefix or W tells them apart. -/
+def roundsToHalf (rule : Nat × Nat) : Bool :=
+  let has (c : Decode.When) := (Decode.lines[rule.1]?.map fun l => l.variants.all (·.conditions.contains c)).getD false
+  match firstOpcode rule with
+  | 0x0F3A1D | 0x0F3867 | 0x51D | 0x52A | 0x551 | 0x558 | 0x559 | 0x55C | 0x55E => true
+  | 0x55A => has (.w .w1)
+  | 0x55B => has (.mandatory .np)
+  | 0x57A => has (.mandatory .pF2)
+  | 0x57B => has (.mandatory .pF3)
+  | 0x57D => has (.mandatory .pF3) || has (.mandatory .pF2)
+  | first => [0x656, 0x657, 0x6D6, 0x6D7].contains first || 0x696 ≤ first && first ≤ 0x6BF
+
 /-- Whether an instruction that faults may flag more in MXCSR than what it faults for. AMD's manual lets the SSE
-instructions of several steps do so: HADDPS, HSUBPD and the like, DPPS and DPPD. VCVTPS2PH may flag what it would if
-the exception were masked. -/
+instructions of several steps do so: HADDPS, HSUBPD and the like, DPPS and DPPD. An instruction with VEX or EVEX that
+rounds to 16 bits may flag what it would if the exception were masked. -/
 def mayFlagMore (d : Decode.Dialect) (rule : Nat × Nat) (code : List Byte) : Bool :=
   match encodingOf d code with
-  | some encoding => match encoding with
-    | .legacy => d.cpu.vendor == .amd && [0x0F7C, 0x0F7D, 0x0F3A40, 0x0F3A41].contains (firstOpcode rule)
-    | .vex => firstOpcode rule == 0x0F3A1D
-    | .evex => false
+  | some .legacy => d.cpu.vendor == .amd && [0x0F7C, 0x0F7D, 0x0F3A40, 0x0F3A41].contains (firstOpcode rule)
+  | some .vex | some .evex => roundsToHalf rule
   | none => false
 
 /-- One way that the instructions can go: how it stands, the exception that ended it, and the rules used. -/

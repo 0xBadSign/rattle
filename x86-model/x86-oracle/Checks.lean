@@ -34,7 +34,7 @@ def afterXM (mxcsr : Nat) : Path :=
 #guard !(afterXM 0x1F80).agrees true (afterXM 0x3F80)
 #guard !(afterXM 0x1F80).agrees true (afterXM 0x1FC0)
 
-/-! Only AMD's SSE instructions may flag more, and VCVTPS2PH. -/
+/-! Only AMD's SSE instructions may flag more, and those that round to 16 bits. -/
 
 /-- `mayFlagMore`, or `none` if the model does not decode the instruction. -/
 def flagsMore (vendor : Vendor) (code : List Byte) : Option Bool :=
@@ -56,6 +56,17 @@ def vcvtps2ph : List Byte := [0xC4#8, 0xE3#8, 0x79#8, 0x1D#8, 0x00#8, 0x00#8]
 #guard flagsMore .amd (0x67#8 :: vhaddpd) == some false
 #guard [Vendor.amd, .intel].all fun v => flagsMore v vcvtps2ph == some true
 #guard [Vendor.amd, .intel].all fun v => flagsMore v (0x67#8 :: vcvtps2ph) == some true
+
+/-- An instruction with EVEX on zmm0, zmm0 and zmm1, or on parts of them. -/
+def evex (map prefixAndW opcode : Byte) (more : List Byte := []) : List Byte :=
+  [0x62#8, 0xF0#8 ||| map, 0x7C#8 ||| prefixAndW, 0x48#8, opcode, 0xC1#8] ++ more
+
+-- VCVTPS2PH, VCVTPD2PH, VCVTSD2SH, VCVTDQ2PH, VCVTUW2PH, VADDPH, VFMADD132PH and VFMULCPH.
+#guard [evex 3 1 0x1D [0#8], evex 5 0x81 0x5A, evex 5 0x83 0x5A, evex 5 0 0x5B, evex 5 3 0x7D, evex 5 0 0x58,
+  evex 6 1 0x98, evex 6 2 0xD6].all fun code => [Vendor.amd, .intel].all fun v => flagsMore v code == some true
+-- VCVTPH2PD, VCVTPH2DQ, VCVTPH2UW, VCVTPH2PSX, VADDPS and VFMADD132PS do not round to 16 bits.
+#guard [evex 5 0 0x5A, evex 5 1 0x5B, evex 5 0 0x7D, evex 6 1 0x13, evex 1 0 0x58, evex 2 1 0x98].all fun code =>
+  [Vendor.amd, .intel].all fun v => flagsMore v code == some false
 
 /-! An instruction may start again, if it can also end. -/
 
