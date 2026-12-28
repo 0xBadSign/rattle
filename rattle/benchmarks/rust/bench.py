@@ -17,7 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROGRAMS = ["sha256", "sieve", "matmul", "nbody", "sort", "wordcount", "binary_trees", "numbers",
             "csv_sales", "lz77", "glob_match", "par_sort", "json_query", "http_headers", "ini_merge",
             "formula", "huffman", "delta_rle", "invoice_sort", "radix_sort", "merge_logs", "lru_cache",
-            "routes"]
+            "routes", "inverted_index"]
 PROGRAM_CPUS = {"par_sort": 4}
 LIBS = "core,os,access,heap,global,alloc,std"
 V3 = "-C target-cpu=x86-64-v3"

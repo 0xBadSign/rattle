@@ -81,6 +81,10 @@ class Inputs(unittest.TestCase):
             for road in roads[1:]:
                 a, b, cost = map(int, road.split())
                 self.assertTrue(a != b and 1 <= cost <= 60)
+            docs, queries = (Path(tmp) / "inverted_index.in").read_bytes().split(b"\n\n")
+            self.assertEqual(len(docs.split()), 24)
+            self.assertEqual(docs.split()[0], docs.split()[-1])
+            self.assertEqual(len(queries.split()), 2)
 
 
 class Pinning(unittest.TestCase):

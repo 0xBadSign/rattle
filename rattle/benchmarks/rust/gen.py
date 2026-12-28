@@ -152,3 +152,13 @@ with open(os.path.join(out, "routes.in"), "wb") as f:
     for i in range(n):
         for step in [1, r.randrange(1, n), r.randrange(1, n), r.randrange(1, n)]:
             f.write(f"{i} {(i + step) % n} {r.randrange(1, 61)}\n".encode("ascii"))
+
+r = random.Random(21)
+with open(os.path.join(out, "inverted_index.in"), "wb") as f:
+    for _ in range(S(60_000)):
+        terms = [r.randrange(1024) for _ in range(23)]
+        terms.append(terms[0])
+        f.write((" ".join(map(str, terms)) + "\n").encode("ascii"))
+    f.write(b"\n")
+    for _ in range(S(1_000)):
+        f.write(f"{r.randrange(1024)} {r.randrange(1024)}\n".encode("ascii"))
