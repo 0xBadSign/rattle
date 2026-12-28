@@ -9,8 +9,8 @@ use crate::arm64::Width;
 use crate::data::{Interner, only_function};
 use crate::emit::{Home, atomic_width, compile_function, place_homes, read_variant, refuse_missing};
 use crate::arm64::{
-    BASE_REG, Cond, FP, LIMIT_REG, LR, NOP, RET, SP, X0, X1, X2, X4, X6, X9, X10, X11, X12, X13, X15, X16, X17, X19, X20,
-    XZR, add_imm, add_reg, adr, b_cond, b_rel, bl_rel, blr, br, brk, cbz, cmn_imm, cmp_imm, cmp_reg, csel, ldp_off,
+    BASE_REG, Cond, FP, LIMIT_REG, LR, NOP, RET, SP, X0, X1, X2, X3, X4, X6, X9, X10, X11, X12, X13, X15, X16, X17, X19,
+    X20, XZR, add_imm, add_reg, adr, b_cond, b_rel, bl_rel, blr, br, brk, cbz, cmn_imm, cmp_imm, cmp_reg, csel, ldp_off,
     ldr_uoff, ldur, lsr_imm, mov_reg, mov_sp, movk, movn, movz, mul, orr_reg, stp_off, stp_pre, str_uoff, sub_imm,
     sub_reg, sub_sp_reg, sxt, uxt,
 };
@@ -20,9 +20,9 @@ use crate::buf::{
 };
 use crate::darwin::{
     darwin_value, lookup_syscall, CallKind, DylibImport, Translated, IMP_CLOCK_SETTIME, IMP_ERROR, IMP_EXIT,
-    IMP_EXIT_AT_ONCE, IMP_FCNTL, IMP_FSYNC, IMP_GETTIMEOFDAY, IMP_PTHREAD_GETSPECIFIC, IMP_PTHREAD_KEY_CREATE,
-    IMP_PTHREAD_SETSPECIFIC, IMP_SETTIMEOFDAY, IMP_TIME, IMP_TIMES, IMP_UTIME, LIBSYSTEM_IMPORTS, MOST_BUFFERS,
-    MOST_BYTES, NO_SUCH_NUMBER,
+    IMP_EXIT_AT_ONCE, IMP_FCNTL, IMP_FSYNC, IMP_GETTIMEOFDAY, IMP_LINKAT, IMP_PTHREAD_GETSPECIFIC,
+    IMP_PTHREAD_KEY_CREATE, IMP_PTHREAD_SETSPECIFIC, IMP_SETTIMEOFDAY, IMP_TIME, IMP_TIMES, IMP_UTIME,
+    LIBSYSTEM_IMPORTS, MOST_BUFFERS, MOST_BYTES, NO_SUCH_NUMBER,
 };
 use crate::linux_runtime::emit_spawn_dynamic;
 use crate::runtime::{
@@ -411,6 +411,18 @@ fn a_flush_goes_on_to_the_disk_itself() {
         assert!(has_word(&b, movz(X1, 51, 0)));
         assert_eq!(b.words.iter().filter(|&&word| word == sxt(Width::B32, X0, X0)).count(), 2);
     }
+}
+
+/// Darwin's `link` follows a symbolic link in its first path, so the routine makes `linkat`'s call, without a flag.
+#[test]
+fn link_makes_a_link_to_the_symbolic_link_itself() {
+    let b = emit_syscall("link");
+    assert!(b.failure().is_none());
+    assert_eq!(b.words[2..7], [mov_reg(X3, X1), mov_reg(X1, X0), movn(X0, 1, 0), movn(X2, 1, 0), movz(X4, 0, 0)]);
+    // The first import is called right after that, and the only other one is for an error's number.
+    assert!(b.fixups[0].word_idx == 7 && b.fixups[0].target.id == MARKER_IMPORTS_START);
+    assert!(matches!(b.fixups[0].kind, FixupKind::U32Offset { addend, .. } if addend == IMP_LINKAT as u64 * 8));
+    assert_eq!(b.fixups.len(), 2);
 }
 
 /// These return a `ssize_t` or an `off_t`, which is all of x0, so a 32-bit test would take a count of 4 GiB for an
