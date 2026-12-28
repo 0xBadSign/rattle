@@ -82,6 +82,16 @@ VECTOR_BUGS = [
      "if early.all r.mxcsr.masked.get then raised else early", "raised", "^(sse|vex)_"),
     ("a gather zero-extends its indices", "Insn/Simd/MaskedMove.lean",
      "let index := Bits.sext 64", "let index := Bits.zext 64", "^vex_0f38"),
+    ("an MMX instruction keeps the top of the x87 stack", "Insn/Simd/MmxOperand.lean",
+     "resetTop { r with x87.inUse := Table.const true }", "{ r with x87.inUse := Table.const true }", "mmx_"),
+    ("an MMX instruction does not mark the x87 registers as in use", "Insn/Simd/MmxOperand.lean",
+     "resetTop { r with x87.inUse := Table.const true }", "resetTop r", "mmx_"),
+    ("a write to an MMX register clears the bits above it", "Insn/Simd/MmxOperand.lean",
+     "(Bits.allOnes 16 ++ x)", "(0#16 ++ x)", "mmx_"),
+    ("an MMX instruction ignores an x87 exception that waits", "Insn/Simd/MmxOperand.lean",
+     "  x87Wait\n  modifyRegs enterMmx", "  modifyRegs enterMmx", "mmx_"),
+    ("MASKMOVQ and MASKMOVDQU store all bytes", "Insn/Simd/MaskedMove.lean",
+     "(List.range (n / 8)).filter (laneSign 8 mask)", "List.range (n / 8)", "^(mmx|sse|vex)_0f$"),
     ("the result of LDDQU is undefined", "Insn/Simd/SimdMove.lean",
      "writeLanes shape dst (← loadVec shape .move shape.bits src)", "writeLanes shape dst ((← undefinedResult .extrq shape.bits) [])",
      "no answer: one instruction leaves more open than flags"),
@@ -115,7 +125,7 @@ def forms_of(vectors, expected):
     for what differs, they are only those that it is for."""
     r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "compare.py"), "--list"], capture_output=True, text=True,
                        encoding="utf-8", check=True)
-    some = [n for n in r.stdout.split() if n.startswith(("sse_", "mask_", "vex_", "evex_")) == vectors]
+    some = [n for n in r.stdout.split() if n.startswith(("mmx_", "sse_", "mask_", "vex_", "evex_")) == vectors]
     return ["--form", *(vectors and [n for n in some if re.search(expected, n)] or some)]
 
 
@@ -156,7 +166,7 @@ def short_states_are_refused():
             return len(compare.state_after(case, "none" + " 0" * count)[1]) == count
         except compare.HarnessError:
             return False
-    whole = {n: 1 + len(compare.names(n)) for n in (0, compare.AVX, compare.AVX512)}
+    whole = {n: 1 + len(compare.names(n)) for n in compare.VECTOR_NAMES}
     return all(taken(n, count) == (count == whole[n]) for n in whole for count in (*whole.values(), whole[n] - 1, whole[n] + 1))
 
 

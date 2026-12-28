@@ -900,7 +900,7 @@ def _try_read_json(path):
 
 
 def _safe_requires(record, name):
-    """Validated `{dep: version_floor}` for a record or manifest, or `{}` if malformed."""
+    """The version floor and optional address of each dependency we can check."""
     if type(record) is not dict:
         return {}
     if record.get("t") == "version":
@@ -908,20 +908,13 @@ def _safe_requires(record, name):
             parsed = _record_requires(record, name)
         except (Refusal, ValueError, TypeError, KeyError):
             return {}
-        return {dep: _require_parts(val)[0] for dep, val in parsed.items()}
-    # Local/archive Rattle.json manifest `requires`
+        return {dep: _require_parts(val) for dep, val in parsed.items()}
+    # A path or archive manifest can also list requirements we can't check.
     raw = record.get("requires")
     if type(raw) is not dict:
         return {}
-    out = {}
-    for dep, val in raw.items():
-        if type(dep) is not str or not _INDEX_NAME.fullmatch(dep):
-            continue
-        if type(val) is str and _VERS.fullmatch(val):
-            out[dep] = val
-        elif type(val) is dict and type(val.get("version")) is str and _VERS.fullmatch(val["version"]):
-            out[dep] = val["version"]
-    return out
+    return {dep: _require_parts(val) for dep, val in raw.items()
+            if _INDEX_NAME.fullmatch(dep) and not _require_entry_problem(dep, val, require_vers_form=True)}
 
 
 def _crates_from_obj(obj):
@@ -985,20 +978,20 @@ def _warn_crate_clashes(packages, folder, added, index, archive=None):
             return None
         return _release(pf, entry["version"])
 
-    def record_for_floors(name, floors):
-        """Least usable version in the index satisfying every version floor in `floors`, matching
-        `_Resolver.settle`, or None if none fits."""
+    def record_for_requirements(name, needs):
+        """Pick the least usable release at the requested address, as in `_Resolver.settle`."""
         pf = fetch_pkg(name)
         if pf is None:
             return None
-        fits = [v for v in pf.versions if _usable(pf, v)
-                and all(version_satisfies(v, floor) is True for floor in floors)]
-        return _release(pf, min(fits, key=_number)) if fits else None
+        fits = (v for v, record in pf.versions.items() if _usable(pf, v)
+                and all(version_satisfies(v, floor) is True
+                        and (addr is None or record.get("from") == addr) for floor, addr in needs))
+        return _release(pf, min(fits, key=_number, default=None))
 
     # Gather metadata (crates + validated requires) for all packages in `packages` and reachable
     # pending transitive dependencies.
     meta = {}      # name -> (crates_set_or_None, reqs_dict)
-    pending = {}   # name -> {"floors": [ver, ...], "by": set(requesters)}
+    pending = {}   # name -> {"needs": set of (version floor, address or None), "by": set of requesters}
 
     def load_listed(name):
         if name in meta:
@@ -1017,7 +1010,7 @@ def _warn_crate_clashes(packages, folder, added, index, archive=None):
 
     # Fixed-point BFS over reachable dependencies starting from `added`: explores listed
     # dependencies once each (at their pinned version) and re-evaluates pending packages whenever
-    # a new requirement floor arrives.
+    # a new floor or address arrives, even at the same version.
     queue = sorted(added)
     queued = set(queue)
     listed_visited = set(added)
@@ -1026,31 +1019,26 @@ def _warn_crate_clashes(packages, folder, added, index, archive=None):
         queued.discard(name)
         if name in packages:
             _, reqs = load_listed(name)
-        elif name in pending:
-            rec = record_for_floors(name, pending[name]["floors"])
+        else:
+            rec = record_for_requirements(name, pending[name]["needs"])
             meta[name] = (_crates_from_obj(rec), _safe_requires(rec, name))
             reqs = meta[name][1]
-        else:
-            continue
-        for dep, floor in sorted(reqs.items()):
+        for dep, need in sorted(reqs.items()):
             if dep in packages:
-                if dep not in listed_visited:
-                    listed_visited.add(dep)
-                    queue.append(dep)
-                    queued.add(dep)
+                if dep in listed_visited:
+                    continue
+                listed_visited.add(dep)
             else:
-                info = pending.get(dep)
-                if info is None:
-                    pending[dep] = {"floors": [floor], "by": {name}}
-                    queue.append(dep)
-                    queued.add(dep)
-                else:
-                    info["by"].add(name)
-                    if floor not in info["floors"]:
-                        info["floors"].append(floor)
-                        if dep not in queued:
-                            queue.append(dep)
-                            queued.add(dep)
+                if dep not in pending:
+                    pending[dep] = {"needs": set(), "by": set()}
+                info = pending[dep]
+                info["by"].add(name)
+                if need in info["needs"]:
+                    continue
+                info["needs"].add(need)
+            if dep not in queued:
+                queue.append(dep)
+                queued.add(dep)
 
     by_crate = {}
     for name in sorted(meta):
@@ -9919,6 +9907,11 @@ class Build:
 # read other text. With no list from the compiler, only the second rule is left.
 
 STATUS_FORMAT = 1
+# The theorem step has one target, independent of the host and the build target.
+PROOF_TARGET = "x86_64-linux"
+# Module replacements in driver/src/modules.rt, including the two ARM64 ports.
+_OTHER_TARGET_FILES = (".windows.rt", ".arm64-macos.rt", ".aarch64-linux.rt")
+
 # What a clause starts with (rattle/docs/REFERENCE.md, "Each clause"), and the marks that give a
 # function a contract without one.
 _CLAUSES = ("requires", "ensures", "total_if", "panics_only_if", "canceled", "always", "spec")
@@ -10710,6 +10703,9 @@ def _load_record(project, target):
         ok = False
     if not ok:
         return None, "the record of the last proof (%s) is damaged, cut short or not this project's" % file
+    # Earlier format 1 records predate this field and could only prove x86_64-linux.
+    if data.get("target", "x86_64-linux") != PROOF_TARGET:
+        return None, "the last proof does not name the expected target " + PROOF_TARGET
     return data, None
 
 
@@ -10923,6 +10919,12 @@ def status_report(project, target, everything=False, compiler=None):
                     if name in closure(p)]
             state, why = "unproved", "no verdict covers this library (a library alone is not enough)" + (
                 "; " + "; ".join(over) if over else "")
+        # The scan follows the ordinary module files, so it misses the replacements.
+        # List source files by convention, without counting them as functions or
+        # changing which inputs must still agree with the record.
+        sources = _proof_input_files(name, c.folder, program=True)
+        unproved_files = sorted(_shown(p, c.folder) for p in sources.values()
+                                if p.name.endswith(_OTHER_TARGET_FILES))
         functions = []
         # The functions that the proof names. `proved` comes only from them: what the scan finds and the
         # proof does not name was perhaps never compiled (a `cfg` that is off), and a verdict says
@@ -10938,6 +10940,9 @@ def status_report(project, target, everything=False, compiler=None):
             notes = list(fn.notes)
             if fn.kind == "foreign":
                 word = "foreign"
+            elif fn.file.endswith(_OTHER_TARGET_FILES):
+                word = "unproved"
+                notes.append("file for another target")
             elif state == "proved":
                 if fn.doubts:
                     why_not_seen = "under " + ", ".join(fn.doubts) + ", so the compiler may not have seen it as written"
@@ -10964,10 +10969,12 @@ def status_report(project, target, everything=False, compiler=None):
             functions.append(item)
         report_crates.append({"name": name, "package": c.package.name, "kind": c.kind,
                               "state": state, "why": why, "files": scan.files,
+                              "unproved_files": unproved_files,
                               "macros": scan.macros, "problems": scan.problems,
                               "axioms": logic_axioms, "functions": functions})
     axioms = [{"crate": c["name"], "name": ax} for c in report_crates for ax in c["axioms"]]
     report = {"format": STATUS_FORMAT, "package": {"name": own.name, "version": own.version},
+              "proof_target": PROOF_TARGET,
               "summary": counts, "assumptions": assumptions, "rests_on": _RESTS_ON,
               "assumptions_may_lack": may_lack,
               "assumptions_found_by": "source scan",
@@ -11010,12 +11017,15 @@ def status_lines(report):
 
 def status_text(report):
     out = ["%s v%s" % (report["package"]["name"], report["package"]["version"])]
+    out.append("proof target: " + report["proof_target"])
     for c in report["crates"]:
         out.append("")
         out.append("%s (%s, %d file%s): %s" % (c["name"], "program" if c["kind"] == "bin" else
                                                  "library", c["files"], "" if c["files"] == 1 else "s",
                                                  c["state"]))
         out.append("  " + c["why"])
+        for path in c["unproved_files"]:
+            out.append("  unproved  %s (file for another target)" % path)
         if c["macros"]:
             out.append("  %d macro%s here may write functions that are not listed"
                        % (c["macros"], "" if c["macros"] == 1 else "s"))
@@ -11073,7 +11083,7 @@ def cmd_status(args):
     if getattr(args, "json", False):
         # JSON has escapes for what is in its strings: the data is the same, and no control character is raw.
         print(_TERMINAL_CONTROL.sub(lambda found: "\n" if found[0] == "\n" else "\\u%04x" % ord(found[0]),
-                                    json.dumps(report, indent=2, ensure_ascii=False)))
+                                    json.dumps(report, indent=2)))
     else:
         print(status_text(report))
 
@@ -13619,6 +13629,7 @@ class Prove:
                              "axioms": _axioms_of_closure(self.project.crates, closure),
                              "named": None if any(v is None for v in lists.values()) else lists}
         record = {"format": RECORD_FORMAT, "compiler_sha256": self.kit.data["compiler_sha256"],
+                  "target": PROOF_TARGET,
                   "kit_sha256": self.kit.json_sha, "programs": entries}
         if self.cache is not None and self.cache.reused:
             record["reused"] = self.cache.reused  # steps that took what an earlier run kept (see `status`)
@@ -13635,8 +13646,9 @@ class Prove:
 
     def finish(self, order, results):
         what = "rechecked from its texts" if self.recheck_dir else "taken from the proof kit, which was checked when it was made"
-        say("Proved", "%s (%d steps, %.1fs)" % (", ".join("`%s`" % n for n in order), self.ran,
-                                                  time.monotonic() - self.started), False)
+        names = ", ".join("`%s`" % n for n in order)
+        say("Proved", "%s (%d steps, %.1fs) for %s" % (
+            names, self.ran, time.monotonic() - self.started, PROOF_TARGET), False)
         if self.cache is not None:
             for note in self.cache.notes:
                 say("Note", note, self.quiet)
@@ -20988,7 +21000,7 @@ pub ruleset default_tactic = (auto, total-append)
 ```console
 $ cargo rattle prove
      Proving tally v0.1.0 (.)
-      Proved `tally` (5 steps, 3.0s)
+      Proved `tally` (5 steps, 3.0s) for x86_64-linux
 ```
 
 ## A second example: an index loop and one open goal

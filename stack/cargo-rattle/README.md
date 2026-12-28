@@ -453,7 +453,7 @@ $ cd sift
 $ cargo rattle prove
     Checking the proof kit of /home/me/rattle-x86_64-linux
       Proving sift v0.1.0 (.)
-       Proved `sift` (5 steps, 3.5s)
+       Proved `sift` (5 steps, 3.5s) for x86_64-linux
 note: this rests on this compiler's own checker, which is not itself verified, and on the logic and the standard
 library's proofs, which are taken from the proof kit, which was checked when it was made.
 ```
@@ -856,6 +856,8 @@ to others when the index is an address, and what the URL serves for the bot. Nei
 ## Status
 
 `cargo rattle status` lists each function of the package and says what stands behind it. On Windows, where nothing can be proved, every crate says that proofs need Linux. It reads the source and the files that `prove` left in `target/prove`, starts no compiler, and reads the source of a crate of ten thousand functions in well under a second. When a verdict is there to check, it also checks the compiler and the proof kit: the first time by their hashes, which takes a second or two, and later by the size and times of their files, from a seal that it keeps in your own folder (so it does not read them again; `cargo rattle prove --check-kit` and `doctor` read every file). `--all` adds the crates of dependencies, `--json` prints the same with `"format": 1`, and `cargo rattle build` ends with three lines that sum it up.
+
+The report starts with the proof target, which is always `x86_64-linux` (`--json`: `proof_target`). It also lists the files that replace a module for another target, which no verdict covers (`--json`: `unproved_files` of each crate). They are found by their ending (`.windows.rt`, `.arm64-macos.rt`, `.aarch64-linux.rt`), so a module that only such a file declares is not in the list.
 
 | Word | Meaning |
 |---|---|

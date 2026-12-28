@@ -130,6 +130,7 @@ tests = [
   ("clock_nanosleep",
       λ argument. has_only (argument 0) 7 && (eqb (argument 1) 0 || eqb (argument 3) 0)),
   ("setpriority", λ argument. eqb (argument 0) 0 && eqb (argument 1) 0),
+  ("sched_setaffinity", λ argument. eqb (argument 0) 0),
   ("epoll_pwait", λ argument. eqb (argument 3) 0),
   ("epoll_pwait2", λ argument. eqb (argument 3) 0),
   ("rt_sigprocmask_block",

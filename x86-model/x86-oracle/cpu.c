@@ -5,7 +5,9 @@
 // FLAGS R0 .. R15 M0 .. M9` in hexadecimal: the bytes of the instructions, with a dot between two that is only for the
 // model, the address that the last may jump to or 0, RFLAGS, the registers in the order of their numbers, and the 80
 // bytes of memory at WINDOW as ten little-endian numbers. MXCSR and the lower 256 bits of 16 vector registers may follow,
-// as `X V0 .. V15`, or MXCSR, all 32 vector registers of 512 bits and the 8 masks, as `X V0 .. V31 K0 .. K7`. The output
+// as `X V0 .. V15`, or MXCSR, all 32 vector registers of 512 bits and the 8 masks, as `X V0 .. V31 K0 .. K7`. For MMX the
+// x87 state follows V15, as `S P0 .. P7`: S has the status word, above it 16 bits with one for each register in use, and
+// above them the control word, and P0 is all 80 bits of the register that has MM0, wherever the top is. The output
 // line is `EXCEPTION FLAGS R0 .. M9 RIP` after it, where EXCEPTION is `none` or the vector in decimal, with X V0 .. at the
 // end if the input has them. The first line of output names the processor.
 // `cpu cpuid` instead prints what CPUID reports, as `LEAF.SUBLEAF.EAX.EBX.ECX.EDX` with commas between.
@@ -54,9 +56,22 @@ struct state {
   uint32_t mxcsr, own_mxcsr;  // at 160 and 164
   uint64_t own[20];  // at 168: XMM6 to XMM15, which a function on Windows has to keep
   uint64_t v[32 * 8 + 8];  // at 328: the registers, with 4 or 8 words each, and after 32 of them the masks
+  uint64_t mmx;  // at 2440: whether the case has x87 state, which is then the second of `images`
 } state __asm__("oracle_state");
-enum { AVX = 16, AVX512 = 32 };
-_Static_assert(offsetof(struct state, own) == 168 && offsetof(struct state, v) == 328, "as in the assembly below");
+enum { AVX = 16, AVX512 = 32, MMX = AVX + 9 };
+// The program's own x87 state and that of the case, as FXSAVE stores it.
+struct image {
+  uint16_t control, status;
+  uint8_t in_use, unused;
+  uint16_t opcode;
+  uint64_t ip, data;
+  uint32_t mxcsr, mxcsr_mask;
+  uint64_t stack[8][2];  // from the top on, with 80 bits each
+  uint64_t others[44];
+};
+_Alignas(16) struct image images[2] __asm__("oracle_images");
+_Static_assert(offsetof(struct state, own) == 168 && offsetof(struct state, v) == 328
+               && offsetof(struct state, mmx) == 2440 && sizeof(struct image) == 512, "as in the assembly below");
 
 void enter(void) __asm__("oracle_enter");
 extern char leave[] __asm__("oracle_leave");
@@ -86,7 +101,10 @@ __asm__(
   "movq %rsp, oracle_state+136(%rip)\n"
   "cmpq $0, oracle_state+152(%rip)\nje 1f\n"
   "stmxcsr oracle_state+164(%rip)\n" FOR(KEPT, "vmovups %xmm\\n, " OWN)
-  "ldmxcsr oracle_state+160(%rip)\n"
+  // These have MXCSR and XMM registers too, so the case's own come after.
+  "cmpq $0, oracle_state+2440(%rip)\nje 4f\n"
+  "fxsave64 oracle_images(%rip)\nfxrstor64 oracle_images+512(%rip)\n"
+  "4:\nldmxcsr oracle_state+160(%rip)\n"
   "cmpq $16, oracle_state+152(%rip)\njne 2f\n"
   FOR(TO_15, "vmovups " V256 ", %ymm\\n") "jmp 1f\n"
   "2:\n" FOR(TO_31, "vmovups " V512 ", %zmm\\n") FOR("0,1,2,3,4,5,6,7", "kmovq " MASK ", %k\\n")
@@ -100,7 +118,9 @@ __asm__(
   "cmpq $0, oracle_state+152(%rip)\nje 1f\n"
   "stmxcsr oracle_state+160(%rip)\nldmxcsr oracle_state+164(%rip)\n"
   "cmpq $16, oracle_state+152(%rip)\njne 2f\n"
-  FOR(TO_15, "vmovups %ymm\\n, " V256) "jmp 3f\n"
+  FOR(TO_15, "vmovups %ymm\\n, " V256)
+  "cmpq $0, oracle_state+2440(%rip)\nje 3f\n"
+  "fxsave64 oracle_images+512(%rip)\nfxrstor64 oracle_images(%rip)\njmp 3f\n"
   "2:\n" FOR(TO_31, "vmovups %zmm\\n, " V512) FOR("0,1,2,3,4,5,6,7", "kmovq %k\\n, " MASK)
   "3:\nvzeroupper\n" FOR(KEPT, "vmovups " OWN ", %xmm\\n")
   "1:\n"
@@ -113,6 +133,9 @@ static volatile uint64_t fault_at;
 // The end of the case's code.
 static volatile uint64_t code_end;
 
+// Whether the case began with an x87 exception that is unmasked. The next instruction that waits for it raises #MF.
+static int waits;
+
 // The system gives a handler the registers as they were at the fault. The program goes on from them at `leave`,
 // which saves them like those after any other instruction. A fault of anything else ends the program.
 #ifdef _WIN32
@@ -124,10 +147,12 @@ static LONG CALLBACK on_fault(EXCEPTION_POINTERS *e) {
     case EXCEPTION_ILLEGAL_INSTRUCTION: vector = 6; break;
     // The address is -1 for #GP. No case has an address there.
     case EXCEPTION_ACCESS_VIOLATION: vector = r->ExceptionInformation[1] == ~(ULONG_PTR)0 ? 13 : 14; break;
-    // STATUS_FLOAT_MULTIPLE_FAULTS and _TRAPS, or one for each exception, which x87 has too, but no case uses that.
+    // STATUS_FLOAT_MULTIPLE_FAULTS and _TRAPS, or one for each exception, which x87 has too. A case has an x87 exception
+    // that waits only if all of MXCSR are masked.
     case 0xC00002B4: case 0xC00002B5:
     case EXCEPTION_FLT_DENORMAL_OPERAND: case EXCEPTION_FLT_DIVIDE_BY_ZERO: case EXCEPTION_FLT_INEXACT_RESULT:
-    case EXCEPTION_FLT_INVALID_OPERATION: case EXCEPTION_FLT_OVERFLOW: case EXCEPTION_FLT_UNDERFLOW: vector = 19; break;
+    case EXCEPTION_FLT_INVALID_OPERATION: case EXCEPTION_FLT_OVERFLOW: case EXCEPTION_FLT_UNDERFLOW:
+    case EXCEPTION_FLT_STACK_CHECK: vector = waits ? 16 : 19; break;
     default: return EXCEPTION_CONTINUE_SEARCH;
   }
   fault_at = e->ContextRecord->Rip;
@@ -241,6 +266,28 @@ static void put_number(const uint64_t *from, int words) {
   while (--words) printf("%016llx", (unsigned long long)from[words - 1]);
 }
 
+// The x87 state of the case. FXRSTOR takes the registers from the top on.
+static void put_x87(char **given) {
+  const uint64_t words = strtoull(given[0], 0, 16);
+  struct image *x = &images[1];
+  memset(x, 0, sizeof *x);
+  x->status = words;
+  x->in_use = words >> 16;
+  x->control = words >> 32;
+  x->mxcsr = 0x1F80;
+  waits = (x->status & ~x->control & 0x3F) != 0;
+  for (int i = 0; i < 8; i++) get_number(given[1 + i], x->stack[(i - (x->status >> 11)) & 7], 2);
+}
+
+static void print_x87(void) {
+  const struct image *x = &images[1];
+  printf(" %llx", (unsigned long long)x->control << 32 | (unsigned long long)x->in_use << 16 | x->status);
+  for (int i = 0; i < 8; i++) {
+    const uint64_t *from = x->stack[(i - (x->status >> 11)) & 7], number[2] = {from[0], from[1] & 0xFFFF};
+    put_number(number, 2);
+  }
+}
+
 int main(int count, char **arguments) {
   if (count > 1 && !strcmp(arguments[1], "cpuid")) { print_cpuid(); return 0; }
   if (count > 1 && !strcmp(arguments[1], "vectors")) { printf("%d\n", most_vectors()); return 0; }
@@ -287,14 +334,21 @@ int main(int count, char **arguments) {
       number[i] = strtoull(t, 0, 16);
     }
     char *x = strtok(0, " \r\n");
-    state.vectors = 0;
+    state.vectors = state.mmx = 0;
+    waits = 0;
     if (x) {
       state.mxcsr = strtoull(x, 0, 16);
       char *given[AVX512 + 8];
       int count = 0;
       while ((x = strtok(0, " \r\n")) && count < AVX512 + 8) given[count++] = x;
-      if (x || (count != AVX && count != AVX512 + 8)) { fprintf(stderr, "not the vectors of AVX or of AVX-512\n"); return 1; }
+      if (x || (count != AVX && count != MMX && count != AVX512 + 8)) {
+        fprintf(stderr, "not the vectors of AVX, with MMX or not, or of AVX-512\n");
+        return 1;
+      }
+      state.mmx = count == MMX;
+      if (state.mmx) count = AVX;
       state.vectors = count == AVX ? AVX : AVX512;
+      if (state.mmx) put_x87(given + AVX);
       for (int i = 0; i < count; i++) {
         const int words = count == AVX ? 4 : i < AVX512 ? 8 : 1;
         get_number(given[i], state.v + (i < AVX512 ? i * words : AVX512 * 8 + i - AVX512), words);
@@ -331,6 +385,7 @@ int main(int count, char **arguments) {
       printf(" %x", state.mxcsr);
       const int words = state.vectors == AVX ? 4 : 8;
       for (uint64_t i = 0; i < state.vectors; i++) put_number(state.v + i * words, words);
+      if (state.mmx) print_x87();
       if (state.vectors == AVX512) for (int i = 0; i < 8; i++) put_number(state.v + AVX512 * 8 + i, 1);
     }
     printf("\n");
