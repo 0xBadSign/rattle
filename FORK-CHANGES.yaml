@@ -78,7 +78,9 @@ files:
   - {"path": "rattle/logic/linux/calls/src/Calls.antt", "change": "edited", "why": "Allow `sched_setaffinity` for the calling thread only, with the safety comment, and take it out of `left_out` (#568)"}
   - {"path": "rattle/logic/linux/calls/src/Rows.antt", "change": "edited", "why": "The written-out row for `sched_setaffinity`, syscall 203 (#568)"}
   - {"path": "rattle/logic/linux/calls/src/SystemCalls.antt", "change": "edited", "why": "`may_pass` restricts `sched_setaffinity` to pid 0, the calling thread (#568)"}
+  - {"path": "rattle/logic/linux/host/tests/src/EveryTest.antt", "change": "edited", "why": "Test the row of `sched_setaffinity` (#568)"}
   - {"path": "rattle/logic/linux/signatures/src/Shapes.antt", "change": "edited", "why": "The written-out shape of `sched_setaffinity` (#568)"}
+  - {"path": "rattle/logic/linux/signatures/src/Signatures.antt", "change": "edited", "why": "`sched_setaffinity` passes only with `pid` 0 (#568)"}
   - {"path": "rattle/tests/programs/linux/unclaimed/proofs/Table.antt", "change": "edited", "why": "The name list of `shapes` gains `sched_setaffinity` (#568)"}
   - {"path": "rattle/tests/prover/BUILD.bazel", "change": "edited", "why": "The test `values` (#106)"}
   - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "Say where the values of a refused goal come from and how they read (#106)"}
