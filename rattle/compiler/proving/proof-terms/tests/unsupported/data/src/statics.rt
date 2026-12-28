@@ -397,6 +397,22 @@ pub mod broken_text {
 }
 
 // Limit: A constant or a static with a value that its type does not allow.
+// Error: a `&str` that isn't UTF-8
+// Wrong: the value isn't one of its type
+pub mod long_broken_text {
+    const BYTES: [u8; 20_000] = {
+        let mut bytes = [b'a'; 20_000];
+        bytes[777] = 0xff;
+        bytes
+    };
+    static TEXT: &str = unsafe { core::str::from_utf8_unchecked(&BYTES) };
+
+    pub fn case() {
+        let _text = &TEXT;
+    }
+}
+
+// Limit: A constant or a static with a value that its type does not allow.
 // Error: points to a number of another type
 // Wrong: the value isn't one of its type
 pub mod wider_than_its_static {

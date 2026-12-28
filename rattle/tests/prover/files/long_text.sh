@@ -59,12 +59,16 @@ echo 'pub from native.List use lengths as default_tactic' > "$work/Lib.antt"
 cat > "$work/specs.antt" << END
 mod specs where
 from Prim.Native.Nat use ℕ
-from native.Bool use ltb
-from std.Bool use Bool, true, ◌&&◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, not, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 abbrev pub are_ascii : List ℕ → Bool
 are_ascii [] = true
 are_ascii (byte ∷ rest) = ltb byte 128 && are_ascii rest
+abbrev pub is_terminated : List ℕ → Bool
+is_terminated [] = false
+is_terminated (last ∷ []) = eqb last 0
+is_terminated (byte ∷ rest) = not (eqb byte 0) && is_terminated rest
 END
 # All of core would take long. The compiler knows a string's invariant by its name.
 cat > "$work/std.rt" << END
@@ -76,6 +80,9 @@ impl<T> Copy for NonNull<T> {}
 impl<T> Copy for RefSlice<'_, T> {}
 #[lang = "ref_str"] pub struct RefStr<'a> { bytes: &'a [u8], ghost is_utf8: { specs.are_ascii bytes.now ≡ true } }
 impl Copy for RefStr<'_> {}
+#[lang = "ref_c_str"]
+pub struct RefCStr<'a> { bytes: &'a [u8], ghost is_terminated: { specs.is_terminated bytes.now ≡ true } }
+impl Copy for RefCStr<'_> {}
 END
 prove std
 
@@ -105,8 +112,8 @@ echo "pub const TEXT: &[u8; 1048577] = b\"$(text 1048577)\";
 pub fn page() -> &'static [u8; 1048577] { TEXT }" > "$work/over.rt"
 refused 'at most 1,048,576 bytes in a string' prove over std
 
-# A static that holds a string says of it that it is UTF-8. A proof writes out up to 9,999 bytes for that, and has
-# the checker read more from the MIR.
+# A static that holds a string says of it that it is UTF-8, or that a C string ends at its only zero. A proof writes
+# out up to 9,999 bytes for that, and has the checker read more from the MIR.
 for length in 9999 10000; do
   text=$(text "$length")
   echo "ghost { from native.List use get_elem? };
@@ -115,13 +122,15 @@ pub struct Page { pub title: &'static str, pub size: u16 }
 pub static TEXT: &str = \"$text\";
 static PAGE: Page = Page { title: \"$text\", size: 7 };
 static PAGES: [&str; 3] = [\"$text\", \"short\", \"${text%?}!\"];
+static NAME: std::RefCStr<'static> = c\"$text\";
 pub fn text() -> &'static str ensures { get_elem? result.bytes.now 0 ≡ some 114 } { TEXT }
 pub fn page() -> &'static Page ensures { result.now.size ≡ 7 } { &PAGE }
-pub fn last() -> &'static str { PAGES[2] }" > "$work/held.rt"
+pub fn last() -> &'static str { PAGES[2] }
+pub fn name() -> std::RefCStr<'static> { NAME }" > "$work/held.rt"
   prove held std
   types held std
   sed -i 's/some 114/some 115/' "$work/held.rt"
-  refused "text" prove held std
+  refused "text-returns-goal" prove held std
 done
 
 echo "pub static TEXT: &str = \"$(text 1048576)\";
