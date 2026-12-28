@@ -10,12 +10,12 @@ Apple silicon `libSystem.B.dylib` symbols `_write` and `_read`.
 Imports `A64` (`A64.run`, `A64.loaded`, `A64.Returns`) directly — never `A64Test`. The library-row
 relation is named `CallContract` (not `Returns`) so it does not shadow `A64.Returns`.
 
-### Design choices (see `CLAIM.md` for the full trusted claim)
+### Design choices (see `CLAIM.md` for write and `READ.md` for read)
 
 - **External call outside `A64`:** `A64` stays a processor model that knows nothing about an
   operating system; external calls are joined by `CallContract` at call boundaries.
 - `StackWindowNoWrap` only rules out arithmetic underflow. For the trusted stack assumptions
-  see `CLAIM.md`, item 4.
+  see `CLAIM.md`, item 4 for write, and `READ.md` for read.
 - **Parameterized `maxErrno : Nat`:** The `errno` upper bound is a parameter of `CallContract`
   rather than a hardcoded SDK `ELAST` (`probes/output/p2.txt` records `ELAST=107` on macOS
   27.0.1 / Apple clang 21.0.0; `106` on older SDKs is not checked here). `resultMatches` also
@@ -92,7 +92,8 @@ def bufferBytes (t : State) (b : Buffer) (bytes : List (BitVec 8)) : Prop :=
   ∀ i : Nat, (hi : i < bytes.length) →
     t.mem (b.start.toNat + i) = some bytes[i]
 
-/-- Ties each byte list in a reply's `filled` payload to the corresponding buffer in `t.mem`. -/
+/-- Checks byte lists against buffers in the examples in Checks.lean.
+The contract uses replyBytes below to check the returned count as well. -/
 def filledBytesMatch (t : State) : List Buffer → List (List (BitVec 8)) → Prop
   | [], [] => True
   | b :: bs, bytes :: rest => bufferBytes t b bytes ∧ filledBytesMatch t bs rest

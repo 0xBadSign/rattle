@@ -52,7 +52,7 @@ inductive Param where
 /-- One row of the macOS `libSystem.B.dylib` table. Every field here is read by `Darwin.Call`
 or row lookup (`symbol`, `mirName`, `width`, `params`).
 
-**Trusted:** Each row is part of the trusted claim in `CLAIM.md`. -/
+**Trusted:** See `CLAIM.md` for write and `READ.md` for read. -/
 structure Signature where
   /-- Mach-O imported symbol name in `libSystem.B.dylib` (e.g. `"_write"`). -/
   symbol : String

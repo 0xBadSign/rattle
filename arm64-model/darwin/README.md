@@ -20,7 +20,8 @@ A separate Lean 4 library (`Darwin`) inside `arm64-model/` specifying macOS Appl
   modules to forbid `A64` from importing `Darwin`. A separately built module outside
   `Darwin/Axioms.lean`'s import closure escapes inspection, so every new `Darwin` module must be
   imported by `Darwin/Axioms.lean`.
-- `CLAIM.md` — plain-English trusted claim (what is trusted, what is proved, what is outside
+- `probes/probe_read.c` — separate C observation of returned data and guards, recorded in [READ.md](READ.md).
+- `CLAIM.md` — plain-English trusted write claim (what is trusted, what is proved, what is outside
   `A64.State`, and the note on 32-bit `int` returns).
 - `probes/` — Apple silicon probes backing the trusted fields of the `write` contract (`run.sh`,
   `probe_syscalls.c`, `probe_syscalls_call.S`, `probe_write_call.S`, `probe_write_abi.c`), with

@@ -132,4 +132,102 @@ theorem read_lookup :
     Rows.findByMirName "read" = some Rows.read ∧ Rows.findBySymbol "_read" = some Rows.read ∧
     Rows.findByMirName "write" = some Rows.write ∧ Rows.findBySymbol "_write" = some Rows.write := by
   decide
+
+/-- Entry obligations for the returning-read claim. Presence in the partial
+memory map does not establish OS write permission or rule out backing aliases. -/
+structure ReadRequires (lib : Nat → Prop) (space : Nat) (s : State) (cell : Word)
+    : Prop extends Requires s space where
+  fits : (s.regs 1).toNat + (s.regs 2).toNat ≤ 2^64
+  destination : ∀ a, inBuffer a ⟨s.regs 1, (s.regs 2).toNat⟩ →
+    (s.mem a).isSome ∧ ¬ lib a ∧ (a < s.sp.toNat - space ∨ s.sp.toNat ≤ a)
+  errnoFits : cell.toNat + 4 ≤ 2^64
+  errnoCell : ∀ i < 4, lib (cell.toNat + i) ∧ (s.mem (cell.toNat + i)).isSome
+
+/-- Extra mapping guarantees for a real returning read. The generic
+CallContract by itself deliberately leaves the unused suffix unconstrained. -/
+structure ReadReturn (lib : Nat → Prop) (space maxErrno : Nat) (s t : State)
+    (cell : Word) (reply : Reply) : Prop extends CallContract lib Rows.read space maxErrno s t cell reply where
+  destination : ∀ a, inBuffer a ⟨s.regs 1, (s.regs 2).toNat⟩ → (t.mem a).isSome
+  errnoCell : ∀ i < 4, (t.mem (cell.toNat + i)).isSome
+
+theorem read_bytes {lib : Nat → Prop} {space maxErrno n : Nat} {s t : State}
+    {cell : Word} {bs : List (BitVec 8)} (pre : ReadRequires lib space s cell)
+    (post : ReadReturn lib space maxErrno s t cell (.ok n [bs])) :
+    bs.length = n ∧ ∀ i, (hi : i < bs.length) →
+      A64.readByte t (s.regs 1 + BitVec.ofNat 64 i) = bs[i] := by
+  obtain ⟨_,_,_,xs,eq,len,_⟩ := read_success post.toCallContract
+  cases eq
+  exact ⟨len,read_prefix post.toCallContract pre.fits⟩
+
+/-- A failed read may change the private errno cell. The four-byte
+destination at 32 and the private cell at 64 are disjoint. -/
+theorem read_error_example :
+    let lib := fun a : Nat => 64 ≤ a ∧ a < 68
+    let s : State := {
+      regs := fun i => if i = 1 then 32 else if i = 2 then 4 else 0,
+      sp := 4096, pc := 0, code := fun _ => none, mem := fun _ => some 0 }
+    let t : State := { s with
+      regs := fun i => if i = 0 then 0xffff_ffff_ffff_ffff else s.regs i,
+      mem := fun a => if a = 64 then some 9 else s.mem a }
+    ReadRequires lib 16 s 64 ∧ ReadReturn lib 16 107 s t 64 (.err 9) := by
+  intro lib s t
+  constructor
+  · refine ⟨⟨by decide,by unfold StackWindowNoWrap; decide⟩,by decide,?_,by decide,?_⟩
+    · intro a h
+      change 32 ≤ a ∧ a < 32 + 4 at h
+      exact ⟨rfl,fun h' => by unfold lib at h'; omega,Or.inl (by change a < 4096 - 16; omega)⟩
+    · intro i hi
+      exact ⟨⟨by change 64 ≤ 64 + i; omega,by change 64 + i < 68; omega⟩,rfl⟩
+  · refine ⟨⟨rfl,rfl,?_,rfl,?_,?_⟩,?_,?_⟩
+    · intro i lo _
+      have ne : i ≠ 0 := by intro eq; subst eq; omega
+      simp [t,ne]
+    · intro a _ outside _
+      have ne : a ≠ 64 := fun eq => outside (by subst a; decide)
+      simp [t,ne]
+    · exact ⟨by decide,by decide,by decide,by decide,rfl⟩
+    · intro a _
+      by_cases eq : a = 64 <;> simp [t,s,eq]
+    · intro i _
+      change (if 64 + i = 64 then some (9#8) else some 0).isSome = true
+      split <;> rfl
+
+/-- The same caller also admits a one-byte success. The suffix is still
+mapped, and its contents may differ from the original destination. -/
+theorem read_success_example :
+    let lib := fun a : Nat => 64 ≤ a ∧ a < 68
+    let s : State := {
+      regs := fun i => if i = 1 then 32 else if i = 2 then 4 else 0,
+      sp := 4096, pc := 0, code := fun _ => none, mem := fun _ => some 0 }
+    let t : State := { s with
+      regs := fun i => if i = 0 then 1 else s.regs i,
+      mem := fun a => if a = 32 then some 65 else if a = 33 then some 42 else s.mem a }
+    ReadRequires lib 16 s 64 ∧ ReadReturn lib 16 107 s t 64 (.ok 1 [[65]]) ∧
+      t.mem 33 ≠ s.mem 33 := by
+  intro lib s t
+  refine ⟨read_error_example.1,⟨⟨rfl,rfl,?_,rfl,?_,?_⟩,?_,?_⟩,by decide⟩
+  · intro i lo _
+    have ne : i ≠ 0 := by intro eq; subst eq; omega
+    simp [t,ne]
+  · intro a _ _ outside
+    have ne (h : a = 32 ∨ a = 33) : False := by
+      apply outside
+      rw [read_buffers]
+      refine ⟨_,List.mem_singleton_self _,?_⟩
+      change 32 ≤ a ∧ a < 32 + 4
+      omega
+    simp [t,show a ≠ 32 from fun x => ne (.inl x),show a ≠ 33 from fun x => ne (.inr x)]
+  · refine ⟨⟨by decide,trivial⟩,?_,by decide,rfl⟩
+    rw [read_buffers]
+    refine ⟨rfl,by decide,?_⟩
+    intro i hi
+    have zero : i = 0 := by simp at hi; omega
+    subst i
+    rfl
+  · intro a _
+    simp only [t,s]
+    split <;> first | rfl | (split <;> rfl)
+  · intro i _
+    simp only [t,s]
+    split <;> first | rfl | (split <;> rfl)
 end Darwin.Call
