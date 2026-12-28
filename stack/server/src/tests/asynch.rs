@@ -245,6 +245,18 @@ fn a_streamed_response_gets_the_answer_of_the_thread_mode() {
 }
 
 #[test]
+fn a_head_request_gets_no_body_after_a_failure_past_the_head() {
+    // A malformed or short body, and a handler that panics: the thread mode answers a HEAD with its head only
+    // (it still knows the method), and this mode must send the same bytes.
+    let requests = bytes(&[
+        "HEAD /hi HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n0\r\n\r\n",
+        "HEAD /hi HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nab",
+        "HEAD /panic HTTP/1.1\r\nHost: a\r\n\r\n",
+    ]);
+    quietly(|| parity(&router, &requests));
+}
+
+#[test]
 fn a_panicking_handler_gets_500_and_the_server_keeps_serving() {
     let calls = Arc::new(AtomicUsize::new(0));
     let server = up(router(Arc::clone(&calls)), config(LONG));
@@ -282,6 +294,7 @@ fn refused_requests_never_reach_a_handler() {
         assert_eq!(status(&out), want, "{}", lossy(request));
     }
     assert!(ask(server.address, b"GET /echo/x HTTP/1.1\r\nHost: a\r\n\r\n").contains("Allow: POST\r\n"));
+    assert!(ask(server.address, b"POST /hi HTTP/1.1\r\nHost: a\r\n\r\n").contains("Allow: GET, HEAD\r\n"));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
@@ -563,6 +576,8 @@ fn a_101_hands_the_socket_over_and_a_switch_that_cannot_be_served_is_refused() {
         let out = ask(server.address, request.as_bytes());
         assert_eq!(status(&out), "503", "{request}: {out}");
         assert!(out.contains("Connection: close"), "{out}");
+        // A refused switch still answers a HEAD with no body.
+        assert!(!request.starts_with("HEAD") || out.ends_with("\r\n\r\n"), "a HEAD gets no body: {out}");
     }
 }
 
@@ -785,6 +800,36 @@ fn accepts_that_keep_failing_end_the_server_with_the_last_error_after_the_patien
     assert_eq!(ended.unwrap_err().to_string(), "no file descriptors left");
     // three may fail, the fourth ends it
     assert_eq!(stopper.0.fail_accepts.load(Ordering::SeqCst), 1_000 - 4);
+}
+
+#[test]
+fn an_accept_that_finds_no_room_never_ends_the_server_and_a_stop_ends_the_wait() {
+    // EMFILE, and what Windows gives in its place.
+    let none_left = if cfg!(windows) { 10024 } else { 24 };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = Server::new(listener).unwrap();
+    let stopper = server.stopper();
+    stopper.0.fail_code.store(none_left, Ordering::SeqCst);
+    // Many more than the three that may fail in a row.
+    stopper.0.fail_accepts.store(50, Ordering::SeqCst);
+    let patience = crate::Patience { wait: Duration::from_millis(2), failures: 3 };
+    let served = std::thread::spawn(move || server.serve_async_with(router(Arc::new(AtomicUsize::new(0))), AsyncConfig { loops: 1, ..config(LONG) }, patience));
+    let out = ask(address, b"GET /hi HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n");
+    assert_eq!(status(&out), "200", "{out}");
+    assert_eq!(stopper.0.fail_accepts.load(Ordering::SeqCst), 0);
+    // And with no room that ever comes back, a stop still ends the server.
+    stopper.0.fail_accepts.store(u32::MAX, Ordering::SeqCst);
+    // (The accept in hand is made to look again by a connection.)
+    let _knock = TcpStream::connect(address).unwrap();
+    let until = Instant::now() + LONG;
+    while stopper.0.fail_accepts.load(Ordering::SeqCst) > u32::MAX - 5 {
+        assert!(Instant::now() < until, "the loop does not try again");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let report = stopper.stop(LONG);
+    assert!(report.woken, "{report:?}");
+    served.join().unwrap().unwrap();
 }
 
 #[test]

@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -96,8 +97,25 @@ class Exec:
         self.say_on = None  # (step, text): a step that says this on stderr and succeeds
         self.envs = []  # the environment of each step
         self.after = None  # called with the number of the call, once the call has been recorded
+        # `contract-list` proves nothing and is not a step, so it is kept apart from `calls`
+        self.lists = []  # each such command
+        self.foreign = {}  # {crate: the foreign functions that the compiler names}
+        self.list_ends = None  # None: a whole list; "refused", "nothing" or "cut": no list that counts
 
     def __call__(self, command, cwd, env, what):
+        if command[1] == "contract-list":
+            self.lists.append(list(command))
+            if self.list_ends == "refused":
+                return 1, "", "error: no list\n"
+            if self.list_ends != "nothing":
+                crate = command[command.index("--crate-name") + 1]
+                lines = [{"reason": "function", "version": 1, "path": name, "implementation": "foreign"}
+                         for name in self.foreign.get(crate, [])]
+                if self.list_ends != "cut":
+                    lines.append({"reason": "contracts-finished", "version": 1})
+                path = Path(command[command.index("--output") + 1])
+                path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+            return 0, "", ""
         self.calls.append((list(command), Path(cwd)))
         self.envs.append(dict(env))
         if self.after:
@@ -135,6 +153,13 @@ class ProveBase(Base):
         patcher = mock.patch.object(cargo_rattle, "_prove_exec", self.exec)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # one step after the other, so that the calls come in one order; `TwoAtOnce` runs two
+        self.beside(False)
+
+    def beside(self, yes):
+        patcher = mock.patch.object(cargo_rattle, "_room_for_two", lambda: yes)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def package(self, folder, crates, name="app"):
         """A package: `crates` is {name: (kind, deps, {file: text})}."""
@@ -153,7 +178,128 @@ class ProveBase(Base):
         return self.run_in(folder, "prove", "--compiler", str(self.compiler), *extra)
 
 
+class TwoAtOnce(ProveBase):
+    """The theorem of a crate's tests runs beside the next step: see `Prove.run_two`."""
+
+    room_for_two = staticmethod(cargo_rattle._room_for_two)
+
+    def program(self):
+        return self.package(self.work / "p", {"app": ("bin", ["std"], {})})
+
+    def meet(self):
+        """The stand-in, but the step of the tests ends only once the theorem has started (or after 30 s)."""
+        theorem, met = threading.Event(), []
+
+        def run(command, cwd, env, what):
+            made = self.exec(command, cwd, env, what)
+            if command[1] == "theorem" and "--tests" in command:
+                met.append(theorem.wait(30))
+            elif command[1] == "theorem":
+                theorem.set()
+            return made
+        patcher = mock.patch.object(cargo_rattle, "_prove_exec", run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return met
+
+    def test_the_theorem_starts_while_the_tests_are_proved(self):
+        self.beside(True)
+        met = self.meet()
+        status, _, err = self.prove(self.program())
+        self.assertEqual(status, 0, err)
+        self.assertEqual(met, [True])
+        self.assertEqual(self.exec.steps(), ["interface", "bodies", "theorem", "theorem", "verdict"])
+
+    def test_one_after_the_other_without_room(self):
+        self.beside(False)
+        status, _, err = self.prove(self.program())
+        self.assertEqual(status, 0, err)
+        self.assertEqual(self.exec.steps(), ["interface", "bodies", "theorem", "theorem", "verdict"])
+
+    def test_room_needs_two_processors_and_memory(self):
+        for threads, left, room in ((4, 8 << 30, True), (1, 8 << 30, False), (4, 6 << 30, False), (4, None, False)):
+            with self.subTest(threads=threads, left=left), \
+                    mock.patch.object(cargo_rattle, "_default_threads", lambda: threads), \
+                    mock.patch.object(cargo_rattle, "_memory_left", lambda: left):
+                self.assertEqual(self.room_for_two(), room)
+
+    def test_a_refusal_of_either_step_stops_the_proof_and_the_tests_are_told_first(self):
+        self.beside(True)
+        pkg = self.program()
+        for bad, told in (((True,), "proof of `app` with its tests"), ((False,), "proof of `app`"),
+                          ((True, False), "proof of `app` with its tests")):
+            with self.subTest(bad=bad):
+                def run(command, cwd, env, what, bad=bad):
+                    made = self.exec(command, cwd, env, what)
+                    if command[1] == "theorem" and ("--tests" in command) in bad:
+                        return 1, "", "error: it does not hold\n"
+                    return made
+                self.exec.calls.clear()
+                with mock.patch.object(cargo_rattle, "_prove_exec", run):
+                    status, _, err = self.prove(pkg)
+                self.assertNotEqual(status, 0)
+                self.assertIn("the %s failed" % told, err)
+                self.assertNotIn("Proved", err)
+                self.assertNotIn("verdict", self.exec.steps())
+
+    def test_what_a_step_made_is_noted_before_the_other_one_ends(self):
+        self.beside(True)
+        library = self.package(self.work / "l", {"sift": ("lib", ["std"], {})})
+        for pkg, late, early in ((self.program(), "app.tests.theorem", "app.theorem"),
+                                 (self.program(), "app.theorem", "app.tests.theorem"),
+                                 (library, "sift.tests.theorem", "sift.contracts")):
+            with self.subTest(early=early):
+                written, ended = threading.Event(), []
+
+                def run(command, cwd, env, what):
+                    result = self.exec(command, cwd, env, what)
+                    if "--output" not in command:
+                        return result
+                    output = Path(command[command.index("--output") + 1])
+                    if output.name == early:
+                        ended.append(output)
+                        written.set()
+                    elif output.name == late:
+                        self.assertTrue(written.wait(30))
+                        time.sleep(1)  # the other compiler has ended: whoever writes now is not the step
+                        ended[0].write_text("another text", encoding="utf-8")
+                    return result
+                with mock.patch.object(cargo_rattle, "_prove_exec", run):
+                    status, _, err = self.prove(pkg)
+                self.assertEqual(status, 4, err)
+                self.assertIn("is not as this proof left it", err)
+                self.assertNotIn("Proved", err)
+
+    def test_an_error_of_the_step_beside_is_not_lost(self):
+        self.beside(True)
+
+        def run(command, cwd, env, what):
+            if "--tests" in command:
+                raise cargo_rattle.StepTimedOut("the %s took too long" % what)
+            return self.exec(command, cwd, env, what)
+        with mock.patch.object(cargo_rattle, "_prove_exec", run):
+            status, _, err = self.prove(self.program())
+        self.assertNotEqual(status, 0)
+        self.assertIn("proof of `app` with its tests took too long", err)
+        self.assertNotIn("Proved", err)
+
+
 class Steps(ProveBase):
+    def test_the_kit_is_loaded_once_and_the_foreign_functions_are_still_named(self):
+        pkg = self.package(self.work / "p", {"app": ("bin", ["std"], {})})
+        write(pkg / "crates" / "app" / "src" / "main.rt",
+              'unsafe extern "C" {\n    safe fn getpid() -> i32;\n}\nfn main() {}\n')
+        load, loads = cargo_rattle.Kit.load, []
+
+        def counted(*args, **kwargs):
+            loads.append(1)
+            return load(*args, **kwargs)
+        with mock.patch.object(cargo_rattle.Kit, "load", counted):
+            status, _, err = self.prove(pkg)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(len(loads), 1)
+        self.assertIn("proved up to assumptions: 1 foreign function (app::getpid)", err)
+
     def test_step_limit_reaches_proof_steps(self):
         pkg = self.package(self.work / "p", {
             "sift": ("lib", ["std"], {}),
@@ -374,13 +520,68 @@ class LibraryAndProgram(ProveBase):
     def test_the_settings_of_the_entry_belong_to_the_library_and_the_program_takes_only_the_time_ones(self):
         pkg = self.both()
         data = json.loads((pkg / "Rattle.json").read_text())
-        data["crates"]["sift"].update(large=True, threads=2, axioms=["Prim.Axiom.lem"])
+        data["crates"]["sift"].update(large=True, threads=2, sliced=True)
         (pkg / "Rattle.json").write_text(json.dumps(data))
         self.prove_refused = Refusals.prove_refused.__get__(self)
         got, out, err = self.prove(pkg)
-        self.assertEqual(got, 1)  # `axioms` is refused for the library, and is not handed to the program
-        self.assertIn("sets `axioms`", err)
-        self.assertIn("`sift`", err.split("sets `axioms`")[0][-40:])
+        self.assertEqual(got, 1)  # `sliced` is refused for the library, and is not handed to the program
+        self.assertIn("sets `sliced`", err)
+        self.assertIn("`sift`", err.split("sets `sliced`")[0][-40:])
+
+
+class TestsOfOtherPackages(ProveBase):
+    """A `#[test]` of a dependency is proved only if `-p` names its package, and a skipped one is said."""
+
+    def two(self, dependency="#[test]\nfn t() { assert!(false); }\n"):
+        self.package(self.work / "dep", {"dep": ("lib", ["std"], {"src/lib.rt": dependency})}, name="dep")
+        pkg = self.package(self.work / "p", {"app": ("lib", ["std", "dep"], {})})
+        data = json.loads((pkg / "Rattle.json").read_text())
+        data["packages"] = {"dep": {"version": "0.1.0", "path": "../dep"}}
+        write(pkg / "Rattle.json", json.dumps(data))
+        return pkg
+
+    def proved_tests(self):
+        return sorted(c[c.index("--crate-name") + 1] for c, _ in self.exec.calls if "--tests" in c)
+
+    def test_they_are_left_out_and_said(self):
+        status, out, err = self.prove(self.two())
+        self.assertEqual(status, 0, err)
+        self.assertEqual(self.proved_tests(), ["app"])
+        self.assertIn("the tests of the package `dep` were not proved (1 `#[test]` function)", err)
+        self.assertIn("cargo rattle prove -p dep", err)
+        # the rest of the dependency is proved as before
+        self.assertIn("dep", [c[c.index("--crate-name") + 1] for c, _ in self.exec.calls if c[1] == "theorem"])
+
+    def test_the_json_line_names_them(self):
+        status, out, err = self.prove(self.two(), "--message-format", "json")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(json.loads(out.splitlines()[-1])["tests_not_proved"], [{"package": "dep", "tests": 1}])
+
+    def test_a_macro_call_is_said_without_a_count(self):
+        status, out, err = self.prove(self.two("tests_of!(u8);\n"))
+        self.assertEqual(status, 0, err)
+        self.assertIn("the tests of the package `dep` were not proved (there may be some that a macro makes)", err)
+
+    def test_a_test_under_another_spelling_is_said_too(self):
+        status, out, err = self.prove(self.two("#[cfg_attr(test, test)]\nfn t() {}\n"
+                                               "#[::core::prelude::v1::test]\nfn u() {}\n"
+                                               "#[cfg_attr(test, allow(dead_code))]\nfn plain() {}\n"
+                                               "#[cfg(test)]\nfn helper() {}\n"))
+        self.assertEqual(status, 0, err)
+        self.assertIn("the tests of the package `dep` were not proved (2 `#[test]` functions)", err)
+
+    def test_a_named_package_has_its_tests_proved(self):
+        status, out, err = self.prove(self.two(), "-p", "dep")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(self.proved_tests(), ["app", "dep"])
+        self.assertNotIn("were not proved", err)
+
+    def test_a_name_that_is_not_in_the_proof_is_refused(self):
+        status, out, err = self.prove(self.two(), "-p", "nope")
+        self.assertEqual(status, 1, err)
+        self.assertIn('no package "nope" in this proof; its packages are: app, dep', err)
+        self.assertEqual(self.exec.calls, [])
+        self.assertNotIn("Proved", err)
 
 
 class Refusals(ProveBase):
@@ -460,14 +661,14 @@ class Refusals(ProveBase):
 
     def test_the_theorem_of_the_tests_counts(self):
         self.exec.fail_at = 2
-        self.prove_refused(self.lib(), "theorem of the tests of `sift` failed", status=101)
+        self.prove_refused(self.lib(), "proof of `sift` with its tests failed", status=101)
 
     def test_a_step_with_status_0_and_no_output_is_not_a_yes(self):
         self.exec.silent_on = "typing"
         self.prove_refused(self.lib(), "made no sift.typing", status=101)
 
     def test_a_setting_that_prove_does_not_know_is_refused_before_any_step(self):
-        for key, value in (("unproved", ["m"]), ("axioms", ["Prim.Axiom.lem"]), ("sliced", True),
+        for key, value in (("unproved", ["m"]), ("sliced", True),
                            ("test_deps", []), ("unproved_tests", [])):
             with self.subTest(key):
                 self.exec.calls.clear()
@@ -518,9 +719,18 @@ class Refusals(ProveBase):
             self.skipTest("no symbolic links here")
         self.prove_refused(pkg, "symbolic link")
 
-    def test_a_file_that_is_not_antt_in_proofs_is_refused(self):
+    def test_a_file_that_is_not_antt_in_proofs_is_left_out_and_said(self):
+        # it was refused (`may have only .antt files`) until 28 Dec; test_prove_strays.py has the rest
         pkg = self.lib()
         write(pkg / "crates/sift/proofs/notes.txt", "x")
+        got, out, err = self.prove(pkg)
+        self.assertEqual(got, 0, err)
+        self.assertIn('"crates/sift/proofs/notes.txt"', err)
+        self.assertIn("nothing in it is checked", err)
+
+    def test_a_source_that_is_no_proof_in_proofs_is_refused(self):
+        pkg = self.lib()
+        write(pkg / "crates/sift/proofs/helper.rt", "x")
         self.prove_refused(pkg, "may have only .antt files")
 
     def test_windows_has_nothing_to_prove_with(self):
@@ -835,6 +1045,70 @@ def bazel_tree(root, leave_out=None):
     return query
 
 
+class ChangedAndPutBack(ProveBase):
+    """A file in target/prove that holds another text for one step, and its old one again at the end."""
+
+    def run_with(self, change):
+        pkg = self.package(self.work / "p", {"app": ("bin", [], {})})
+        status, _, err = self.prove(pkg)
+        self.assertEqual(status, 0, err)
+        self.exec.calls.clear()
+
+        def after(number):
+            if number == 4:  # the theorem of the program
+                time.sleep(0.05)  # the file system's clock is coarse, and these steps take no time
+                change(pkg / "target" / "prove")
+
+        self.exec.after = after
+        status, _, err = self.prove(pkg)
+        self.assertEqual(self.exec.steps()[3:], ["theorem", "verdict"])
+        self.assertEqual(status, 4, err)
+        self.assertIn("something else writes in the same folder", err)
+        self.assertNotIn("Proved", err)
+        self.assertFalse((pkg / "target" / "prove" / "bin" / "app").exists())
+
+    def test_a_copy_of_a_source(self):
+        def change(out):
+            copy = out / "in" / "app" / "src" / "main.rt"
+            text = copy.read_bytes()
+            copy.write_bytes(b"fn g() {}\n")
+            copy.write_bytes(text)
+
+        self.run_with(change)
+
+    def test_a_folder_of_the_copies(self):
+        def change(out):
+            src = out / "in" / "app" / "src"
+            os.rename(src, out / "aside")
+            os.rename(out / "aside", src)
+
+        self.run_with(change)
+
+    def test_what_an_earlier_step_made(self):
+        def change(out):
+            made = next((out / "crates").rglob("app.rtb"))
+            data = made.read_bytes()
+            made.write_bytes(b"other")
+            made.write_bytes(data)
+
+        self.run_with(change)
+
+    @unittest.skipIf(os.name == "nt", "Windows keeps a folder's times when it is renamed; `prove` runs on Linux")
+    def test_the_folder_itself(self):
+        def change(out):
+            os.rename(out, out.parent / "aside")
+            os.rename(out.parent / "aside", out)
+
+        self.run_with(change)
+
+    def test_the_folder_of_a_crate_s_output(self):
+        def change(out):
+            os.rename(out / "crates" / "app", out.parent / "aside")
+            os.rename(out.parent / "aside", out / "crates" / "app")
+
+        self.run_with(change)
+
+
 class Packer(unittest.TestCase):
     """make-prove-kit.py: a kit whose results do not belong to its compiler or its texts is not made."""
 
@@ -902,6 +1176,24 @@ class Packer(unittest.TestCase):
                 self.assertEqual(done.returncode, 1, done.stdout)
                 self.assertIn("holds only the results of proved crates", done.stderr)
                 self.assertIn(word, done.stderr)
+
+    def test_a_step_that_step_cache_runs_is_packed_as_the_compiler_s(self):
+        def wrapped(command):
+            query = self.root / "aquery.json"
+            data = json.loads(query.read_text())
+            action = data["actions"][0]
+            action["arguments"] = ["/bin/bash", "-c", command, ""] + action["arguments"][1:]
+            query.write_text(json.dumps(data))
+        command = 'exec bash bazel/step_cache.sh bazel-out/k8-fastbuild/bin/rattle "$@"'
+        done, out = self.pack(before=lambda: wrapped(command))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        recipe = json.loads((out / "recipe.json").read_text())
+        self.assertEqual({s["args"][0] for s in recipe}, {"interface", "logic"})
+        for other in ('exec bash other.sh bazel-out/k8-fastbuild/bin/rattle "$@"', command + " --unproved"):
+            with self.subTest(command=other):
+                done, out = self.pack(before=lambda: wrapped(other))
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertIn("does not start with the compiler", done.stderr)
 
     def test_a_recipe_without_a_crate_of_the_library_is_refused(self):
         done, out = self.pack(leave_out="heap")

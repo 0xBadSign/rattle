@@ -5,29 +5,31 @@ import X86.Cycle
 import X86.Decode.Encodable
 
 /-! Runs instructions, one or a few in a row, on the model, for `compare.py`. An input line is `CODE LAND FLAGS R0 ..
-R15 M0 .. M3` in hexadecimal: the bytes of the instructions with a dot between two of them, where the last may jump to
-(which only `cpu.c` needs), RFLAGS, the registers in the order of their numbers, and 32 bytes of memory from `window` on
-as four little-endian numbers. MXCSR and the lower 256 bits of the 16 vector registers may follow, as `X V0 .. V63`.
+R15 M0 .. M9` in hexadecimal: the bytes of the instructions with a dot between two of them, where the last may jump to
+(which only `cpu.c` needs), RFLAGS, the registers in the order of their numbers, and 80 bytes of memory from `window` on
+as ten little-endian numbers. MXCSR and the lower 256 bits of 16 vector registers may follow, as `X V0 .. V15`, or MXCSR,
+all 32 vector registers of 512 bits and the 8 masks, as `X V0 .. V31 K0 .. K7`. For an estimate `=` may follow, with the
+register that the real processor gave.
 
 The argument says what the model is held to, as `Evidence` does. A vendor (`intel`, `amd`) means its
 manual, which leaves some flags open. A chip (`zen3`) means that chip as `Chip/Standing` and `Chip/Results`
 describe it, which leaves nothing open here. After it may come what CPUID reports, as `cpu.c` prints it, for the
 features that the processor has.
 
-The output line is `RULES EXCEPTION FLAGS R0 .. M3 RIP FLAGS R0 .. M3 RIP`, and with vectors X V0 .. V63 after
-each RIP. RULES are `RULE.OPCODE` for each instruction that ran, with commas between: the number of the line in the model's opcode maps that decoded it, and
-which of the opcodes of that line it has, from 0.
-EXCEPTION is `none`, or the vector in decimal of the one that the instruction raises. The first half of the
-numbers has the bits that are 1 in every outcome that the model allows, the second those that are 1 in at least one,
-so a bit on which they differ is open. How open bits depend on each other is lost. If the model has no answer, the
-line is `!` and why.
+The output line is `RULES EXCEPTION FLAGS R0 .. M9 RIP FLAGS R0 .. M9 RIP`, and with vectors X V0 .. after each RIP.
+RULES are `RULE.OPCODE` for each instruction that ran, with commas between: the number of the line in the model's
+opcode maps that decoded it, and which of the opcodes of that line it has, from 0. EXCEPTION is `none`, or the vector
+in decimal of the one that the instruction raises. The first half of the numbers has the bits that are 1 in every
+outcome that the model allows, the second those that are 1 in at least one, so a bit on which they differ is open. How
+open bits depend on each other is lost. If the model has no answer, the line is `!` and why. If the manual lets the
+processor choose between whole outcomes, there is such a line for each, with ` | ` between them.
 
 `x86-oracle family SIGNATURE` prints the chip that the model takes a CPUID signature for, or `none`.
 `x86-oracle rules` prints a line `COUNT TEXT` for each line of the opcode maps, in order: how many opcodes it has,
 and the opcodes with what selects the line.
-`x86-oracle encodings VENDOR CPUID` prints `RULE FIRST COUNT ENCODING PREFIX W L256 DIGIT MODRM PLACE` for each way to
-encode a vector instruction with SSE or VEX that the processor has the features for.
-`x86-oracle length VENDOR CPUID` reads code and prints how long its first instruction is, or 0. -/
+`x86-oracle encodings VENDOR CPUID` prints `RULE FIRST COUNT ENCODING PREFIX W LENGTH DIGIT MODRM PLACE SCALE ELEMENT`
+for each way to encode a vector instruction with SSE, VEX or EVEX that the processor has the features for. `x86-oracle
+length VENDOR CPUID` reads code and prints how long its first instruction is, or 0. -/
 
 open X86
 
@@ -42,6 +44,9 @@ structure Held where
   cpus : List CpuModel
   /-- More of them, which only differ in the NaN that a dot product gives. -/
   forDotProducts : List CpuModel := []
+  /-- More of them for an estimate, whose error the manual only bounds. Each takes one element of the register that the
+  real processor gave for its own result. The model takes that only within the bound, or else the exact result. -/
+  forEstimates : (register bits : Nat) → List CpuModel := fun _ _ => []
   profile : Profile
 
 /-- What CPUID gives for each leaf and subleaf that `cpu.c` asked for. -/
@@ -62,6 +67,8 @@ def manual (leaves : Leaves) (vendor : Vendor) : Held where
   cpus := [processor leaves vendor fun _ n _ => 0#n, processor leaves vendor fun _ n _ => Bits.allOnes n]
   forDotProducts := (List.range' 1 8).map fun k =>
     processor leaves vendor fun u n inputs => if u matches .dotNan then Bits.ofNat n (inputs.getD k 0) else 0#n
+  forEstimates register bits := (List.range (512 / bits)).map fun k =>
+    processor leaves vendor fun _ n _ => Bits.ofNat n (register >>> (bits * k))
   profile := vendor.profile
 
 def measured (leaves : Leaves) (chip : Chip) : Held :=
@@ -78,26 +85,46 @@ def held (leaves : Leaves) (name : String) : Option Held :=
 /-- Where `cpu.c` puts the instruction. -/
 def codeStart : Nat := 0x20000000
 
-/-- The data that a case has: 16 bytes at the end of one page and 16 at the start of the next. -/
-def window : Loc := List.range' 0x20010FF0 32
+/-- The data that a case has: 16 bytes at the end of one page and 64 at the start of the next. -/
+def window : Loc := List.range' 0x20010FF0 80
 
-/-- User code in 64-bit mode, where the system has enabled SSE and AVX. `vectors` is MXCSR and then four numbers for
-each vector register, or empty. -/
-def registers (gpr : List (Bits 64)) (rflags : Bits 64) (vectors : List (Bits 64)) : Regs :=
+/-- How many numbers of 64 bits the window is. -/
+def windowWords : Nat := window.length / 8
+
+/-- The vector registers that a case has: none, those of AVX, or those of AVX-512 with its masks. -/
+inductive Vectors | none | avx | avx512
+  deriving DecidableEq
+
+def Vectors.registers : Vectors → Nat
+  | .none => 0
+  | .avx => 16
+  | .avx512 => 32
+
+/-- How many numbers describe them, with MXCSR and the masks. -/
+def Vectors.count : Vectors → Nat
+  | .none => 0
+  | .avx => 1 + 16
+  | .avx512 => 1 + 32 + 8
+
+/-- User code in 64-bit mode, where the system has enabled SSE, AVX and, if the case has it, AVX-512. `values` is
+MXCSR, the vector registers and the masks, or empty. -/
+def registers (gpr : List (Bits 64)) (rflags : Bits 64) (vectors : Vectors) (values : List Nat) : Regs :=
   let data := Segment.flatData (.ofBits 0x2B#16) ring3
   { gpr := gpr.zipIdx.foldl (fun t x => t.set (.ofNumber x.2) x.1) (.const 0#64)
-    vec := (List.range (vectors.length / 4)).foldl (init := .const 0#512) fun t n =>
-      t.set (Bits.ofNat 5 n) (((vectors.drop (1 + 4 * n)).take 4).zipIdx.foldl (fun x w => x.splice (64 * w.2) w.1) 0#512)
-    mask := .const 0#64, rip := Bits.ofNat 64 codeStart, flags := .ofBits rflags
+    vec := ((values.drop 1).take vectors.registers).zipIdx.foldl (fun t x => t.set (Bits.ofNat 5 x.2) (Bits.ofNat 512 x.1))
+      (.const 0#512)
+    mask := (values.drop (1 + vectors.registers)).zipIdx.foldl (fun t x => t.set ⟨Bits.ofNat 3 x.2⟩ (Bits.ofNat 64 x.1))
+      (.const 0#64)
+    rip := Bits.ofNat 64 codeStart, flags := .ofBits rflags
     systemFlags := .ofBits 0x202#64
-    mxcsr := (vectors.head?.map fun x => .ofBits (x.zext 32)).getD .initial, pkru := 0#32, ssp := 0#64
+    mxcsr := (values.head?.map fun x => .ofBits (Bits.ofNat 32 x)).getD .initial, pkru := 0#32, ssp := 0#64
     x87 := .initial, tiles := .initial
     cs := .flatCode64 (.ofBits 0x33#16) ring3
     ss := data, ds := data, es := data, fs := data, gs := data
     ldtr := .empty (.null ring0), tr := ⟨⟨.null ring0, ⟨0#64, 0xFFFF#32⟩, 0x8B#16⟩, .b32⟩
     gdtr := ⟨0#64, 0#16⟩, idtr := ⟨0#64, 0#16⟩, cpl := ring3
     cr0 := .ofBits 0x80000013#64, cr2 := 0#64, cr3 := .ofBits 0#64
-    cr4 := .ofBits 0x40620#64, cr8 := 0#4, xcr0 := (Xcr0.ofBits 7#64).get rfl
+    cr4 := .ofBits 0x40620#64, cr8 := 0#4, xcr0 := (if vectors = .avx512 then (Xcr0.ofBits 0xE7#64).get rfl else (Xcr0.ofBits 7#64).get rfl)
     efer := .known 0x500#64, debug := .initial, xss := 0#64
     xfd := 0#64, xfdErr := 0#64, pkrs := 0#32, uintr := .initial, virt := .initial
     pasid := 0#64, userMsrCtl := 0#64
@@ -106,11 +133,17 @@ def registers (gpr : List (Bits 64)) (rflags : Bits 64) (vectors : List (Bits 64
     cet := .initial, fred := .initial
     pat := 0x0007040600070406#64, hidden := .initial }
 
-/-- Whether a choice is only about the pieces of a memory access and their order. -/
+/-- Whether a choice is only about the pieces of a memory access, their order and whether one is done twice, or about what
+else is translated or tried, such as a lane that the mask leaves out. All memory that an answer may reach is there, and
+nothing else uses it. AMD's manual lets a scatter store overlapping lanes in any order, but its cases have none. -/
 def aboutPieces : Choice → Bool
   | .tearInLine | .tearAligned16 | .tearUnpromised | .tearInsideLine | .storeTearsMidLine | .tearInsideWord
   | .tearIntoBytes | .accessesReorder | .loadsReorder | .storesReorder | .laterFaultFirst
-  | .linesTranslatedApart | .pagesTranslatedTwice => true
+  | .linesTranslatedApart | .pagesTranslatedTwice | .partOrderFree | .partialStoreOnFault | .repeatedLoads
+  | .upperHalfApart | .wideStoreHalvesApart | .vmovddupReadsLess | .laterLanesTried
+  | .unselectedLaneTranslated | .maskedTriedWhole | .maskedMadeWhole | .maskedRangeFirst | .maskedStoreProbesEnds
+  | .maskedFaultAnywhere | .scatterOverlapReorders | .wideStoresRepeat
+  | .gatherElementTears => true
   | _ => false
 
 /-- What is there at the end: the vector of the exception, if there is one, the registers and the memory. -/
@@ -137,6 +170,10 @@ def outcomes (p : Profile) (before : Regs) (torn : Bool) (ways : Nat) (m : Conte
   | .exit _ => .error "it stops the processor"
   | .ask (.choice d) k => do
     if d matches .nonTemporalLoadsReorder then return ← outcomes p before torn ways m (k (!(p d).admits false))
+    -- A processor may round an estimate that others give exactly. The model still allows the exact one then.
+    if d matches .estimateOnlyBounded then return ← outcomes p before torn ways m (k ((p d).admits true))
+    -- Any of the lanes may flag what they would if masked. All that this adds is PE, so none and all give every outcome.
+    if d matches .halfFaultFlagsFree then return ← outcomes p before torn ways m (k (if (p d).admits torn then torn else !torn))
     if aboutPieces d then return ← outcomes p before torn ways m (k (if (p d).admits torn then torn else !torn))
     let taken := (p d).admits true && !(d matches .free _ && (p d).admits false)
     let ways := if taken && (p d).admits false then ways / 2 else ways
@@ -164,12 +201,16 @@ where
   inWindow (loc : Loc) : Except String Unit :=
     if loc.all window.contains then .ok () else .error "it reaches memory outside the window"
 
+/-- Sixteen digits at a time, since a number of the machine is much faster than a longer one. -/
 def parseHex (s : String) : Option Nat :=
-  if s.isEmpty then none else
-    s.toList.foldlM (init := 0) fun n c =>
-      if c.isDigit then some (16 * n + (c.toNat - '0'.toNat))
-      else if 'a' ≤ c && c ≤ 'f' then some (16 * n + (c.toNat - 'a'.toNat + 10))
-      else none
+  if s.isEmpty then none else go s.toList (s.length % 16) 0 0
+where
+  go : List Char → (left : Nat) → UInt64 → Nat → Option Nat
+    | [], _, word, high => some (high + word.toNat)
+    | c :: rest, left, word, high => do
+      let digit ← if '0' ≤ c && c ≤ '9' then some (c.val - '0'.val).toUInt64
+        else if 'a' ≤ c && c ≤ 'f' then some (c.val - 'a'.val + 10).toUInt64 else none
+      if left == 0 then go rest 15 digit ((high + word.toNat) <<< 64) else go rest (left - 1) (16 * word + digit) high
 
 def parseBytes : List Char → Option (List Byte)
   | [] => some []
@@ -178,19 +219,36 @@ def parseBytes : List Char → Option (List Byte)
     return Bits.ofNat 8 x :: (← parseBytes rest)
   | _ => none
 
-def hex (x : Bits 64) : String := .ofList (Nat.toDigits 16 x.toNat)
+def hex (n : Nat) : String :=
+  .ofList (go (n.log2 / 64 + 1) n [])
+where
+  /-- The digits of `most` words, the lowest last, before `rest`. The highest word has no zeros in front. -/
+  go : (most : Nat) → Nat → List Char → List Char
+    | 0, _, rest => rest
+    | most + 1, n, rest =>
+      let high := n >>> 64
+      go most high (digits (if high == 0 then 1 else 16) 16 n.toUInt64 rest)
+  digits (least : Nat) : (most : Nat) → UInt64 → List Char → List Char
+    | 0, _, rest => rest
+    | most + 1, word, rest =>
+      if word == 0 && 16 - (most + 1) ≥ least then rest else
+        digits least most (word >>> 4) (Nat.digitChar (word &&& 15).toNat :: rest)
 
-/-- The window as four numbers. -/
+/-- The window as numbers of 64 bits. -/
 def words (m : Contents) : List (Bits 64) :=
-  (List.range 4).map fun n => m.read 64 ((window.drop (8 * n)).take 8)
+  (List.range windowWords).map fun n => m.read 64 ((window.drop (8 * n)).take 8)
 
 def filled (words : List (Bits 64)) : Contents :=
   words.zipIdx.foldl (fun m x => m.write (Loc.place ((window.drop (8 * x.2)).take 8) x.1)) (.const 0#8)
 
-def numbers (r : Regs) (m : Contents) (vectors : Bool) : List (Bits 64) :=
-  r.flags.toBits :: ((List.range 16).map fun n => r.gpr.get (.ofNumber n)) ++ words m ++ [r.rip]
-    ++ if !vectors then [] else
-      r.mxcsr.toBits.zext 64 :: (List.range 16).flatMap fun n => (List.range 4).map ((r.vec.get (Bits.ofNat 5 n)).lane 64)
+/-- All of a state that is compared, in the order of the output. -/
+def numbers (r : Regs) (m : Contents) (vectors : Vectors) : List Nat :=
+  r.flags.toBits.toNat :: ((List.range 16).map fun n => (r.gpr.get (.ofNumber n)).toNat) ++ (words m).map (·.toNat)
+    ++ [r.rip.toNat] ++ (if vectors = .none then [] else [r.mxcsr.toBits.toNat])
+    ++ ((List.range vectors.registers).map fun n =>
+      let whole := (r.vec.get (Bits.ofNat 5 n)).toNat
+      if vectors = .avx then whole % 2 ^ 256 else whole)
+    ++ if vectors = .avx512 then (List.range 8).map fun n => (r.mask.get ⟨Bits.ofNat 3 n⟩).toNat else []
 
 /-! ## The rules that a case reaches
 
@@ -264,23 +322,59 @@ def firstOpcode (rule : Nat × Nat) : Nat :=
 def dotProduct (rule : Nat × Nat) : Option Nat :=
   [(0x0F3A40, 32), (0x0F3A41, 64)].lookup (firstOpcode rule)
 
-/-- Whether the manual leaves part of a vector open: a dot product, or EXTRQ and INSERTQ, which leave the upper half of
-the register undefined. -/
+/-- The bits of an element, if the rule is an estimate of `1 / x` or `1 / √x`. Each element has an error of its own. -/
+def estimate (rule : Nat × Nat) : Option Nat :=
+  let first := firstOpcode rule
+  if [0x0F52, 0x0F53].contains first then some 32
+  else if [0x0F384C, 0x0F384D, 0x0F384E, 0x0F384F].contains first then
+    let wide := (Decode.lines[rule.1]?.map fun l => l.variants.any (·.conditions.contains (.w .w1))).getD false
+    some (if wide then 64 else 32)
+  else if [0x64C, 0x64D, 0x64E, 0x64F].contains first then some 16
+  else none
+
+/-- The bits of an element, if the manual allows each element several values, whatever the others have. -/
+def openElement (rule : Nat × Nat) : Option Nat := dotProduct rule <|> estimate rule
+
+/-- Whether the manual leaves part of a vector open: a dot product, an estimate, or EXTRQ and INSERTQ, which leave the
+upper half of the register undefined. -/
 def leavesVectorOpen (rule : Nat × Nat) : Bool :=
-  (dotProduct rule).isSome || [0x0F78, 0x0F79].contains (firstOpcode rule)
+  (openElement rule).isSome || [0x0F78, 0x0F79].contains (firstOpcode rule)
 
 def dialect (r : Regs) (cpu : CpuModel) : Decode.Dialect :=
   { cpu, mode := r.mode, apxEnabled := false, allSegments := false }
 
+/-- How the instruction `code` is written: with VEX, EVEX or neither. -/
+def encodingOf (d : Decode.Dialect) (code : List Byte) : Option Insn.Encoding :=
+  (feed (Decode.Head.parse d Decode.maxLength .empty) code).map (·.1.encoding)
+
+/-- Whether the manual lets a processor choose between whole outcomes. It does so for some instructions with EVEX. An
+aligned move whose mask has no lane may fault or not if its operand is misaligned. VFIXUPIMM may treat its exceptions as
+masked. VREDUCE and VSCALEF may flag one more or less in MXCSR. -/
+def choosesOutcome (d : Decode.Dialect) (rule : Nat × Nat) (code : List Byte) : Bool :=
+  encodingOf d code == some .evex &&
+    [0x0F28, 0x0F29, 0x0F6F, 0x0F7F, 0x0F3A54, 0x0F3A55, 0x0F3A56, 0x0F3A57, 0x0F382C, 0x0F382D, 0x62C,
+      0x62D].contains (firstOpcode rule)
+
+/-- Whether the results of the rule are 16-bit floats that can overflow or underflow. Conversions with FP16 share opcodes
+with those to other formats, and the prefix or W tells them apart. -/
+def roundsToHalf (rule : Nat × Nat) : Bool :=
+  let has (c : Decode.When) := (Decode.lines[rule.1]?.map fun l => l.variants.all (·.conditions.contains c)).getD false
+  match firstOpcode rule with
+  | 0x0F3A1D | 0x0F3867 | 0x51D | 0x52A | 0x551 | 0x558 | 0x559 | 0x55C | 0x55E => true
+  | 0x55A => has (.w .w1)
+  | 0x55B => has (.mandatory .np)
+  | 0x57A => has (.mandatory .pF2)
+  | 0x57B => has (.mandatory .pF3)
+  | 0x57D => has (.mandatory .pF3) || has (.mandatory .pF2)
+  | first => [0x656, 0x657, 0x6D6, 0x6D7].contains first || 0x696 ≤ first && first ≤ 0x6BF
+
 /-- Whether an instruction that faults may flag more in MXCSR than what it faults for. AMD's manual lets the SSE
-instructions of several steps do so: HADDPS, HSUBPD and the like, DPPS and DPPD. VCVTPS2PH may flag what it would if
-the exception were masked. -/
+instructions of several steps do so: HADDPS, HSUBPD and the like, DPPS and DPPD. An instruction with VEX or EVEX that
+rounds to 16 bits may flag what it would if the exception were masked. -/
 def mayFlagMore (d : Decode.Dialect) (rule : Nat × Nat) (code : List Byte) : Bool :=
-  match feed (Decode.Head.parse d Decode.maxLength .empty) code with
-  | some (h, _) => match h.encoding with
-    | .legacy => d.cpu.vendor == .amd && [0x0F7C, 0x0F7D, 0x0F3A40, 0x0F3A41].contains (firstOpcode rule)
-    | .vex => firstOpcode rule == 0x0F3A1D
-    | .evex => false
+  match encodingOf d code with
+  | some .legacy => d.cpu.vendor == .amd && [0x0F7C, 0x0F7D, 0x0F3A40, 0x0F3A41].contains (firstOpcode rule)
+  | some .vex | some .evex => roundsToHalf rule
   | none => false
 
 /-- One way that the instructions can go: how it stands, the exception that ended it, and the rules used. -/
@@ -290,13 +384,13 @@ structure Path where
   memory : Contents
   rules : List (Nat × Nat)
   /-- `numbers regs memory vectors`, kept since paths are compared often. -/
-  numbers : List (Bits 64)
-  /-- Whether the case has vectors. If not, `numbers` leaves them out. -/
-  vectors : Bool
+  numbers : List Nat
+  /-- What `numbers` has of the vectors. -/
+  vectors : Vectors
 
 /-- The memory is made new from the window, or each byte would be looked up among all that was ever stored. -/
 def Path.of (exception : Option Nat) (r : Regs) (m : Contents) (rules : List (Nat × Nat))
-    (vectors : Bool) : Path :=
+    (vectors : Vectors) : Path :=
   { exception, regs := r, memory := filled (words m), rules, numbers := _root_.numbers r m vectors, vectors }
 
 /-- Whether two outcomes of one instruction are the same but for the status flags. With `mayFlag` the flags of MXCSR may
@@ -317,9 +411,9 @@ def merged (all : List Path) : List Path :=
       kept.map fun k => if same k && k.rules != o.rules then { k with rules := (k.rules ++ o.rules).eraseDups } else k
     else kept ++ [o]
 
-/-- After one instruction the `paths` differ in flags, which are then undefined, or else in a vector. `manual`
-tried all of them as
-0 and all as 1. A later instruction may use them, so here is a path for each way to choose them one by one. -/
+/-- After one instruction the `paths` differ in flags, which are then undefined, or else in a vector. `manual` tried
+all of them as 0 and all as 1. A later instruction may use them, so here is a path for each way to choose them one by
+one. -/
 def withEachFlag (paths : List Path) : List Path :=
   match paths with
   | [] => []
@@ -343,8 +437,8 @@ def untilDone (once : Regs → Contents → Except String (List Ending)) (r : Re
 where
   /-- From a state that was there before nothing new can come, so a way back to one adds no ending. `most` is far above
   the number of states that a case needs. -/
-  go (most : Nat) (seen : List (List (Bits 64))) (r : Regs) (m : Contents) : Except String (List Ending) := do
-    let state (r : Regs) (m : Contents) := r.systemFlags.toBits.zext 64 :: numbers r m true
+  go (most : Nat) (seen : List (List Nat)) (r : Regs) (m : Contents) : Except String (List Ending) := do
+    let state (r : Regs) (m : Contents) := r.systemFlags.toBits.toNat :: numbers r m .avx512
     let ends ← once r m
     let (again, done) := ends.partition fun (exception, after, _) => exception.isNone && after.rip == r.rip
     let seen := state r m :: seen
@@ -355,14 +449,19 @@ where
     | n + 1 => return done ++ (← next.mapM fun (_, r, m) => go n seen r m).flatten
 
 /-- One instruction, which is all of `code`. If it leaves a register or the memory open on one processor there is no
-answer: a store in pieces, say, has to come to the same as a whole one. -/
-def runOne (h : Held) (code : List Byte) (o : Path) : Except String (List Path) := do
+answer: a store in pieces, say, has to come to the same as a whole one. `given` is the register that the real processor
+gave for an estimate. -/
+def runOne (h : Held) (code : List Byte) (given : Option Nat) (o : Path) : Except String (List Path) := do
   if h.cpus.any fun cpu => (decodeBytes (dialect o.regs cpu) code).isNone then
     .error "the model does not decode it, or not with this length"
   let some rule := h.cpus.head?.bind fun cpu => ruleOf (dialect o.regs cpu) code
     | .error "no line of the opcode maps gives it"
+  let chooses := h.cpus.any fun cpu => choosesOutcome (dialect o.regs cpu) rule code
   let mayFlag := h.cpus.any fun cpu => mayFlagMore (dialect o.regs cpu) rule code
-  let cpus := if (dotProduct rule).isSome then h.cpus ++ h.forDotProducts else h.cpus
+  let cpus := h.cpus ++ (if (dotProduct rule).isSome then h.forDotProducts else [])
+    ++ match given, estimate rule with
+      | some register, some bits => h.forEstimates register bits
+      | _, _ => []
   let ends ← cpus.mapM fun cpu => do
     let some i := decodeBytes (dialect o.regs cpu) code | .error "the model does not decode it"
     -- The registers when the instruction began, and those that it works on.
@@ -370,21 +469,22 @@ def runOne (h : Held) (code : List Byte) (o : Path) : Except String (List Path) 
       let past := { r with rip := r.rip + Bits.ofNat 64 code.length }
       let run := (i.runWithTraps r ⟨cpu, r⟩ past).bind fun x => .ret x.2
       return (← outcomes h.profile r false 65536 m run) ++ (← outcomes h.profile r true 65536 m run)
-    let all ← if o.vectors then untilDone once o.regs o.memory else once o.regs o.memory
+    let all ← if o.vectors ≠ .none then untilDone once o.regs o.memory else once o.regs o.memory
     let paths := merged (all.map fun (exception, r, m) => .of exception r m (o.rules ++ [rule]).eraseDups o.vectors)
-    if paths.any fun x => paths.any fun y => !x.agrees mayFlag y then
+    if !chooses && paths.any fun x => paths.any fun y => !x.agrees mayFlag y then
       .error "one instruction leaves more open than flags"
     return paths
   let paths := merged ends.flatten
-  if !leavesVectorOpen rule && paths.any fun x => paths.any fun y => !x.agrees mayFlag y then
+  if !chooses && !leavesVectorOpen rule && paths.any fun x => paths.any fun y => !x.agrees mayFlag y then
     .error "one instruction leaves more open than flags"
   return paths
 
 /-- Runs `paths` on, each until an instruction raises an exception or goes on outside of the code. `code` has each
-instruction with its address. The model has to take just these bytes for it, no more and no fewer. `most` is how many
-instructions may run. That and the limit on the paths are far above what the cases need, and end a wrong model that
-loops. -/
-def runAll (h : Held) (code : List (Nat × List Byte)) (codeEnd most : Nat) (paths : List Path) : Except String (List Path) :=
+instruction with its address, and `given` is as in `runOne`. The model has to take just these bytes for it, no more
+and no fewer. `most` is how many instructions may run. That and the limit on the paths are far above what the cases
+need, and end a wrong model that loops. -/
+def runAll (h : Held) (code : List (Nat × List Byte)) (given : Option Nat) (codeEnd most : Nat) (paths : List Path) :
+    Except String (List Path) :=
   let (done, running) := paths.partition fun o =>
     o.exception.isSome || o.regs.rip.toNat < codeStart || codeEnd ≤ o.regs.rip.toNat
   if running.isEmpty then .ok done else
@@ -394,31 +494,46 @@ def runAll (h : Held) (code : List (Nat × List Byte)) (codeEnd most : Nat) (pat
     | n + 1 => do
       let next ← running.mapM fun o => do
         let some one := code.lookup o.regs.rip.toNat | .error "it goes on in the middle of an instruction"
-        return withEachFlag (← runOne h one o)
-      runAll h code codeEnd n (merged (done ++ next.flatten))
+        return withEachFlag (← runOne h one given o)
+      runAll h code given codeEnd n (merged (done ++ next.flatten))
+
+/-- An answer that all these outcomes have together. -/
+def together (vectors : Bool) (all : List Path) : Except String String := do
+  let exception :: others := all.map (·.exception) | .error "no outcome"
+  if others.any (· != exception) then .error "it may raise an exception or not"
+  if vectors && all.any (·.regs.x87.inUse.get 0#3) then .error "it uses the MMX registers"
+  let first :: more := all.map (·.numbers) | .error "no outcome"
+  let both := more.foldl (·.zipWith (· &&& ·) ·) first
+  let either := more.foldl (·.zipWith (· ||| ·) ·) first
+  let rules := (all.flatMap (·.rules)).eraseDups.map fun (rule, opcode) => s!"{rule}.{opcode}"
+  -- An element that is a mix of two is neither of them, so here is each outcome too.
+  let outcomes := match vectors, all.findSome? (·.rules.findSome? openElement) with
+    | true, some bits => toString bits :: (first :: more).flatten.map hex
+    | _, _ => []
+  return " ".intercalate (",".intercalate rules :: (exception.map toString).getD "none" :: (both ++ either).map hex ++ outcomes)
 
 def answer (h : Held) (line : String) : Except String String := do
   let code :: _ :: rest := line.splitOn " " | .error "a line without two fields"
   let some parts := (code.splitOn ".").mapM (parseBytes ·.toList) | .error "the bytes cannot be read"
   let (codeEnd, code) := parts.foldl (init := (codeStart, [])) fun (at_, all) one => (at_ + one.length, all ++ [(at_, one)])
+  let (given, rest) := match rest.getLast?.map (·.toList) with
+    | some ('=' :: register) => (parseHex (.ofList register), rest.dropLast)
+    | _ => (none, rest)
   let some (flags :: state) := rest.mapM parseHex | .error "a number cannot be read"
-  if ![20, 85].contains state.length then .error "not 16 registers, 4 numbers of memory, and 65 or none of vectors"
-  let (gpr, more) := (state.map (Bits.ofNat 64)).splitAt 16
-  let (memory, vectors) := more.splitAt 4
-  let start := Path.of none (registers gpr (Bits.ofNat 64 flags) vectors) (filled memory) [] !vectors.isEmpty
-  let all ← runAll h code codeEnd 40 [start]
-  let exception :: others := all.map (·.exception) | .error "no outcome"
-  if others.any (· != exception) then .error "it may raise an exception or not"
-  if !vectors.isEmpty && all.any (·.regs.x87.inUse.get 0#3) then .error "it uses the MMX registers"
-  let first :: more := all.map (·.numbers) | .error "no outcome"
-  let both := more.foldl (·.zipWith (· &&& ·) ·) first
-  let either := more.foldl (·.zipWith (· ||| ·) ·) first
-  let rules := (all.flatMap (·.rules)).eraseDups.map fun (rule, opcode) => s!"{rule}.{opcode}"
-  -- An element that is a mix of two NaNs is none of them, so here is each outcome too.
-  let outcomes := match vectors, all.findSome? (·.rules.findSome? dotProduct) with
-    | _ :: _, some bits => toString bits :: (first :: more).flatten.map hex
-    | _, _ => []
-  return " ".intercalate (",".intercalate rules :: (exception.map toString).getD "none" :: (both ++ either).map hex ++ outcomes)
+  let some kind := [Vectors.none, .avx, .avx512].find? fun v => state.length == 16 + windowWords + v.count
+    | .error s!"not 16 registers, {windowWords} numbers of memory, and none, 17 or 41 of vectors"
+  let (gpr, more) := state.splitAt 16
+  let (memory, vectors) := more.splitAt windowWords
+  let start := Path.of none (registers (gpr.map (Bits.ofNat 64)) (Bits.ofNat 64 flags) kind vectors) (filled (memory.map (Bits.ofNat 64))) [] kind
+  let all ← runAll h code given codeEnd 40 [start]
+  let chooses := match code with
+    | [(_, one)] => h.cpus.any fun cpu =>
+      let d := dialect start.regs cpu
+      (ruleOf d one).any (choosesOutcome d · one)
+    | _ => false
+  -- Each outcome is an answer of its own then.
+  if chooses then return " | ".intercalate (← all.mapM fun o => together (!vectors.isEmpty) [o])
+  together (!vectors.isEmpty) all
 
 /-- `LEAF.SUBLEAF.EAX.EBX.ECX.EDX` with commas between, in hexadecimal. -/
 def parseLeaves (s : String) : Option Leaves :=
@@ -426,41 +541,54 @@ def parseLeaves (s : String) : Option Leaves :=
     let [leaf, subleaf, a, b, c, d] ← (one.splitOn ".").mapM parseHex | none
     return ((leaf, subleaf), ⟨Bits.ofNat 32 a, Bits.ofNat 32 b, Bits.ofNat 32 c, Bits.ofNat 32 d⟩)
 
-def masksOrTiles : List Feature :=
-  [.avx512f, .avx512bw, .avx512dq, .amxTile, .amxInt8, .amxBf16, .amxFp16, .amxComplex, .amxFp8, .amxAvx512, .amxMovrs]
+def masks : List Feature := [.avx512f, .avx512bw, .avx512dq]
 
-/-- The lengths of vectors that `v` has with SSE or VEX in 64-bit mode, if `cpu` has the features. A form on MMX
-registers has none: it has no prefix, on a line that also has a form with 66. Nor does what works on masks or tiles:
-`registers` has that state disabled, whatever the system does. -/
+def tilesOrApx : List Feature :=
+  [.amxTile, .amxInt8, .amxBf16, .amxFp16, .amxComplex, .amxFp8, .amxAvx512, .amxMovrs, .apxNciNddNf]
+
+/-- The lengths of vectors that `v` has in 64-bit mode, if `cpu` has the features. A form on MMX registers has none: it
+has no prefix, on a line that also has a form with 66. Nor does what works on tiles or needs APX: `registers` has that
+state disabled, whatever the system does. -/
 def vectorLengths (cpu : CpuModel) (l : Decode.Line) (v : Decode.Variant) : List Insn.Length :=
   let has66 := l.variants.any fun x => x.encoding == .legacy && x.conditions.contains (.mandatory .p66)
   let onMmx := v.encoding == .legacy && v.conditions.contains (.mandatory .np) && has66
-  let known := v.conditions.all fun
-    | .has f => cpu.has f && !masksOrTiles.contains f
+  let known (length : Insn.Length) := v.conditions.all fun
+    | .has f => cpu.has f && !tilesOrApx.contains f
+    | .hasUnless512 f => length matches .v512 || cpu.has f
+    | .avx10v2 => 2 ≤ cpu.avx10Version
+    | .avx10Aux => 2 ≤ cpu.avx10Version || cpu.has .avx10 && cpu.has .avx10Aux
     | .amd => cpu.vendor == .amd
     | .intel => cpu.vendor == .intel
-    | .not64 => false
+    | .not64 | .apx | .rex2 => false
     | _ => true
-  if v.encoding == .evex || onMmx || !known then [] else
-    (v.conditions.findSome? fun | .lengthIn x => some x | _ => none).getD []
+  -- Map 4 is all of APX.
+  if onMmx || l.first / 256 == 4 then [] else
+    ((v.conditions.findSome? fun | .lengthIn x => some x | _ => none).getD []).filter known
+
+/-- What a displacement of one byte counts, and the bytes of an element if the operand can be a broadcast one. -/
+def displacements (length : Insn.Length) (v : Decode.Variant) : List String :=
+  if v.encoding != .evex then ["1", "-"] else
+    [toString (Decode.DecodeM.operandBytes (16 * 2 ^ length.code) v.tuple),
+      ((Decode.DecodeM.broadcastBytes v.tuple).map toString).getD "-"]
 
 def encodings (cpu : CpuModel) : List String :=
   Decode.lines.zipIdx.flatMap fun (l, n) => l.variants.flatMap fun v =>
     (vectorLengths cpu l v).map fun length =>
       let pick (f : Decode.When → Option String) := (v.conditions.findSome? f).getD "-"
-      " ".intercalate [toString n, conditionText.hexNat l.first, toString l.count,
-        if v.encoding == .vex then "vex" else "sse",
+      let onMasks := v.encoding == .vex && masks.any fun f => v.conditions.contains (.has f)
+      " ".intercalate ([toString n, conditionText.hexNat l.first, toString l.count,
+        if onMasks then "mask" else match v.encoding with | .legacy => "sse" | .vex => "vex" | .evex => "evex",
         pick fun | .mandatory .np => some "np" | .mandatory .p66 => some "66" | .mandatory .pF3 => some "F3"
                  | .mandatory .pF2 => some "F2" | _ => none,
         pick fun | .w .w0 | .w .size32 => some "0" | .w .w1 | .w .size64 => some "1" | _ => none,
-        if length matches .v256 then "1" else "0",
+        toString length.code,
         pick fun | .digit d => some (toString d) | _ => none,
         pick fun | .modrm b => some (conditionText.hexNat b) | _ => none,
-        pick fun | .register => some "r" | .memory => some "m" | _ => none]
+        pick fun | .register => some "r" | .memory => some "m" | _ => none] ++ displacements length v)
 
 def lengthOf (cpu : CpuModel) (line : String) : Nat :=
   let code := (parseBytes line.toList).getD []
-  let d := dialect (registers [] 0#64 []) cpu
+  let d := dialect (registers [] 0#64 .avx512 []) cpu
   ((List.range' 1 (min code.length Decode.maxLength)).find? fun n => (decodeBytes d (code.take n)).isSome).getD 0
 
 partial def loop (answer : String → String) (input output : IO.FS.Stream) : IO Unit := do

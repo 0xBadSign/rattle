@@ -1,18 +1,18 @@
 # The x86 model against a processor
 
 Runs x86-64 instructions, one or a few in a row, on the processor of this machine and in the Lean model, and compares
-the exception, the status flags, the registers, the vector registers, RIP and 32 bytes of memory
-after them. Anyone can run it, and the report names the processor. Issue [#137](https://github.com/rattle-foundation/rattle/issues/137).
+the exception, the status flags, the registers, the vector registers, RIP and 80 bytes of memory after them. Anyone can
+run it, and the report names the processor. Issue [#137](https://github.com/rattle-foundation/rattle/issues/137).
 
     lake build                                          # in x86-model/x86-oracle/
     python3 compare.py                                  # 500 cases for each form, seed 1
     python3 compare.py --form sar_i --count 5000 --seed 7
-    python3 plant.py                                    # 31 planted bugs in the model, all must be found
+    python3 plant.py                                    # 38 planted bugs in the model, all must be found
     python3 plant.py --part 1/3                         # the first of each three
 
 It needs Lean (through elan), Python 3.10 or later and a C compiler that takes GNU assembly (`gcc` or `clang`),
-on Linux or Windows. `plant.py` also needs a processor with AVX and AVX2. On Windows, git must check out symbolic
-links, since parts of the model are links.
+on Linux or Windows. `plant.py` also needs a processor with AVX and AVX2, and leaves out seven
+bugs if it has no AVX-512. On Windows, git must check out symbolic links, since parts of the model are links.
 
 | File | Contents |
 |---|---|
@@ -41,13 +41,13 @@ The report ends with the rules of the model that decoded a case, by how many cas
 line of the opcode maps in `x86/lean/X86/Decode/Map`: some opcodes, what else selects the line, and the instruction
 that it gives. `--unreached` names the others too, and `./.lake/build/bin/x86-oracle rules` lists all.
 
-    rules of the model of intel: 512 of 1739 reached, with 606 of their 2055 opcodes
+    rules of the model of intel: 805 of 1739 reached, with 899 of their 2055 opcodes
       0-1                                1230 cases: add_rr add_mr add_mr_lock
       2-3                                 770 cases: add_rr add_rm
       4-5                                 185 cases: add_ri
       ...
 
-The total also counts the rules of 16- and 32-bit code, of EVEX, of system instructions and of the other vendor. How many
+The total also counts the rules of 16- and 32-bit code, of APX, of system instructions and of the other vendor. How many
 are reached depends on the features of the processor.
 
 A case that has several instructions counts once for each rule, and a case that the model has no answer for counts for
@@ -59,7 +59,7 @@ instruction's meaning ran.
 
 ## What is compared
 
-Whether the instruction raises an exception and which, all six status flags, all 16 registers, RIP, and 32 bytes of
+Whether the instruction raises an exception and which, all six status flags, all 16 registers, RIP, and 80 bytes of
 memory, for 32 mnemonics in 139 forms and in 8, 16, 32 and 64 bits. `--list` names the forms.
 
 | Forms | Operands |
@@ -84,7 +84,8 @@ Four more forms have several of these instructions in a row, picked at random, a
 | `row_call` | a call, code after it, and the code that it calls, which returns |
 
 SSE and VEX instructions have six forms, by how they are encoded: `sse_0f`, `sse_0f38`, `sse_0f3a`, `vex_0f`, `vex_0f38`
-and `vex_0f3a`, for the opcode maps 0F, 0F 38 and 0F 3A. See [Vectors](#vectors).
+and `vex_0f3a`, for the opcode maps 0F, 0F 38 and 0F 3A. Those with EVEX are `evex_0f`, `evex_0f38` and `evex_0f3a`, and
+`evex_map5` and `evex_map6` for FP16 and AVX10.2. See [Vectors](#vectors).
 
 Each of these up to `idiv` but `imul_rr` also has its operand in memory, with an `m` in place of an `r`, or before the
 count of a shift: `add_mr`, `add_rm`, `add_mi`, `inc_m`, `sar_mcl`. `_lock` is the same with the LOCK prefix, for the
@@ -99,13 +100,14 @@ and pairs that carry, overflow or cancel exactly.
 A jump lands on code that notes which of the two places it is: the next instruction, or where the case says that the
 instruction may go. That is up to 64 KB before or after it, or in a page that only an offset of 32 bits or a full
 address reaches. Anywhere else are INT3 instructions, which stop the run. For a call or a return, RSP points into the
-32 bytes of memory. In every other case it is the program's own, and the comparison only sees whether it moved.
+80 bytes of memory. In every other case it is the program's own, and the comparison only sees whether it moved.
 
-The memory is 16 bytes at the end of a page and 16 at the start of the next, and an operand is anywhere in it, so
-many are misaligned or lie in both pages. With LOCK they stay inside one page, since Linux may slow down or stop a
-program that locks across two cache lines. The address is a base, an index with a scale, both, a constant or relative
-to RIP, with a displacement of no, one or four bytes, in 64 and in 32 bits. The registers of the address may be
-operands too. `cpu.c` also checks that nothing else in the two pages changed.
+The memory is 16 bytes at the end of a page and 64 at the start of the next. An operand is anywhere in it, but more
+often near the end of the page or aligned, so many are misaligned or lie in both pages, and each size can also be
+aligned. With LOCK they stay inside one page, since Linux may slow down or stop a program that locks across two cache
+lines. The address is a base, an index with a scale, both, a constant or relative to RIP, with a displacement of no, one
+or four bytes, in 64 and in 32 bits. The registers of the address may be operands too. `cpu.c` also checks that nothing
+else in the two pages changed.
 
 A division by zero, or with a quotient that does not fit, raises #DE. About a third of the divisions do, and many
 of the others have the largest or the lowest quotient that fits. The system gives `cpu.c` the registers and flags
@@ -123,42 +125,57 @@ the case is made.
 
 ## Vectors
 
-These cases are not written by hand. `x86-oracle encodings` lists each way to encode an instruction with SSE or VEX in the
-opcode maps, by prefix, W, vector length and digit, if CPUID reports its features. `compare.py` fills in the opcode,
-registers or memory, and a constant. There are at least 8 cases for each encoding, or one for each 50 of `--count`. That
-includes BMI, AES, SHA and the like, as far as they are written that way.
+These cases are not written by hand. `x86-oracle encodings` lists each way to encode an instruction with SSE, VEX or EVEX
+in the opcode maps, by prefix, W, vector length and digit, if CPUID reports its features. The forms `mask_` are the VEX
+instructions that work on the masks of AVX-512. `compare.py` fills in the opcode, registers or memory, and a constant.
+There are at least 8 cases for each encoding, or one for each 50 of `--count`. That includes BMI, AES, SHA and the like,
+as far as they are written that way.
 
-A case has MXCSR and the lower 256 bits of all 16 vector registers, and these are compared too. The lanes have 8 to 64
-bits, often with a number at an edge: zeros, denormals, infinities, NaNs, or numbers near 1 that round. MXCSR has any
-rounding, DAZ, FTZ, flags that are already set, and at times an exception unmasked, which then raises #XM. A misaligned
-operand of an SSE instruction raises #GP.
+A case has MXCSR, all 32 vector registers of 512 bits and the 8 masks, and these are compared too. So an SSE instruction
+has to keep the bits above 128, and one with VEX to clear them. Without AVX-512 it is the lower 256 bits of 16
+registers, and the report says so. The lanes have 8 to 64 bits, often with a number at an edge: zeros, denormals,
+infinities, NaNs, or numbers near 1 that round. MXCSR has any rounding, DAZ, FTZ, flags that are already set, and at
+times an exception unmasked, which then raises #XM. A misaligned operand of an SSE instruction raises #GP.
 
-The model says how long an instruction is and whether it stays in the registers and the 32 bytes, and only then it runs.
-A case that is left out for that could hide a bug, so an operand that has to stay inside, at the start of the window or
-of a gather, is compared even if the model says that it does not. The report ends with the encodings that have too few
-cases, and why. One without any case counts as a difference, unless it is among those that `NO_CASES` in `compare.py`
-expects or `LEFT_OUT` does not try. A line that is not in the opcode maps at all is not noticed.
+With EVEX a case may also have a mask, which zeroes the other lanes or keeps them, one element of memory for all
+lanes, a rounding mode of its own, registers 16 to 31, and a displacement of one byte that counts whole operands or
+elements. A gather or scatter has an address in the 80 bytes for each lane. AMD's manual lets a scatter store lanes
+that overlap in any order, so there they don't. And an instruction with EVEX does not read RSP there as a number to
+move into a vector, since some of AMD's processors may misread it (erratum 1513).
 
-Only two kinds of instructions may leave a part of a vector open (`open: registers or memory`). A dot product may give
-any NaN among its inputs, and each element of the result has to be one that the model allows, not a mix of two. After
-EXTRQ and INSERTQ the upper half of the register is undefined, and all of it if the field passes bit 63. Every other case
-that the model leaves open is a difference, but for PCMPESTRM and PCMPESTRI with VEX: AMD's processors may take the lengths
-from 32 or 64 bits there, so only cases where that comes to the same are kept.
+The model says how long an instruction is and whether it stays in the registers and the 80 bytes, and only then it runs.
+A case that is left out for that could hide a bug, so an operand that has to stay inside is compared even if the model
+says that it does not. That is one of a gather, or one where a whole vector would fit in the window. The report ends
+with the encodings that have too few cases, and why. One without any case counts as a difference, unless it is among
+those that `NO_CASES` in `compare.py` expects or `LEFT_OUT` does not try. A line that is not in the opcode maps at all
+is not noticed.
+
+Only three kinds of instructions may leave a part of a vector open (`open: registers or memory`). A dot product may
+give any NaN among its inputs, and each element of the result has to be one that the model allows, not a mix of two.
+For an estimate, RCP or RSQRT and their forms with 14 bits, the manual only bounds the error. So the model gets the
+processor's result, and takes each element only if it is within the bound. A family has an exact result here too.
+After EXTRQ and INSERTQ the upper half of the register is undefined, and all of it if the field passes bit 63. Every
+other case that the model leaves open is a difference, but for PCMPESTRM and PCMPESTRI with VEX: AMD's processors may
+take the lengths from 32 or 64 bits there, so only cases where that comes to the same are kept.
 
 AMD's manual lets some instructions do a part, such as setting flags, and then start again. The model does, and the
 comparison follows it to the end. If one of these faults with #XM on AMD (HADDPS, HSUBPD and the like, DPPS, DPPD), it may
-have flagged more in MXCSR than what it faults for, and so may VCVTPS2PH. The flags of MXCSR may then be any that the
-model allows.
+have flagged more in MXCSR than what it faults for. So may VCVTPS2PH and the instructions of FP16 that round to 16 bits.
+The flags of MXCSR may then be any that the model allows.
+
+For a few instructions with EVEX the manual lets the processor choose, and the case has to end in one of the ways that
+the model has, as a whole. An aligned move whose mask has no lane may fault or not if its operand is misaligned.
+VFIXUPIMM may treat its exceptions as masked. VREDUCE and VSCALEF may flag one more or less in MXCSR.
 
 ## What is not
 
-RSP as an operand, FS and GS, every exception but that of a division and those of vectors above, far jumps, 16- and 32-bit code, and the
-order of memory accesses. So a jump to an address that is not canonical, which faults, is left out, and so is one with
-the prefix 66: AMD then cuts RIP to 16 bits, where no program can have code. That LOCK is atomic can't be seen either,
-since nothing else uses the memory. The model starts from the decoded bytes, and each address is its own translation,
-so its fetch and its page walks are not reached.
+RSP as an operand, FS and GS, every exception but that of a division and those of vectors above, far jumps, 16- and
+32-bit code, and the order of memory accesses. So a jump to an address that is not canonical, which faults, is left
+out, and so is one with the prefix 66: AMD then cuts RIP to 16 bits, where no program can have code. That LOCK is
+atomic can't be seen either, since nothing else uses the memory. The model starts from the decoded bytes, and each
+address is its own translation, so its fetch and its page walks are not reached.
 
-Of vectors, that is EVEX with its masks and 512 bits, MMX, AMX, the estimates RCP and RSQRT, for which the manual only bounds
-the error, and MASKMOVDQU, which the model can do in too many ways to try. The upper half of a 512-bit register is not
-looked at. No case has vectors in a row of instructions, an operand relative to RIP with a vector, or bit 17 of MXCSR,
-which only AMD has.
+Of vectors, that is MMX, AMX, APX, and MASKMOVDQU, which the model can do in too many ways to try. No case has vectors
+in a row of instructions, an operand relative to RIP with a vector, or bit 17 of MXCSR, which only AMD has. FP16 has run
+on Granite Rapids, but AVX10.2 on no processor yet. Some of what that adds has no answer from the model where its manual
+leaves a choice, and would count as a difference there.

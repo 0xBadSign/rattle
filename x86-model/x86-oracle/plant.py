@@ -9,7 +9,8 @@ A comparison that has never failed has not shown that it can. Run `lake build` f
 what is built. `--part 1/3` takes the first bug of each three, so that three runs can share the work. Exit
 status 0 if every bug is found in a form that it can reach and the forms with several instructions notice one
 or more, if there are at least four bugs for them in this part, 1 if not, 2 if a bug cannot be planted or the
-model already differs without one. The bugs in vectors need a processor with AVX and AVX2."""
+model already differs without one. The bugs in vectors need a processor with AVX and AVX2, and
+those that need AVX-512 too are left out without it."""
 import argparse, functools, operator, os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -68,19 +69,19 @@ VECTOR_BUGS = [
     ("an SSE instruction clears the upper half of the register", "Insn/Simd/VecOperand.lean",
      "if encoding == .legacy then readVec 512 v else pure 0#512", "if encoding != encoding then readVec 512 v else pure 0#512", "sse_"),
     ("a VEX instruction keeps the upper half of the register", "Insn/Simd/VecOperand.lean",
-     "if encoding == .legacy then readVec 512 v else pure 0#512", "readVec 512 v", "vex_"),
+     "if encoding == .legacy then readVec 512 v else pure 0#512", "readVec 512 v", "^vex_"),
     ("a misaligned operand of an SSE instruction does not fault", "Insn/Simd/VecOperand.lean",
      "when (!(← regs).mxcsr.allowsMisaligned) (requireAligned a 16)", "pure ()", "sse_"),
     ("signed saturation stops one above the lowest number", "Arith/Lanes.lean",
-     "clamp (-Int.ofNat (2 ^ (w - 1)))", "clamp (-Int.ofNat (2 ^ (w - 1) - 1))", ""),
+     "clamp (-Int.ofNat (2 ^ (w - 1)))", "clamp (-Int.ofNat (2 ^ (w - 1) - 1))", "^(sse|vex)_"),
     ("a tie is rounded away from zero", "Arith/Ieee.lean",
-     "(b == twice && a / b % 2 == 1)", "b == twice", ""),
+     "(b == twice && a / b % 2 == 1)", "b == twice", "^(sse|vex)_"),
     ("a denormal result is flushed to zero by DAZ", "Arith/Ieee.lean",
-     "tiny && c.flushToZero", "tiny && c.denormalsAreZero", ""),
+     "tiny && c.flushToZero", "tiny && c.denormalsAreZero", "^(sse|vex)_"),
     ("an unmasked operand exception does not hide those of rounding", "Insn/Simd/FloatEnv.lean",
-     "if early.all r.mxcsr.masked.get then raised else early", "raised", ""),
+     "if early.all r.mxcsr.masked.get then raised else early", "raised", "^(sse|vex)_"),
     ("a gather zero-extends its indices", "Insn/Simd/MaskedMove.lean",
-     "let index := Bits.sext 64", "let index := Bits.zext 64", "vex_0f38"),
+     "let index := Bits.sext 64", "let index := Bits.zext 64", "^vex_0f38"),
     ("the result of LDDQU is undefined", "Insn/Simd/SimdMove.lean",
      "writeLanes shape dst (← loadVec shape .move shape.bits src)", "writeLanes shape dst ((← undefinedResult .extrq shape.bits) [])",
      "no answer: one instruction leaves more open than flags"),
@@ -88,13 +89,34 @@ VECTOR_BUGS = [
      "def is4 : DecodeM VReg := vec (do reachable ((← imm8).field 4 4))", "def is4 : DecodeM VReg := vec invalid",
      "no case: the model does not decode it"),
 ]
+# These need a processor with AVX-512 too.
+WIDE_BUGS = [
+    ("a VEX instruction clears no more than 256 bits", "Insn/Simd/VecOperand.lean",
+     "if encoding == .legacy then readVec 512 v else pure 0#512",
+     "if encoding == .legacy then readVec 512 v else pure ((← readVec 512 v) &&& Bits.allOnes 512 <<< 256)", "^vex_"),
+    ("KUNPCK swaps its halves", "Insn/Simd/Opmask.lean",
+     "(← readLowMask half.size.bits high) ++ (← readLowMask half.size.bits low)",
+     "(← readLowMask half.size.bits low) ++ (← readLowMask half.size.bits high)", "mask_"),
+    ("zeroing keeps the lanes that the mask leaves out", "Insn/Simd/VecOperand.lean",
+     "| .zero _ => pure 0#n", "| .zero _ => readVec n dst", "evex_"),
+    ("a displacement of one byte counts whole vectors although the operand is one element", "Decode/DecodeM.lean",
+     "if h.evexB then (broadcastBytes t).getD whole else whole", "whole", "evex_"),
+    ("a rounding mode in the instruction is always to nearest", "Decode/Field.lean",
+     "pure (meaning (RoundMode.ofBits (← head).ll))", "pure (meaning (RoundMode.ofBits 0#2))", "evex_"),
+    ("a scatter stores the lowest element in each place", "Insn/Simd/MaskedMove.lean",
+     "pure ⟨List.range' offset.toNat lane.bytes, i * lane.bytes, loc⟩",
+     "pure ⟨List.range' offset.toNat lane.bytes, 0, loc⟩", "evex_0f38"),
+    ("an estimate has no error", "Insn/Simd/Estimate.lean", "| .fine _ => 1\n", "| .fine _ => 0\n", "evex_0f38"),
+]
 
 
-def forms_of(vectors):
-    """The forms with vectors, or those without."""
+def forms_of(vectors, expected):
+    """The forms without vectors, or those with them. There are many cases of these, so if `expected` is for forms and not
+    for what differs, they are only those that it is for."""
     r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "compare.py"), "--list"], capture_output=True, text=True,
                        encoding="utf-8", check=True)
-    return ["--form", *(n for n in r.stdout.split() if n.startswith(("sse_", "vex_")) == vectors)]
+    some = [n for n in r.stdout.split() if n.startswith(("sse_", "mask_", "vex_", "evex_")) == vectors]
+    return ["--form", *(vectors and [n for n in some if re.search(expected, n)] or some)]
 
 
 def look(program, given, *options):
@@ -110,20 +132,32 @@ def refused(outcomes, processor):
     """Whether compare.py refuses what the processor gave for a dot product of 32-bit elements. Both arguments name only
     the numbers that are not 0, and the model allows each of the `outcomes`."""
     def state(numbers):
-        return [0] + [numbers.get(name, 0) for name in compare.NAMES]
+        return [0] + [numbers.get(name, 0) for name in compare.names(compare.AVX)]
     states = [state(o) for o in outcomes]
     every, some = ([functools.reduce(op, column) for column in zip(*states)] for op in (operator.and_, operator.or_))
-    return bool(compare.differences(("none", state(processor)), ("none", every, some, [], (32, states)))[0])
+    return bool(compare.differences(("none", state(processor)), ("none", every, some, [], (32, states), []))[0])
 
 
 def dot_products_are_checked():
     """The checks of compare.py that no bug in the model reaches. An element is one of the NaNs that the model allows, and
     not a mix of two, but the elements of a lane may have theirs from different outcomes. MXCSR is that of one outcome."""
-    low, top, a, b = "ymm3[63:0]", "ymm15[255:192]", 0x7FC00001, 0x7FC00002
-    nans, lanes, flags = [{low: a}, {low: b}], [{top: a << 32 | a}, {top: b << 32 | b}], [{"mxcsr": 0x1F81}, {"mxcsr": 0x1F82}]
+    low, top, a, b = "ymm3", "ymm15", 0x7FC00001, 0x7FC00002
+    nans, lanes, flags = [{low: a}, {low: b}], [{top: (a << 32 | a) << 192}, {top: (b << 32 | b) << 192}], [{"mxcsr": 0x1F81}, {"mxcsr": 0x1F82}]
     return (not any(refused(all_, one) for all_ in (nans, lanes, flags) for one in all_)
-            and not refused(lanes, {top: a << 32 | b})
+            and not refused(lanes, {top: (a << 32 | b) << 192})
             and refused(nans, {low: a | b}) and refused(flags, {"mxcsr": 0x1F83}) and refused(flags, {"mxcsr": 0x1F80}))
+
+
+def short_states_are_refused():
+    """Whether compare.py takes only the whole state of a case from cpu.c, with the vectors that the case has."""
+    def taken(vectors, count):
+        case = compare.Case("form", b"\x90", "nop", [], 0, vectors=[0] * vectors)
+        try:
+            return len(compare.state_after(case, "none" + " 0" * count)[1]) == count
+        except compare.HarnessError:
+            return False
+    whole = {n: 1 + len(compare.names(n)) for n in (0, compare.AVX, compare.AVX512)}
+    return all(taken(n, count) == (count == whole[n]) for n in whole for count in (*whole.values(), whole[n] - 1, whole[n] + 1))
 
 
 def part_of(text):
@@ -138,13 +172,17 @@ def main():
     p.add_argument("--part", type=part_of, default=(1, 1), metavar="N/M", help="only the Nth of each M bugs")
     a, given = p.parse_known_args()
     n, m = a.part
-    if n > len(BUGS + VECTOR_BUGS):
-        p.error(f"part {n} of {m} has none of the {len(BUGS + VECTOR_BUGS)} bugs")
-    bugs = [(bug, number >= len(BUGS)) for number, bug in enumerate(BUGS + VECTOR_BUGS)][n - 1::m]
+    every = BUGS + VECTOR_BUGS + WIDE_BUGS
+    if n > len(every):
+        p.error(f"part {n} of {m} has none of the {len(every)} bugs")
+    bugs = [(bug, number >= len(BUGS)) for number, bug in enumerate(every)][n - 1::m]
     # A single bug may well not show in a random row.
     rows_expected = sum(not vectors for _, vectors in bugs) >= 4
     if not dot_products_are_checked():
         print("compare.py takes a wrong dot product for a right one, or a right one for a wrong one")
+        return 1
+    if not short_states_are_refused():
+        print("compare.py takes a state from cpu.c that is not whole, or refuses one that is")
         return 1
     found = in_rows = 0
     with tempfile.TemporaryDirectory() as folder:
@@ -162,6 +200,11 @@ def main():
         if r.returncode:
             print(f"the model without a bug already differs or does not run:\n{first}\n{r.stderr[-1000:]}", file=sys.stderr)
             return 2
+        if compare.NO_AVX512 in r.stdout:
+            for bug, _ in bugs:
+                if bug in WIDE_BUGS:
+                    print(f"NOT RUN  {bug[0]}\n        the processor has no AVX-512, or the system does not enable it")
+            bugs = [b for b in bugs if b[0] not in WIDE_BUGS]
         for (name, source, old, new, forms), vectors in bugs:
             path = os.path.join(folder, "x86", "lean", "X86", *source.split("/"))
             with open(path, encoding="utf-8", newline="") as f:
@@ -175,7 +218,7 @@ def main():
             if b.returncode:
                 print(f"the model does not build with this bug: {name}\n{b.stdout[-3000:]}{b.stderr[-1000:]}", file=sys.stderr)
                 return 2
-            r, first = look(program, given, *forms_of(vectors))
+            r, first = look(program, given, *forms_of(vectors, forms))
             case, _, what = first.partition("\n        ")
             hit = case.split(" in ")[-1].split(":")[0]
             ok = r.returncode == 1 and first and (re.search(forms, hit) or forms and forms == what)

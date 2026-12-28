@@ -51,6 +51,7 @@ NOT_COVERED = {
     "SetStdHandle": "changes what `GetStdHandle` gives, which the model takes to stay the same",
     "VirtualQuery": "asks about the page after a range, which may be another's; the model speaks only of the program's own regions",
     "WSADuplicateSocketW": "describes a socket for another process; the model has one process",
+    "VirtualQuery": "asks about the page after a range, which may be another's; the model speaks only of the program's own regions",
 }
 
 

@@ -375,7 +375,14 @@ impl Server {
                         None => said.push(other.message.clone()),
                     }
                 }
-                messages.push(log(&format!("The proof run ended: {} open goals ({secs:.1}s).", report.goals.len())));
+                let ended = match report.cut {
+                    None => format!("The proof run ended: {} open goals ({secs:.1}s).", report.goals.len()),
+                    Some((found, listed)) => format!("The proof run ended: at least {} open goals. The list is cut: the compiler found {found} errors and printed {listed} ({secs:.1}s).", report.goals.len()),
+                };
+                if report.cut.is_some() {
+                    messages.push(shown_message(2, &ended));
+                }
+                messages.push(log(&ended));
             }
             goals::Verdict::Other(why) => {
                 // It did not say what is proved or not, so what was shown is gone and says nothing.
@@ -525,7 +532,8 @@ impl Server {
         let path = ended.shadow.original(&self.workspace.root, Path::new(&place.path));
         let uri = self.uri(&path)?;
         let line = place.line - 1;
-        let source = self.workspace.source(&path);
+        // The path is the compiler's, which may name any share.
+        let source = if self.workspace.may_read(&path) { self.workspace.source(&path) } else { None };
         let shown = source.as_ref().map_or("", |s| s.lines.line(&s.text, line));
         // The report counts characters, and the protocol UTF-16 units.
         let column = |chars: usize| {

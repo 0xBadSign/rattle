@@ -86,12 +86,25 @@ impl<H> Router<H> {
         self
     }
 
+    /// Match the registered method exactly, without the server's implicit `HEAD`.
     pub fn find(&self, method: &str, path: &str) -> Found<'_, H> {
+        self.lookup(method, path, false)
+    }
+
+    /// On the wire a GET route also takes HEAD. The first matching route
+    /// still wins: register a dedicated HEAD handler before GET to use it.
+    /// `NotAllowed` lists precisely the methods this lookup accepts.
+    pub fn find_request(&self, request: &crate::request::Request) -> Found<'_, H> {
+        self.lookup(&request.method, &request.path, true)
+    }
+
+    fn lookup(&self, method: &str, path: &str, implicit_head: bool) -> Found<'_, H> {
+        let head = implicit_head && method == "HEAD";
         let segments: Vec<&str> = split(path).collect();
         let mut allowed: Vec<String> = Vec::new();
         for route in &self.routes {
             let Some(params) = matches(&route.pattern, &segments) else { continue };
-            if route.method == method {
+            if route.method == method || (head && route.method == "GET") {
                 return Found::Route(&route.handler, params);
             }
             if !allowed.contains(&route.method) {
@@ -100,6 +113,9 @@ impl<H> Router<H> {
         }
         if let Some(handler) = &self.fallback {
             return Found::Route(handler, Vec::new());
+        }
+        if implicit_head && allowed.iter().any(|m| m == "GET") && !allowed.iter().any(|m| m == "HEAD") {
+            allowed.push("HEAD".to_string());
         }
         if allowed.is_empty() { Found::NotFound } else { Found::NotAllowed(allowed) }
     }

@@ -183,6 +183,24 @@ fn a_file_changed_a_moment_ago_has_a_weak_etag_and_a_settled_one_a_strong_one() 
 }
 
 #[test]
+fn a_date_is_a_strong_validator_only_when_the_file_has_no_nanosecond_part() {
+    // Two versions, the same length and second, different nanoseconds: `Last-Modified` is the
+    // same for both, so it cannot say which one a client holds.
+    let (secs, now) = (1000, 1003);
+    let first = Validators::new(5, secs, 100_000_000, now);
+    let second = Validators::new(5, secs, 900_000_000, now);
+    assert_eq!(first.last_modified, second.last_modified);
+    assert_ne!(first.etag(), second.etag());
+    // The ETag is strong, and the date is not, although the file has settled.
+    assert!(!first.etag().starts_with("W/"));
+    assert!(!if_range_holds(&when(secs), &second, now));
+    // The ETag is still a strong If-Range validator.
+    assert!(if_range_holds(&second.etag(), &second, now));
+    // A whole second is a strong date once the file has settled.
+    assert!(if_range_holds(&when(secs), &Validators::new(5, secs, 0, now), now));
+}
+
+#[test]
 fn last_modified_is_never_later_than_now_or_before_the_epoch() {
     assert_eq!(Validators::new(1, 5000, 0, 1000).last_modified, 1000);
     assert_eq!(Validators::new(1, -5, 0, 1000).last_modified, 0);
@@ -751,10 +769,10 @@ fn a_mounted_folder_is_served_at_any_depth() {
             assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{prefix}: {head}");
             assert_eq!(got, body, "{prefix}");
         }
-        // Still no empty name, and only `GET` is routed.
+        // Still no empty name. The GET route also takes HEAD.
         assert!(fetch(address, "GET", &format!("{prefix}/d//file.txt"), "").0.starts_with("HTTP/1.1 404"));
         let (head, _) = fetch(address, "POST", &format!("{prefix}/{deep}file.txt"), "Content-Length: 0\r\n");
-        assert!(head.starts_with("HTTP/1.1 405") && header(&head, "Allow") == Some("GET"), "{head}");
+        assert!(head.starts_with("HTTP/1.1 405") && header(&head, "Allow") == Some("GET, HEAD"), "{head}");
     }
 }
 
@@ -842,7 +860,7 @@ fn files_are_served_over_a_real_socket_with_etag_range_and_conditions() {
     }
     // Not a method for a file: `server` answers for the routes it has.
     let (head, _) = fetch(address, "POST", "/static/hello.txt", "Content-Length: 0\r\n");
-    assert!(head.starts_with("HTTP/1.1 405") && header(&head, "Allow") == Some("GET"), "{head}");
+    assert!(head.starts_with("HTTP/1.1 405") && header(&head, "Allow") == Some("GET, HEAD"), "{head}");
 }
 
 #[test]

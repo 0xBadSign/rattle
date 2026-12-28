@@ -123,7 +123,7 @@ impl<T> OnceCell<T> {
     {
         match self.try_insert(value) {
             Ok(held) => held,
-            Err(_refused) => abort(),
+            Err(_refused) => crate::panicking::abort("reentrant init"),
         }
     }
 

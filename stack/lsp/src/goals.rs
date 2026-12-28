@@ -88,6 +88,8 @@ pub struct Report {
     pub goals: Vec<Goal>,
     pub others: Vec<Other>,
     pub end: Option<Verdict>,
+    /// The errors that the compiler counted and those that it printed, if it printed only some.
+    pub cut: Option<(usize, usize)>,
     /// How many lines were not read: not JSON, or of a version or a reason that is not known.
     pub skipped: usize,
 }
@@ -113,7 +115,10 @@ pub fn read(report: &str) -> Report {
                 Some(other) => read.others.push(other),
                 None => read.skipped += 1,
             },
-            Some("prove-finished") => read.end = verdict(&line),
+            Some("prove-finished") => {
+                read.end = verdict(&line);
+                read.cut = number(&line, "errors_found").zip(number(&line, "errors_listed"));
+            }
             _ => read.skipped += 1,
         }
     }

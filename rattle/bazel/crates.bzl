@@ -27,6 +27,9 @@ _MOST = 1 << 20
 # The largest archive, in bytes. A package is source code.
 _MOST_BYTES = 32 << 20
 
+# The longest package address, in characters (rfcs/0000-packages.md).
+_MOST_ADDRESS = 200
+
 # Where a fetched archive goes. A crate can't have this name, which has a dash. REPO.bazel keeps Bazel from loading
 # a BUILD file in it, as the archive can have one anywhere outside of the crates' folders.
 _ARCHIVE = "crate-archive"
@@ -101,6 +104,37 @@ def _check_source(what, package):
     sha256 = package["sha256"]
     if type(sha256) != "string" or len(sha256) != 64 or not _consists_of(sha256, _HEX):
         fail("the `sha256` of %s has to be 64 lowercase hex digits, not %s" % (what, repr(sha256)))
+
+def _check_from(what, address):
+    """The package's project address: a lowercase host name and path (rfcs/0000-packages.md)."""
+    where = "`from` of %s" % what
+    if type(address) != "string" or not address:
+        fail("%s has to be a non-empty package address, not %s" % (where, repr(address)))
+    if len(address) > _MOST_ADDRESS:
+        fail("%s has %d characters, and an address can have at most %d" % (where, len(address), _MOST_ADDRESS))
+    if "://" in address or address.lower().startswith(("http:", "https:")):
+        fail("%s cannot include a protocol like `https://`: %s" % (where, repr(address)))
+    if "/" not in address:
+        fail("%s has to be a lowercase host name followed by `/` and a path, not %s" % (where, repr(address)))
+    host, path = address.split("/", 1)
+    if ":" in host:
+        fail("%s cannot include a port in its host: %s" % (where, repr(address)))
+    if not _consists_of(host, _LETTERS + _DIGITS + ".-"):
+        fail("%s has a host with characters other than lowercase letters, digits, `.` and `-`: %s" % (where, repr(address)))
+    labels = host.split(".")
+    if len(labels) < 2 or [it for it in labels if not it or len(it) > 63 or it[0] == "-" or it[-1] == "-"]:
+        fail("%s has a host that is not a domain name with a dot in it: %s" % (where, repr(address)))
+    if labels[-1][:1] not in _LETTERS.elems():
+        fail("%s has a host that looks like an IP address: %s" % (where, repr(address)))
+    if path.endswith("/"):
+        fail("%s has a path that ends in `/`: %s" % (where, repr(address)))
+    for part in path.split("/"):
+        if not part or part in [".", ".."]:
+            fail("%s has a path with an empty, `.` or `..` part: %s" % (where, repr(address)))
+        if not _consists_of(part, _LETTERS + _DIGITS + "-._~"):
+            fail("%s has a path with characters other than lowercase letters, digits, `-._~` and `/`: %s" % (where, repr(address)))
+        if part.endswith(".git"):
+            fail("%s has a path part that ends in `.git`: %s" % (where, repr(address)))
 
 def _library(ctx):
     """The names of our own library's crates."""
@@ -273,9 +307,11 @@ def _crates_impl(mctx):
             if crate_name in seen:
                 fail("%s and `%s` both normalize to the crate name `%s`" % (what, seen[crate_name], crate_name))
             seen[crate_name] = name
-            _check_keys(what, package, ["version"], ["path", "sha256", "url"])
+            _check_keys(what, package, ["version"], ["from", "path", "sha256", "url"])
             _check_version(what, package["version"])
             _check_source(what, package)
+            if "from" in package:
+                _check_from(what, package["from"])
             _package(name = name, package = name, program = file, version = package["version"], **{k: package[k] for k in ["path", "sha256", "url"] if k in package})
 
     # It depends on these files alone, so the lock file needs no copy of it.
