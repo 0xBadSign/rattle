@@ -14,7 +14,7 @@ To see how much of your own Rust project builds with Rattle before you port anyt
 |---|---|
 | `Cargo.toml` | `Rattle.json`. `cargo-rattle init` in a Cargo package adds one around your files, named after the folder. It does not read `Cargo.toml`, so the edition and the dependencies are not taken over. |
 | A crate from crates.io | None can be used yet. Packages written in Rattle can: `cargo-rattle search NAME --index https://maraca.dev/rattle-index/` looks through those of [maraca](https://maraca.dev), a registry that other people run, and `cargo-rattle add NAME` with the same `--index` takes one. For a package in a folder there is `cargo-rattle add --path DIR`. |
-| `cargo test` | `cargo-rattle test` runs only the tests of a Bazel module. In a package from `new`, `prove` proves your `#[test]` functions like all others, and nothing runs them. Call your examples from `main`, and use `run`. |
+| `cargo test` | `cargo-rattle test` runs the `#[test]` functions of a package, in `src/` and `tests/`. It tries inputs and proves nothing. `prove` proves the test functions too, so a test has to keep the `requires` of what it calls. |
 | Overflow and a bad index panic in a debug build | They do in every build with no proof, also with `--release`. `--unchecked` leaves the checks out, and then a sum wraps around and an index past the end reads other memory. In plain Rattle, which `new` writes, `prove` asks you to show that neither can happen, and the program that it makes has no such check. In the Rust dialect (`#![dialect(Rust)]` at the top of the file, or a `.rs` file) a proved program keeps them and may still panic. |
 | A panic prints `thread 'main' panicked at file:line` and exits with 101 | The program ends with `SIGILL`. A build with no proof, and the Rust dialect, print the message with the file, line and column. In a proved program in plain Rattle the library's panics print their text only, and `panic!` prints nothing. |
 | `==`, `&&`, `||`, `!`, `==>` in a contract | A contract is written in AnTT: `a ≡ b`, `×` for "and", `⊎` for "or", `¬` for "not", `→` for "implies". |
@@ -209,6 +209,8 @@ This adds a goal named `prove`, and later goals can use it as `known.prove`. It 
 
 To prove something about a loop, you give it an invariant, which is a fact that holds on every iteration. To prove that a loop or recursive function terminates, you give it a measure, which is a number that always decreases. Both go in [`proofs/Invariants.antt`](../tests/programs/vec/app/proofs/Invariants.antt), and the reference has [a full example](REFERENCE.md#a-loop).
 
+For a simple loop, `cargo rattle prove --fill` (Linux only) can guess the invariant, and `cargo rattle strength` says whether the contract of a `pub fn` allows only one result ([your first proof](FIRST-PROOF.md#5-a-loop-and-its-invariant) shows both).
+
 Code that uses raw pointers needs [a handwritten proof](BY_HAND.md) in separation logic, which is much more work. For now, this is also true of [some safe code](../compiler/proving/derivation/README.md#when-you-prove-by-hand).
 
 ### Axioms
@@ -303,7 +305,7 @@ See the READMEs for [`core`](../library/core/README.md) and [`std`](../library/s
 
 ## What is missing
 
-- **Language features**: There is no `union`, `repr(packed)`, `repr(C)` on enums with fields, `asm!` or `core::arch`. We also don't have procedural macros or build scripts. `cargo rattle` packs crates into archives, but there is no full package manager with an index and dependency resolution yet.
+- **Language features**: There is no `union`, `asm!` or `core::arch`. We also don't have procedural macros or build scripts. `cargo rattle` packs crates into archives, but there is no full package manager with an index and dependency resolution yet.
 - **A full standard library**: The library has most of the usual types, but it lacks their rarer methods and can't start a process. `os::linux` only has some system calls, and it doesn't have `mmap` or `io_uring`.
 - **Library contracts**: All but a few modules of the library are proven safe, but most of it doesn't have functional contracts yet. For example, you can't prove anything that depends on what some iterators yield.
 - **Verified FFI**: Calling [a foreign function](../compiler/backend/abi/ffi/README.md#with-a-verdict) takes its contract as an axiom, and no theorem covers the resulting executable. A program that foreign code calls into needs `proved = False`. [Calling a proved Rattle function from Rust](RUST.md) shows the incremental step that works today, with its limits stated.

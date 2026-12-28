@@ -16,7 +16,18 @@ know, and refuses a `version` that it does not know.
 | `goal` | a goal that is not proved | each open goal that the compiler printed |
 | `unfold-suggestion` | a verified `unfolding` + `grind` suggestion | after the `goal` lines, for each open goal closed by unfolding one of the top 3 crate specs (`--no-unfold` omits it; `--unfold-seconds` sets the total time budget) |
 | `error` | any other error or warning of a step | each one that is not about goals |
+| `left-out` | the files that no step read | at most one, before the first goal, and only when a file of `specs/`, `lemmas/` or `proofs/` is no `.antt` file |
 | `prove-finished` | the end | always the last line, whatever way `prove` ended |
+
+## A `left-out` line
+
+A note, a README or `Types.antt.later` in `specs/`, `lemmas/` or `proofs/` is no proof: the steps never get it, and nothing in it is
+checked. `prove` says so on standard error for a person, and with this flag also in one line here, so that a reader of only this stream does not
+take such a file for one that was checked. It has `count` (all of them, in the whole run), and `files`, at most 50, those that look like a
+module first, each with `file` (relative to the folder of `Rattle.json`), `kind` (`"file"` or `"folder"`) and `hint` (`null`, or the reason that a
+person may think it is read, as `"not read: a module's name ends in exactly .antt"` and `"a folder, not a module"`). Names are the file's
+own, with control characters shown as U+FFFD. `.DS_Store`, `Thumbs.db` and `desktop.ini` are not counted. The last line has `left_out` (the count)
+when there was one.
 
 ## A `goal` line
 
@@ -78,8 +89,11 @@ When `holds` is `true` the values are no run of the program: the facts lack some
 
 `verdict` is `"proved"`, `"refused"` (a step failed: goals or errors came before), `"timed_out"` (a step ran for
 more than an hour) or `"failed"` (`prove` could not start or was stopped: `message` says why). `exit_status` is
-the status of `cargo rattle prove`. `goals` and `errors` count the lines above. Nothing is proved unless the verdict
-is `"proved"`; a stream that ends with no `prove-finished` line was cut off. When the verdict is `"proved"` and the program declares foreign functions, the line also has `assumed`, the names of those functions: a proof is then "proved up to assumptions", as `status` says, because the contracts of foreign functions are taken on trust. Without foreign functions the key is not there. The names come from a scan of the source, which does not look into macros: when a macro of the package or of its dependencies holds the word `extern`, or a file could not be read, the line also has `assumed_may_lack` (`true`), and there may be foreign functions that `assumed` does not name. `alone` names the libraries that were proved and that no proved program uses: some checks run only on a whole program, so a yes says less of them. It is there only if there is one. `--check-kit` prints no JSON.
+the status of `cargo rattle prove`. `goals` and `errors` count the lines above. The compiler prints at most 100 errors of a
+step. When it counted more, the line also has `errors_found`, what it counted, and `errors_listed`, what it printed
+(one error holds all the goals of one function): the lines above are then not all, and a function with no line may
+have open goals. Without such a cut the two keys are not there. Nothing is proved unless the verdict
+is `"proved"`; a stream that ends with no `prove-finished` line was cut off. When the verdict is `"proved"` and a crate of the proof declares foreign functions, the line also has `assumed`, the names of those functions: a proof is then "proved up to assumptions", as `status` says, because the contracts of foreign functions are taken on trust. Without foreign functions the key is not there. The compiler names them (its step `contract-list`, asked about each crate of the proof), and a scan of the source adds what it finds besides. The line also has `assumed_may_lack` (`true`) when the compiler gave no whole list for a crate, and there may then be foreign functions that `assumed` does not name, and when the scan could not follow a place in the source (a macro that holds `extern`, a file that it did not read), so that the list of `status`, which has only the scan, may be too short. `alone` names the libraries that were proved and that no proved program uses: some checks run only on a whole program, so a yes says less of them. It is there only if there is one. When the verdict is `"proved"` and the package has `#[test]` functions, `tests_not_run` is their number as the source shows them: `prove` ran none of them (`cargo rattle test` does). Where the source shows no test, the key is not there. `tests_not_run_may_be_more` (`true`) says that the number may be too small: a macro call where an item stands may make tests, and a file may not have been readable. `tests_not_proved` lists the other packages whose `#[test]` functions were left out of the proof (`package`, `tests`, and `may_be_more` when the source may not show them all); `prove -p NAME` proves those of NAME too. `--check-kit` prints no JSON.
 
 ## Example
 

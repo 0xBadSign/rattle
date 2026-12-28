@@ -33,6 +33,7 @@ use runtime::net::TcpStream;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::Future;
+use std::pin::Pin;
 use std::io::{self, ErrorKind, Write};
 use std::net::{Shutdown as How, SocketAddr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -291,7 +292,7 @@ enum Stop {
 /// stopping, first.
 async fn guarded<T>(gate: &Gate, stopping: Option<&AtomicBool>, until: Option<Instant>, fut: impl Future<Output = T>) -> Result<T, Stop> {
     let mut fut = std::pin::pin!(fut);
-    let mut timer = std::pin::pin!(until.map(runtime::sleep_until));
+    let mut timer = until.map(runtime::sleep_until);
     std::future::poll_fn(move |cx| {
         // The waker first, then the flags: a cut that comes in between has set its flag before it wakes.
         gate.register(cx.waker());
@@ -304,8 +305,9 @@ async fn guarded<T>(gate: &Gate, stopping: Option<&AtomicBool>, until: Option<In
         if stopping.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
             return Poll::Ready(Err(Stop::Stopping));
         }
-        if let Some(timer) = timer.as_mut().as_pin_mut() {
-            if timer.poll(cx).is_ready() {
+        if let Some(timer) = timer.as_mut() {
+            // Not `as_pin_mut`, which Rattle's standard library does not have: `Sleep` is `Unpin`.
+            if Pin::new(timer).poll(cx).is_ready() {
                 return Poll::Ready(Err(Stop::Timeout));
             }
         }
@@ -486,13 +488,16 @@ async fn loop_main(ctx: &Arc<Ctx>, listener: std::net::TcpListener, gate: Arc<Ga
     drained(&live).await;
 }
 
-/// The failure of an accept that the test seam asks for (`Shared::fail_accepts`), or none.
+/// The failure of an accept that the test seam asks for (`Shared::fail_accepts`, `fail_code`), or none.
 fn injected(shared: &Shared) -> Option<io::Error> {
     #[cfg(test)]
     {
         let left = shared.fail_accepts.load(Ordering::SeqCst);
         if left > 0 && shared.fail_accepts.compare_exchange(left, left - 1, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
-            return Some(io::Error::other("no file descriptors left"));
+            return Some(match shared.fail_code.load(Ordering::SeqCst) {
+                0 => io::Error::other("no file descriptors left"),
+                code => io::Error::from_raw_os_error(code),
+            });
         }
     }
     let _ = shared;
@@ -536,7 +541,8 @@ pub(crate) async fn drain(stream: &TcpStream, gate: &Gate, stopping: &AtomicBool
 }
 
 /// Takes connections until the server stops, as `accept_connections` of `lib.rs` does: a failed accept is tried
-/// again after `patience.wait`, and only `patience.failures` of them in a row end the loop, with the last error.
+/// again after `patience.wait`, and only `patience.failures` of them in a row, not counting those for lack of room
+/// (`out_of_room`), end the loop, with the last error.
 async fn accept_connections(ctx: &Arc<Ctx>, listener: &runtime::net::TcpListener, gate: &Gate, live: &Rc<Live>) -> io::Result<()> {
     let shared = &ctx.shared;
     let mut failed = 0;
@@ -556,7 +562,9 @@ async fn accept_connections(ctx: &Arc<Ctx>, listener: &runtime::net::TcpListener
                 if shared.stopping() {
                     return Ok(());
                 }
-                failed += 1;
+                if !crate::out_of_room(&e) {
+                    failed += 1;
+                }
                 if failed > ctx.patience.failures {
                     return Err(e);
                 }
@@ -705,7 +713,9 @@ async fn run(io: &Io, booking: &mut Booking) -> io::Result<End<Response>> {
                 _ if !reserve(&io.ctx.shared, booking) => Response::text(503, "too many switched connections"),
                 _ => return Ok(End::Switch(answer.response, buffer)),
             };
-            io.put(&closing(refusal).to_bytes()).await?;
+            // A refused switch still answers a `HEAD` with no body.
+            let refusal = closing(refusal);
+            io.put(&if answer.head { refusal.to_head_bytes() } else { refusal.to_bytes() }).await?;
             return Ok(End::Answered);
         }
         let response = if keep { answer.response } else { closing(answer.response) };
@@ -783,6 +793,10 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
     let keep = framing == Framing::Length(0) && !request.wants_close();
     let head = request.method == "HEAD";
     let answer = |response| Ok(Some(Answer { response, head, keep }));
+    // Past the parsing, an error still answers a `HEAD` with no body; the connection closes, since the body
+    // was not read in full or the handler panicked. `end` above is only for errors before the method could be
+    // read.
+    let failed = |response| Ok(Some(Answer { response, head, keep: false }));
     if length > MAX_BODY {
         return Ok(Some(Answer { response: Response::text(413, "body too large"), head, keep: false }));
     }
@@ -801,7 +815,7 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
     let body = if framing == Framing::Chunked {
         match read_chunked(io, buffer, &mut chunk, deadline).await? {
             Ok(body) => body,
-            Err(response) => return end(response),
+            Err(response) => return failed(response),
         }
     } else {
         let mut body = std::mem::take(buffer);
@@ -810,7 +824,7 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
             let want = (length - body.len()).min(chunk.len());
             let n = io.read(&mut chunk[..want], deadline).await?;
             if n == 0 {
-                return end(Response::text(400, "the body ended early"));
+                return failed(Response::text(400, "the body ended early"));
             }
             body.extend_from_slice(&chunk[..n]);
         }
@@ -832,7 +846,7 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
             let response = if version == (1, 0) { response.until_close() } else { response };
             Ok(Some(Answer { response, head, keep: !wants_close }))
         }
-        None => end(Response::text(500, "internal server error")),
+        None => failed(Response::text(500, "internal server error")),
     }
 }
 

@@ -82,6 +82,20 @@ def sums_of(text):
     return found
 
 
+def outside(members, top="rattle-x86_64-linux"):
+    """The first member that does not stay in the folder `top`, or None, among members whose first part is `top`.
+    Extraction is confined to the folder above it, so a name or a link with `..` could still write beside the package."""
+    for m in members:
+        parts = m.name.split("/")
+        if ".." in parts or m.name.startswith("/"):
+            return m.name
+        if m.issym() or m.islnk():
+            to = m.linkname.split("/")
+            if m.linkname.startswith("/") or ".." in to or (m.islnk() and to[0] != top):
+                return f"{m.name} -> {m.linkname}"
+    return None
+
+
 def fetch(args):
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     releases = json.loads(get(f"https://api.github.com/repos/{args.repo}/releases?per_page=30", token))
@@ -119,6 +133,9 @@ def fetch(args):
         tops = {m.name.split("/", 1)[0] for m in tar.getmembers() if m.name}
         if tops != {"rattle-x86_64-linux"}:
             fail(f"the archive's top folders are {sorted(tops)}, not only rattle-x86_64-linux")
+        stray = outside(tar.getmembers())
+        if stray is not None:
+            fail(f"the archive has a member or a link that leaves rattle-x86_64-linux: {stray!r}")
         tar.extractall(dest, filter="data")
     archive.unlink()
     print(f"unpacked in {time.monotonic() - start:.0f} s")
