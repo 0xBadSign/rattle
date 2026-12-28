@@ -4,8 +4,10 @@ open A64
 set_option maxRecDepth 4096
 namespace Darwin.Startup
 def words (low high : BitVec 32) : List (BitVec 32) := [0x1000001b,low,high,0xcb09037b,0xaa0103f3,0xaa0203f4]
-/-- The prefix copies argv and envp and recovers the image base from PC.
-An entry offset and a loaded prefix are assumptions about the image. -/
+/-- Given the loaded prefix, X19 and X20 receive X1 and X2, and X27
+receives the entry PC minus the offset. The entry ABI gives the two
+inputs their meaning as argv and envp. Calling X27 the image base
+also requires the loader to place the entry at that offset. -/
 def Result (s : State) (offset : Word) : Prop :=
     ∃ t, run 6 s = some t ∧ t.regs 27 = s.pc - offset ∧
       t.regs 19 = s.regs 1 ∧ t.regs 20 = s.regs 2 ∧

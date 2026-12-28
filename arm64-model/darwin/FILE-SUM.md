@@ -58,10 +58,72 @@ lake build
 lake env lean --run darwin/probes/file_sum.lean good.bin mutant.bin
 ```
 
-The fixture used a Linux compiler with SHA-256
+### Build the compiler and libraries from public inputs
+
+On x86-64 Linux use the [Preview 4 Linux kit](https://github.com/rattle-foundation/rattle/releases/tag/v0.1.0-preview.4)
+(`rattle-x86_64-linux.tar.xz`, SHA-256
+`28c8ecdd1abdf68c17d87b962b176458b3c00cf6e19b6eb7bab692b1baa77ef8`).
+Set `kit` to the absolute path of the extracted directory containing
+`rattle` and `antt`. Preview 4 builds the Linux compiler from
+[#717](https://github.com/rattle-foundation/rattle/pull/717).
+That compiler supplies the Mac target. This is a trusted bootstrap for
+reproducing the example. Both links use `--unproved`.
+
+Use Bash, Git, GNU tools, Python 3 and Rust nightly-2026-08-15 with
+the x86_64-unknown-linux-musl target. Start at the repository root with
+the commit below available locally. The Cargo build runs offline.
+If necessary, first cache the dependencies with
+`cargo fetch --locked --manifest-path ../antt/Cargo.toml` after the
+`cd` below.
+
+```bash
+set -euo pipefail
+export RATTLE_COMMIT=9c4bdb2a9d4b169de7461d7a6522485fc3a4d9fa
+scratch=$(mktemp -d /tmp/file-sum.XXXXXXXX)
+git archive "$RATTLE_COMMIT" rattle antt x86-model | tar -x -C "$scratch"
+cd "$scratch/rattle"
+export PATH="$kit:$PATH"
+unset RUN_UNDER RATTLE_VERSION
+source bootstrap/steps.sh
+generate_sources
+mkdir build/stage2
+for crate in $(crates compiler/cli/rattle); do
+  for phase in interface codegen-interface object; do
+    source_step "$kit/rattle" build/stage2 "$crate" "$phase"
+  done
+done
+write_shims "$kit/rattle" build/stage2
+step "$kit/rattle" build/stage2 rattle imports build/stage2/*.object
+build_image
+link "$kit/rattle" build/stage2 rattle --image "$image"
+compiler=$PWD/build/stage2/rattle
+libs=$(mktemp -d "$PWD/build/fixture.XXXXXXXX")
+python3 -B - "$compiler" "$libs" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, "bootstrap/macos")
+import build_rattle as br
+br.compile_graph(Path(sys.argv[1]), "library/std", Path(sys.argv[2]), jobs=2)
+PY
+cd "$libs"
+mkdir src
+```
+
+### Compile the example
+
+Continue in this shell with the source and link commands below.
+Compare the two linked image hashes, since the Linux compiler itself
+can differ across builds.
+
+The original fixture used a Linux compiler with SHA-256
 `c5c8a734a27e2d78da1975420caf16b7778c1bac64583ed88d7c2dafadaecb6f`
-and its matching arm64-macos library artifacts. Save the following as
-`src/main.rt` in a separate build directory.
+and its matching arm64-macos library artifacts. I ran the build in three
+separate shells, for compiler objects, the linked compiler and the
+example with its libraries. The harness supplied the #717 commit in
+`RATTLE_COMMIT` to each shell. Both linked examples matched the hashes
+below. I checked the combined Bash block above for syntax only.
+
+Save the following as `src/main.rt`.
 
 ```rust
 // SPDX-License-Identifier: Apache-2.0
