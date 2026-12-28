@@ -137,3 +137,10 @@ with open(os.path.join(out, "merge_logs.in"), "wb") as f:
         for _ in range(S(50_000)):
             stamp += r.randrange(10)
             f.write(f"{service} {stamp} {r.randrange(100_000)}\n".encode("ascii"))
+
+r = random.Random(19)
+with open(os.path.join(out, "lru_cache.in"), "wb") as f:
+    for i in range(S(3_000_000)):
+        base = (i // 100_000) * 1024
+        page = (base + r.randrange(2048)) % 65536 if r.randrange(5) else r.randrange(65536)
+        f.write(struct.pack("<H", page))

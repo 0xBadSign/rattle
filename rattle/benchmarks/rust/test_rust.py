@@ -73,6 +73,9 @@ class Inputs(unittest.TestCase):
             events = (Path(tmp) / "merge_logs.in").read_text(encoding="ascii").splitlines()
             self.assertEqual([int(e.split()[0]) for e in events], list(range(8)))
             self.assertTrue(all(len(e.split()) == 3 for e in events))
+            pages = struct.unpack("<30H", (Path(tmp) / "lru_cache.in").read_bytes())
+            self.assertTrue(any(p < 2048 for p in pages))
+            self.assertTrue(any(p >= 2048 for p in pages))
 
 
 class Pinning(unittest.TestCase):
