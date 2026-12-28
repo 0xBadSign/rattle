@@ -785,8 +785,15 @@ Nothing was sent.
 1. `cargo rattle publish` packs the folder (as `pack` does) and prints the entry. It
    needs `--url`, where the archive will be uploaded (a release asset: not GitHub's
    archive of a tag), and a license (`--license`, or `license` in `rattle.toml`).
-   `--description` and `--repository` are optional. Without `--url`, the URL of a
-   `github.com` `--repository` gives the release asset of this version.
+   `--description`, `--repository`, `--from`, `--commit`, `--folder`, and
+   `--repository-id` are optional (once a package has a `from` address, later versions
+   must pass the same `--from` unless a `moved` record moved the package first;
+   `--commit` and `--repository-id` require `--from`, and `--folder` requires both
+   `--from` and `--commit`). `--commit`, `--folder`, and `--repository-id` are what
+   the author states: neither `cargo rattle` nor the index's bot compares them with
+   the repository yet, so a reader should not treat them as repository-verified.
+   Without `--url`, the URL of a `github.com` `--repository` gives the release asset
+   of this version.
 2. Upload the archive it wrote. The same folder packs to the same bytes, so what you
    upload is what `publish` checked.
 3. `cargo rattle publish --submit` (same arguments) asks the URL for the archive,
@@ -805,18 +812,22 @@ other thing that calls `gh` is `gh api user`, a read, to learn your numeric id. 
 The index is read from `--index`: a folder (a checkout of the index repository) or an
 address (default: the `main` of the repository on `raw.githubusercontent.com`). A folder
 that is not there is refused (`index-missing`) before any file of it is looked for. What
-is checked: the record's every field (version, URL spelling, sha256, size 22 bytes to
-32 MiB, crates named after the package, `requires`, `rattle`, description, SPDX
-license, repository); the manifest's keys; the names in the archive (V5: one top
-folder, no `..`, no Windows device or Bazel file name, depth and length); the host of
-the URL against `hosts.txt`; the name against `reserved.txt` and, for a folder index,
-against the other names (V2); that the version is new, and that you are an owner of an
-existing package; that each `requires` exists and is not yanked (but a manifest with `requires`, or a
-`deps` entry naming a crate of another package, is refused for now: `crates.bzl` refuses
-both until step 3 of the RFC for packages, so no one could build the package). What only the bot
-can check is left to it, and `publish` says so: the contents of the zip beyond its
-names, a name's likeness to others when the index is an address, and what the URL
-serves for the bot.
+is checked: the record's every field (version, `from` address, `commit`, `folder`,
+`repository_id`, URL spelling, sha256, size 22 bytes to 32 MiB, crates named after
+the package, `requires`, `rattle`, description, SPDX license, repository); the
+manifest's keys; the names in the archive (V5: one top folder, no `..`, no Windows
+device or Bazel file name, depth and length); the host of the URL against `hosts.txt`;
+the name against `reserved.txt` and, for a folder index, against the other names (V2);
+that the version is new, that you are an owner of an existing package, and that `from`
+matches any earlier version (with a note when `repository_id` changes or is omitted,
+since the bot holds that for a maintainer); that each `requires` exists and is not
+yanked (but a manifest with `requires`, or a `deps` entry naming a crate of another
+package, is refused for now: `crates.bzl` refuses both until step 3 of the RFC for
+packages, so no one could build the package). What only the bot can check is left to
+it, and `publish` says so: the contents of the zip beyond its names, a name's likeness
+to others when the index is an address, and what the URL serves for the bot. Neither
+`publish` nor the bot yet checks that an archive's files match the stated `commit`,
+`folder`, or `repository_id` in the upstream repository.
 
 ## Status
 

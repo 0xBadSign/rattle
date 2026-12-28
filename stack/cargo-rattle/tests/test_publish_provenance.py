@@ -608,6 +608,8 @@ class TestPlanPublishProvenance(unittest.TestCase):
                 repository_id=None,
             )
         self.assertEqual(ctx.exception.code, "from-mismatch")
+        self.assertIn("publish again with --from", ctx.exception.detail)
+        self.assertIn("github.com/someone/net/sub", ctx.exception.detail)
 
     def test_second_version_changing_from(self):
         write_file(self.index_folder, "net", [
@@ -631,6 +633,7 @@ class TestPlanPublishProvenance(unittest.TestCase):
                 repository_id=None,
             )
         self.assertEqual(ctx.exception.code, "from-mismatch")
+        self.assertIn("moved", ctx.exception.detail)
 
     def test_second_version_omitting_repository_id(self):
         write_file(self.index_folder, "net", [
