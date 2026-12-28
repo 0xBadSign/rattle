@@ -3220,6 +3220,7 @@ class PackageFile:
         self.versions = {}
         self.yanked = set()
         self.address = None
+        self.moved_from = set()  # addresses a `moved` record left, which `to` continues
         if not data.endswith(b"\n"):
             raise Refusal("index-invalid", "%s does not end in a newline" % package_path(name))
         for number, raw in enumerate(data.split(b"\n")[:-1], 1):
@@ -3259,6 +3260,29 @@ class PackageFile:
                 self.yanked.add(record.get("vers"))
             elif kind == "unyank":
                 self.yanked.discard(record.get("vers"))
+            elif kind == "moved":
+                old, new = record.get("from"), record.get("to")
+                if type(old) is not str or address_problem(old):
+                    raise Refusal("index-invalid", "%s of the index has a `moved` whose "
+                                  "`from` is not a valid package address" % where)
+                if type(new) is not str or address_problem(new):
+                    raise Refusal("index-invalid", "%s of the index has a `moved` whose "
+                                  "`to` is not a valid package address" % where)
+                if self.address is None:
+                    raise Refusal("index-invalid", "%s of the index has a `moved` before "
+                                  "any version set `from` for %s" % (where, name))
+                if self.address != old:
+                    raise Refusal("index-invalid", "%s of the index has a `moved` that "
+                                  "leaves %s, but %s is the address of %s until then "
+                                  "(`moved` says the address in use continues)"
+                                  % (where, q(old), q(self.address), name))
+                if new == old:
+                    raise Refusal("index-invalid", "%s of the index has a `moved` whose "
+                                  "`to` is %s, and the name does not move to its own "
+                                  "address" % (where, q(new)))
+                self.moved_from.add(old)
+                # The records before it stay as they are; later versions carry `to`.
+                self.address = new
 
     def owner_ids(self):
         return {it.get("id") for it in self.owners if type(it) is dict}
