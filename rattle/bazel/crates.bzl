@@ -257,6 +257,7 @@ def _package_impl(rctx):
     crates, library = manifest["crates"], _library(rctx)
     if type(crates) != "dict" or not crates:
         fail("`crates` of %s has to be an object with at least one crate" % file)
+    crate_prefix = manifest["name"].replace("-", "_")
     for name, crate in crates.items():
         what = "the crate `%s` of %s" % (name, file)
         if name[:1] not in _LETTERS.elems() or not _consists_of(name, _LETTERS + _DIGITS + "_"):
@@ -265,6 +266,9 @@ def _package_impl(rctx):
             fail("%s has the name of a device of Windows" % what)
         if name in _STD_CRATES:
             fail("%s has the name of a crate in Rattle's standard library" % what)
+        front, separator, tail = name.partition("___")
+        if separator and (front != crate_prefix or not tail or tail.startswith("_") or tail.endswith("_") or "__" in tail):
+            fail("%s has to start with `%s` before `___`, followed by a crate name" % (what, crate_prefix))
         _check_keys(what, crate, ["path"], _SETTINGS.keys())
 
         for path, source in _sources(_crate_folder(what, package, crate["path"])).items():
