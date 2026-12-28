@@ -1,0 +1,20 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/// Adds up the readings that come before the zero that ends a record.
+///
+/// The contract in words: the readings are added in order up to the first zero, and that zero is not added. A record
+/// with no zero is added whole, and one that starts with zero adds nothing. `specs.antt` stops at the same place.
+#[total]
+pub fn until_zero(readings: &[u32]) -> u32
+    ensures { result ≡ specs.sum_before_zero readings.now }
+{
+    let mut total = 0;
+    for &reading in readings {
+        if reading == 0 {
+            return total;
+        }
+        total += reading;
+    }
+    total
+}

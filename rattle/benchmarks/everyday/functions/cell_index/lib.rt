@@ -1,0 +1,19 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/// Finds where a cell of a grid sits in the flat list that holds the grid, as a picture keeps its pixels.
+///
+/// The contract in words: rows and columns are numbered from zero, and a row holds `width` cells. The cell at a row
+/// and a column comes after all the cells of the rows above it and after the cells to its left. A column at or past
+/// the width is in no row, which gives `None`.
+#[total]
+pub fn cell_index(row: u32, column: u32, width: u32) -> Option<u32>
+    ensures invalid { result ≡ None ↔ width ≤ column }
+    ensures placed { column < width → result ≡ Some (row * width + column) }
+{
+    if column >= width {
+        None
+    } else {
+        Some(row * width + column)
+    }
+}

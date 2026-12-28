@@ -1,6 +1,33 @@
 # Everyday functions
 
-How much everyday code does Rattle prove when nobody writes a proof? Here are 30 of the 100 functions planned in [#458](https://github.com/rattle-foundation/rattle/issues/458). Run `python3 rattle/benchmarks/everyday/run.py --compiler ~/rattle-x86_64-linux --goals` to measure all the pairs on one compiler.
+How much everyday code does Rattle prove when nobody writes a proof? Here are 50 of the 100 functions planned in [#458](https://github.com/rattle-foundation/rattle/issues/458). Run `python3 rattle/benchmarks/everyday/run.py --compiler ~/rattle-x86_64-linux --goals` to measure all the pairs on one compiler.
+
+## Fourth batch: 20 functions, not yet measured on Linux
+
+These have not been run with `run.py`, so they have no published numbers yet. Each example gives the two results in `examples.json` when built with preview 4. A first try of the theorem step alone, on Windows with a proof kit remade there ([#791](https://github.com/rattle-foundation/rattle/issues/791)), proved the right version of 4 of the 20 with the default tactic, left 16 with open goals, and proved none of the wrong versions. The package verdict was not reached, so these are not results to quote.
+
+| Function | What it is for | Theorem step on Windows |
+|---|---|---|
+| [`add_to_all`](functions/add_to_all/lib.rt) | Raises every price in a list by the same amount, as a shop does at the start of a year | open |
+| [`cell_index`](functions/cell_index/lib.rt) | Finds where a cell of a grid sits in the flat list that holds the grid, as a picture keeps its pixels | open |
+| [`character_count`](functions/character_count/lib.rt) | Counts the characters of a text, for the "120 left" line under a text field | open |
+| [`column_sum`](functions/column_sum/lib.rt) | Totals one column of a grid that is held as one flat list of cells, row after row | open |
+| [`count_ones`](functions/count_ones/lib.rt) | Counts the flags that are on in a byte of settings, for a line such as "3 of 8 on" | open |
+| [`first_line_len`](functions/first_line_len/lib.rt) | Measures the first line of a text, for a table that shows only that line | open |
+| [`fiscal_quarter`](functions/fiscal_quarter/lib.rt) | Says which quarter of its fiscal year a month falls in, for a report whose year starts in a chosen month | proved |
+| [`flag_on`](functions/flag_on/lib.rt) | Reads one flag of a byte of settings, such as a display option that a user turned on | open |
+| [`indent`](functions/indent/lib.rt) | Measures how far a line is indented, for a formatter that has to put the line back | open |
+| [`is_power_of_two`](functions/is_power_of_two/lib.rt) | Says whether a number of items is a power of two, for the sizes of buffers and of hash tables | open |
+| [`join_bytes`](functions/join_bytes/lib.rt) | Puts two bytes together into the 16-bit number that they spell, the high byte first | proved |
+| [`key_length`](functions/key_length/lib.rt) | Measures the key of a `key=value` line, as a form reads one | open |
+| [`matrix_times`](functions/matrix_times/lib.rt) | A 2 by 2 matrix of whole numbers, as a screen keeps the turn that it shows | open |
+| [`percent_of`](functions/percent_of/lib.rt) | Says what percentage one number is of another, for a progress bar | open |
+| [`scale`](functions/scale/lib.rt) | Multiplies every price in a list by the same number, as when a shop changes its prices by a factor | open |
+| [`split_bill`](functions/split_bill/lib.rt) | Splits a bill between the people at a table, for the line under the total | proved |
+| [`streak`](functions/streak/lib.rt) | Counts the readings at the start of a series that are there, up to the first gap | open |
+| [`timer_press`](functions/timer_press/lib.rt) | What a stopwatch is doing | proved |
+| [`until_zero`](functions/until_zero/lib.rt) | Adds up the readings that come before the zero that ends a record | open |
+| [`wrap_add`](functions/wrap_add/lib.rt) | Adds a number to a clock value and turns over at the limit, as a time of day does at midnight | open |
 
 ## Third batch: 10 functions on preview 4
 

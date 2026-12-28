@@ -1,0 +1,25 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/// Totals one column of a grid that is held as one flat list of cells, row after row.
+///
+/// The contract in words: a row holds `width` cells, and cell number `index` belongs to the column `index % width`.
+/// A width of zero, or a column at or past the width, is in no grid and gives `None`. Otherwise the answer is the sum
+/// of the cells of that column, in the order that they stand, and the part of a last row that the list holds counts.
+/// `specs.antt` walks the list once.
+#[total]
+pub fn column_sum(grid: &[u32], width: u32, column: u32) -> Option<u32>
+    ensures invalid { result ≡ None ↔ ((width ≡ 0) ⊎ (width ≤ column)) }
+    ensures total { column < width → result ≡ Some (specs.sum_of_column width column 0 grid.now) }
+{
+    if width == 0 || column >= width {
+        return None;
+    }
+    let mut sum = 0;
+    for index in 0..grid.len() {
+        if index % (width as usize) == (column as usize) {
+            sum += grid[index];
+        }
+    }
+    Some(sum)
+}

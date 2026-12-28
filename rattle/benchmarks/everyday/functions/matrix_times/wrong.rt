@@ -1,0 +1,20 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/// A 2 by 2 matrix of whole numbers, as a screen keeps the turn that it shows.
+#[derive(Clone, Copy, Debug)]
+pub struct Matrix {
+    pub a: i32,
+    pub b: i32,
+    pub c: i32,
+    pub d: i32,
+}
+
+/// Wrong on purpose: it reads the second row down the columns instead of across them.
+#[total]
+pub fn matrix_times(matrix: &Matrix, x: i32, y: i32) -> (i32, i32)
+    ensures first { result.0 ≡ (matrix.now.a *ℤ x) +ℤ (matrix.now.b *ℤ y) }
+    ensures second { result.1 ≡ (matrix.now.c *ℤ x) +ℤ (matrix.now.d *ℤ y) }
+{
+    (matrix.a * x + matrix.b * y, matrix.c * y + matrix.d * x)
+}

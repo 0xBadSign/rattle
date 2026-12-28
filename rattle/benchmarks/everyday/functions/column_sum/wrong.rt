@@ -1,0 +1,20 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/// Wrong on purpose: it totals the first column of the grid whatever column it was given.
+#[total]
+pub fn column_sum(grid: &[u32], width: u32, column: u32) -> Option<u32>
+    ensures invalid { result ≡ None ↔ ((width ≡ 0) ⊎ (width ≤ column)) }
+    ensures total { column < width → result ≡ Some (specs.sum_of_column width column 0 grid.now) }
+{
+    if width == 0 || column >= width {
+        return None;
+    }
+    let mut sum = 0;
+    for index in 0..grid.len() {
+        if index % (width as usize) == 0 {
+            sum += grid[index];
+        }
+    }
+    Some(sum)
+}

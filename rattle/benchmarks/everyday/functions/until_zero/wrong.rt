@@ -1,0 +1,16 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/// Wrong on purpose: it skips the zeros and goes on adding, as if a gap were only nothing.
+#[total]
+pub fn until_zero(readings: &[u32]) -> u32
+    ensures { result ≡ specs.sum_before_zero readings.now }
+{
+    let mut total = 0;
+    for &reading in readings {
+        if reading != 0 {
+            total += reading;
+        }
+    }
+    total
+}
