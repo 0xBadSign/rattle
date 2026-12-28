@@ -2762,6 +2762,8 @@ class Rfc723FromAndRequires(unittest.TestCase):
 
     def test_build_cli_from_option(self):
         """`crate_index.py build --from ADDRESS` writes a valid record carrying `from`."""
+        import subprocess
+        import sys
         with tempfile.TemporaryDirectory() as tmp:
             manifest = Path(tmp) / "Rattle.json"
             manifest.write_text(json.dumps({
