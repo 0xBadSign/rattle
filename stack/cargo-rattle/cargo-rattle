@@ -888,14 +888,14 @@ def _index_of(args):
 
 
 def _try_read_json(path):
-    """Bounded, non-exiting JSON object read for optional warning metadata (never calls `die`)."""
+    """Bounded, non-exiting JSON object read for optional warning metadata (routes through
+    `manifest_bytes` + `_manifest_json` so network paths and oversized files are refused without
+    calling `die`)."""
     try:
-        raw = read_regular(Path(path), MOST_MANIFEST)
-        if raw is None:
-            return None
-        data = json.loads(raw.decode("utf-8"))
+        raw = manifest_bytes(Path(path))
+        data = _manifest_json(raw.decode("utf-8"))
         return data if type(data) is dict else None
-    except (OSError, UnicodeDecodeError, ValueError, TypeError):
+    except (OSError, UnicodeDecodeError, ValueError, TypeError, SystemExit):
         return None
 
 
