@@ -7,10 +7,10 @@ random bytes from the operating system and constant-time compare for Rattle.
 
 This is plain Rust, **tested**, and only these parts are **proved**: the Montgomery arithmetic under P-256 (see [The Montgomery arithmetic of P-256 is proved](#the-montgomery-arithmetic-of-p-256-is-proved)), SHA-256, SHA-384, SHA-512, then
 HMAC-SHA-256 on top of SHA-256, HKDF-SHA-256 and PBKDF2-HMAC-SHA-256 on top of that HMAC, the ChaCha20 cipher, Poly1305, the
-ChaCha20-Poly1305 AEAD with the constant-time compare that join the last two, and AES-128-GCM and AES-256-GCM (see [SHA-256 is proved](#sha-256-is-proved),
+ChaCha20-Poly1305 AEAD with the constant-time compare that join the last two, AES-128-GCM and AES-256-GCM, and X25519 (see [SHA-256 is proved](#sha-256-is-proved),
 [SHA-512 and SHA-384 are proved](#sha-512-and-sha-384-are-proved), [HMAC-SHA-256 is proved](#hmac-sha-256-is-proved),
 [HKDF-SHA-256 is proved](#hkdf-sha-256-is-proved), [PBKDF2-HMAC-SHA-256 is proved](#pbkdf2-hmac-sha-256-is-proved),
-[ChaCha20 is proved](#chacha20-is-proved), [Poly1305 is proved](#poly1305-is-proved) and
+[ChaCha20 is proved](#chacha20-is-proved), [Poly1305 is proved](#poly1305-is-proved), [X25519 is proved](#x25519-is-proved) and
 [ChaCha20-Poly1305 is proved](#chacha20-poly1305-is-proved), whose last points are about AES-GCM), and, in `stack/tls`, the key
 schedule of TLS 1.3 and the sealing and opening of a record with ChaCha20-Poly1305 (see
 [The TLS 1.3 key schedule is proved](#the-tls-13-key-schedule-is-proved)). Each section says what the contracts promise, and
@@ -420,6 +420,47 @@ time, and trusts both compilers):
   calls it where 2.8 says is the proof of the AEAD.
 - **One key, one message** is the caller's rule; nothing here can check it. The one-time key is not wiped.
 
+## X25519 is proved
+
+Rattle proves that `x25519(k, u)` is the function X25519 of RFC 7748, section 5, for every scalar and every
+u-coordinate of 32 bytes. It is a crate of its own, `x25519/`, which uses only Rattle's `std`:
+
+- `x25519/specs/Lib.antt`: section 5 in AnTT, over natural numbers with no bound, with the names of the RFC's
+  pseudo-code: the clamped scalar, the top bit of `u` dropped, the field operations mod p = 2^255 - 19, the swap,
+  the 255 turns of the ladder, x_2 * z_2^(p-2) and the encoding. It is meant to be read beside the RFC.
+  `x25519/specs/Vectors.antt` computes the test vectors of section 5.2 (the two single cases and one iteration) and
+  of section 6.1 from it, or the specification does not check.
+- `x25519/src/x25519.rt`: the code of `src/x25519.rs` (its constants, the field functions, the ladder and
+  `x25519`), with contracts. `src/x25519.rs` has the same text without the contracts between its marks
+  `BEGIN x25519/src/x25519.rt` and `END x25519/src/x25519.rt`, and its test `x25519::proved` fails if the two
+  differ by anything but the contracts and the header. Change both together.
+- `x25519/proofs/`: the proofs of the contracts.
+
+| Function (all private) | What Rattle proves |
+|---|---|
+| `from_bytes(b)` | The value of the limbs is the bytes, read little-endian, mod 2^255 |
+| `add`, `sub`, `mul`, `square`, `mul_small` | The result is the sum, difference, product, square or small multiple mod p, and its limbs are small enough for the next operation |
+| `invert(z)` | The result is z^(p-2) mod p |
+| `freeze`, `to_bytes` | The one number below p with the same value mod p, and its 32 bytes, little-endian |
+| `cswap(bit, a, b)` | `(a, b)` for bit 0 and `(b, a)` for bit 1 |
+| `ladder_step` | The new x_2, z_2, x_3, z_3 are those of the RFC's loop body |
+| `x25519(k, u)` | `result ≡ specs.x25519 k u` |
+
+All of them are `#[total]`: they end and never panic, and no sum or product overflows.
+
+Check the proof with:
+
+    cd stack/crypto && bazel build //:x25519
+
+What the proof does not say, beyond what the SHA-256 proof leaves out:
+
+- **Nothing about the curve.** RFC 7748 defines X25519 by the ladder, and the specification follows it. That the
+  ladder computes a scalar multiple of a point on Curve25519, and so that both sides of a key exchange get the
+  same secret, is not proved.
+- **Nothing about time.** The source has no branch and no index that depends on a secret; no proof says so, and
+  none says what the compiler makes of it.
+- **`public_key`, `shared_secret` and the zero check** are outside the marks: tested, not proved.
+
 ## ChaCha20-Poly1305 is proved
 
 Rattle proves that `seal`, `open` and their `_in_place` variants compute the AEAD of RFC 8439, section 2.8, over
@@ -481,7 +522,7 @@ What the proof does not say, beyond what the SHA-256, ChaCha20 and Poly1305 proo
   - **`Gcm` has to stay private.** `BlockCipher` is `pub` so that the `aes` crate can implement it. The theorems of `Gcm` hold for any type that keeps the contract of the trait, and nothing stops another crate from writing a type that does not; that cannot reach `Gcm` only because `Gcm` and its methods are `pub(crate)` in `gcm.rs` (they are `pub` in the Rattle text, for the crate `aesgcm`, and the test that compares the two texts reads `pub(crate)` as `pub`) and `Aes128Gcm` and `Aes256Gcm` hold it in a private field.
 
   It is also slow, about a tenth of ChaCha20-Poly1305 ([Speed](#speed-1) has the numbers). That is the price of constant time without the processor's own AES instructions.
-- **What has no crate with a `BUILD.bazel` of its own** (X25519, RSA, the curves, SHA-1) is not proved. The TLS 1.3 key schedule and record layer are, in the next section.
+- **What has no crate with a `BUILD.bazel` of its own** (RSA, the curves, SHA-1) is not proved. The TLS 1.3 key schedule and record layer are, in the next section.
 
 ## The TLS 1.3 key schedule is proved
 
@@ -881,8 +922,8 @@ with AES-128, 45.2 against 55.4 with AES-256), and the circuit of 115 gates made
 ## X25519 (RFC 7748)
 
 Step 4 of [the HTTPS plan](../../rfcs/0000-https.md): the key exchange that TLS
-1.3 will use. Plain Rust, `std` only, no `unsafe`. Tested and not proved, and no
-outside review. Each side makes a fresh secret of 32 random bytes (the caller
+1.3 will use. Plain Rust, `std` only, no `unsafe`. `x25519(k, u)` is
+[proved](#x25519-is-proved), the rest is tested; no outside review. Each side makes a fresh secret of 32 random bytes (the caller
 supplies them; the plan's `random` module is step 2), sends `public_key(secret)`,
 and gets the same 32 bytes from `shared_secret` with the other's public key.
 
@@ -915,7 +956,9 @@ bounds of the module doc checked on every output; the final reduction on all
 32,768 combinations of edge limbs; `u` from p up to 2^255 - 1; all seven
 encodings of the small-order points, with the top bit of `u` clear and set,
 refused; two shared secrets with a zero first or last byte, which must not be
-refused; the clamp and the top bit of `u`, bit by bit. The 1,000,000-iteration
+refused; the clamp and the top bit of `u`, bit by bit; and `x25519` against the
+code as it was before it was proved (`src/x25519_old.rs`), on values around p and
+2^255, the points of small order and 100,000 random inputs. The 1,000,000-iteration
 case of the RFC is an ignored test (`--ignored rfc7748_one_million`, 36 seconds
 built with `-O`); it passed. Every planted bug for it is in `stack/controls.py`.
 
