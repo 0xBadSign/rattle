@@ -45,6 +45,17 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "40 hex"):
             check.validate(bad)
 
+    def test_a_commit_with_a_sha256_name(self):
+        for length, valid in ((39, False), (40, True), (41, False), (63, False), (64, True), (65, False)):
+            project = dict(GOOD["projects"][0], commit="a" * length)
+            with self.subTest(length=length):
+                if valid:
+                    self.assertEqual(check.validate({"projects": [project]}), [project])
+                    self.assertEqual("--object-format=sha256" in check.git_init(project["commit"]), length == 64)
+                else:
+                    with self.assertRaisesRegex(ValueError, "40 hex"):
+                        check.validate({"projects": [project]})
+
     def test_a_label_with_a_space_is_refused(self):
         bad = json.loads(json.dumps(GOOD))
         bad["projects"][0]["targets"] = [["//:bob --config=evil"]]
