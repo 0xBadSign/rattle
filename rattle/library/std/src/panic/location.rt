@@ -28,7 +28,8 @@ struct Place {
 
 /// No static has a call's line and column, so the first run of a call adds its place here. The program has no more of
 /// them than it has calls that ask. They aren't in the program's own allocator, since that may ask too.
-static PLACES: [OnceLock<Box<Place, Heap>>; 64] = [const { OnceLock::new() }; 64];
+const EMPTY: OnceLock<Box<Place, Heap>> = OnceLock::new();
+static PLACES: [OnceLock<Box<Place, Heap>>; 64] = [EMPTY; 64];
 
 impl<'a> Location<'a> {
     /// The same call always gives the same reference. A call's first run takes a lock, and memory from `Heap`. So a
