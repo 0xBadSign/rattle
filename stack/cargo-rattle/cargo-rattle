@@ -12793,7 +12793,7 @@ class Prove:
         if lint_flags:
             text = self._parse_contract_warnings(text, count=(status == 0))
         if status != 0:
-            text = _once_each(out_text), _once_each(err_text)
+            text = _once_each(text[0]), _once_each(text[1])
             self.print_text(text)
             if status == _STEP_LIMIT:
                 raise Refused("the %s met one of the compiler's limits (see what it says above, which names "
@@ -12822,9 +12822,8 @@ class Prove:
         Returns (out_text, err_text) with the note stripped from err_text."""
         out_text, err_text = text
         if _CONTRACT_LINT_NOTE.search(err_text):
-            err_text = "\n".join(ln for ln in err_text.splitlines() if not _CONTRACT_LINT_NOTE.match(ln))
-            if err_text and not err_text.endswith("\n"):
-                err_text += "\n"
+            # Keep the blank line after the last error so _once_each sees two equal blocks.
+            err_text = "".join(ln for ln in err_text.splitlines(keepends=True) if not _CONTRACT_LINT_NOTE.match(ln))
         if count:
             # Count warning headers emitted by `rattle theorem --lint-contracts`
             # (e.g. `warning[always_true]: ...`), excluding the trailing summary line.
