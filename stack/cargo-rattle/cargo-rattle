@@ -8780,6 +8780,15 @@ def run_build(args, mode):
                     made = job.build_program(crate)
                     ok = ok and made is not None
                     programs.append(made)
+                elif programs and job.compiler.system == "macOS" and not getattr(args, "shared", False):
+                    # The Mac compiler makes no file of a library. Beside a program, check those that it did not use.
+                    used = crate_order(job.project, [n for n in wanted if job.project.crates[n].kind == "bin"])
+                    rest = [n for n in wanted if n not in used]
+                    ok = not rest or job.steps(crate_order(job.project, rest), "bodies")
+                    if ok and not job.quiet:
+                        print("note: a library gets no file of its own on a Mac: its code is in the programs that use it",
+                              file=sys.stderr)
+                    break
                 else:
                     order = crate_order(job.project, [name])
                     ok = job.steps(order, "object") and ok
