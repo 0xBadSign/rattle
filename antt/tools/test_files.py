@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+TRUE = shutil.which("true", path=os.defpath) or "/bin/true"
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 import antt_files  # noqa: E402
@@ -203,7 +205,7 @@ class Files(unittest.TestCase):
 
     def test_match_faults_removes_no_tree_under_the_work_folder(self):
         self.put("w/texts/tree/keep")
-        said = self.run_tool("match-faults/run.py", "--tree", self.at("w/texts/tree"), "--work", self.at("w"), "--antt", "/bin/true")
+        said = self.run_tool("match-faults/run.py", "--tree", self.at("w/texts/tree"), "--work", self.at("w"), "--antt", TRUE)
         self.assertIn("--tree lies inside", said.stdout)
         self.assertEqual(self.got("w/texts/tree/keep"), "mine\n")
 
@@ -230,7 +232,7 @@ class Files(unittest.TestCase):
         self.addCleanup(os.chmod, self.at("w/texts"), 0o700)
         if os.getuid() == 0:
             self.skipTest("root removes what nobody else can")
-        said = self.run_tool("statement-faults/run.py", "--tree", self.at("tree"), "--work", self.at("w"), "--antt", "/bin/true")
+        said = self.run_tool("statement-faults/run.py", "--tree", self.at("tree"), "--work", self.at("w"), "--antt", TRUE)
         self.assertNotEqual(said.returncode, 0, said.stdout)
         self.assertEqual(self.got("victim"), "mine\n")
 
@@ -241,7 +243,7 @@ class Files(unittest.TestCase):
         self.link("other/sub", "tree/link")
         # the system reads this as 'other'; dropping 'link/..' from the text would give 'tree'
         work = self.at("tree/link") + "/.."
-        self.run_tool("sketch-sweep/sweep.py", "--tree", self.at("tree"), "--work", work, "--base", "/bin/true", "--head", "/bin/true", "--only", "*", "--text", "t.antt")
+        self.run_tool("sketch-sweep/sweep.py", "--tree", self.at("tree"), "--work", work, "--base", TRUE, "--head", TRUE, "--only", "*", "--text", "t.antt")
         self.assertEqual(self.got("tree/sketches/keep"), "mine\n")
 
     def test_sketch_sweep_reads_texts_that_are_regular_files_only(self):
@@ -258,7 +260,7 @@ class Files(unittest.TestCase):
     def test_second_reading_writes_its_control_project_through_no_link(self):
         self.put("victim/Lib.antt")
         self.link("victim", "out/empty")
-        tool("second-reading/run.py").controls(pathlib.Path("/bin/true"), pathlib.Path(self.at("out")))
+        tool("second-reading/run.py").controls(pathlib.Path(TRUE), pathlib.Path(self.at("out")))
         self.assertEqual(self.got("victim/Lib.antt"), "mine\n")
         self.assertEqual(os.listdir(self.at("victim")), ["Lib.antt"])
 
@@ -293,7 +295,7 @@ class Files(unittest.TestCase):
             if os.getuid() == 0:
                 self.skipTest("root removes what nobody else can")
             self.put("tree/keep")
-            said = self.run_tool(tool_, "--tree", self.at("tree"), "--work", self.at(work), "--antt", "/bin/true", *words)
+            said = self.run_tool(tool_, "--tree", self.at("tree"), "--work", self.at(work), "--antt", TRUE, *words)
             self.assertNotEqual(said.returncode, 0, said.stdout)
             self.assertTrue(self.got(work + "/out/line.txt").startswith(tag + "COULD NOT RUN"), said.stdout + said.stderr)
 
