@@ -1,10 +1,10 @@
-error: `ArcDyn<dyn Takes + Drop>` has no method `boxed` in scope
+error[missing-method]: `ArcDyn<dyn Takes + Drop>` has no method `boxed` in scope
   --> other_pointers.rs:13:20
    |
 13 |     object.clone().boxed();
    |                    ^^^^^
 
-error: `ArcDyn<dyn Takes + Drop>` has no method `counted` in scope
+error[missing-method]: `ArcDyn<dyn Takes + Drop>` has no method `counted` in scope
   --> other_pointers.rs:14:12
    |
 14 |     object.counted();
