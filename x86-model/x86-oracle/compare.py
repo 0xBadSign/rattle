@@ -6,8 +6,9 @@
     compare.py [--count N] [--seed S] [--form NAME ...] [--chip CHIP] [--cc CC] [--oracle PATH] [--show K]
                [--list] [--unreached]
 
-For each form (a mnemonic with an operand shape, say `add_rr`) it makes N random cases from the seed,
-runs them on both, and compares the exception, the six status flags, the registers, 80 bytes of memory and RIP.
+For each form (a mnemonic with an operand shape, say `add_rr`) it makes N random cases from the seed, and half as many
+for one of 32- or 16-bit code (`add_rr_32`). It runs them on both, and compares the exception, the six status flags,
+the registers, 80 bytes of memory and RIP.
 A form with vectors (`sse_0f`) is all instructions of an opcode map, with fewer cases for each, and compares
 MXCSR and the vector registers too.
 It asks the model twice:
@@ -45,6 +46,28 @@ VECTOR_NAMES = {0: [], AVX: ["mxcsr", *(f"ymm{n}" for n in range(16))],
 AROUND, FAR_PAGE, HIGH_PAGE = (CODE - 0x10000, 0x20000), (0x90000000, 0x1000), (0x345678900000, 0x1000)
 PAD = 18
 rnd = random.Random()
+
+
+CODE_BASE, DATA_BASE = CODE - 0x8000, 0x20010000
+
+
+class Setting:
+    """What differs with the size of the code. RIP and the addresses in registers are offsets in the segments that cpu.c
+    makes for 32- and 16-bit code."""
+
+    def __init__(self, bits, code_base, data_base):
+        self.bits, self.code, self.window = bits, CODE - code_base, WINDOW - data_base
+        self.near = min(bits, 32)  # how wide a jump and an operand are without a prefix
+        self.sizes = tuple(size for size in SIZES if size <= max(bits, 32))
+        self.numbers = NUMBERS if bits == 64 else [n for n in NUMBERS if n < 8]
+        self.around, self.far_page = (AROUND[0] - code_base, AROUND[1]), (FAR_PAGE[0] - code_base, FAR_PAGE[1])
+        if bits < 64:  # what is before the segment is not in reach, and 0 stands for no jump
+            self.around = 1, AROUND[1] + self.around[0] - 1
+
+
+NOT_RUN = "no {}-bit code is compared, since this system does not run it"
+SETTINGS = {64: Setting(64, 0, 0), 32: Setting(32, CODE_BASE, DATA_BASE), 16: Setting(16, CODE_BASE, DATA_BASE)}
+now = SETTINGS[64]  # the one of the case that is being made
 row = None  # the Row that the instructions being made belong to, if they are more than one
 
 
@@ -95,7 +118,7 @@ def fill(regs, at, size, value):
 
 
 class Mem:
-    """An operand in the window, addressed in any way that 64-bit code has without RSP and without FS or GS.
+    """An operand in the window, addressed in any way that code of this size has without RSP and without FS or GS.
     Making it changes the registers of its address, so the other operands come first."""
 
     def __init__(self, regs, size, plain=False, whole=False, step=1):
@@ -108,26 +131,33 @@ class Mem:
         near = [at for at in places if at < 2 * EDGE]
         aligned = [at for at in places if (WINDOW + at) % length == 0]
         self.at = rnd.choice(rnd.choice([places, near, near, aligned]))
-        usable = [n for n in NUMBERS if n < 8 or not plain]
+        usable = [n for n in now.numbers if n < 8 or not plain]
         self.kind = rnd.choice(["base", "base", "both", "both", "both", "index", "rip", "constant"])
-        self.start = row.start() if row else CODE  # of the instruction
+        self.narrow = rnd.random() < .15  # the prefix 0x67: 32-bit addresses in 64- and 16-bit code, and 16-bit in 32-bit
+        self.bits = ({64: 32, 32: 16, 16: 32} if self.narrow else {64: 64, 32: 32, 16: 16})[now.bits]
+        self.start = row.start() if row else now.code  # of the instruction
         self.base = (row.base if row else rnd.choice(usable)) if self.kind in ("base", "both") else None
         self.index = (row.index if row else rnd.choice(usable)) if self.kind in ("index", "both") else None
         self.shift = rnd.randrange(4)
-        self.narrow = rnd.random() < .15  # the prefix 0x67: a 32-bit address
         self.wide = self.base is None or rnd.random() < .4  # a displacement of four bytes, not of one or none
+        if self.bits == 16:  # BX or BP, SI or DI, one of each, or neither, without a scale, and a displacement of two
+            self.shift = 0
+            self.wide = self.kind in ("rip", "constant") or rnd.random() < .4
+            if not row:
+                self.base = {"base": rnd.choice([3, 5]), "both": rnd.choice([3, 5])}.get(self.kind)
+                self.index = {"index": rnd.choice([6, 7]), "both": rnd.choice([6, 7])}.get(self.kind)
         self.disp = self.aim(regs)
 
     def aim(self, regs):
         """Makes the registers give the address. The displacement that this needs."""
-        address, scale = WINDOW + self.at, 1 << self.shift
+        address, scale = now.window + self.at, 1 << self.shift
         if self.base is None and self.index is None:
             return address  # for RIP, `modrm` takes off where the instruction ends
         if row:  # its registers stay as they are
             disp = address - sum(regs[n] * by for n, by in ((self.base, 1), (self.index, scale)) if n is not None)
             self.wide |= not -128 <= disp < 128
             return disp
-        bits, unit = (32, 1) if self.wide else (8, self.step)
+        bits, unit = (min(self.bits, 32), 1) if self.wide else (8, self.step)
         disp = rnd.choice([0, number(bits), rnd.getrandbits(bits)])
         disp = (disp - ((disp >> bits - 1) << bits)) * unit
         if self.kind == "both" and self.base != self.index:
@@ -142,11 +172,11 @@ class Mem:
             only = self.index if self.base is None else self.base
             regs[only] = (address - disp) // times
             if self.kind == "index":  # the scale shifts the highest bits out
-                regs[only] += rnd.randrange(scale) << 64 - self.shift
+                regs[only] += rnd.randrange(scale) << self.bits - self.shift
         for n in {self.base, self.index} - {None}:
-            regs[n] %= 1 << 64
-            if self.narrow:  # the upper half does not count
-                regs[n] = regs[n] % (1 << 32) | rnd.getrandbits(32) << 32
+            regs[n] %= 1 << self.bits
+            if self.bits < max(now.bits, 32):  # the upper half does not count
+                regs[n] |= rnd.getrandbits(self.bits) << self.bits
         return disp
 
     def rex(self):
@@ -155,6 +185,13 @@ class Mem:
     def modrm(self, digit, length):
         """ModRM, SIB and the displacement. `length` is how long the rest of the instruction is."""
         reg = (digit & 7) << 3
+        if self.bits == 16:
+            rm = {(3, 6): 0, (3, 7): 1, (5, 6): 2, (5, 7): 3, (None, 6): 4, (None, 7): 5, (5, None): 6, (None, None): 6,
+                  (3, None): 7}[self.base, self.index]
+            mod = 0 if self.kind in ("rip", "constant") else 2 if self.wide else 1 if self.disp or rm == 6 else 0
+            return bytes([mod << 6 | reg | rm]) + (little(self.disp, 16) if self.wide else little(self.disp, 8) if mod else b"")
+        if self.kind == "rip" and now.bits < 64:  # there this is a constant too
+            return bytes([reg | 5]) + little(self.disp, 32)
         if self.kind == "rip":
             return bytes([reg | 5]) + little(self.disp - self.start - length - 5, 32)
         low = 5 if self.base is None else self.base & 7
@@ -178,10 +215,10 @@ class Mem:
         fill(regs, self.at, self.size, value)
 
     def __str__(self):
-        parts = [NAMES[self.base]] if self.base is not None else []
-        parts += [f"{NAMES[self.index]}*{1 << self.shift}"] if self.index is not None else []
+        parts = [str(Reg(self.base, self.bits))] if self.base is not None else []
+        parts += [f"{Reg(self.index, self.bits)}*{1 << self.shift}"] if self.index is not None else []
         parts += [f"{self.disp:#x}"] if self.disp or not parts else []
-        how = "rip-relative " * (self.kind == "rip") + "32-bit " * self.narrow
+        how = "rip-relative " * (self.kind == "rip" and now.bits == 64) + f"{self.bits}-bit " * self.narrow
         size = {8: "byte", 16: "word", 32: "dword", 64: "qword", 128: "xmmword", 256: "ymmword", 512: "zmmword"}[self.size]
         return f"{size} {how}[{' + '.join(parts)}]"
 
@@ -190,14 +227,15 @@ class Case:
     def __init__(self, form, code, text, regs, flags, land=0, starts=(0,), vectors=()):
         """`land` is where the instruction may jump to, or 0. `starts` is where in `code` each instruction starts.
         `vectors` is what `VECTOR_NAMES` says, for one of its numbers."""
-        self.starts, self.vectors = starts, list(vectors)
+        self.starts, self.vectors, self.bits = starts, list(vectors), now.bits
         self.estimate, self.given = None, ""  # the vector register for one, and what it had after the processor ran
         self.form, self.code, self.text, self.regs, self.flags, self.land = form, code, text, regs, flags, land
 
     def line(self):
         ends = [*self.starts[1:], len(self.code)]
         code = ".".join(self.code[a:b].hex() for a, b in zip(self.starts, ends, strict=True))
-        return f"{code} {self.land:x} {self.flags:x} " + " ".join(f"{r:x}" for r in self.regs + self.vectors) + self.given
+        size_of_code = "" if self.bits == 64 else f"{self.bits}:"
+        return f"{size_of_code}{code} {self.land:x} {self.flags:x} " + " ".join(f"{r:x}" for r in self.regs + self.vectors) + self.given
 
 
 def number(size):
@@ -219,6 +257,8 @@ def registers():
     if row:
         return row.regs
     regs = [number(64) for _ in range(16 + WORDS)]
+    if now.bits < 64:  # which has only 8 registers of 32 bits
+        regs[:16] = [number(32) for _ in range(8)] + [0] * 8
     regs[4] = 0
     return regs
 
@@ -229,10 +269,15 @@ def flags():
 
 def pick(size, count):
     """`count` register operands that one instruction can have: AH, CH, DH and BH exclude a REX prefix."""
-    usable = [n for n in NUMBERS if not row or n not in row.kept]
-    if size == 8 and rnd.random() < .3:
+    usable = [n for n in now.numbers if not row or n not in row.kept]
+    if size == 8 and (rnd.random() < .3 or now.bits < 64):
         return [Reg(rnd.choice([n for n in usable if n < 4]), 8, rnd.random() < .6) for _ in range(count)]
     return [Reg(rnd.choice(usable), size) for _ in range(count)]
+
+
+def sized(size):
+    """The prefix 0x66, if an operand of `size` bits needs it."""
+    return b"\x66" * (size in (16, 32) and size != now.near)
 
 
 def encode(size, opcode, rm, reg, imm=b"", lock=False):
@@ -242,8 +287,8 @@ def encode(size, opcode, rm, reg, imm=b"", lock=False):
     # SPL, BPL, SIL and DIL are those only with a REX prefix, which is otherwise there at random.
     low = [r for r in (rm, reg) if isinstance(r, Reg) and r.size == 8 and not r.high and 4 <= r.number < 8]
     high = [r for r in (rm, reg) if isinstance(r, Reg) and r.high]
-    want = rex or low or (not high and rnd.random() < .1)
-    start = (b"\xF0" * lock + b"\x67" * (isinstance(rm, Mem) and rm.narrow) + b"\x66" * (size == 16)
+    want = now.bits == 64 and (rex or low or (not high and rnd.random() < .1))
+    start = (b"\xF0" * lock + b"\x67" * (isinstance(rm, Mem) and rm.narrow) + sized(size)
              + (bytes([0x40 | rex]) if want else b"") + opcode)
     return start + rm.modrm(digit, len(start) + len(imm)) + imm
 
@@ -252,16 +297,27 @@ def little(value, size):
     return (value % (1 << size)).to_bytes(size // 8, "little")
 
 
+# By the name of a form, which ends with `_32` or `_16` for code of that size: how to make a case.
 FORMS, MAKERS = {}, {}
 
 
-def form(name, make):
+def form(name, make, settings=(64, 32, 16), known=STATUS):
+    """`known` are the status flags that may be set before."""
     MAKERS[name] = make
 
-    def case(size=None):
-        code, text, regs, *more = make(size or rnd.choice(SIZES))
-        return Case(name, code, text, regs, flags(), *more)
-    FORMS[name] = case
+    def in_setting(full_name, bits):
+        def case():
+            global now
+            now = SETTINGS[bits]
+            try:
+                code, text, regs, *more = make(rnd.choice(now.sizes))
+                return Case(full_name, code, text, regs, flags() & known, *more)
+            finally:
+                now = SETTINGS[64]
+        return case
+    for bits in settings:
+        full_name = name if bits == 64 else f"{name}_{bits}"
+        FORMS[full_name] = in_setting(full_name, bits)
 
 
 def in_register(regs, size):
@@ -336,7 +392,7 @@ def with_constant(mnemonic, group, digit, accumulator, locks):
             opcode, value, imm = constant(size, group, shape)
             if shape == "accumulator":
                 a = Reg(0, size)
-                code = b"\x66" * (size == 16) + b"\x48" * (size == 64) + bytes([accumulator + (size > 8)]) + imm
+                code = sized(size) + b"\x48" * (size == 64) + bytes([accumulator + (size > 8)]) + imm
             else:
                 a = place(regs, size)
                 code = encode(size, opcode, a, digit, imm, lock)
@@ -468,20 +524,23 @@ form("imul_rri", imul_with_constant(in_register))
 form("imul_rmi", imul_with_constant(in_memory))
 
 
-ALONE = list(FORMS)  # what goes on with the next instruction
+ALONE = list(MAKERS)  # what goes on with the next instruction
 
 
 def landing(length, bits):
     """An address to jump to with an offset of `bits` bits from the end of an instruction of `length` bytes, or with 64
-    any. It is the next instruction, or far enough from this one for the code that cpu.c puts at both."""
-    next_one = CODE + length
+    any. It is the next instruction, or far enough from this one for the code that cpu.c puts at both. With 16 RIP is cut
+    to that, which only 32- and 16-bit code can do."""
+    next_one = now.code + length
     if bits == 8:
         return next_one + rnd.choice([0, 127, -128, rnd.randint(PAD, 127), rnd.randint(-128, -length - PAD)])
-    start, size = rnd.choice([AROUND, AROUND, FAR_PAGE] + [HIGH_PAGE] * (bits == 64))
+    start, size = rnd.choice([now.around, now.around, now.far_page] + [HIGH_PAGE] * (bits == 64))
+    if bits == 16:
+        start, size = now.around[0], 0x10000 - now.around[0]
     while True:
         at = rnd.choice([next_one, next_one + 127, next_one + 128, next_one - 128, next_one - 129,
                          start, start + size - PAD, start + rnd.randrange(size - PAD + 1)])
-        if at == next_one or not CODE - PAD < at < next_one + PAD:
+        if at == next_one or not now.code - PAD < at < next_one + PAD:
             return at
 
 
@@ -489,10 +548,13 @@ CONDITIONS = "o no b ae e ne be a s ns p np l ge le g".split()
 
 
 def relative(prefix, opcode, bits):
-    """A jump by an offset: its bytes and where it lands."""
+    """A jump by an offset of one byte, or if `bits` is not 8 of as many as an operand has: its bytes and where it lands."""
+    if now.bits < 64:
+        size = rnd.choice([16, 32])
+        prefix, bits = sized(size) + prefix, 8 if bits == 8 else size
     length = len(prefix + opcode) + bits // 8
     land = landing(length, bits)
-    return prefix + opcode + little(land - CODE - length, bits), land
+    return prefix + opcode + little(land - now.code - length, bits), land
 
 
 def conditional_jump(bits):
@@ -504,22 +566,27 @@ def conditional_jump(bits):
 
 
 def counting_jump(mnemonic, opcode):
-    """LOOP and JRCXZ, on RCX or with the prefix 0x67 on ECX. F2 and F3 mean nothing on Intel; AMD's LOOPE and LOOPNE
-    obey them."""
+    """LOOP and JRCXZ, on RCX or with the prefix 0x67 on ECX. In 32-bit code that is ECX or CX, and in 16-bit code CX or
+    ECX. F2 and F3 mean nothing on Intel; AMD's LOOPE and LOOPNE obey them."""
     def make(size):
         regs = registers()
         narrow = rnd.random() < .5
-        regs[1] = rnd.choice([0, 1, 2, number(64), rnd.getrandbits(32) << 32 | rnd.randrange(3)])
+        counter = Reg(1, (now.bits, {64: 32, 32: 16, 16: 32}[now.bits])[narrow])
+        half = max(now.bits, 32) // 2
+        regs[1] = rnd.choice([0, 1, 2, number(2 * half), rnd.getrandbits(half) << half | rnd.randrange(3)])
         rep = rnd.choice([b"", b"", b"\xF2", b"\xF3"])
         code, land = relative(b"\x67" * narrow + rep, bytes([opcode]), 8)
         name = {b"": "", b"\xF2": "repne ", b"\xF3": "rep "}[rep] + mnemonic
-        return code, f"{name} {land:#x}, {'ecx' if narrow else 'rcx'}", regs, land
+        return code, f"{name} {land:#x}, {counter}", regs, land
     return make
 
 
 def with_stack(regs, below, above):
-    """Points RSP into the window, with that many bytes of it below and above."""
-    regs[4] = WINDOW + rnd.randint(below, 8 * WORDS - above)
+    """Points RSP into the window, with that many bytes of it below and above. Where the byte is that it points to. 16-bit
+    code has its stack at SP, and the upper half of ESP does not count."""
+    at = rnd.randint(below, 8 * WORDS - above)
+    regs[4] = now.window + at + ((rnd.getrandbits(16) << 16) if now.bits == 16 else 0)
+    return at
 
 
 def direct_jump(mnemonic, opcode, bits):
@@ -537,9 +604,10 @@ def indirect_jump(mnemonic, digit, place):
         regs = registers()
         if mnemonic == "call":
             with_stack(regs, 8, 0)
-        a = place(regs, 64)
-        code = encode(rnd.choice([32, 64]), b"\xFF", a, digit)  # REX.W changes nothing
-        land = landing(len(code), 64)
+        size = 64 if now.bits == 64 else rnd.choice([16, 32])
+        a = place(regs, size)
+        code = encode(rnd.choice([32, 64]) if size == 64 else size, b"\xFF", a, digit)  # REX.W changes nothing
+        land = landing(len(code), size)
         a.put(regs, land)
         return code, f"{mnemonic} {a}", regs, land
     return make
@@ -548,11 +616,12 @@ def indirect_jump(mnemonic, digit, place):
 def ret(with_count):
     def make(size):
         regs = registers()
-        with_stack(regs, 0, 8)
+        at = with_stack(regs, 0, 8)
+        size = 64 if now.bits == 64 else rnd.choice([16, 32])
         count = number(16) if with_count else 0
-        code = b"\xC2" + little(count, 16) if with_count else b"\xC3"
-        land = landing(len(code), 64)
-        fill(regs, regs[4] - WINDOW, 64, land)
+        code = sized(size) + (b"\xC2" + little(count, 16) if with_count else b"\xC3")
+        land = landing(len(code), size)
+        fill(regs, at, size, land)
         return code, f"ret {count:#x}" if with_count else "ret", regs, land
     return make
 
@@ -579,13 +648,14 @@ class Row:
     def __init__(self, kept=()):
         """`kept`: more registers that only `add` may name."""
         self.code, self.texts, self.starts, self.regs = b"", [], [], registers()
-        self.base, self.index = rnd.sample([5, 6, 7], 2)  # these need no REX prefix, and no instruction implies them
-        self.regs[self.base] = WINDOW + rnd.randint(-200, 200)
+        # These need no REX prefix, and no instruction implies them. 16-bit addresses have only some pairs.
+        self.base, self.index = rnd.sample([5, 6, 7], 2) if now.bits == 64 else (5, rnd.choice([6, 7]))
+        self.regs[self.base] = now.window + rnd.randint(-200, 200)
         self.regs[self.index] = rnd.randrange(32)
         self.kept = {self.base, self.index, *kept}
 
     def start(self):
-        return CODE + len(self.code)
+        return now.code + len(self.code)
 
     def add(self, code, text):
         """Adds one instruction."""
@@ -608,7 +678,7 @@ class Row:
 
     def straight(self, count, forms):
         for _ in range(count):
-            code, text, _ = MAKERS[rnd.choice(forms)](rnd.choice(SIZES))
+            code, text, _ = MAKERS[rnd.choice(forms)](rnd.choice(now.sizes))
             self.add(code, text)
 
     def jump(self, opcode, mnemonic, bits):
@@ -655,8 +725,9 @@ def with_loop(r):
     top = r.start()
     r.some(rnd.randint(1, 3), [n for n in PLAIN if not n.endswith("cl")])
     *counts, (code, text) = rnd.choice([[(b"\xE0", "loopne")], [(b"\xE1", "loope")], [(b"\xE2", "loop")], [(b"\xE2", "loop")],
-                                        [(b"\x48\xFF\xC9", "dec rcx"), (b"\x75", "jne")],
-                                        [(b"\xFF\xC9", "dec ecx"), (b"\x75", "jne")]])
+                                        [(b"\x48\xFF\xC9", "dec rcx") if now.bits == 64 else (b"\x49", f"dec {Reg(1, now.near)}"),
+                                         (b"\x75", "jne")],
+                                        [(b"\xFF\xC9", f"dec {Reg(1, now.near)}"), (b"\x75", "jne")]])
     for one in counts:
         r.add(*one)
     r.add(code + little(top - r.start() - len(code) - 1, 8), f"{text} {top:#x}")
@@ -666,7 +737,7 @@ def with_call(r):
     """A call of code further on, which returns. That code only uses registers, or it could change its return address."""
     with_stack(r.regs, 8, 0)
     r.some(rnd.randint(0, 2), PLAIN)
-    call = r.jump(b"\xE8", "call", 32)
+    call = r.jump(b"\xE8", "call", now.near)
     r.some(rnd.randint(0, 2), PLAIN)
     end = r.jump(b"\xEB", "jmp", 8)
     r.land(call)
@@ -675,6 +746,93 @@ def with_call(r):
     r.add(b"\xC2" + little(count, 16) if count else b"\xC3", f"ret {count:#x}" if count else "ret")
     r.land(end)
 
+
+# What 64-bit code has not, where some of these opcodes mean something else.
+OLD = (32, 16)
+
+
+def one_byte(opcode, mnemonic, constants=None):
+    """An instruction on AL and AH, with a constant or without. The digits in AL and AH are often close to 9."""
+    def make(size):
+        regs = registers()
+        digits = [0, 5, 6, 8, 9, 10, 15]
+        regs[0] = rnd.choice([regs[0], regs[0] >> 16 << 16 | sum(rnd.choice(digits) << 4 * n for n in range(4))])
+        imm = bytes([rnd.choice([*constants, rnd.getrandbits(8)])]) if constants else b""
+        return bytes([opcode]) + imm, mnemonic + (f" {imm[0]:#x}" if imm else ""), regs
+    return make
+
+
+def in_opcode(mnemonic, first):
+    """INC or DEC with the register in the opcode."""
+    def make(size):
+        size = max(size, 16)
+        regs = registers()
+        a = in_register(regs, size)
+        return sized(size) + bytes([first + a.number]), f"{mnemonic} {a}", regs
+    return make
+
+
+def second_group(mnemonic, digit, place):
+    """The opcode 0x82, which does the same as 0x80."""
+    def make(size):
+        regs, value = registers(), number(8)
+        a = place(regs, 8)
+        a.put(regs, partner(8, value))
+        return encode(8, b"\x82", a, digit, bytes([value])), f"{mnemonic} {a}, {value:#x}", regs
+    return make
+
+
+def push_segment(size):
+    regs, size = registers(), max(size, 16)
+    with_stack(regs, 8, 0)
+    opcode, name = rnd.choice([(0x06, "es"), (0x0E, "cs"), (0x16, "ss"), (0x1E, "ds")])
+    return sized(size) + bytes([opcode]), f"push {name}, {size}-bit", regs
+
+
+def all_registers(mnemonic, opcode, below, above):
+    def make(size):
+        regs, size = registers(), max(size, 16)
+        with_stack(regs, below, above)
+        return sized(size) + bytes([opcode]), f"{mnemonic}, {size}-bit", regs
+    return make
+
+
+def bound(size):
+    """BOUND raises #BR if the register is not within the two limits in memory. It often is at one of them, or next to it."""
+    regs, size = registers(), max(size, 16)
+    a = in_register(regs, size)
+    m = Mem(regs, 2 * size)
+    x = a.get(regs)
+    low, high = (rnd.choice([number(size), x, x + side, x - side, (x + side * rnd.getrandbits(size // 2))]) for side in (-1, 1))
+    m.put(regs, high % (1 << size) << size | low % (1 << size))
+    return encode(size, b"\x62", m, a), f"bound {a}, {m}", regs
+
+
+def arpl(place):
+    def make(size):
+        regs, (a,) = registers(), pick(16, 1)
+        a.put(regs, number(16))
+        b = place(regs, 16)
+        return encode(rnd.choice([16, 32]), b"\x63", b, a), f"arpl {b}, {a}", regs
+    return make
+
+
+for opcode, mnemonic in [(0x27, "daa"), (0x2F, "das"), (0x37, "aaa"), (0x3F, "aas"), (0xD6, "salc"), (0x9E, "sahf"), (0x9F, "lahf")]:
+    form(mnemonic, one_byte(opcode, mnemonic), OLD)
+form("aam", one_byte(0xD4, "aam", [10, 10, 0, 16]), OLD)  # by 0 it raises #DE
+form("aad", one_byte(0xD5, "aad", [10, 10, 0, 16]), OLD)
+form("inc_short", in_opcode("inc", 0x40), OLD)
+form("dec_short", in_opcode("dec", 0x48), OLD)
+for digit, mnemonic in enumerate("add or adc sbb and sub xor cmp".split()):
+    form(mnemonic + "_ri82", second_group(mnemonic, digit, in_register), OLD)
+    form(mnemonic + "_mi82", second_group(mnemonic, digit, in_memory), OLD)
+form("push_seg", push_segment, OLD)
+form("pusha", all_registers("pusha", 0x60, 32, 0), OLD)
+form("popa", all_registers("popa", 0x61, 0, 32), OLD)
+form("bound", bound, OLD)
+form("arpl_rr", arpl(in_register), OLD)
+form("arpl_mr", arpl(in_memory), OLD)
+form("into", one_byte(0xCE, "into"), OLD, known=STATUS & ~FLAGS["OF"])  # with OF it goes to the system's handler
 
 rows("row", lambda r: r.some(rnd.randint(2, 6), PLAIN))
 rows("row_div", with_division)
@@ -970,6 +1128,14 @@ def about(program):
     return name.stdout.strip(), cpuid.stdout.strip()
 
 
+def ask(program, what):
+    """What cpu.c says about this system: which sizes of code it runs, or how many vector registers a case can have."""
+    r = run([program, what], [])
+    if r.returncode or not re.fullmatch({"modes": "64( 32)?( 16)?", "vectors": "0|16|32"}[what], r.stdout.strip()):
+        raise HarnessError(f"cpu.c does not say its {what}: status {r.returncode}\n{r.stderr[-500:]}")
+    return r.stdout.strip()
+
+
 def on_processor(program, cases):
     """For each case the exception, then the flags, the registers, the memory, RIP, and with vectors MXCSR and them."""
     r = run([program], cases)
@@ -1157,7 +1323,7 @@ def report_rules(name, rules, cases, answers, unreached):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("--count", type=int, default=500, help="cases for each form")
+    p.add_argument("--count", type=int, default=500, help="cases for each form, and half of that for one of 32- or 16-bit code")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--form", nargs="+", help="only these forms")
     p.add_argument("--chip", help="hold the model to this family, whatever the processor reports")
@@ -1177,19 +1343,21 @@ def main():
     if not os.path.exists(a.oracle):
         raise HarnessError(f"there is no {a.oracle}: run `lake build` in {HERE}")
     cases, oracle, missing = [], os.path.abspath(a.oracle), []
-    for n in chosen:
-        if n in FORMS:
-            rnd.seed(f"{a.seed}/{n}")  # so the cases of a form do not depend on which others run
-            cases += [FORMS[n]() for _ in range(a.count)]
     with tempfile.TemporaryDirectory() as folder:
         program = build(a.cc, folder)
+        runs = [int(bits) for bits in ask(program, "modes").split()]
+        for bits in (32, 16):
+            if bits not in runs:
+                print(NOT_RUN.format(bits))
+                chosen = [n for n in chosen if not n.endswith(f"_{bits}")]
+        for n in chosen:
+            if n in FORMS:
+                rnd.seed(f"{a.seed}/{n}")  # so the cases of a form do not depend on which others run
+                cases += [FORMS[n]() for _ in range(-(-a.count // 2) if n.endswith(("_32", "_16")) else a.count)]
         processor, cpuid = about(program)
         held = held_to(oracle, processor, a.chip)
         each = max(8, a.count // 50)
-        r = run([program, "vectors"], [])
-        if r.returncode or r.stdout.strip() not in ("0", "16", "32"):
-            raise HarnessError(f"cpu.c does not say which vector registers there are: status {r.returncode}\n{r.stderr[-500:]}")
-        vectors = {"0": 0, "16": AVX, "32": AVX512}[r.stdout.strip()]
+        vectors = {"0": 0, "16": AVX, "32": AVX512}[ask(program, "vectors")]
         if not vectors:
             print("no vectors are compared, since the processor has no AVX or the system does not enable it")
         elif vectors == AVX:
@@ -1204,7 +1372,8 @@ def main():
         if c.estimate is not None:
             c.given = f" ={after[-len(c.vectors):][1 + c.estimate]:x}"
     print(f"processor: {processor}\n"
-          f"seed {a.seed}, {a.count} cases for each form, or {each} for each encoding of a vector form")
+          f"seed {a.seed}, {a.count} cases for each form, half of that in 32- and 16-bit code, "
+          f"or {each} for each encoding of a vector form")
     if len(held) == 1:
         print("the model does not describe this family, so only the manual is compared")
     tried = {c.form for c in cases} | {e.form() for e, _, _ in missing}
