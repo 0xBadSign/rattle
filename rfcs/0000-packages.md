@@ -68,7 +68,7 @@ While you work on both at once, give a folder in place of the URL: `"http": {"ve
   "requires": {"ascii": {"version": "0.2.0", "from": "github.com/someone/ascii"}},
   "crates": {
     "http": {"path": "http", "deps": ["std", "ascii"]},
-    "http_testing": {"path": "testing", "deps": ["std", "http"]}
+    "http___testing": {"path": "testing", "deps": ["std", "http"]}
   }
 }
 ```
@@ -146,11 +146,22 @@ A different `sha256` doesn't mean a different project.
 
 ## Names
 
-A crate is known by its name alone, so two crates in one program can't share one ([`rules.bzl`](../rattle/bazel/rules.bzl) has a TODO on it). Until crates have ids, we recommend naming a package's crates after it: `http`, or `http_` and more. A crate may have another name, such as `csr` in a package `rattle_graph`.
+A crate is known by its name alone, so two crates in one program can't share one ([`rules.bzl`](../rattle/bazel/rules.bzl) has a TODO on it). Until crates have ids, we recommend naming a package's crates after it: `http` for the main one, and `http___` and more for any other, such as `http___codec`. Code can still give it a short name: `use http___codec as codec;`. `http_codec` stays allowed, since packages use it already, and a crate may have another name altogether, such as `csr` in a package `rattle_graph`.
 
-It isn't a rule, because too many packages don't follow it. Of 3,379 packages in one index, apenugon counted 1,455 (43%) with a crate named otherwise. In a registry in Bazel's format, about 50 of 120 modules had no library named after the module ([#706](https://github.com/rattle-foundation/rattle/issues/706)).
+The three underscores say whose crate it is. One doesn't: the crate `json_codec` of a package `json` has the same name as somebody else's package `json_codec`.
 
-One rule stays: a package or crate can't take the name of one of the seven crates that come with `std` (`core`, `os`, `access`, `global`, `alloc`, `heap`, `std`). The optional crates in `library/` (`arena`, `bump`, `gpu`, `half`) stay free to use, and `rules.bzl` stops a build if one of them meets a package crate of the same name in one program.
+The whole form is `[owner__]package[___crate]`:
+
+- `__` and `___` each appear at most once, and always in this order.
+- No part has an underscore at its start or end, or two in a row. A `-` counts as an underscore, as in a crate's name.
+
+So a name can be read in only one way: `http__codec` is the package `codec` of an owner `http`, and `http___codec` is the crate `codec` of the package `http`. `a__b__c`, `a___b__c` and `a___b___c` don't fit the form. In one index, two packages that follow it can't bring crates of one name. The name of a new package has to follow it, as `package` or `owner__package`.
+
+This RFC has no owners in names, but an index may have them, so `__` in a package's name is kept for an owner. An index without owners can refuse it, and the tools that all indexes share take it.
+
+The form of a crate's name isn't a rule, because too many packages don't follow it. Of 3,379 packages in one index, apenugon counted 1,455 (43%) with a crate named otherwise. In a registry in Bazel's format, about 50 of 120 modules had no library named after the module ([#706](https://github.com/rattle-foundation/rattle/issues/706)).
+
+The reserved names stay a rule: a package or crate can't take the name of one of the seven crates that come with `std` (`core`, `os`, `access`, `global`, `alloc`, `heap`, `std`). The optional crates in `library/` (`arena`, `bump`, `gpu`, `half`) stay free to use, and `rules.bzl` stops a build if one of them meets a package crate of the same name in one program.
 
 So two packages may bring crates of one name. apenugon found 330 crate names in more than one of those packages, and no dependency tree with two of a name, though such a tree could hardly have been published. Aureliolo found a package and one that it depends on which both had a crate `keys`, and no program that used both. Refusing the pair would have stopped programs that work. Instead:
 
@@ -223,6 +234,7 @@ To settle here:
 Can wait:
 
 - Files that aren't code, such as test data.
+- Owners in names, such as `acme__http`, and whether an owner is the same in every index. The [confusable key](0000-package-index.md) of the index RFC (V2) reads a run of underscores as one, so there `acme__http` and `acme_http` count as one name.
 - Two projects with one short name in one index: see [question 10 of the RFC for the index](0000-package-index.md#unresolved-questions).
 - Signatures, and who may publish under a name.
 - Sharing checked proofs, and whom to trust for them.
@@ -235,3 +247,4 @@ Can wait:
 - 2026-12-19: step 2 takes a `.zip` with one folder, as above.
 - 2026-12-27: each `requires` says which project it means, with `from` (#706). The code still has the old form.
 - 2026-12-28: naming crates after the package is a recommendation and no longer a rule, and only the names of the seven crates of `std` are reserved (#706). This change is text only: `crates.bzl`, `cargo rattle publish` and the index's validator still require the prefix. The seven names are reserved in the code since #893, and the warning and the printed names of `add` are in `main` since #888.
+- 2026-12-28: `http___codec` is the recommended form for a package's other crates, and the name of a new package follows `[owner__]package`, with no other two underscores in a row and none at its end (#706). This change is text only: `crates.bzl` and `cargo rattle publish` take such crate names already, and no tool checks the rule on package names yet.
