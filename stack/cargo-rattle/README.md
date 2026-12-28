@@ -805,9 +805,12 @@ Nothing was sent.
 `publish` takes a folder, a `.zip` that `pack` made, or (as the RFC writes it) the
 `https://` URL of an uploaded archive, which it downloads. `yank NAME VERSION REASON`
 and `yank NAME VERSION --undo` (or `unyank NAME VERSION`) make the `yank` and
-`unyank` records the same way. Nothing is ever sent without `--submit`; the only
-other thing that calls `gh` is `gh api user`, a read, to learn your numeric id. Give
-`--owner ID=LOGIN` to work without `gh`.
+`unyank` records the same way. `owners NAME` lists the current owners of NAME, and
+`owners NAME --add ID=LOGIN` or `owners NAME --remove ID` add or remove owners (the
+bot will hold the pull request if an added owner has not approved it on GitHub, and
+removing someone else waits for a maintainer). Nothing is ever sent without
+`--submit`; the only other thing that calls `gh` is `gh api user`, a read, to learn
+your numeric id. Give `--owner ID=LOGIN` to work without `gh`.
 
 The index is read from `--index`: a folder (a checkout of the index repository) or an
 address (default: the `main` of the repository on `raw.githubusercontent.com`). A folder
