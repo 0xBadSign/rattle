@@ -102,3 +102,7 @@ with open(os.path.join(out, "formula.in"), "wb") as f:
         k = r.randrange(1, 10)
         expr = r.choice([f"AB+{k}*C-", f"A{k}B+*C+", f"BC*A{k}+-", f"CAB-*{k}+"])
         f.write((expr + "\n").encode("ascii"))
+
+r = random.Random(14)
+with open(os.path.join(out, "huffman.in"), "wb") as f:
+    f.write(bytes(r.choices(range(16), weights=[256 // (i + 1) for i in range(16)], k=S(2_000_000))))

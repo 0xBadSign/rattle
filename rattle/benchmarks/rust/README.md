@@ -31,6 +31,7 @@ The default run also includes these programs. To run a subset, pass `--only csv_
 | `http_headers` | 400,000 bodyless HTTP/1.1 requests | Request counts by host and method in sorted order |
 | `ini_merge` | 4,000 service sections with 32 defaults and 17 local entries each | Number of effective settings and sum of numeric values by key |
 | `formula` | 250,000 postfix formulas over three cell values | Sum of results before and after a cell edit |
+| `huffman` | 2 million readings from a skewed 16 symbol alphabet | Payload bits, restored count and checksum after a byte comparison |
 
 For warm-ups and timed runs, every build of `par_sort` uses the first four CPUs in the sorted list of allowed CPUs, or all of them if fewer are available. Each other program uses just the first CPU. The run table reports the CPU count for `par_sort`. In `results.json`, `environment.program_cpus` lists the CPU IDs for each program. With `--no-pin` the runner leaves affinity unchanged and records `null` for each program.
 

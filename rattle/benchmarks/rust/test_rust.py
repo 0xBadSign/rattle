@@ -57,6 +57,10 @@ class Inputs(unittest.TestCase):
             for expr in formulas:
                 self.assertEqual(sorted(c for c in expr if c >= 65), list(b"ABC"))
                 self.assertEqual(len(expr), 7)
+            samples = (Path(tmp) / "huffman.in").read_bytes()
+            self.assertEqual(len(samples), 20)
+            self.assertLess(max(samples), 16)
+            self.assertGreater(len(set(samples)), 1)
 
 
 class Pinning(unittest.TestCase):
