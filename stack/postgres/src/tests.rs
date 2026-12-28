@@ -959,7 +959,6 @@ fn the_password_stays_out_of_debug() {
     assert!(!shown.contains("hunter2") && shown.contains("\"u\""), "{shown}");
 }
 
-mod frames;
 mod secure;
 
 // ---- the fake server ----

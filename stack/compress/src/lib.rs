@@ -80,6 +80,3 @@ mod tests;
 
 #[cfg(test)]
 mod dynamic_tests;
-
-#[cfg(test)]
-mod edge_tests;

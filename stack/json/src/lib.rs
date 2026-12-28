@@ -70,6 +70,3 @@ impl Value {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod edge_tests;

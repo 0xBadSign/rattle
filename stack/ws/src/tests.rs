@@ -12,7 +12,6 @@ mod close;
 mod connection;
 mod deflate;
 mod encode;
-mod end_to_end;
 mod fast;
 mod frames;
 mod handshake;

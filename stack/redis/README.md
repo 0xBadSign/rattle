@@ -119,4 +119,4 @@ One libFuzzer target, built with rustc and linked with the libFuzzer of clang (n
 |---|---|---|
 | `reply` | any bytes as replies, under limits taken from the input | bytes cut into any pieces give the same values and the same error; every value is within the depth, element and length limits of a reply; a command written and read back is its arguments, and nothing is held after its last byte |
 
-**First run:** AlxcBTW, on Linux with clang 21, five minutes on one core: `reply` 5,931,399 inputs, nothing found, after the length of a line that is not UTF-8 was counted as the reader counts it.
+**First run:** AlxcBTW, on Linux with clang 21, five minutes on one core: `reply` 5,931,399 inputs, nothing found, with U+FFFD counted as one byte of an error line.

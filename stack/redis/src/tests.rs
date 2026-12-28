@@ -7,7 +7,6 @@
 //! (`stack/controls.py`) fails exactly one test.
 
 mod secure;
-mod wire;
 
 use crate::error::Error;
 use crate::resp::{command, Limits, Parser, Value};

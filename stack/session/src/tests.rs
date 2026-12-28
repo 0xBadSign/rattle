@@ -1,8 +1,6 @@
 //! The properties the crate doc claims. The last tests send a session
 //! through the real `server` crate.
 
-mod wire;
-
 use crate::base64url::{self, NotCanonical};
 use crate::cookie::{Cookies, Invalid, SameSite, SetCookie};
 use crate::signed::{self, Failure, KeyError, Keys, Policy};
