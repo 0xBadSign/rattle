@@ -266,6 +266,9 @@ errno accessor. It compares the 268 bytes as fetched words and checks
 the 216 table bytes separately in data memory. It also requires the
 errno cell and saved pair to be present. The model reads zero for an
 absent byte, so comparing loaded values alone would miss some gaps.
+`Darwin.Write.Wide.checkReturn_present` proves that acceptance implies
+presence at all 16 frame offsets and all four errno offsets. The ordinary
+Lean build checks this implication without running the image probe.
 
 `checkedRetry_sound` gives the same retry state as `retry` and splits
 the trace at the return to the caller. The twelve instructions leave
