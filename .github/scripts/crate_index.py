@@ -13,11 +13,13 @@ and never extracts it, and `Download` fetches one, with the network behind two f
 Today nothing calls this program (no workflow does). It will decide what a bot merges, so every refusal has a stable code (`--explain`
 prints them all with the rule that gives each) and hostile input is refused with a reason and never ends in a traceback.
 
-Note on `from`, `commit`, `folder` and `repository_id`: this program checks their format, `folder`/`from` consistency,
-one-name-one-address, `requires` target `from` equality, and holds for a maintainer (`repository-id-changed`) if a new
-version changes or drops `repository_id`. Live verification that the archive's bytes match the upstream repository's
-`commit`, `folder`, and `repository_id` over the network is not implemented here yet. Do not open a live index on that
-`ok` until repository verification lands.
+Note on `from`, `commit`, `folder`, `repository_id` and `moved`: this program checks their format, `folder`/`from`
+consistency, one-name-one-address, `requires` target `from` equality, left-address exclusivity for `moved`, and holds
+for a maintainer on `repository-id-changed` and on every `moved` record. Live verification that the archive's bytes
+match the upstream repository's `commit`, `folder`, and `repository_id` over the network is not implemented here yet. Do
+not open a live index on that `ok` until repository verification lands, and do not add a `moved` record to a live index
+before a `cargo rattle` release that reads `moved` ships (older readers skip unknown record types and refuse a package
+whose address changes).
 
   crate_index.py check OLD NEW --author ID [--approved ID]... [--approved-login ID=LOGIN]... [--recent-new-names N]
                           [--author-login LOGIN] [--json]
@@ -111,7 +113,7 @@ CODES = {
     "json-number": ("V1", "refuse", "a number that is not a whole number of at most 18 digits"),
     "not-object": ("V1", "refuse", "a record is not a JSON object"),
     "record-type": ("V1", "refuse", "`t` is missing or is not owners, version, yank, unyank or moved"),
-    "moved-same": ("V1", "refuse", "a `moved` record whose `to` is the address the package is already at, or one an earlier `moved` left"),
+    "moved-same": ("V1", "refuse", "a `moved` record whose `to` is the address the package is already at"),
     "key-unknown": ("V1", "refuse", "a key that the record type does not have"),
     "key-missing": ("V1", "refuse", "a key that the record type needs"),
     "key-order": ("V1", "refuse", "the keys are not in the order of the RFC's table"),
@@ -789,9 +791,6 @@ class State:
                     where, q(record["from"]), q(self.address)))
             if record["to"] == self.address:
                 raise refuse("moved-same", "%s: a `moved` record moves to %s, where the package already is" % (where, q(record["to"])))
-            if record["to"] in self.moved_from:
-                raise refuse("moved-same", "%s: a `moved` record moves to %s, an address an earlier `moved` of this file already left" % (
-                    where, q(record["to"])))
             self.moved_from.add(self.address)
             self.address = record["to"]
             self.repository_id = None
@@ -1264,7 +1263,7 @@ def _check(old, new, author, approved, recent_new_names, author_login, logins):
         if record["t"] == "version":
             _check_host(record, read_hosts(old), where)
             _check_requires(old, record, where)
-            if "from" in record:
+            if "from" in record and new_state.address not in old_state.addresses():
                 _check_moved_claims(old, where, new_state)
             # V3: repository_id change or omission check (hold for maintainer, not refuse)
             if old_state.repository_id is not None:

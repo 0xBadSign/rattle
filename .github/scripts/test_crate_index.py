@@ -3045,6 +3045,36 @@ class MovedRecords(unittest.TestCase):
         verdict = B.check(B.MemTree(old_files), B.MemTree(dict(old_files, **{PATH: old_files[PATH] + req_new_bad})), author=1000001)
         self.assertEqual((verdict.status, verdict.code), ("refuse", "from-mismatch"))
 
+    def test_move_back_and_existing_address_skips_full_index_scan(self):
+        # A package moving A -> B -> A holds with moved-needs-human, accepts a subsequent version at A,
+        # passes lint, and still prevents other packages from claiming either A or B.
+        v1 = self._ver("http", "0.1.2", "github.com/someone/http")
+        m_ab = B.build_moved("github.com/someone/http", "github.com/other/http")
+        m_ba = B.build_moved("github.com/other/http", "github.com/someone/http")
+        v2 = self._ver("http", "0.2.0", "github.com/someone/http")
+        at_b = dict(VALID, **{PATH: VALID[PATH] + v1 + m_ab})
+        back_at_a = dict(at_b, **{PATH: at_b[PATH] + m_ba})
+        verdict = B.check(B.MemTree(at_b), B.MemTree(back_at_a), author=1000001)
+        self.assertEqual((verdict.status, verdict.code), ("hold", "moved-needs-human"))
+        with_v2 = dict(back_at_a, **{PATH: back_at_a[PATH] + v2})
+        verdict = B.check(B.MemTree(back_at_a), B.MemTree(with_v2), author=1000001)
+        self.assertEqual(verdict.status, "ok", verdict.detail)
+        self.assertEqual(B.lint(B.MemTree(with_v2)).status, "ok")
+        # Another package still cannot claim either A or B
+        for addr in ("github.com/someone/http", "github.com/other/http"):
+            other = dict(with_v2, **{"packages/fo/foobar.json": B.build_owners([(1000001, "someone")]) + self._ver("foobar", "0.1.0", addr)})
+            verdict = B.check(B.MemTree(with_v2), B.MemTree(other), author=1000001, recent_new_names=0, author_login="someone")
+            self.assertEqual((verdict.status, verdict.code), ("refuse", "moved-claimed"), addr)
+        # Adding a new version that keeps the package's existing `from` does NOT read unrelated package files
+        # (even if another unrelated package file at `main` is corrupt).
+        corrupt_base = dict(VALID, **{
+            PATH: VALID[PATH] + v1,
+            "packages/br/broken.json": b"not json at all\n",
+        })
+        same_addr_next = dict(corrupt_base, **{PATH: corrupt_base[PATH] + self._ver("http", "0.1.3", "github.com/someone/http")})
+        verdict = B.check(B.MemTree(corrupt_base), B.MemTree(same_addr_next), author=1000001)
+        self.assertEqual(verdict.status, "ok", verdict.detail)
+
 
 if __name__ == "__main__":
     unittest.main()
