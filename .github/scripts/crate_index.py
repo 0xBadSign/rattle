@@ -493,14 +493,16 @@ def _repository_id(value, field, where):
 
 
 def _folder_from(folder, from_address):
-    """Check that `folder` is a subfolder of the repository path in `from_address`. `from_address` is host/path/to/repo,
-    so for `folder="sub"`, `from_address` should end with `/sub` (case-insensitive) and have at least two slashes before it."""
+    """Check that `folder` is a subfolder of the repository path in `from_address`.
+    `from_address` is the repository's address followed by `folder` in lowercase. On `github.com`
+    both owner and repository stay in front of `folder` (at least 3 slashes remaining); on other
+    hosts at least the host and repository segment stay in front (at least 2 slashes remaining)."""
     suffix = "/" + folder.lower()
     if not from_address.lower().endswith(suffix):
         return False
-    # Check that there's a host and repo path before the folder
     remaining_slashes = from_address.count("/") - folder.count("/")
-    if remaining_slashes < 2:
+    min_slashes = 3 if from_address.startswith("github.com/") else 2
+    if remaining_slashes < min_slashes:
         return False
     return True
 

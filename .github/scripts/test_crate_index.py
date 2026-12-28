@@ -2848,6 +2848,44 @@ class ProvenanceFields(unittest.TestCase):
         verdict = B.lint(B.MemTree(tree))
         self.assertEqual(verdict.status, "ok")
 
+    def test_folder_depth_and_character_restrictions(self):
+        """Folder cannot consume the repo/host on github.com or other hosts, and rejects non-ASCII chars like Kelvin K."""
+        def make_rec(addr, folder):
+            return {
+                "t": "version",
+                "vers": "0.1.2",
+                "from": addr,
+                "commit": "1" * 40,
+                "folder": folder,
+                "url": "https://github.com/someone/http/releases/download/v0.1.2/http-0.1.2.zip",
+                "sha256": "2" * 64,
+                "size": 48500,
+                "crates": ["http"],
+                "requires": {},
+                "license": "Apache-2.0",
+            }
+
+        # Allowed: non-github host with repo segment ahead of folder, and github.com with owner/repo ahead of folder
+        for addr, folder in (
+            ("example.org/repo/http", "http"),
+            ("github.com/someone/mono/http", "http"),
+            ("github.com/someone/mono/pkgs/http", "pkgs/Http"),
+        ):
+            B.check_record(make_rec(addr, folder), "http", "test")
+
+        # Refused: github.com leaving only owner, any host leaving only host, and Kelvin sign U+212A (lowercases to 'k')
+        for addr, folder in (
+            ("github.com/someone/http", "http"),
+            ("github.com/someone/http", "someone/http"),
+            ("example.org/http", "http"),
+            ("github.com/someone/mono/pkgs/k", "pkgs/\u212a"),
+            ("github.com/someone/mono/pkgs/http", "pkgs/http$"),
+        ):
+            with self.subTest(addr=addr, folder=folder):
+                with self.assertRaises(B.Stop) as caught:
+                    B.check_record(make_rec(addr, folder), "http", "test")
+                self.assertEqual(caught.exception.code, "folder-form")
+
 
 if __name__ == "__main__":
     unittest.main()
