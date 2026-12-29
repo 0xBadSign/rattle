@@ -2233,6 +2233,9 @@ CONTROLS = [
      '          if [ "$state" = green ] && [ "$PINNED" != true ]; then\n            echo "no compiler pinned: nothing ran, leaving any open issue untouched"\n            exit 0\n          fi\n',
      "",
      "test_nightly_bench_workflow", "test_unpinned_run_skips_without_closing_open_issue"),
+    # A miss is said again at the end, where the log of CI still shows it.
+    (CI + "controls.py", "    for line in missed:\n        print(line)\n", "",
+     "test_controls_choice", "test_a_miss_is_named_again_at_the_end"),
 ]
 
 COPY = [CI.rstrip("/"), "rattle/reference/stage0/stage0.sh", "rattle/reference/antt-project.json", "rattle/reference/stage0/antt-project.json", "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "rattle/bootstrap/for-musl.sh", "rattle/bootstrap/release.sh", "rattle/bootstrap/image/Cargo.toml", "rattle/bootstrap/image/main.rs", "rattle/bazel/rust.bzl", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", ".github/rulesets", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/bazel/step_cache.sh", "rattle/bazel/step_cache_test.sh", "rattle/bazel/test_step_cache.py", "rattle/tests/windows/build", "rattle/compiler/syntax/tests/roundtrip/BUILD.bazel",
@@ -2311,7 +2314,7 @@ def main(argv):
         for rel, _, _, module, test in controls:
             print(f"{rel}: {module}.{names(test)}")
         return 0
-    bad = not_run = 0
+    missed, not_run = [], 0
     # Each control runs in a copy of its own; the report keeps the order of the list.
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         for control, (fails, errors, skipped) in zip(controls, pool.map(run, controls)):
@@ -2327,10 +2330,13 @@ def main(argv):
                 not_run += 1
                 print(f"SKIPPED {module}.{names(test)} ({rel}): the test does not run on this system: {why}")
                 continue
-            bad += 1
-            print(f"MISSED  {module}.{names(test)} ({rel}): {why}")
-    print(f"ci-controls: {len(controls) - bad - not_run} of {len(controls)} caught" + (f", {not_run} cannot run on this system" if not_run else ""))
-    return 1 if bad else 0
+            missed.append(f"MISSED  {module}.{names(test)} ({rel}): {why}")
+            print(missed[-1])
+    # Once more at the end: check.py shows only the last lines of a step, and hundreds may follow a miss.
+    for line in missed:
+        print(line)
+    print(f"ci-controls: {len(controls) - len(missed) - not_run} of {len(controls)} caught" + (f", {not_run} cannot run on this system" if not_run else ""))
+    return 1 if missed else 0
 
 
 if __name__ == "__main__":
