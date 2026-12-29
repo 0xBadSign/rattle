@@ -28,11 +28,21 @@ pub struct Edge {
     pub depth: i64,
 }
 
+/// How a function uses such a stack.
+pub struct Other {
+    pub function: usize,
+    /// What it takes itself, and what each of its calls there adds to.
+    pub depth: i64,
+    pub calls: Vec<Edge>,
+}
+
 pub struct Graph<'a> {
     pub nodes: Vec<Node<'a>>,
     pub cycles: Vec<Vec<usize>>,
-    /// Where a stack starts: the program's entry, and each callee of code that moved to another stack.
-    pub roots: Vec<Edge>,
+    /// The program's entry, if it is in a function.
+    pub entry: Option<usize>,
+    /// The functions that go on with a stack that they were given.
+    pub others: Vec<Other>,
     /// Calls to an address in no function, by their caller.
     pub lost: Vec<usize>,
 }
@@ -45,32 +55,29 @@ pub fn build<'a>(elf: &Elf<'a>) -> Graph<'a> {
     let mut graph = Graph {
         nodes: vec![node(None)],
         cycles: Vec::new(),
-        roots: Vec::new(),
+        entry: None,
+        others: Vec::new(),
         lost: Vec::new(),
     };
     let mut places = BTreeMap::new();
-    let entry = graph.find(elf, &mut places, elf.entry);
-    graph.roots.extend(entry.map(|to| Edge { to, depth: 0 }));
+    graph.entry = graph.find(elf, &mut places, elf.entry);
 
-    // Node 0 has the calls through pointers, once there are any.
+    // Node 0 has the calls through pointers, once there are any. Until then, these wait.
     let mut has_pointers = false;
+    let mut addresses = elf.pointed_to();
     let mut position = 1;
     while position < graph.nodes.len() {
         let Some((start, function)) = graph.nodes[position].place else {
             break;
         };
-        let walk = walk::walk(elf, function, start);
+        let mut walk = walk::walk(elf, function, start);
+        let mut other_calls = Vec::new();
         for call in &walk.calls {
             let to = match call.callee {
                 Callee::At(address) => graph.find(elf, &mut places, address),
                 Callee::Pointer => Some(POINTER),
             };
-            if to == Some(POINTER) && !has_pointers {
-                has_pointers = true;
-                for address in elf.pointed_to() {
-                    graph.point_to(elf, &mut places, address);
-                }
-            }
+            has_pointers |= to == Some(POINTER);
             let Some(to) = to else {
                 graph.lost.push(position);
                 continue;
@@ -83,21 +90,31 @@ pub fn build<'a>(elf: &Elf<'a>) -> Graph<'a> {
                 graph.nodes[position].jumps.push((to, call.moved_jump));
             }
             if call.is_elsewhere {
-                graph.roots.push(edge)
+                other_calls.push(edge)
             } else {
                 graph.nodes[position].calls.push(edge)
             }
         }
-        for address in &walk.addresses {
-            if elf.starts_function(*address) {
-                graph.point_to(elf, &mut places, *address);
+        if let Some(depth) = walk.other_depth {
+            graph.others.push(Other {
+                function: position,
+                depth,
+                calls: other_calls,
+            });
+        }
+        addresses.append(&mut walk.addresses);
+        if has_pointers {
+            for address in addresses.drain(..) {
+                if elf.starts_function(address) {
+                    graph.point_to(elf, &mut places, address);
+                }
             }
         }
         graph.nodes[position].walk = Some(walk);
         position += 1;
     }
-    if !has_pointers {
-        graph.nodes[POINTER].calls.clear();
+    if has_pointers && elf.has_unknown_pointer() {
+        graph.lost.push(POINTER);
     }
     graph.check_jumps();
     graph.find_cycles();

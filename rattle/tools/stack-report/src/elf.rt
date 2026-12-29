@@ -8,6 +8,8 @@ const X86_64: usize = 62;
 const LOADED: usize = 1;
 const SYMBOL_TABLE: usize = 2;
 const RELOCATIONS: usize = 4;
+/// Relocations in two other forms, which this doesn't read.
+const OTHER_RELOCATIONS: [usize; 2] = [9, 19];
 const RELATIVE: usize = 8;
 const FUNCTION: u8 = 2;
 const EXECUTABLE: usize = 1;
@@ -52,7 +54,7 @@ fn string_at(bytes: &[u8], at: usize) -> Option<&str> {
 }
 
 impl<'a> Elf<'a> {
-    /// `None` if it isn't an executable for x86-64 with symbols.
+    /// `None` if it isn't an executable for x86-64 with symbols, or has something that this can't read.
     pub fn read(file: &'a [u8]) -> Option<Elf<'a>> {
         if !file.starts_with(MAGIC) || number_at(file, 18, 2)? != X86_64 {
             return None;
@@ -67,9 +69,12 @@ impl<'a> Elf<'a> {
         let headers = slice(file, number_at(file, 32, 8)?, number_at(file, 56, 2)? * 56)?;
         for header in headers.chunks_exact(56) {
             if number_at(header, 0, 4)? == LOADED {
+                let address = number_at(header, 16, 8)?;
+                let bytes = slice(file, number_at(header, 8, 8)?, number_at(header, 32, 8)?)?;
+                address.checked_add(bytes.len())?;
                 elf.segments.push(Segment {
-                    address: number_at(header, 16, 8)?,
-                    bytes: slice(file, number_at(header, 8, 8)?, number_at(header, 32, 8)?)?,
+                    address,
+                    bytes,
                     is_code: number_at(header, 4, 4)? & EXECUTABLE != 0,
                 });
             }
@@ -78,6 +83,9 @@ impl<'a> Elf<'a> {
         let sections = slice(file, number_at(file, 40, 8)?, number_at(file, 60, 2)? * 64)?;
         for header in sections.chunks_exact(64) {
             let kind = number_at(header, 4, 4)?;
+            if OTHER_RELOCATIONS.contains(&kind) {
+                return None;
+            }
             if kind != SYMBOL_TABLE && kind != RELOCATIONS {
                 continue;
             }
@@ -118,15 +126,18 @@ impl<'a> Elf<'a> {
     /// The function that has this address in it.
     pub fn function_at(&self, address: usize) -> Option<Function<'a>> {
         let after = self.functions.partition_point(|it| it.start <= address);
+        // One function may lie inside another.
         self.functions[..after]
-            .last()
+            .iter()
+            .rev()
             .copied()
-            .filter(|it| address < it.end)
+            .find(|it| address < it.end)
     }
 
     pub fn starts_function(&self, address: usize) -> bool {
-        self.function_at(address)
-            .is_some_and(|it| it.start == address)
+        self.functions
+            .binary_search_by_key(&address, |it| it.start)
+            .is_ok()
     }
 
     /// The bytes from this address to the end of its segment.
@@ -135,6 +146,17 @@ impl<'a> Elf<'a> {
             it.address <= address && address - it.address < it.bytes.len()
         })?;
         Some(&segment.bytes[address - segment.address..])
+    }
+
+    /// Whether a relocation leads into code where no function starts. That may be a recipe, which is data
+    /// among the code, but nothing here can tell.
+    pub fn has_unknown_pointer(&self) -> bool {
+        self.pointers.iter().any(|pointer| {
+            let is_code = self.segments.iter().any(|it| {
+                it.is_code && it.address <= *pointer && *pointer - it.address < it.bytes.len()
+            });
+            is_code && !self.starts_function(*pointer)
+        })
     }
 
     /// The functions whose address is in the file's data, or in a distance from where it stands.

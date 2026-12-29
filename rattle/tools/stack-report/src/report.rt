@@ -48,23 +48,39 @@ pub fn report(graph: &Graph) -> (bool, String) {
     let is_bounded = gaps.is_empty()
         && graph.cycles.is_empty()
         && graph.lost.is_empty()
-        && !graph.roots.is_empty();
+        && graph.entry.is_some();
     let word = if is_bounded {
         "at most"
     } else {
         "NO BOUND, at least"
     };
 
-    let mut roots = graph.roots.clone();
-    roots.sort_by_key(|it| -(it.depth + graph.nodes[it.to].total));
-    let mut seen = Vec::new();
-    for root in roots {
-        if seen.contains(&root.to) {
-            continue;
+    // Each stack: its first line, how much it takes, and the chain's start with what is above that.
+    let mut stacks: Vec<(String, i64, Option<usize>)> = graph
+        .entry
+        .iter()
+        .map(|it| (String::from(name(*it)), graph.nodes[*it].total, Some(*it)))
+        .collect();
+    for other in &graph.others {
+        let (mut total, mut next) = (other.depth, None);
+        for call in &other.calls {
+            let sum = call.depth + graph.nodes[call.to].total;
+            if sum > total {
+                (total, next) = (sum, Some(call.to));
+            }
         }
-        seen.push(root.to);
-        line!(text, "{}: {word} {} bytes", name(root.to), root.depth + graph.nodes[root.to].total);
-        let mut at = root.to;
+        // The code that gives up on a table takes nothing more.
+        if total > 0 {
+            let title = format!("{}, on a stack that it was given", name(other.function));
+            stacks.push((title, total, next));
+        }
+    }
+    stacks.sort_by_key(|it| -it.1);
+    for (title, total, first) in stacks {
+        line!(text, "{title}: {word} {total} bytes");
+        let Some(mut at) = first else {
+            continue;
+        };
         while let Some(next) = graph.nodes[at].next {
             let depth = graph.nodes[at].total - graph.nodes[next].total;
             line!(text, "  {depth:>8}  {}", name(at));
@@ -95,7 +111,7 @@ pub fn report(graph: &Graph) -> (bool, String) {
             functions[0].1,
         );
     }
-    if graph.roots.is_empty() {
+    if graph.entry.is_none() {
         line!(text, "no bound: the program starts at code with no symbol");
     }
     if !graph.lost.is_empty() {
@@ -107,7 +123,7 @@ pub fn report(graph: &Graph) -> (bool, String) {
         .filter(|it| graph.nodes[*it]
             .walk
             .as_ref()
-            .is_some_and(|walk| walk.has_other_stack))
+            .is_some_and(|walk| walk.other_depth.is_some()))
         .map(name)
         .collect();
     if !given.is_empty() {

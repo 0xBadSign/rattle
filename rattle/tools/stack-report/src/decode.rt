@@ -6,6 +6,9 @@
 //! It knows the instructions that a process may run on x86-64-v3, and those of AVX-512. Any other byte
 //! gives `None`.
 
+/// No instruction is longer.
+const MAX_LENGTH: usize = 15;
+
 pub const RAX: u8 = 0;
 pub const RSP: u8 = 4;
 pub const RBP: u8 = 5;
@@ -215,7 +218,10 @@ fn narrowed(register: u8, is_byte: bool, prefix: &Prefix) -> u8 {
 
 /// Reads the instruction at the start of `bytes`, which is at `address`.
 pub fn decode(bytes: &[u8], address: usize) -> Option<Inst> {
-    let mut reader = Reader { bytes, at: 0 };
+    let mut reader = Reader {
+        bytes: &bytes[..bytes.len().min(MAX_LENGTH)],
+        at: 0,
+    };
     let mut prefix = Prefix {
         is_wide: false,
         has_rex: false,
@@ -251,14 +257,10 @@ pub fn decode(bytes: &[u8], address: usize) -> Option<Inst> {
         0x0f => second_map(&mut reader, address, &prefix)?,
         _ => first_map(&mut reader, address, opcode, &prefix)?,
     };
-    if reader.at > 15 {
-        None
-    } else {
-        Some(Inst {
-            length: reader.at,
-            op,
-        })
-    }
+    Some(Inst {
+        length: reader.at,
+        op,
+    })
 }
 
 /// Where a jump leads, whose distance comes last.
@@ -291,9 +293,20 @@ fn placed(modrm: &ModRm, reader: &Reader, address: usize) -> Option<Memory> {
     Some(memory)
 }
 
+/// Whether a `66` makes an instruction move `rsp` by 2 bytes, or makes a jump of 16 bits on some
+/// processors. No compiler writes one.
+fn is_short(opcode: u8, prefix: &Prefix) -> bool {
+    let is_stack = matches!(opcode, 0x50..=0x5f | 0x68 | 0x6a | 0x8f | 0xc9);
+    let is_jump = matches!(opcode, 0x70..=0x7f | 0xc3 | 0xe3 | 0xe8 | 0xe9 | 0xeb);
+    prefix.has_66 && !prefix.is_wide && (is_stack || is_jump)
+}
+
 fn first_map(reader: &mut Reader, address: usize, opcode: u8, prefix: &Prefix) -> Option<Op> {
     let low = opcode & 7 | prefix.b << 3;
     let is_byte = opcode & 1 == 0;
+    if is_short(opcode, prefix) {
+        return None;
+    }
     Some(match opcode {
         0x00..=0x3f => match opcode & 7 {
             0..=3 => {
@@ -402,10 +415,14 @@ fn first_map(reader: &mut Reader, address: usize, opcode: u8, prefix: &Prefix) -
                 Op::Other(bit(to))
             }
         }
-        0x8f => match mod_rm(reader, prefix)?.operand {
-            Operand::Register(it) => Op::Pop(Some(it)),
-            Operand::Memory(_) => Op::Pop(None),
-        },
+        0x8f => {
+            let modrm = mod_rm(reader, prefix)?;
+            match modrm.operand {
+                _ if modrm.digit != 0 => return None,
+                Operand::Register(it) => Op::Pop(Some(it)),
+                Operand::Memory(_) => Op::Pop(None),
+            }
+        }
         0x90..=0x97 => Op::Other(if low == RAX { 0 } else { bits(&[RAX, low]) }),
         0x98 => Op::Other(bit(RAX)),
         0x99 => Op::Other(bit(2)),
@@ -446,6 +463,10 @@ fn first_map(reader: &mut Reader, address: usize, opcode: u8, prefix: &Prefix) -
                 Immediate::One
             };
             immediate(reader, kind, prefix)?;
+            // `xbegin` and `xabort`
+            if opcode >= 0xc6 && modrm.digit != 0 {
+                return None;
+            }
             if opcode == 0xc1 {
                 shift(&modrm, prefix)
             } else {
@@ -492,7 +513,7 @@ fn first_map(reader: &mut Reader, address: usize, opcode: u8, prefix: &Prefix) -
             let modrm = mod_rm(reader, prefix)?;
             match modrm.digit {
                 0 | 1 => Op::Other(written(modrm.operand, is_byte, prefix)),
-                _ if is_byte => return None,
+                _ if is_byte || prefix.has_66 && !prefix.is_wide => return None,
                 2 => Op::CallThrough,
                 4 => Op::JumpThrough(match modrm.operand {
                     Operand::Register(it) => Some(it),
@@ -556,7 +577,8 @@ fn with_number(digit: u8, operand: Operand, number: i64, is_byte: bool, prefix: 
         return Op::Other(0);
     };
     match digit {
-        7 if is_byte || prefix.has_66 => Op::Other(0),
+        // One of fewer bits says nothing of the register's others.
+        7 if is_byte || !prefix.is_wide => Op::Other(0),
         7 => Op::Compare {
             register: to,
             number,
@@ -584,14 +606,15 @@ fn second_map(reader: &mut Reader, address: usize, prefix: &Prefix) -> Option<Op
         0x0b => return Some(Op::Stop),
         0x31 => return Some(Op::Other(bits(&[RAX, 2]))),
         0x77 => return Some(Op::Other(0)),
+        0x80..=0x8f if prefix.has_66 => return None,
         0x80..=0x8f => return Some(Op::Branch(target(reader, address, 4)?, opcode & 15)),
         0xa2 => return Some(Op::Other(bits(&[RAX, 1, 2, 3]))),
         0xc8..=0xcf => return Some(Op::Other(bit(opcode & 7 | prefix.b << 3))),
         0x38 => {
             let opcode = reader.byte()?;
             let modrm = mod_rm(reader, prefix)?;
-            // `movbe`, `crc32`, `adcx` and `adox`
-            let is_general = matches!(opcode, 0xf0 | 0xf1 | 0xf6);
+            // `movbe`, `crc32`, `adcx`, `adox` and `encodekey`
+            let is_general = matches!(opcode, 0xf0 | 0xf1 | 0xf6 | 0xfa | 0xfb);
             return Some(Op::Other(if is_general { bit(modrm.register) } else { 0 }));
         }
         0x3a => {
@@ -617,7 +640,10 @@ fn second_map(reader: &mut Reader, address: usize, prefix: &Prefix) -> Option<Op
     let register = bit(modrm.register);
     let operand = written(modrm.operand, false, prefix);
     Some(Op::Other(match opcode {
-        0x01 => bits(&[RAX, 1, 2]),
+        // `smsw` too
+        0x01 => operand | bits(&[RAX, 1, 2]),
+        // `rdsspq`, `rdfsbase` and `rdgsbase`
+        0x1e | 0xae if prefix.has_f3 => operand,
         0x40..=0x4f => match modrm.operand {
             Operand::Register(from) if prefix.is_wide => {
                 return Some(Op::MayMove {
