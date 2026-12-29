@@ -703,6 +703,9 @@ input is `[]`, there is no such pair.
 
 **Inputs of a type with private fields** are made by calling its public constructors (`#[total]`, with an `ensures`),
 as a program would. What the constructor's `ensures` says of the value is taken at its word: `prove` checks it.
+If a proposed outcome uses a constructor, `strength` also asks the compiler to prove that the two outcomes differ.
+For example, `Id::new(0)` and `Id::new(1)` may both give the same ID. If no pair can be told apart, the answer
+stays `open`.
 
 **Time.** A contract over a heavy spec (a cipher, say) can make one crate take minutes.
 

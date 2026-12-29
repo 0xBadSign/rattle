@@ -672,6 +672,7 @@ files:
   - {"path": "rattle/compiler/proving/proof-terms/src/callees/statics.rt", "change": "edited", "why": "Say how long a text or a table may be, and to split it (#453)"}
   - {"path": "rattle/compiler/proving/proof-terms/tests/unsupported/data/src/statics.rt", "change": "edited", "why": "Test the new limit for bytes, and the old one with `u16` (#453)"}
   - {"path": "rattle/tests/prover/imports/statics.sh", "change": "edited", "why": "Use a table of `u16`, since one of bytes may now be longer (#453)"}
+  - {"path": "rattle/compiler/proving/proof-terms/src/callees/statics/values.rt", "change": "edited", "why": "Read a long string in a static from the MIR in place of writing it out, and say how much a value with an invariant may hold (#930)"}
   - {"path": "rattle/compiler/backend/codegen/common/graph/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/codegen/optimizing/passes/columns/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/codegen/quick/ir/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
@@ -733,6 +734,8 @@ files:
   - {"path": "rattle/tests/programs/linux/unclaimed/src/main.rt", "change": "edited", "why": "`#![targets(\"x86_64-linux\")]`, so that a build for Windows refuses it: it makes raw Linux system calls with every kind of parameter."}
   - {"path": "rattle/tests/programs/variants.sh", "change": "edited", "why": "A `contract_mutations` check: six planted bugs in the lending, shapes and impl_trait programs that the prover must refuse"}
   - {"path": "rattle/tests/programs/variants.sh", "change": "edited", "why": "The arena client that the `tied` variants move to another thread boxes `second` since #786"}
+  - {"path": "rattle/tests/programs/variants.sh", "change": "edited", "why": "Run the Vec and library caller faults by default, not just the example named vec (#17)"}
+  - {"path": "rattle/tests/programs/library_variants.sh", "change": "edited", "why": "Share the library build across the four small clients and expect allocator-generic Vec indexing names (#17)"}
   - {"path": "rattle/library/core/proofs/Invariants/Panicking.antt", "change": "edited", "why": "The proofs that #917's bounds messages need"}
   - {"path": "rattle/library/core/proofs/Numbers/Operators/Indices.antt", "change": "edited", "why": "The proofs that #917's bounds messages need"}
   - {"path": "rattle/examples/chunks/README.md", "change": "edited", "why": "Document the chunk specs, proofs, test limits and unproved termination of `between`"}
@@ -1738,6 +1741,8 @@ files:
   - {"path": "rattle/library/core/specs/Sequences/Slice/Chunks.antt", "change": "edited", "why": "Contracts for `size_hint` (#17)"}
   - {"path": "rattle/library/core/src/char/escape/ascii.rt", "change": "edited", "why": "Contracts for `size_hint` (#17)"}
   - {"path": "rattle/library/core/src/iter/mapping.rt", "change": "edited", "why": "Contracts for `size_hint` (#17)"}
+  - {"path": "rattle/library/core/src/iter/parts.rt", "change": "edited", "why": "Specify the contents of the views of slice iterators, bytes and Ready (#17)"}
+  - {"path": "rattle/library/core/tests/sources/src/lib.rt", "change": "edited", "why": "Prove which bytes and complete chunks the iterator views return (#17)"}
   - {"path": "rattle/library/core/src/iter/step.rt", "change": "edited", "why": "Contracts for `size_hint` (#17)"}
   - {"path": "rattle/library/core/src/option/iter.rt", "change": "edited", "why": "Contracts for `size_hint` (#17)"}
   - {"path": "rattle/library/core/src/slice/disjoint/pairs.rt", "change": "edited", "why": "Contracts for `size_hint` (#17)"}
@@ -2024,9 +2029,16 @@ files:
   - {"path": "antt/crates/antt-elab/src/scope.rs", "change": "edited", "why": "A header glob's name covers no library below the header (R111, the origin's #1915)"}
   - {"path": "antt/crates/antt-elab/src/scope/late_lines.rs", "change": "edited", "why": "A constructor through a type's name must be that type's own (R101), and a glob's name covers no library (R111); the origin's #1913, #1915"}
   - {"path": "antt/docs/elaborator/codes/Scope-d-l.md", "change": "edited", "why": "The code glob-covers-a-library (R111, the origin's #1915)"}
-  - {"path": "rattle/library/core/src/slice/moves.rt", "change": "edited", "why": "Panics of copy_within, clone_from_slice and swap_with_slice in Rust's words"}
+  - {"path": "rattle/library/core/src/slice/moves.rt", "change": "edited", "why": "Panics of copy_within, clone_from_slice and swap_with_slice in Rust's words; specify the elements and drops of fill_with (#17)"}
+  - {"path": "rattle/library/core/proofs/Invariants/Slice.antt", "change": "edited", "why": "Extend the generator's remaining steps over the prefix already filled by fill_with (#17)"}
+  - {"path": "rattle/library/core/tests/closures/src/main.rt", "change": "edited", "why": "Check generator order, empty slices and returned loans in fill_with callers (#17)"}
   - {"path": "rattle/library/third_party/rust/alloc/src/vec/growing.rt", "change": "edited", "why": "into_flattened panics with Rust's words"}
   - {"path": "rattle/library/third_party/rust/core/src/slice/sort/unstable.rt", "change": "edited", "why": "select_nth_unstable panics with Rust's words"}
+  - {"path": "rattle/library/alloc/proofs/Invariants.antt", "change": "edited", "why": "Export the loop invariants of `Vec::into_flattened` (#17)"}
+  - {"path": "rattle/library/alloc/proofs/Invariants/Vec.antt", "change": "edited", "why": "Track the rows and elements left to flatten (#17)"}
+  - {"path": "rattle/library/alloc/proofs/Vec/Within.antt", "change": "edited", "why": "Prove the order and length after moving one array (#17)"}
+  - {"path": "rattle/library/std/tests/collections/flattened/src/main.rt", "change": "edited", "why": "Check what a caller can prove after flattening arrays (#17)"}
+  - {"path": "rattle/library/third_party/rust/alloc/src/vec/growing.rt", "change": "edited", "why": "`into_flattened` panics with Rust's words and specifies the elements in order and the length (#17)"}
   - {"path": "antt/crates/antt-elab/src/session/kernel.rs", "change": "edited", "why": "A host's extension under one of AnTT's names is not bound (record row N3)"}
   - {"path": "antt/crates/antt-elab/src/tests/carried/by_need.rs", "change": "edited", "why": "Its stand-in for nat says that it comes with AnTT (record row N3)"}
   - {"path": "antt/docs/native-extensions.md", "change": "edited", "why": "Record row N3 is shut"}
@@ -2101,3 +2113,5 @@ files:
   - {"path": "rattle/compiler/driver/files/tests/src/lib.rt", "change": "edited", "why": "Tests `read_up_to` (#791)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "What `rattle @FILE` takes (#791)"}
   - {"path": "rattle/tests/prover/BUILD.bazel", "change": "edited", "why": "The test `words`: a step does the same with its words in a file (#791)"}
+  - {"path": "rattle/examples/exprc/README.md", "change": "edited", "why": "Say that the theorem is for runs whose writes succeed"}
+  - {"path": "skills/antt/SKILL.md", "change": "edited", "why": "Show the typed `let` form for `ap f` with `omega`, since bare `ap f omega` fails on unfolding `abbrev`s like `drop` or `take`"}

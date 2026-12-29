@@ -11841,8 +11841,39 @@ def _die_with_parent():
     return set_in_child
 
 
+_WINDOWS_COMMAND = 32767  # what a command line may have on Windows, in units of UTF-16 and with the NUL at its end
+
+
+@contextlib.contextmanager
+def _startable(command, what):
+    """COMMAND as this system can start it. Windows takes no command line as long as those for the theorems of `core` and
+    `std`: such a step gets its words from a file, as `rattle @FILE`, with one word on each line. The compiler takes that
+    file for an input of the step, so it stays until the step has ended."""
+    if not IS_WINDOWS or len(subprocess.list2cmdline(command).encode("utf-16-le", "surrogatepass")) // 2 < _WINDOWS_COMMAND:
+        yield command
+        return
+    for word in command[1:]:
+        if not word or any(c in "\n\r\0" or "\ud800" <= c <= "\udfff" for c in word):  # as a line, it would be another word or none
+            die("the command for the %s is too long for Windows, and %s cannot stand in a file of words" % (what, q(word)))
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="cargo-rattle-step-") as folder:
+        words = Path(folder) / "words"
+        words.write_bytes("".join(word + "\n" for word in command[1:]).encode("utf-8"))
+        yield [command[0], "@%s" % words]
+
+
 def _prove_exec(command, cwd, env, what):
     """Start one step: (status, stdout, stderr). The one place where `prove` starts the compiler."""
+    with _startable(command, what) as started:
+        status, out, err = _prove_wait(started, cwd, env, what)
+    if started is not command and status == 1 and err.startswith("usage: "):
+        die("the command for the %s is too long for Windows, and this compiler cannot read its words from a file "
+            "(`rattle @FILE`): it needs a newer compiler package" % what)
+    return status, out, err
+
+
+def _prove_wait(command, cwd, env, what):
+    """Run COMMAND to its end, for `_prove_exec`."""
     try:
         proc = subprocess.Popen(command, cwd=str(cwd), stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
@@ -16329,13 +16360,37 @@ class _StTypes:
 
     @staticmethod
     def product(lists, most=12):
-        """Tuples from the lists, those with the earliest values first."""
-        if not lists:
-            return [()]
-        import itertools
-        indices = itertools.product(*[range(min(len(x), 6)) for x in lists[:6]], *[range(1)] * len(lists[6:]))
-        best = sorted(itertools.islice(indices, 5000), key=lambda t: (max(t), sum(t), t))[:most]
-        return [tuple(x[i] for x, i in zip(lists, t)) for t in best]
+        """The first `most` combinations by largest index, then sum of indices, then indices."""
+        import heapq
+        if any(not domain for domain in lists):
+            return []
+        # Rank the product itself, not a prefix in which whole arguments never vary.
+        # `last` points into the varying axes, at the rightmost nonzero index (-1 for all zero).
+        axes = [i for i, domain in enumerate(lists) if len(domain) > 1]
+        pending = [(0, 0, (0,) * len(lists), -1)]
+        out = []
+        while pending and len(out) < most:
+            peak, total, indices, last = heapq.heappop(pending)
+            out.append(tuple(domain[i] for domain, i in zip(lists, indices)))
+            if len(out) == most:
+                break
+            # Each tuple has just one predecessor: a final 1 starts at the far right
+            # and moves left over zeros; a larger final index grows in place.
+            if last + 1 < len(axes):
+                i = axes[-1]
+                added = indices[:i] + (1,) + indices[i + 1:]
+                heapq.heappush(pending, (max(peak, 1), total + 1, added, len(axes) - 1))
+            if last >= 0:
+                i = axes[last]
+                value = indices[i] + 1
+                if value < min(len(lists[i]), 6):
+                    raised = indices[:i] + (value,) + indices[i + 1:]
+                    heapq.heappush(pending, (max(peak, value), total + 1, raised, last))
+                if last and indices[i] == 1 and not indices[axes[last - 1]]:
+                    j = axes[last - 1]
+                    moved = indices[:j] + (1,) + indices[j + 1:i] + (0,) + indices[i + 1:]
+                    heapq.heappush(pending, (peak, total, moved, last - 1))
+        return out
 
     def code(self, kind, value):
         """Rattle code that gives the value."""
@@ -16426,6 +16481,13 @@ class _StTypes:
         if len(facts) == 1 and facts[0][0] == "x":
             return facts[0][1]
         raise _StNoValues(kind)
+
+
+def _st_has_call(value):
+    """A constructor call, including one inside a tuple, struct, variant or sequence."""
+    if isinstance(value, dict):
+        return "made" in value or any(_st_has_call(v) for _, v in value["fields"])
+    return isinstance(value, (tuple, list)) and any(map(_st_has_call, value))
 
 
 def _st_show(value):
@@ -16541,6 +16603,27 @@ class _StHelpers:
         if returns:
             body.append("r")
         return self.function(name, "", [], returns, "", [], body)
+
+    def apart(self, name, first, second):
+        """A different expression need not give a different value. Ask about the values themselves."""
+        kinds = [self.concrete(self.f.returns)] + [self.concrete(k) for _, k, how in self.f.params if how == "mut"]
+        fields, left, right = [], [], []
+        for kind, a, b in zip(kinds, (first[0], *first[1]), (second[0], *second[1]), strict=True):
+            if a == b:
+                continue
+            # A slice's post-state is a list of the original length. Construct both arrays.
+            slice_ = _ST_SLICE.fullmatch(kind)
+            fields.append("[%s; %d]" % (slice_[1], len(a)) if slice_ else kind)
+            left.append(self.types.code(kind, a))
+            right.append(self.types.code(kind, b))
+
+        def group(parts):
+            return parts[0] if len(parts) == 1 else "(%s)" % ", ".join(parts)
+
+        ty = group(fields)
+        return self.function(name, "", [], "(%s, %s)" % (ty, ty), "",
+                             ["    ensures { result.0 ≡ result.1 → ⊥ }"],
+                             ["(%s, %s)" % (group(left), group(right))])
 
     def twin(self, name, values, outcome):
         """The function's signature and contract, the inputs pinned, and a body that gives `outcome`."""
@@ -16812,6 +16895,30 @@ def _st_marked(f, name):
     return name in f.marks
 
 
+def _st_pairs(helpers, trials, proved, apart):
+    """Pairs whose caller and both twins proved, and the helpers needed to justify each pair."""
+    import itertools
+    f = helpers.f
+    for n, (values, outcomes) in enumerate(trials):
+        caller = "strength_%d_in%d" % (f.number, n)
+        if caller not in proved:
+            continue
+        twins = ["strength_%d_w%d_%d" % (f.number, n, m) for m in range(len(outcomes))]
+        for i, j in itertools.combinations((m for m, h in enumerate(twins) if h in proved), 2):
+            a, b = outcomes[i], outcomes[j]
+            evidence = [caller, twins[i], twins[j]]
+            if not (_st_has_call(a) or _st_has_call(b)):
+                yield (values, a, b), evidence
+                return  # different literal values need no further proof
+            # The search deduplicates expressions, not values. The same two calls
+            # can turn up for several inputs; prove their difference only once.
+            key = f, _st_show(a), _st_show(b)
+            if key not in apart:
+                h = "strength_%d_apart%d" % (f.number, len(apart))
+                apart[key] = (h, f.path, f.at, helpers.apart(h, a, b), f.prefix + h)
+            yield (values, a, b), evidence + [apart[key][0]]
+
+
 def _st_one_crate(job, name, functions, types):
     """The verdicts for these functions of one crate."""
     item = job.items[name]
@@ -16966,16 +17073,18 @@ def _st_one_crate(job, name, functions, types):
             out[f] = (_StVerdict(f, "fixed") if ok else
                       _StVerdict(f, "open", "proved equal under its `requires`, but no input that meets them was found "
                                  "(they may contradict each other)"))
-    for f in loose:
-        if f in out:
-            continue
+
+    apart = {}
+    pairs = {f: list(_st_pairs(made[f], tries[f], proved, apart)) for f in loose if f not in out}
+    if apart:
+        sent.update((h[0], h) for h in apart.values())
+        checked, _, _ = job.judge(name, canary + list(apart.values()))
+        proved.update(checked)
+    for f, choices in pairs.items():
         witness = None
-        for n, (values, outcomes) in enumerate(tries[f]):
-            good = [m for m in range(len(outcomes)) if "strength_%d_w%d_%d" % (f.number, n, m) in proved]
-            if "strength_%d_in%d" % (f.number, n) in proved and len(good) > 1:
-                witness = (values, outcomes[good[0]], outcomes[good[1]])
-                rests[f] = (["strength_%d_in%d" % (f.number, n)]
-                            + ["strength_%d_w%d_%d" % (f.number, n, m) for m in good[:2]])
+        for candidate, evidence in choices:
+            if all(h in proved for h in evidence):
+                witness, rests[f] = candidate, evidence
                 break
         # a value that a constructor made is one that a program can make
         closed = next(filter(None, (types.hidden(made[f].concrete(k)) for n, (_, k, _) in enumerate(f.params)
@@ -16985,9 +17094,12 @@ def _st_one_crate(job, name, functions, types):
             out[f] = _StVerdict(f, "open", "two outcomes keep the contract, but only an input written field by field "
                                 "shows it, and `%s` has private fields: it may be a value that no program can make"
                                 % closed, witness=witness)
+        elif witness:
+            out[f] = _StVerdict(f, "loose", witness=witness)
+        elif choices:
+            out[f] = _StVerdict(f, "open", "the twins keep the contract, but no two outcomes were proved different")
         else:
-            out[f] = (_StVerdict(f, "loose", witness=witness) if witness else
-                      _StVerdict(f, "open", "no proof that it is fixed, and no checked counterexample"))
+            out[f] = _StVerdict(f, "open", "no proof that it is fixed, and no checked counterexample")
     controls = [_st_control(sent[h]) for f in rests for h in rests[f] if out[f].verdict != "open"]
     if controls:
         _, _, checked = job.judge(name, canary + controls)

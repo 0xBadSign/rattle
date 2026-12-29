@@ -229,6 +229,42 @@ def finishVia (b : ByteArray) (plan : List Nat) (s : State) : Option State := do
   let _ ← follow b plan s
   observedDynamic plan s
 
+/-- A successful slot check already reaches the boundary needed by
+    dynamicFinish. Use that state instead of running the same steps twice. -/
+def walkVia (b : ByteArray) : List Nat → List (BitVec 8) → State → Option State
+  | [], bs, s => dynamicFinish [] bs s
+  | n::ns, bs, s =>
+    if writeReady n bs s then
+      via b (nextSlot ns) (nextTarget ns) 2048 (reply s (BitVec.ofNat 64 n)) >>=
+        walkVia b ns (bs.drop n)
+    else none
+
+theorem walkVia_eq (b : ByteArray) (ns : List Nat) (bs : List (BitVec 8)) (s : State) :
+    walkVia b ns bs s = (follow b ns s >>= fun _ => dynamicFinish ns bs s) := by
+  induction ns generalizing bs s with
+  | nil => rfl
+  | cons n ns ih =>
+    rw [walkVia,follow,dynamicFinish]
+    cases h : via b (nextSlot ns) (nextTarget ns) 2048 (reply s (BitVec.ofNat 64 n)) with
+    | none => split <;> rfl
+    | some u =>
+      have found := seek (ok := fun _ => true) (via_sound h) rfl
+      rw [found]
+      split
+      · exact ih (bs.drop n) u
+      · simp
+
+def finishOnce (b : ByteArray) (plan : List Nat) (s : State) : Option State :=
+  if (s.regs 2).toNat ≤ 4 then walkVia b plan (snapshot s) s else none
+
+/-- Keep the two checks separate in proofs. Compiled calls can share the walk
+    because the entire result agrees, including failure. -/
+@[csimp] theorem finishVia_eq : finishVia = finishOnce := by
+  funext b plan s
+  unfold finishOnce finishVia observedDynamic
+  rw [walkVia_eq]
+  cases follow b plan s <;> simp
+
 theorem complete_via {b : ByteArray} {w : Word} {plan : List Nat} {s t : State}
     (startOk : track b w = some s) (h : finishVia b plan s = some t) :
     Bound b 0 exitTarget "_exit" ∧ Followed b plan s t ∧
