@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
+# Modified by the Rattle Foundation contributors, 2026.
 # SPDX-License-Identifier: Apache-2.0
 """Lists what the contract of each public library function says of what the function gives back.
 
@@ -39,7 +40,13 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, ".github", "scripts"))
-from contracts import match_close, rt_tokens, use_leaves  # noqa: E402
+from contracts import (  # noqa: E402
+    match_close,
+    rt_tokens,
+    split_top,
+    strip_parens,
+    use_leaves,
+)
 
 LIBRARY = os.path.join(ROOT, "rattle", "library")
 SILENT = os.path.join(HERE, "silent.txt")
@@ -568,9 +575,9 @@ def text_of(toks):
 
 def is_vacuous(value):
     """Whether a ghost member's value is `⊤` or `Unit` under any number of `λ`s."""
-    toks = list(value or [])
+    toks = strip_parens(value or [])
     while toks and toks[0] == "λ" and "." in toks:
-        toks = toks[toks.index(".") + 1 :]
+        toks = strip_parens(toks[toks.index(".") + 1 :])
     return bool(toks) and toks[0] in VACUOUS and (len(toks) == 1 or toks[1] == "{" and toks[-1] == "}")
 
 
@@ -598,14 +605,17 @@ def outputs_of(fn):
 
 
 def conjuncts(toks):
-    """The parts of a clause that a `×` joins, at its top level."""
-    parts, depth, start = [], 0, 0
-    for i, t in enumerate(toks):
-        depth += (t in OPEN) - (t in CLOSE)
-        if t == "×" and depth == 0:
-            parts.append(toks[start:i])
-            start = i + 1
-    return [p for p in parts + [toks[start:]] if p]
+    """A × (B × C) has three parts. Keep products inside a function's arguments together."""
+    pending = [toks]
+    while pending:
+        part = strip_parens(pending.pop())
+        if part and "×" in part:
+            pieces = split_top(part, ("×",))
+            if len(pieces) > 1:
+                pending.extend(reversed(pieces))
+                continue
+        if part:
+            yield part
 
 
 def ends_lambda(toks, i):
@@ -630,7 +640,9 @@ def speaks_of(toks, name):
 def says(fn, empty=()):
     """Each output of a function, with whether an `ensures` speaks of it. What starts with one of the ghost members
     in `empty` says nothing."""
-    parts = [p for word, _, toks in fn.clauses if word in ("ensures", "spec") for p in conjuncts(toks) if p[0] not in empty]
+    parts = [toks for word, _, toks in fn.clauses if word in ("ensures", "spec")]
+    if empty:
+        parts = [p for toks in parts for p in conjuncts(toks) if p[0] not in empty]
     return {name: any(speaks_of(p, name) for p in parts) for name in outputs_of(fn)}
 
 

@@ -1,4 +1,5 @@
 # Copyright 2026 Open Rattle contributors
+# Modified by the Rattle Foundation contributors, 2026.
 # SPDX-License-Identifier: Apache-2.0
 """Tests of library.py: python3 -B tools/contracts/test_library.py"""
 
@@ -196,6 +197,34 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(silent, ["alloc::<Boxes as Iterator>::next", "core::iter::<Silent<T> as Iterator>::next"])
         self.assertEqual(self.lacks["core::iter::Iterator::size_hint"], ["result"])
         self.assertEqual(self.lacks["core::iter::Iterator::next"], [])
+
+    def test_grouping_cannot_hide_an_empty_ghost_or_discard_a_real_promise(self):
+        source = """
+pub trait Read {
+    ghost gives: { Self → ℕ → Self → Type 0 } = { (λ _ _ _. (Unit {0})) };
+    fn get(&mut self) -> u8
+        ensures { ((gives self.old result self.new) × (self.new ≡ self.old)) };
+}
+pub struct Missing;
+impl Read for Missing { fn get(&mut self) -> u8 { 0 } }
+pub struct Specified;
+impl Read for Specified {
+    ghost gives = { λ _ n _. n ≡ 1 };
+    fn get(&mut self) -> u8 { 1 }
+}
+"""
+        with tempfile.TemporaryDirectory() as root:
+            make(root, {"core/src/lib.rt": source})
+            rows = library.survey(root)
+            self.assertEqual(library.silent_lines(rows), ["core::<Missing as Read>::get: result"])
+            self.assertEqual(len(library.compare(rows, [])[0]), 1)
+
+    def test_only_the_empty_part_of_a_nested_product_is_ignored(self):
+        source = ITER.replace("next_gives self.old result self.new",
+                              "(result ≡ None) × ((next_gives self.old result self.new) × ⊤)")
+        with tempfile.TemporaryDirectory() as root:
+            make(root, {"core/src/lib.rt": source})
+            self.assertIn("core::<Silent<T> as Iterator>::next: self", library.silent_lines(library.survey(root)))
 
     def test_a_row_says_where_the_function_is(self):
         row = next(r for r in self.rows if r.name == "clear").as_dict()
