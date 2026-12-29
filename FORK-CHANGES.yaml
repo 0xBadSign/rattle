@@ -83,6 +83,11 @@ files:
   - {"path": "rattle/logic/linux/signatures/src/Signatures.antt", "change": "edited", "why": "`sched_setaffinity` passes only with `pid` 0 (#568)"}
   - {"path": "rattle/tests/programs/linux/unclaimed/proofs/Table.antt", "change": "edited", "why": "The name list of `shapes` gains `sched_setaffinity` (#568)"}
   - {"path": "rattle/tests/prover/BUILD.bazel", "change": "edited", "why": "The test `values` (#106)"}
+  - {"path": "rattle/MODULE.bazel", "change": "edited", "why": "The unittest toolchains that the twin tests' analysistest needs (#456)"}
+  - {"path": "rattle/tests/dialect/messages/BUILD.bazel", "change": "edited", "why": "The `.o3` and `.baseline` of messages are twins of it (#456)"}
+  - {"path": "rattle/tests/programs/reports/BUILD.bazel", "change": "edited", "why": "The `.o3` and `.baseline` of reports are twins of it (#456)"}
+  - {"path": "rattle/tests/rules/BUILD.bazel", "change": "edited", "why": "Twin and prove test targets for the twins rules (#456)"}
+  - {"path": "rattle/tests/rules/defs.bzl", "change": "edited", "why": "The `twin_test` rule definition (#456)"}
   - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "Say where the values of a refused goal come from and how they read (#106)"}
   - {"path": "antt/crates/antt-text/src/show.rs", "change": "edited", "why": "Tell which projection's label a display leaves out (#106)"}
   - {"path": "antt/crates/antt-elab/src/session/standing.rs", "change": "edited", "why": "A run that keeps no file leaves the record of what was judged as it is, so that a look for values changes nothing in the cache (#106)"}
