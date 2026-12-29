@@ -88,6 +88,7 @@ def repo_steps(base, upstream):
     add("binaries", "repo", "no build output or large binary is tracked", script("tracked_binaries.py"))
     add("layout", "repo", "root folder and stack/ stay within their lists", script("repo_layout.py"))
     add("library-contracts", "repo", "a new library function says what it gives back", PY + ["tools/contracts/library.py", "--check"])
+    add("library-unproved", "repo", "every function in an unproved library module is recorded", PY + ["tools/contracts/unproved.py", "--check"])
     return s
 
 
