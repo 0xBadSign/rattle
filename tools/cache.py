@@ -15,6 +15,11 @@ own lines there stay. A step's result is found again by the hash of the compiler
 
 Bazel names what it took: `N disk cache hit` in its last lines. Those steps were not checked in that run. For a verdict that rests
 on no kept result, run `bazel clean` and then build with `--disk_cache= --remote_cache= --define checked=off`.
+
+The folder is a trust boundary: Bazel takes what is in it under the name its key gives and does not check a kept file against
+the key, so a kept result is only as good as the folder — whoever can write to it can make a build take a forged result, a
+proof among them. This tool cannot fix that; it is Bazel's disk cache. The kit guard and the benchmarks keep a forged result
+away from a release's verdict.
 """
 import argparse
 import re
@@ -34,10 +39,12 @@ OWN = re.compile(r"^\s*[\w:-]+\s.*--(disk_cache|remote_cache|experimental_disk_c
 
 def block(limit):
     # The step caches of antt would be most of the folder, and no other step reads them (rattle/README.md, "Less disk"). They are
-    # part of a step's key, so every checkout has to leave them out.
+    # part of a step's key, so every checkout has to leave them out. The rc names the folder expanded: Bazel would expand a ~ from
+    # the account's passwd home and this tool from $HOME, and with a HOME of its own the two would be different folders.
+    folder = Path(FOLDER).expanduser()
     return "\n".join([
         FIRST,
-        f"build --disk_cache={FOLDER}",
+        f"build --disk_cache={folder}",
         f"build --experimental_disk_cache_gc_max_size={limit}",
         "build --experimental_disk_cache_gc_idle_delay=1m",
         "build --define=step_caches=drop",
@@ -100,11 +107,15 @@ def main(argv, root=ROOT, platform=sys.platform):
             if args.what == "on":
                 write(rc, turned_on(read(rc), args.limit))
             elif args.what == "off":
-                write(rc, without(read(rc)))
+                text = without(read(rc))
+                write(rc, text)
+                if own := OWN.search(text):
+                    print(f"{tree}: a line still sets a cache: {own.group().strip()!r}; the cache is on until that line is out", file=sys.stderr)
+                    status = 1
         except ValueError as e:
             print(f"{tree}: left alone, {e}", file=sys.stderr)
             status = 1
-        print(f"{tree}: {'on' if BLOCK.search(read(rc)) else 'off'}")
+        print(f"{tree}: {'on' if OWN.search(read(rc)) else 'off'}")
     if args.what == "on":
         folder.mkdir(parents=True, exist_ok=True)
         folder.chmod(0o700)

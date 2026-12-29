@@ -98,6 +98,31 @@ class Worktrees(unittest.TestCase):
         self.assertIn("left alone", said)
         self.assertTrue((self.second / "rattle/user.bazelrc").exists())
 
+    def test_the_rc_names_the_folder_expanded(self):
+        # Bazel would expand a ~ from the account's passwd home and this tool from $HOME; with a HOME of
+        # its own the two would be different folders, so the rc names the folder this tool expands to.
+        self.run_it("on")
+        text = (self.main / "rattle/user.bazelrc").read_text()
+        self.assertIn(f"build --disk_cache={Path(C.FOLDER).expanduser()}\n", text)
+        self.assertNotIn("~", text)
+
+    def test_off_says_so_when_a_line_still_sets_a_cache(self):
+        # Without its last marker off cannot find its block; it must not say "off" while a line sets a
+        # cache, but say so and leave the line for its owner.
+        self.run_it("on")
+        rc = self.main / "rattle/user.bazelrc"
+        rc.write_text(rc.read_text().replace(C.LAST + "\n", ""))
+        code, said = self.run_it("off", "--here")
+        self.assertEqual(code, 1)
+        self.assertIn("still sets a cache", said)
+        self.assertIn("--disk_cache", rc.read_text())
+        self.assertIn(f"{self.main}: on\n", said)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "a folder's mode is a Linux thing")
+    def test_the_folder_is_private(self):
+        self.run_it("on")
+        self.assertEqual((self.home / ".cache/rattle/bazel").stat().st_mode & 0o777, 0o700)
+
     def test_elsewhere_than_on_linux_it_says_so(self):
         code, said = self.run_it("on", platform="win32")
         self.assertEqual((code, self.on()), (2, [False, False]))
