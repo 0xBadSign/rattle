@@ -2071,3 +2071,19 @@ files:
   - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "`antt check`, `report` and `interface` check the project that they read when they looked a folder up, and do not read its file again after that"}
   - {"path": "antt/docs/soundness-record.md", "change": "edited", "why": "Row C126 is shut"}
   - {"path": "antt/docs/overview.md", "change": "edited", "why": "One open stale answer of the cache fewer (row C126)"}
+  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "`rattle @FILE` takes its words from that file (#791)"}
+  - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "`from_file` may only read a file (#791)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The usage says what `rattle @FILE` is, and a step doesn't write over that file (#791)"}
+  - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "`written_beside` names the files that a step writes beside its output (#791)"}
+  - {"path": "rattle/compiler/cli/rattle/src/proofs/beside.rt", "change": "edited", "why": "`path_of` makes the path of a file beside the contracts (#791)"}
+  - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "Declares the module `words` (#791)"}
+  - {"path": "rattle/compiler/cli/specs/Lib.antt", "change": "edited", "why": "Declares `Words`, which says what the lines of a file are (#791)"}
+  - {"path": "rattle/compiler/cli/proofs/Lib.antt", "change": "edited", "why": "Declares `Words`, the lemmas about them (#791)"}
+  - {"path": "rattle/compiler/cli/proofs/Answers.antt", "change": "edited", "why": "Declares `Words`, the answers for `words::words_of` (#791)"}
+  - {"path": "rattle/compiler/cli/proofs/Invariants.antt", "change": "edited", "why": "Takes the invariant of `words::words_of` (#791)"}
+  - {"path": "rattle/compiler/driver/files/src/disk.rt", "change": "edited", "why": "`read_up_to` reads the file of `rattle @FILE` up to a limit (#791)"}
+  - {"path": "rattle/compiler/driver/files/src/lib.rt", "change": "edited", "why": "Exports `read_up_to` (#791)"}
+  - {"path": "rattle/compiler/driver/files/specs/Allows.antt", "change": "edited", "why": "`read_up_to` may only read a file (#791)"}
+  - {"path": "rattle/compiler/driver/files/tests/src/lib.rt", "change": "edited", "why": "Tests `read_up_to` (#791)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "What `rattle @FILE` takes (#791)"}
+  - {"path": "rattle/tests/prover/BUILD.bazel", "change": "edited", "why": "The test `words`: a step does the same with its words in a file (#791)"}
