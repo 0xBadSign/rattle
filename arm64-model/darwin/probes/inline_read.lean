@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 import Darwin.InlineAdd
+import Darwin.ReadAdd
 open A64 Darwin.InlineRead
 
 -- From the optimized Mac file-sum image built at 631d6848a0, file offset 54720.
@@ -73,6 +74,37 @@ def checkCaller : IO Unit := do
   unless u.mem 4100 == some 52 do throw (IO.userError "control did not produce 4")
   if (sumRequest bad 0x0201).isSome then throw (IO.userError "accepted wrong sum")
 
+open Darwin.Call Darwin.ReadSearch
+
+-- Reuse the read and close setup, then supply two loads into X9 and
+-- enter the addition fragment with both bytes live.
+private def joined (offset overwrite : BitVec 32) : State :=
+  let s := caller 0
+  let gap : Array (BitVec 32) := #[
+    0xaa1303ea,0x39400149,0xaa0903f4,overwrite,
+    offset,0x8b0b014a,0x39400149]
+  let tail := fragment 0xaa0903f5 0x8b150280 0 0
+  { s with code := fun a =>
+      if a < 24 then s.code a
+      else if a < 52 then if a % 4 == 0 then gap[(a-24)/4]? else none
+      else tail.code (a-52) }
+
+private def checkJoined : IO Unit := do
+  let s := joined 0xd280002b 0xd2801fef
+  for (w,n) in [(0,0),(0x0109,10),(0xff00,255),(0xffff,510)] do
+    let some t := Darwin.InlineAdd.readAdd s w | throw (IO.userError "missed joined path")
+    unless t.regs 0 == n && t.pc == 144 do throw (IO.userError "wrong joined result")
+  for (bad,expected) in [(joined 0xd280000b 0xd2801fef,false),
+                         (joined 0xd280002b 0xd2801ff4,true)] do
+    let r := pair bad 65535
+    let some e := untilChecked 4096 (atEOF 4096) 1024 r | throw (IO.userError "EOF")
+    let some c := untilChecked 4096 atClose 1024 (reply e 0) | throw (IO.userError "close")
+    let some u := run 7 (reply c 0) | throw (IO.userError "gap")
+    let some t := Darwin.InlineAdd.toSum u | throw (IO.userError "missing ADD")
+    unless t.regs 0 == 510 && (consume 4096 r).isSome == expected &&
+        (Darwin.InlineAdd.readAdd bad 65535).isNone do throw (IO.userError "invalid control")
+  IO.println "PASS joined loads and sum"
+
 def main : IO Unit := do
   checkCaller
   let s := sample 0x39400149 0x3940054b 7
@@ -93,3 +125,4 @@ def main : IO Unit := do
     if (both bad).isSome then throw (IO.userError s!"accepted invalid loads: {label}")
   IO.println "PASS byte loads"
   checkAdd
+  checkJoined
