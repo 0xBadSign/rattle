@@ -116,7 +116,7 @@ pub fn page() -> &'static [u8; 1048577] { TEXT }" > "$work/over.rt"
 refused 'at most 1,048,576 bytes in a string' prove over std
 
 # A static that holds a string says of it that it is UTF-8, or that a C string ends at its only zero. A proof writes
-# out up to 9,999 bytes for that, and has the checker read more from the MIR.
+# out up to 9,999 bytes for that, and has the checker read more from the MIR. A C string's zero is one of them.
 for length in 9999 10000; do
   text=$(text "$length")
   echo "ghost { from native.List use get_elem? };
@@ -125,7 +125,7 @@ pub struct Page { pub title: &'static str, pub size: u16 }
 pub static TEXT: &str = \"$text\";
 static PAGE: Page = Page { title: \"$text\", size: 7 };
 static PAGES: [&str; 3] = [\"$text\", \"short\", \"${text%?}!\"];
-static NAME: std::RefCStr<'static> = c\"$text\";
+static NAME: std::RefCStr<'static> = c\"${text%?}\";
 pub fn text() -> &'static str ensures { get_elem? result.bytes.now 0 ≡ some 114 } { TEXT }
 pub fn page() -> &'static Page ensures { result.now.size ≡ 7 } { &PAGE }
 pub fn last() -> &'static str { PAGES[2] }
