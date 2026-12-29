@@ -7,12 +7,12 @@
 
 use crate::arm64::Width;
 use crate::data::{Interner, only_function};
-use crate::emit::{Home, atomic_width, compile_function, place_homes, read_variant, refuse_missing};
+use crate::emit::{Home, atomic_width, begins_in_the_end, compile_function, place_homes, read_variant, refuse_missing};
 use crate::arm64::{
-    BASE_REG, Cond, FP, LIMIT_REG, LR, NOP, RET, SP, X0, X1, X2, X3, X4, X6, X9, X10, X11, X12, X13, X15, X16, X17, X19,
-    X20, XZR, add_imm, add_reg, adr, b_cond, b_rel, bl_rel, blr, br, brk, cbz, cmn_imm, cmp_imm, cmp_reg, csel, ldp_off,
-    ldr_uoff, ldur, lsr_imm, mov_reg, mov_sp, movk, movn, movz, mul, orr_reg, stp_off, stp_pre, str_uoff, sub_imm,
-    sub_reg, sub_sp_reg, sxt, uxt,
+    BASE_REG, Cond, FP, LIMIT_REG, LR, NOP, RET, SP, X0, X1, X2, X3, X4, X6, X8, X9, X10, X11, X12, X13, X15, X16, X17,
+    X19, X20, XZR, add_imm, add_reg, adr, b_cond, b_rel, bl_rel, blr, br, brk, cbz, cmn_imm, cmp_imm, cmp_reg, csel,
+    ldp_off, ldr_uoff, ldur, lsr_imm, mov_reg, mov_sp, movk, movn, movz, mul, orr_reg, stp_off, stp_pre, str_uoff, stur,
+    sub_imm, sub_reg, sub_sp_reg, sxt, uxt,
 };
 use crate::buf::{
     CodeBuf, FixupKind, IMPORT_POINTER, ItemKey, KIND_FOREIGN_ADAPTER, KIND_FUNCTION, KIND_RUNTIME, KIND_STATIC,
@@ -40,7 +40,8 @@ use layout::{Concrete, ItemMap, Types};
 use limits::{CompilationConfig, MAX_TYPE_BYTES};
 use mir::{
     BinaryOp, BodyBuf, Constant, ConstantBuf, Constants, Declaration, Entry, Format, Function, FunctionRef, Generics,
-    IntTy, List, Local, Operand, PackedDeclaration, PackedFunction, Statement, Static, Term, TermBuf, Ty,
+    IntTy, List, Local, Operand, PackedDeclaration, PackedFunction, Rvalue, Statement, Static, Term, TermBuf, Ty,
+    UnaryOp,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -715,10 +716,12 @@ fn run(words: &[u32], x: &mut [u64; 32]) -> usize {
                 pc += (word >> 5 & 0x3ffff) as usize - 1;
             }
         } else if word & 0xfe00_0000 == cbz(0, 0) {
+            assert!(word & 0x80_0000 == 0);
             if (x[d] == 0) == (word & 0xff00_0000 == cbz(0, 0)) {
                 pc += (word >> 5 & 0x3ffff) as usize - 1;
             }
-        } else if word & 0xfc00_0000 == b_rel(0) {
+        } else if word & 0xfe00_0000 == b_rel(0) {
+            // Only one that goes ahead.
             pc += (word & 0x1ff_ffff) as usize - 1;
         } else {
             return pc - 1;
@@ -1287,7 +1290,7 @@ fn an_import_whose_name_begins_too_far_is_refused() {
     }
 }
 
-/// A function with `count` arrays of `size` bytes, as variables or in storage inside one another.
+/// A function with `count` arrays of `size` bytes, as variables that one call takes or in storage inside one another.
 fn with_arrays(size: u64, count: usize, is_in_storage: bool, optimizes: bool) -> CodeBuf {
     let array = Ty::Term(0);
     let mut variables = vec![Ty::NonNull];
@@ -1300,6 +1303,11 @@ fn with_arrays(size: u64, count: usize, is_in_storage: bool, optimizes: bool) ->
         } else {
             variables.push(array);
         }
+    }
+    if !is_in_storage {
+        let arguments: Vec<Operand> = (1..variables.len() as Local).map(Operand::Copy).collect();
+        let callee = FunctionRef::Function(ItemId::root("callee"), List::empty());
+        body.push(&Statement::Call(0, callee, List::new(&arguments)));
     }
     compiled(&[Term::FixedArray(Ty::Int(IntTy::U8), size)], &variables, &body, optimizes).unwrap()
 }
@@ -1471,15 +1479,18 @@ fn calls_with_mixed(first: Local, count: u32) -> BodyBuf {
 fn depths_passed(code: &CodeBuf, to: u32) -> Vec<u64> {
     let mut depths = Vec::new();
     for &word in &code.words {
-        for depth in 1u32..4096 {
-            let below = depth as u64;
-            let is_near = below <= 256 && word == ldur(Width::B8, to, FP, -(depth as i64));
-            let is_above_sp = below <= code.frame && word == ldr_uoff(Width::B8, to, SP, (code.frame - below) as u32);
-            // A `bool` that neither reaches has its address in X15.
-            let is_far = to == X0 && word == sub_imm(X15, FP, depth);
-            if is_near || is_above_sp || is_far || word == sub_imm(to, FP, depth) {
-                depths.push(below);
-            }
+        // Each instruction form has at most one depth in 1..4096. Recover it from the immediate,
+        // then check the complete word with the same encoders as before.
+        let imm = (word >> 10) & 4095;
+        let near = 512 - ((word >> 12) & 511);
+        // The encoder keeps only the low twelve bits of the distance above SP.
+        let above = ((code.frame & 4095) + 4096 - imm as u64) & 4095;
+        if near <= 256 && word == ldur(Width::B8, to, FP, -(near as i64)) {
+            depths.push(near as u64);
+        } else if above != 0 && above <= code.frame && word == ldr_uoff(Width::B8, to, SP, imm) {
+            depths.push(above);
+        } else if imm != 0 && (word == sub_imm(to, FP, imm) || (to == X0 && word == sub_imm(X15, FP, imm))) {
+            depths.push(imm as u64);
         }
     }
     depths
@@ -1520,13 +1531,60 @@ fn a_frame_is_measured_in_the_order_that_its_homes_have() {
     assert_eq!(ranked.frame, 64 + 56 + 8 + 16);
 }
 
-/// With more of them, the two orders differ by more than the slot of 16 bytes.
+/// All four parameters are live on entry. The 24 and 40 byte arrays together end on a 16 byte boundary.
 #[test]
-fn every_home_lies_in_the_frame_and_in_no_other() {
-    for count in 1..9 {
+fn sharing_does_not_make_a_frame_that_fits_overflow() {
+    let terms = [
+        Term::FixedArray(Ty::Int(IntTy::U64), 3),
+        Term::FixedArray(Ty::Int(IntTy::U64), 5),
+        Term::FixedArray(Ty::Int(IntTy::U128), 2),
+        Term::FixedArray(Ty::Int(IntTy::U128), 8),
+    ];
+    let parameters = [Ty::Term(0), Ty::Term(1), Ty::Term(2), Ty::Term(3)];
+    let mut body = BodyBuf::new();
+    body.push(&Statement::Return(Operand::Constant(Ty::Unit, 0)));
+    let function = Function {
+        generics: Generics { parameter_count: 0, terms: List::new(&terms) },
+        parameters: List::new(&parameters),
+        result: Ty::Unit,
+        variables: List::empty(),
+        entry: Entry::Start,
+        body: body.as_body(),
+    };
+    let items = ItemMap::new(CompilationConfig::default());
+    for optimizes in [false, true] {
+        let code = compile_function(
+            &mut Types::new(&items), &function, &[], &mut Interner::new(), &HashSet::new(), false, false, optimizes,
+        ).unwrap();
+        let room = 16 + 64 + 24 + 40 + 32 + 128 + 16;
+        assert!(enters(&code, room, 0));
+    }
+}
+
+/// With more of them, the two orders differ by more than the slot of 16 bytes. All calls are made twice, so each home
+/// is still needed when the last one is first used.
+#[test]
+fn every_home_that_is_needed_lies_in_the_frame_and_in_no_other() {
+    for count in 2..9 {
         for optimizes in [false, true] {
-            let code = with_mixed_locals(count, optimizes);
-            let homes = mixed_homes(&code, count);
+            let mut variables = Vec::new();
+            let mut body = BodyBuf::new();
+            for _ in 0..count {
+                variables.extend_from_slice(&MIXED_TYPES);
+            }
+            for _ in 0..2 {
+                for statement in calls_with_mixed(0, count).as_body() {
+                    body.push(&statement);
+                }
+            }
+            let words = [Term::FixedArray(Ty::Int(IntTy::U64), 3)];
+            let code = compiled(&words, &variables, &body, optimizes).unwrap();
+            let mut homes = Vec::new();
+            for calls in mixed_homes(&code, 2 * count).chunks(2 * count as usize) {
+                let (first, second) = calls.split_at(count as usize);
+                assert_eq!(first, second);
+                homes.extend_from_slice(first);
+            }
             for (i, &(depth, size)) in homes.iter().enumerate() {
                 assert!(depth >= 64 + size.max(8));
                 assert!(depth + 16 <= code.frame);
@@ -1537,6 +1595,478 @@ fn every_home_lies_in_the_frame_and_in_no_other() {
             }
         }
     }
+}
+
+/// Of eight calls that need nothing of each other, all take their arguments from the same three places.
+#[test]
+fn homes_share_a_place_if_no_statement_needs_both() {
+    for optimizes in [false, true] {
+        let code = with_mixed_locals(8, optimizes);
+        let mut depths = [X0, X1, X2].map(|to| depths_passed(&code, to));
+        for of_type in &mut depths {
+            of_type.sort_unstable();
+            of_type.dedup();
+        }
+        assert_eq!(depths.map(|of_type| of_type.len()), [1, 1, 1]);
+        // In another order, these may need up to 16 bytes more.
+        assert!(code.frame <= with_mixed_locals(1, optimizes).frame + 16);
+    }
+}
+
+/// A part of a function whose locals are all arrays.
+#[derive(Drop)]
+enum Part {
+    /// Call `number` in the order of the code. It sets the first local, from the two others.
+    Call(usize, Local, Local, Local),
+    Cond(Vec<Part>, Vec<Part>),
+    Block(Vec<Part>),
+    Loop(Vec<Part>),
+    Exit(u32),
+}
+
+const ARRAYS: u32 = 100;
+
+/// The next of a fixed row of numbers, below `end`.
+fn next_below(state: &mut u64, end: u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    (*state >> 16) % end
+}
+
+/// Up to 40 parts, or eight inside another one, with others inside them. `around` blocks and loops are around these.
+fn random_parts(state: &mut u64, calls: &mut usize, deep: u32, around: u32) -> Vec<Part> {
+    let mut parts = Vec::new();
+    for _ in 0..=next_below(state, if deep == 0 { 40 } else { 8 }) {
+        let kind = next_below(state, if deep < 5 { 10 } else { 6 });
+        parts.push(match kind {
+            6 => {
+                let on_true = random_parts(state, calls, deep + 1, around);
+                Part::Cond(on_true, random_parts(state, calls, deep + 1, around))
+            }
+            7 => Part::Block(random_parts(state, calls, deep + 1, around + 1)),
+            8 | 9 => Part::Loop(random_parts(state, calls, deep + 1, around + 1)),
+            5 if around > 0 => {
+                parts.push(Part::Exit(next_below(state, around as u64) as u32));
+                return parts;
+            }
+            _ => {
+                // Calls that are near each other use the same few locals, and others use other ones.
+                let near = *calls as u64 / 2;
+                let mut local = || (near + next_below(state, 3)).min(ARRAYS as u64 - 1) as Local;
+                let (to, first, second) = (local(), local(), local());
+                *calls += 1;
+                Part::Call(*calls - 1, to, first, second)
+            }
+        });
+    }
+    parts
+}
+
+/// With a `flag`, a call sets that local before each `Cond` and so says which way it takes.
+fn body_of_parts(parts: &[Part], flag: Option<Local>) -> BodyBuf {
+    let mut body = BodyBuf::new();
+    for part in parts {
+        match part {
+            Part::Call(_, to, first, second) => {
+                let callee = FunctionRef::Function(ItemId::root("callee"), List::empty());
+                let arguments = [Operand::Copy(*first), Operand::Copy(*second)];
+                body.push(&Statement::Call(*to, callee, List::new(&arguments)));
+            }
+            Part::Cond(on_true, on_false) => {
+                let mut test = Operand::Constant(Ty::Bool, 1);
+                if let Some(local) = flag {
+                    test = Operand::Copy(local);
+                    let callee = FunctionRef::Function(ItemId::root("callee"), List::empty());
+                    body.push(&Statement::Call(local, callee, List::empty()));
+                }
+                body.push_cond(test, &mut body_of_parts(on_true, flag), &mut body_of_parts(on_false, flag));
+            }
+            Part::Block(inner) => body.push_block(&mut body_of_parts(inner, flag)),
+            Part::Loop(inner) => body.push_loop(&mut body_of_parts(inner, flag)),
+            Part::Exit(count) => body.push(&Statement::Exit(*count)),
+        }
+    }
+    body
+}
+
+/// A processor that runs the code of a function from call to call. Address 0 is the first byte of `memory`.
+#[derive(Drop)]
+struct Machine<'a> {
+    words: &'a [u32],
+    pc: usize,
+    /// The registers, and SP is the last.
+    x: [u64; 32],
+    memory: Vec<u8>,
+}
+
+impl<'a> Machine<'a> {
+    fn new(words: &'a [u32]) -> Machine<'a> {
+        let mut x = [0; 32];
+        for (i, register) in x.iter_mut().enumerate() {
+            *register = 0x5555_0000 + i as u64;
+        }
+        (x[SP as usize], x[LIMIT_REG as usize]) = (1 << 14, 0);
+        Machine { words, pc: 0, x, memory: vec![0x55; 1 << 14] }
+    }
+
+    fn load_or_store(&mut self, is_load: bool, register: u32, address: u64, bytes: usize) {
+        let there = &mut self.memory[address as usize..address as usize + bytes];
+        let mut value = [0; 8];
+        if is_load {
+            value[..bytes].copy_from_slice(there);
+            self.x[register as usize] = u64::from_le_bytes(value);
+        } else {
+            value = if register == XZR { value } else { self.x[register as usize].to_le_bytes() };
+            there.copy_from_slice(&value[..bytes]);
+        }
+    }
+
+    /// Goes on to the next call, past it, and says so. If there is none, it ends where the function returns.
+    fn finds_call(&mut self) -> bool {
+        loop {
+            self.pc += run(&self.words[self.pc..], &mut self.x);
+            let word = self.words[self.pc];
+            let (d, n) = (word & 31, (word >> 5 & 31) as usize);
+            let is_load = word & 0x40_0000 != 0;
+            self.pc += 1;
+            if word == RET {
+                return false;
+            } else if word == add_reg(X16, BASE_REG, X16) {
+                assert_eq!(self.words[self.pc], blr(X16));
+                self.pc += 1;
+                return true;
+            } else if word & 0xfe00_0000 == b_rel(-1) & 0xfe00_0000 {
+                self.pc -= (0x400_0000 - (word & 0x3ff_ffff)) as usize + 1;
+            } else if word & 0x3fa0_0c00 == stur(Width::B8, 0, 0, 0) {
+                let offset = (word >> 12 & 511) as i64;
+                let address = self.x[n].wrapping_add_signed(if offset < 256 { offset } else { offset - 512 });
+                self.load_or_store(is_load, d, address, 1 << (word >> 30));
+            } else if word & 0x3f80_0000 == str_uoff(Width::B8, 0, 0, 0) {
+                let offset = ((word >> 10 & 0xfff) as u64) << (word >> 30);
+                self.load_or_store(is_load, d, self.x[n] + offset, 1 << (word >> 30));
+            } else if word & 0xfe00_0000 == stp_off(0, 0, 0, 0) & 0xfe00_0000 {
+                let offset = (word >> 15 & 127) as i64;
+                let moved = self.x[n].wrapping_add_signed(8 * if offset < 64 { offset } else { offset - 128 });
+                // The one that adds after it loads has the old address.
+                let address = if word & 0x100_0000 == 0 { self.x[n] } else { moved };
+                if word & 0x80_0000 != 0 {
+                    self.x[n] = moved;
+                }
+                self.load_or_store(is_load, d, address, 8);
+                self.load_or_store(is_load, word >> 10 & 31, address + 8, 8);
+            } else {
+                let widths = [Width::B8, Width::B16, Width::B32];
+                let width = widths.into_iter().find(|&width| word & 0xffff_fc00 == uxt(width, 0, 0)).unwrap();
+                self.x[d as usize] = self.x[n] & ((1 << (8 * width.bytes())) - 1);
+            }
+        }
+    }
+
+    /// The next call has to pass these values, where they are known. It gives `result`, and leaves nothing in the other
+    /// registers that a call may change.
+    fn calls(&mut self, arguments: [Option<u32>; 2], result: u32) {
+        assert!(self.finds_call());
+        for (&passed, argument) in self.x.iter().zip(arguments) {
+            assert!(argument.is_none_or(|value| passed == value as u64));
+        }
+        for register in &mut self.x[1..18] {
+            *register = 0x7777_7777_7777_7777;
+        }
+        self.x[LR as usize] = 0x7777_7777_7777_7777;
+        self.x[0] = result as u64;
+    }
+}
+
+/// A run of such a function, which takes either way of each `Cond`.
+#[derive(Drop)]
+struct Run<'a> {
+    /// Where the code of each call has the two arrays that it takes and the one that it sets, unless a machine runs it.
+    places: &'a [[u64; 3]],
+    machine: Option<Machine<'a>>,
+    state: &'a mut u64,
+    /// What each local was last set to, and what is in each place.
+    locals: Vec<Option<u32>>,
+    memory: Vec<u32>,
+    calls: u32,
+}
+
+/// More than there are blocks and loops: the run ends.
+const ENDS: u32 = 1 << 20;
+
+impl Run<'_> {
+    /// Goes through these parts, and gives how many blocks or loops the `Exit` leaves that ended them.
+    fn go(&mut self, parts: &[Part]) -> Option<u32> {
+        for part in parts {
+            let exit = match part {
+                Part::Call(number, to, first, second) => {
+                    self.calls += 1;
+                    if let Some(machine) = &mut self.machine {
+                        machine.calls([*first, *second].map(|local| self.locals[local as usize]), self.calls);
+                    } else {
+                        let [at_first, at_second, at_to] = self.places[*number];
+                        for (local, at) in [(*first, at_first), (*second, at_second)] {
+                            if let Some(value) = self.locals[local as usize] {
+                                assert_eq!(self.memory[at as usize], value);
+                            }
+                            assert!(local == *to || at != at_to);
+                        }
+                        self.memory[at_to as usize] = self.calls;
+                    }
+                    self.locals[*to as usize] = Some(self.calls);
+                    if self.calls == 200 { Some(ENDS) } else { None }
+                }
+                Part::Cond(on_true, on_false) => {
+                    let is_true = next_below(self.state, 2) == 1;
+                    if let Some(machine) = &mut self.machine {
+                        machine.calls([None; 2], is_true as u32);
+                    }
+                    self.go(if is_true { on_true } else { on_false })
+                }
+                Part::Block(inner) => match self.go(inner) {
+                    None | Some(0) => None,
+                    Some(count) => Some(count - 1),
+                },
+                Part::Loop(inner) => {
+                    let mut rounds = 0;
+                    loop {
+                        rounds += 1;
+                        match self.go(inner) {
+                            None | Some(0) if rounds < 50 => {}
+                            None | Some(0) => break Some(ENDS),
+                            Some(count) => break Some(count - 1),
+                        }
+                    }
+                }
+                Part::Exit(count) => Some(*count),
+            };
+            if exit.is_some() {
+                return exit;
+            }
+        }
+        None
+    }
+}
+
+/// Goes 20 random ways through a function of these parts, whose code has this many calls. Gives how many places its
+/// arrays have.
+fn places_of_parts(parts: &[Part], calls: usize, state: &mut u64) -> usize {
+    let words = [Term::FixedArray(Ty::Int(IntTy::U64), 4)];
+    let variables = [Ty::Term(0); ARRAYS as usize];
+    let code = compiled(&words, &variables, &body_of_parts(parts, None), false).unwrap();
+    let [first, second, to] = [X0, X1, X8].map(|to| depths_passed(&code, to));
+    assert!(first.len() == calls && second.len() == calls && to.len() == calls);
+    let places: Vec<[u64; 3]> = (0..calls).map(|i| [first[i], second[i], to[i]]).collect();
+    for _ in 0..20 {
+        let locals = vec![None; ARRAYS as usize];
+        let memory = vec![0; code.frame as usize + 1];
+        Run { places: &places, machine: None, state: &mut *state, locals, memory, calls: 0 }.go(parts);
+    }
+    let mut used: Vec<u64> = places.iter().flatten().copied().collect();
+    used.sort_unstable();
+    used.dedup();
+    used.len()
+}
+
+/// Whatever way a function takes, a local still has what it was last set to when it is used.
+#[test]
+fn a_home_keeps_its_value_for_as_long_as_it_is_needed() {
+    let mut state = 0x9E37_79B9_7F4A_7C15;
+    let mut shared = 0;
+    for _ in 0..400 {
+        let mut calls = 0;
+        let parts = random_parts(&mut state, &mut calls, 0, 0);
+        let places = places_of_parts(&parts, calls, &mut state);
+        shared += (places + 4 < (calls / 2).min(ARRAYS as usize)) as u32;
+    }
+    // Many of them do share.
+    assert!(shared > 300, "{shared}");
+}
+
+/// The same for the machine code of functions whose locals are words, which `-O3` keeps in registers. None has a value
+/// of more than 200, so each fits its type.
+#[test]
+fn a_word_keeps_its_value_in_a_register_too() {
+    let types = [Ty::Int(IntTy::U64), Ty::Int(IntTy::U8), Ty::Int(IntTy::U32)];
+    let mut variables: Vec<Ty> = (0..ARRAYS as usize).map(|i| types[i % 3]).collect();
+    variables.push(Ty::Bool);
+    let mut state = 0x9E37_79B9_7F4A_7C15;
+    let mut saved = 0;
+    for _ in 0..400 {
+        let parts = random_parts(&mut state, &mut 0, 0, 0);
+        let mut body = body_of_parts(&parts, Some(ARRAYS));
+        body.push(&Statement::Return(Operand::Constant(Ty::Unit, 0)));
+        let code = compiled(&[], &variables, &body, true).unwrap();
+        saved += has_word(&code, stp_off(X19, X20, FP, -3)) as u32;
+        for _ in 0..20 {
+            let machine = Machine::new(&code.words);
+            let before = machine.x;
+            let locals = vec![None; ARRAYS as usize];
+            let mut run =
+                Run { places: &[], machine: Some(machine), state: &mut state, locals, memory: Vec::new(), calls: 0 };
+            if run.go(&parts).is_none() {
+                let mut machine = run.machine.unwrap();
+                assert!(!machine.finds_call());
+                assert_eq!(machine.x[19..], before[19..]);
+            }
+        }
+    }
+    // Many of them do use the registers that a function has to give back.
+    assert!(saved > 300, "{saved}");
+}
+
+/// The depths of the homes that the code loads eight bytes from and stores them to, in the order of the code.
+fn frame_accesses(code: &CodeBuf) -> [Vec<u64>; 2] {
+    let mut depths = [Vec::new(), Vec::new()];
+    for &word in &code.words {
+        for depth in (72..=code.frame).step_by(8) {
+            for register in 0..31 {
+                let (near, above_sp) = (-(depth as i64), ((code.frame - depth) / 8) as u32);
+                let is_near = depth <= 256;
+                if is_near && word == ldur(Width::B64, register, FP, near)
+                    || word == ldr_uoff(Width::B64, register, SP, above_sp)
+                {
+                    depths[0].push(depth);
+                }
+                if is_near && word == stur(Width::B64, register, FP, near)
+                    || word == str_uoff(Width::B64, register, SP, above_sp)
+                {
+                    depths[1].push(depth);
+                }
+            }
+        }
+    }
+    depths
+}
+
+const WIDE: Ty = Ty::Int(IntTy::U128);
+
+/// Compiles a body with 40 locals of type `number`, so many that they share places, and local 40 for what calls give. The
+/// frame has room for two places, and not for four locals.
+fn with_numbers(number: Ty, body: &BodyBuf) -> CodeBuf {
+    let mut variables = vec![number; 40];
+    variables.push(Ty::Unit);
+    let mut interner = Interner::new();
+    interner.witnesses.insert(ItemId::root("Opened").to_bits(), vec![Concrete::scalar(Ty::Usize)]);
+    let code = compiled_with(&mut interner, &[], &variables, body, true).unwrap();
+    assert!(code.frame <= if number == WIDE { 128 } else { 112 });
+    code
+}
+
+fn set(to: Local, value: u128) -> Statement<'static> {
+    Statement::Assign(to, Rvalue::Operand(Operand::WideConstant(WIDE, value)))
+}
+
+fn turn_over(to: Local, number: Ty, from: Local) -> Statement<'static> {
+    Statement::Assign(to, Rvalue::Unary(UnaryOp::Not, number, Operand::Copy(from)))
+}
+
+fn push_call(body: &mut BodyBuf, arguments: &[Operand]) {
+    let callee = FunctionRef::Function(ItemId::root("callee"), List::empty());
+    body.push(&Statement::Call(40, callee, List::new(arguments)));
+}
+
+/// The call takes the address of local 3, which therefore is in memory. Local 1 had the same place before, and is in
+/// registers like the others.
+#[test]
+fn a_local_is_in_registers_whatever_has_its_place_later() {
+    let mut body = BodyBuf::new();
+    body.push(&set(0, 7));
+    for to in 1..4 {
+        body.push(&turn_over(to, WIDE, to - 1));
+    }
+    push_call(&mut body, &[Operand::Copy(3)]);
+    let code = with_numbers(WIDE, &body);
+    let passed = depths_passed(&code, X0);
+    assert_eq!(passed.len(), 1);
+    assert_eq!(frame_accesses(&code), [vec![], vec![passed[0], passed[0] - 8]]);
+}
+
+/// Local 0 is read before anything sets it, so it can't be in a register. Local 2 has the same place after it, and is.
+#[test]
+fn a_local_is_in_a_register_whatever_had_its_place_before() {
+    let number = Ty::Int(IntTy::U64);
+    let mut body = BodyBuf::new();
+    for to in 1..4 {
+        body.push(&turn_over(to, number, to - 1));
+    }
+    push_call(&mut body, &[Operand::Copy(3)]);
+    let code = with_numbers(number, &body);
+    let [loads, stores] = frame_accesses(&code);
+    assert_eq!(loads.len(), 1);
+    assert_eq!(stores, vec![]);
+}
+
+/// Two calls take the addresses of two locals, one after the other in the same place. Both are in memory.
+#[test]
+fn each_local_whose_address_is_passed_is_in_memory() {
+    let mut body = BodyBuf::new();
+    for local in 0..2 {
+        body.push(&set(local, 7));
+        push_call(&mut body, &[Operand::Copy(local)]);
+    }
+    let code = with_numbers(WIDE, &body);
+    let passed = depths_passed(&code, X0);
+    assert!(passed.len() == 2 && passed[0] == passed[1]);
+    let low = passed[0] - 8;
+    assert_eq!(frame_accesses(&code), [vec![], vec![passed[0], low, passed[0], low]]);
+}
+
+/// The arm of an opening uses local 0 and passes its address, and then names a type that there is not, so its code is
+/// dropped. Local 1 has the same place after it. Its code begins before the word where local 0 began, and goes on past
+/// that word and the one where the address was taken.
+#[test]
+fn code_that_was_dropped_has_no_say_in_what_a_place_holds() {
+    let mut arm = BodyBuf::new();
+    for _ in 0..8 {
+        push_call(&mut arm, &[]);
+    }
+    arm.push(&set(0, 7));
+    push_call(&mut arm, &[Operand::Copy(0)]);
+    arm.push(&Statement::Assign(40, Rvalue::SizeOf(Ty::Term(9))));
+    let mut body = BodyBuf::new();
+    let table = Operand::Constant(Ty::Usize, 0);
+    body.push_witness(table, ItemId::root("Opened"), &List::empty(), &List::empty(), &mut arm);
+    body.push(&set(1, 7));
+    for _ in 0..16 {
+        push_call(&mut body, &[]);
+    }
+    body.push(&turn_over(2, WIDE, 1));
+    body.push(&turn_over(3, WIDE, 2));
+    push_call(&mut body, &[Operand::Copy(3)]);
+    let code = with_numbers(WIDE, &body);
+    let passed = depths_passed(&code, X0);
+    assert_eq!(passed.len(), 1);
+    assert_eq!(frame_accesses(&code), [vec![], vec![passed[0], passed[0] - 8]]);
+}
+
+/// The code of statements 2 and 3 was dropped, back to word 5, and statement 4 begins there.
+#[test]
+fn a_statement_whose_code_was_dropped_has_none_of_a_later_one() {
+    assert_eq!(begins_in_the_end(&[0, 5, 7, 9, 5, 8]), vec![0, 5, 5, 5, 5, 8]);
+    assert_eq!(begins_in_the_end(&[]), vec![]);
+}
+
+/// The frame of a loop whose statements each set the first local to the second one, with all bits turned over. All
+/// locals are of 16 bytes, and most are not used.
+fn frame_of_round(statements: &[(Local, Local)]) -> u64 {
+    let number = Ty::Int(IntTy::U128);
+    let mut inner = BodyBuf::new();
+    for &(to, from) in statements {
+        inner.push(&Statement::Assign(to, Rvalue::Unary(UnaryOp::Not, number, Operand::Copy(from))));
+    }
+    let mut body = BodyBuf::new();
+    body.push_loop(&mut inner);
+    compiled(&[], &[number; 40], &body, false).unwrap().frame
+}
+
+/// Used before it is set, local 0 has a value that goes from one round to the next, so neither other local can have
+/// its place. Set first, it is only needed for a part of each round.
+#[test]
+fn a_home_keeps_its_value_for_the_next_round() {
+    assert_eq!(frame_of_round(&[(1, 0), (0, 1), (2, 1), (1, 2)]), 64 + 3 * 16 + 16);
+    assert_eq!(frame_of_round(&[(0, 0), (1, 0), (2, 1), (1, 2)]), 64 + 3 * 16 + 16);
+    assert_eq!(frame_of_round(&[(0, 3), (1, 0), (2, 1), (1, 2)]), 64 + 3 * 16 + 16);
 }
 
 /// An opening of a table, with three locals of its own, inside a storage of this type and another such opening.
