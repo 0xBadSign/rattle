@@ -485,6 +485,23 @@ def real_compiler():
 
 @unittest.skipUnless(real_compiler(), "no compiler package with a proof kit in $RATTLE_COMPILER")
 class RealCompiler(unittest.TestCase):
+    def test_more_lax_contracts_than_the_compiler_prints_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp) / "cases"
+            shutil.copytree(CASES, package)
+            (package / "src" / "stray.rt").write_text("".join(
+                "#[total]\npub fn many_%d(a: u32) -> u32\n    ensures { a ≤ result }\n{\n    a\n}\n" % n
+                for n in range(130)), encoding="utf-8", newline="\n")
+            root = package / "src" / "lib.rt"
+            root.write_text(root.read_text(encoding="utf-8").replace("pub mod limits;", "pub mod limits;\npub mod stray;"),
+                            encoding="utf-8", newline="\n")
+            run = subprocess.run([sys.executable, str(TOOL), "strength", "--message-format", "json",
+                                  "--compiler", real_compiler()], cwd=package, capture_output=True, text=True,
+                                 encoding="utf-8", timeout=1800)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            many = [e for e in map(json.loads, run.stdout.splitlines()) if e["function"].startswith("many_")]
+            self.assertEqual([e["verdict"] for e in many], ["loose"] * 130)
+
     def test_reachable_first_and_seventh_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
             package = Path(tmp)
@@ -521,23 +538,6 @@ pub fn impossible(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8) -> u8
             self.assertEqual({f: e["verdict"] for f, e in found.items()},
                              {"first": "fixed", "seventh": "loose", "impossible": "open"})
             self.assertIsNone(found["impossible"]["witness"])
-
-    def test_more_lax_contracts_than_the_compiler_prints_errors(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            package = Path(tmp) / "cases"
-            shutil.copytree(CASES, package)
-            (package / "src" / "stray.rt").write_text("".join(
-                "#[total]\npub fn many_%d(a: u32) -> u32\n    ensures { a ≤ result }\n{\n    a\n}\n" % n
-                for n in range(130)), encoding="utf-8", newline="\n")
-            root = package / "src" / "lib.rt"
-            root.write_text(root.read_text(encoding="utf-8").replace("pub mod limits;", "pub mod limits;\npub mod stray;"),
-                            encoding="utf-8", newline="\n")
-            run = subprocess.run([sys.executable, str(TOOL), "strength", "--message-format", "json",
-                                  "--compiler", real_compiler()], cwd=package, capture_output=True, text=True,
-                                 encoding="utf-8", timeout=1800)
-            self.assertEqual(run.returncode, 0, run.stderr)
-            many = [e for e in map(json.loads, run.stdout.splitlines()) if e["function"].startswith("many_")]
-            self.assertEqual([e["verdict"] for e in many], ["loose"] * 130)
 
     def test_ten_lax_and_ten_fixed_contracts(self):
         with tempfile.TemporaryDirectory() as tmp:
