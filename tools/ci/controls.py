@@ -2383,6 +2383,11 @@ CONTROLS = [
      '          if [ "$state" = green ] && [ "$PINNED" != true ]; then\n            echo "no compiler pinned: nothing ran, leaving any open issue untouched"\n            exit 0\n          fi\n',
      "",
      "test_nightly_bench_workflow", "test_unpinned_run_skips_without_closing_open_issue"),
+    # The remedy uses the ordinary share for a library step, or rounds only after applying the share.
+    (CI + "step_memory.py", "math.ceil(peak) * percent", "math.ceil(peak) * RESERVED_PERCENT",
+     "test_step_memory.Judging", "test_the_same_peak_passes_with_the_suggested_reservation"),
+    (CI + "step_memory.py", "math.ceil(peak) * percent", "peak * percent",
+     "test_step_memory.Judging", "test_the_same_peak_passes_with_the_suggested_reservation"),
     # A step above its figure does not fail the run.
     (CI + "step_memory.py", "1 if wrong else 0", "0",
      "test_step_memory.Running", "test_a_step_above_its_figure_makes_the_run_fail"),
