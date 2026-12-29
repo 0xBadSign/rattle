@@ -136,10 +136,17 @@ class Page(unittest.TestCase):
                     render(r)
 
     def test_a_whole_program_missing_from_the_run_is_named(self):
-        r = make(["sort"])
-        r["program_lines"] = {"sort": 19, "sieve": 33}
-        with self.assertRaisesRegex(SystemExit, "sieve"):
-            report.text_tables(r)
+        for selection in ({"program_lines": {"sort": 19, "sieve": 33}}, {"args": {"only": "sort,sieve"}}):
+            r = make(["sort"])
+            r.update(selection)
+            with self.subTest(selection=selection), self.assertRaisesRegex(SystemExit, "sieve"):
+                report.text_tables(r)
+
+    def test_a_new_program_among_known_ones_cannot_drop_out_of_the_totals(self):
+        r = make(["sort", "larger_sort"])
+        for render in (page, report.text_tables):
+            with self.subTest(render=render.__name__), self.assertRaisesRegex(SystemExit, "larger_sort"):
+                render(r)
 
     def test_one_limit_for_no_difference(self):
         r = make()

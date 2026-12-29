@@ -51,7 +51,12 @@ def gmean(xs):
 def facts(r):
     # Use this run's selection, not today's full list or one build that may itself be incomplete.
     selected = set(r.get("program_lines", {}))
+    if only := r.get("args", {}).get("only"):
+        selected.update(only.split(","))
     selected.update(k.partition("/")[2] for k in r["run"])
+    unknown = selected.difference(PROGRAMS)
+    if unknown:
+        raise SystemExit("results.json names programs this report does not know: " + ", ".join(sorted(unknown)))
     progs = [p for p in PROGRAMS if p in selected]
     if not progs:
         raise SystemExit("results.json has no run times for a benchmark program")
