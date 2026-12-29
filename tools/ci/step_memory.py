@@ -21,6 +21,7 @@ came after the last reading, or whose sandbox lies outside Bazel's output base, 
 reservation in `bazel aquery` is not judged, and the run still exits with 1 for it. Linux only, standard library only.
 """
 import argparse
+import math
 import os
 import re
 import subprocess
@@ -33,9 +34,8 @@ STEPS = ("contracts", "theorem", "typing", "verdict")
 EVERY = 0.03
 # A process is a shell or a sandbox at first and becomes the compiler, so its command line is read this many times.
 LOOKS = 10
-# What `proof_megabytes` (the reservation itself) should be of the peak, and what it is rounded up to: four fifths of
-# the peak, so that the figure grown back from it is the peak and the same step passes afterwards.
-MARGIN, ROUND = 0.8, 100
+# Round the suggested reservation up to a multiple of this many MB.
+ROUND = 100
 # The share of its figure that a step reserves (rattle/bazel/proofs.bzl, _RESERVED_PERCENT), so the figure the rules
 # measured for a step is the reservation grown back by it. A step above that figure took more than the rules measured.
 # The library's contracts, theorem and typing steps reserve 135 % of their figure (_RESERVED_LIBRARY_PERCENT), not
@@ -56,11 +56,9 @@ def is_library_target(target):
     return name.partition(".")[0] == package[len("//library/"):]
 
 
-def figure_of(kind, target, memory):
-    """The figure the rules measured for a step: its reservation grown back by the share the rules reserve of it.
-    The library's contracts, theorem and typing reserve 135 % of their figure, every other step 80 %."""
-    percent = RESERVED_LIBRARY_PERCENT if is_library_target(target) and kind in LIBRARY_STEPS else RESERVED_PERCENT
-    return memory * 100 // percent
+def reserved_percent(kind, target):
+    """The library's contracts, theorem and typing reserve 135 % of their figure, every other step 80 %."""
+    return RESERVED_LIBRARY_PERCENT if is_library_target(target) and kind in LIBRARY_STEPS else RESERVED_PERCENT
 
 
 def step_of(words):
@@ -138,7 +136,8 @@ def report(peaks, reserved):
     for kind in STEPS:
         mine = sorted(((peak, output) for (step, output), peak in peaks.items() if step == kind), reverse=True)
         if mine:
-            lines.append(f"{kind}: {len(mine)} steps, the highest peaks {', '.join('%d' % peak for peak, _ in mine[:3])} MB")
+            highest = ", ".join(f"{peak:.12g}" for peak, _ in mine[:3])
+            lines.append(f"{kind}: {len(mine)} steps, the highest peaks {highest} MB")
         for peak, output in mine:
             if output not in reserved:
                 unknown += 1
@@ -146,11 +145,14 @@ def report(peaks, reserved):
             target, memory = reserved[output]
             # The rules reserve a share of the figure they measured for a step, so the figure is the reservation
             # grown back; a step above the figure took more than the rules measured for it.
-            figure = figure_of(kind, target, memory)
+            percent = reserved_percent(kind, target)
+            figure = memory * 100 // percent
             if peak > figure:
                 above += 1
-                needed = -int(-peak * MARGIN // ROUND) * ROUND
-                lines.append(f"  {target}: its {kind} took {peak:.0f} MB, above the {figure} MB figure the rules "
+                # The figure is a whole number of MB. Round the peak up first, or a fraction can still put
+                # the step above the figure after the suggested reservation is applied.
+                needed = math.ceil(math.ceil(peak) * percent / (100 * ROUND)) * ROUND
+                lines.append(f"  {target}: its {kind} took {peak:.12g} MB, above the {figure} MB figure the rules "
                              f"measured for it (it reserves {memory}). {remedy(kind, needed)}")
     if unknown:
         lines.append(f"{unknown} steps have no reservation in `bazel aquery`, so they are not judged")

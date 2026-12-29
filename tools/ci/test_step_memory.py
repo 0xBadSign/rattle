@@ -5,6 +5,7 @@
 import contextlib
 import io
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -90,6 +91,29 @@ class Judging(unittest.TestCase):
         lines, wrong = step_memory.report({("theorem", "lib.theorem"): 3100}, reserved)
         self.assertEqual(wrong, 1)
         self.assertIn("above the 3000 MB figure", "\n".join(lines))
+
+    def test_the_same_peak_passes_with_the_suggested_reservation(self):
+        # The rule takes max(old, proof_megabytes). 7500 for core used to leave 10665 untouched.
+        # Even 3000 for 2222.125 MB would still give a figure of only 2222 MB.
+        for target, kind, old, peak, expected in (
+            ("//library/core:core", "theorem", 10665, 9287, 12600),
+            ("//library/alloc:alloc", "contracts", 1620, 1300, 1800),
+            ("//library/alloc:alloc", "typing", 1080, 1000, 1400),
+            ("//library/alloc:alloc.tests", "theorem", 2700, 2222.125, 3100),
+            ("//library/core:core", "verdict", 4000, 5100, 4100),
+            ("//tests/dialect/moves:moves", "theorem", 3520, 4500, 3600),
+        ):
+            with self.subTest(target=target, kind=kind, peak=peak):
+                peaks = {(kind, OUT): peak}
+                lines, wrong = step_memory.report(peaks, {OUT: (target, old)})
+                self.assertEqual(wrong, 1, lines)
+                self.assertIn(f"took {peak} MB", "\n".join(lines))
+                match = re.search(r"proof_megabytes = (\d+)", "\n".join(lines))
+                self.assertIsNotNone(match, lines)
+                suggested = int(match[1])
+                self.assertEqual(suggested, expected)
+                again, wrong = step_memory.report(peaks, {OUT: (target, max(old, suggested))})
+                self.assertEqual(wrong, 0, again)
 
     def test_a_library_step_that_is_not_one_of_the_three_is_read_at_80(self):
         # The library's verdict is not in proofs.bzl's _LARGE_MEGABYTES, so it reserves 80 % like every other.
