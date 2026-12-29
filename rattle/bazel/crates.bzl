@@ -41,6 +41,10 @@ _HEX = "0123456789abcdef"
 # Windows opens these as devices, not files, in any folder.
 _DEVICES = ["con", "prn", "aux", "nul"] + ["com%d" % n for n in range(10)] + ["lpt%d" % n for n in range(10)]
 
+# The seven crates that come with `std`, reserved from packages (issue #706).
+# Optional library crates (`arena`, `bump`, `gpu`, `half`) stay free to use.
+_STD_CRATES = ["access", "alloc", "core", "global", "heap", "os", "std"]
+
 # What a crate may set, with the type of each. `rattle_library` describes them.
 _SETTINGS = {
     "axioms": "list",
@@ -256,8 +260,18 @@ def _package_impl(rctx):
     crate_prefix = manifest["name"].replace("-", "_")
     for name, crate in crates.items():
         what = "the crate `%s` of %s" % (name, file)
-        if name != crate_prefix and not name.startswith(crate_prefix + "_") or not _consists_of(name, _LETTERS + _DIGITS + "_"):
-            fail("%s has to be named `%s`, or `%s_` and more lowercase letters, digits and underscores" % (what, crate_prefix, crate_prefix))
+        if name[:1] not in _LETTERS.elems() or not _consists_of(name, _LETTERS + _DIGITS + "_"):
+            fail("%s needs a name of lowercase letters, digits and underscores that starts with a letter" % what)
+        if name in _DEVICES:
+            fail("%s has the name of a device of Windows" % what)
+        if name in _STD_CRATES:
+            fail("%s has the name of a crate in Rattle's standard library" % what)
+        if "___" in name and name != crate_prefix:
+            if not name.startswith(crate_prefix + "___"):
+                fail("%s has to start with `%s` before `___`, followed by a crate name" % (what, crate_prefix))
+            tail = name[len(crate_prefix) + 3:]
+            if not tail or tail.startswith("_") or tail.endswith("_") or "__" in tail:
+                fail("%s has to start with `%s` before `___`, followed by a crate name" % (what, crate_prefix))
         _check_keys(what, crate, ["path"], _SETTINGS.keys())
 
         for path, source in _sources(_crate_folder(what, package, crate["path"])).items():
@@ -288,7 +302,6 @@ def _crates_impl(mctx):
     if len(files) > 1:
         fail("a program has one %s, so use `crates.from_file` once" % _MANIFEST)
 
-    library = _library(mctx)
     for file in files:
         manifest = _read(mctx, file)
         _check_keys(str(file), manifest, ["packages"])
@@ -302,8 +315,8 @@ def _crates_impl(mctx):
             if name in _DEVICES:
                 fail("%s has the name of a device of Windows" % what)
             crate_name = name.replace("-", "_")
-            if crate_name in library:
-                fail("%s has the name of a crate in Rattle's library" % what)
+            if crate_name in _STD_CRATES:
+                fail("%s has the name of a crate in Rattle's standard library" % what)
             if crate_name in seen:
                 fail("%s and `%s` both normalize to the crate name `%s`" % (what, seen[crate_name], crate_name))
             seen[crate_name] = name

@@ -11,9 +11,12 @@
   <a href="https://discord.gg/AAUDYuWYb2"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/button-discord-dark.svg"><img src="docs/images/readme/button-discord-light.svg" height="36" alt="Discord"></picture></a>
 </p>
 
-Rattle is a programming language that proves your code does what you say it does. You write a function as you would in Rust and state above it what it guarantees; Rattle proves the guarantee for every input the function accepts, whenever it returns, or shows you where the proof fails. This project is a group of volunteers, not a registered foundation, and everyone can contribute. New here? [The website](https://rattlefoundation.org/) shows in a minute what it is about, and [the documentation](https://docs.rattlefoundation.org/) has the guide and the reference in one place.
+<p align="center">
+  Sponsored by<br>
+  <a href="https://latchkey.dev/open-source?utm_source=oss-badge"><img src="https://raw.githubusercontent.com/latchkey-dev/badges/main/latchkey-open-source-badge.png" alt="Latchkey Open Source Program" height="28"></a>
+</p>
 
-> **Where this comes from.** Anthropic created [Rattle](https://github.com/anthropics/rattle) and released it under Apache 2.0. This project continues it with a direction of its own: the core first. It carries on work from [Open Rattle](https://github.com/openrattleorg/rattle), a community fork where [@AlxcBTW](https://github.com/AlxcBTW), who leads this project, was the second most active contributor, with 233 merged pull requests. Thank you to everyone whose work is in this history. Neither Anthropic nor Open Rattle is affiliated with this project or endorses it. The Rattle Foundation has no token.
+Rattle is a programming language that proves your code does what you say it does. You write a function as you would in Rust and state above it what it guarantees; Rattle proves the guarantee for every input the function accepts, whenever it returns, or shows you where the proof fails. This project is a group of volunteers, not a registered foundation, and everyone can contribute. New here? [The website](https://rattlefoundation.org/) shows in a minute what it is about, and [the documentation](https://docs.rattlefoundation.org/) has the guide and the reference in one place.
 
 <p>
 <picture>
@@ -260,6 +263,7 @@ Projects by other people that we build with, test for, or learn from. Each keeps
 | [RattleSQL](https://github.com/RattleSQL/RattleSQL) | SQLite rebuilt in Rattle: it reads database files today, and its integer decoder is proved | Building it with our previews, and writing down together what "safe after a crash" has to mean |
 | [sidewinder](https://github.com/BrianBland/sidewinder) | A node and block builder for the Base network, experimental and unaudited | Building it with our previews, and closing the gaps in the compiler that it runs into |
 | [rattlesnake](https://github.com/BastianMIllan/rattlesnake) | An interpreter for Solana programs, proved equal to a written specification and tested against Agave. Its experimental compiler, Fang, has a proved checker that reads the machine code before it runs | Building and proving it before each release, with whatever is on its `main` that day |
+| [rattlekit](https://github.com/ohernandezdev/rattlekit) | Editor support for VS Code, Neovim, Helix, Emacs, Zed and JetBrains, and a linter | Showing what `cargo rattle prove` says in the editor. It is optional there and still experimental |
 | [saadfikri's VS Code extension](https://github.com/saadfikri/rattle-mac) | Rattle in the editor, with its own language server | Bringing it together with [ours](https://github.com/rattle-foundation/vscode-rattle); saadfikri owns the language server |
 
 You build something with Rattle, or for it? [Open an issue](https://github.com/rattle-foundation/rattle/issues/new) or say hello on [Discord](https://discord.gg/AAUDYuWYb2).
@@ -330,6 +334,10 @@ Rattle builds on decades of work from the programming languages community. We ow
 See [Rattle's related work](rattle/RELATED_WORK.md), [AnTT's sources](antt/docs/sources.md), and [the notices](NOTICE) for the full lists.
 
 </details>
+
+## Where this comes from
+
+Anthropic created [Rattle](https://github.com/anthropics/rattle) and released it under Apache 2.0. This project continues it with a direction of its own: the core first. It carries on work from [Open Rattle](https://github.com/openrattleorg/rattle), a community fork where [@AlxcBTW](https://github.com/AlxcBTW), who leads this project, was the second most active contributor, with 233 merged pull requests. Thank you to everyone whose work is in this history. Neither Anthropic nor Open Rattle is affiliated with this project or endorses it. The Rattle Foundation has no token.
 
 ## License
 

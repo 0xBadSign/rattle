@@ -43,7 +43,7 @@ Names such as `MAX_BODY` are source constants, not environment variables. To cha
 
 | What counts | Limit per server | What happens |
 |---|---|---|
-| `serve` (`MAX_CONNECTIONS`) | 256 connections | One thread per connection. A full server or a failure to start a thread gives 503 on plain HTTP, a close without an answer on other transports. A free thread waits up to 1 s (`THREAD_IDLE`) for another connection |
+| `serve` (`MAX_CONNECTIONS`) | 256 connections | One thread per connection. A full server or a failure to start a thread gives 503 on plain HTTP, a close without an answer on other transports. The thread that accepts a connection serves it. Two threads (`ACCEPTORS`) wait in `accept`; a thread that is done and not needed there waits up to 1 s (`THREAD_IDLE`) and ends |
 | `serve_async` | `max_connections` defaults to 10,000 (`MAX_ASYNC_CONNECTIONS`) | One more gets 503. The system's open file limit may come first |
 | Async threads | `loops` defaults to 2, `workers` to 8 | Handlers and producers of streamed pieces share the workers. When all are busy, jobs queue |
 | [Handshakes](#transports) (`MAX_HANDSHAKES`) | 64 **of** the 256 connections | One more is closed without an answer |
@@ -125,7 +125,7 @@ There is no `Upgrade: h2c` (RFC 9113 removed it), no server push (the connection
 
 ## Many connections on a few threads
 
-`serve` starts a thread for each connection. That is simple and gives each handler a thread of its own, but a thread costs memory and time to switch, so a server that holds thousands of mostly idle keep-alive connections is better served by waiting for all of them in one place. `Server::serve_async` does that with the [`runtime`](../runtime/README.md) crate: a few event-loop threads, each running an executor that waits for the sockets of its share of the connections with one wait (`epoll` on Linux, `WSAPoll` on Windows, `poll(2)` elsewhere), so an idle connection is a small task and a socket, not a thread.
+`serve` keeps a thread busy for each connection. That is simple and gives each handler a thread of its own, but a thread costs memory and time to switch, so a server that holds thousands of mostly idle keep-alive connections is better served by waiting for all of them in one place. `Server::serve_async` does that with the [`runtime`](../runtime/README.md) crate: a few event-loop threads, each running an executor that waits for the sockets of its share of the connections with one wait (`epoll` on Linux, `WSAPoll` on Windows, `poll(2)` elsewhere), so an idle connection is a small task and a socket, not a thread.
 
 ```rust
 use server::{AsyncConfig, Server};
@@ -145,7 +145,7 @@ server.serve_async(router, AsyncConfig { loops: 2, workers: 8, ..AsyncConfig::de
 | HTTP/1 | The same bytes in both modes (the tests ask the thread mode and this one for each request and compare), with the same rules for `100 Continue`, keep-alive and `Connection: close` |
 | A `101` | The head is written and the socket is given to `then` on a thread of its own, since it runs blocking code for as long as it likes. Such threads are counted in `async_threads` and bounded by `MAX_UPGRADED`, like the connections |
 | A stop | As for `serve`, except that a connection that waits for a request is closed at once, not within `IDLE_TICK`: its task is woken, so nothing looks at a flag every 50 ms |
-| `accept` fails | The [retry limit](#connections) applies to each loop. There is no thread to start for an ordinary connection |
+| `accept` fails | The [retry limit](#connections) applies to each loop. A loop that reaches it takes no more connections, and the others go on. `serve_async` returns the first such error only when no loop accepts any more, even if a `stop` is what ended the last ones, and it does not wait for the connections that are still open. There is no thread to start for an ordinary connection |
 | HTTP/2 | Not served (`serve` speaks it, see "HTTP/2" above): the 24-byte preface of HTTP/2 with prior knowledge is not an HTTP/1.1 request, so it gets `400` and the connection is closed, and no handler runs. Use `serve` for HTTP/2 |
 | A transport that is not `Plain` | Not served: it sets a connection up with blocking calls. Use `serve` until there is a TLS that can wait without a thread |
 

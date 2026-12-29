@@ -1226,8 +1226,8 @@ class Controls(ProveBase):
         pkg = self.package(self.work / "q", {"sift": ("lib", ["std"], {})})
         real = cargo_rattle.Prove.run_step
 
-        def no_check(self, argv, cwd, what, outputs):
-            return real(self, argv, cwd, what, [])
+        def no_check(self, argv, cwd, what, outputs, lint_flags=None):
+            return real(self, argv, cwd, what, [], lint_flags=lint_flags)
 
         with mock.patch.object(cargo_rattle.Prove, "run_step", no_check):
             got, out, err = self.prove(pkg)

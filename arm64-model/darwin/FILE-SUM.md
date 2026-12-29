@@ -254,6 +254,65 @@ reaches the line for 0 instead. Separate synthetic states exercise
 the buffer guard, an early address match and a wrong file descriptor.
 All checks run in the model.
 
+### Inlined byte loads after close
+
+Some optimized file-sum images load the bytes directly after close.
+`Darwin.InlineRead.output_sound` takes a supplied state and
+follows the two-byte reply, EOF, close and two executed byte loads to
+the first write call. The loads must address the start of the buffer
+and the next byte in that order. Each writes the zero-extended byte
+to a register other than XZR. The search checks that the two input
+bytes survive through the second load.
+
+This is a separate path from the X0 handoff in `Darwin.ReadSearch`.
+The caller of `toOutput` must establish the first read request
+separately. For the file sum, `sumRequest` checks that request and
+the line requested at the first write. Its soundness theorem includes
+the modeled two-byte read return. It says nothing about the path to
+the first read, completion of the write, or exit. A missing witness
+within the search bounds rejects the replay.
+
+From `arm64-model`, run the instruction probe with
+
+```sh
+lake env lean --run darwin/probes/inline_read.lean
+```
+
+## Checking the return from an interrupted write
+
+After the first byte of 510 and LF, let the next write report EINTR.
+Does the retry come from the wide [error return](WRITE.md), with the
+whole table in place? Replaying just errno 4 cannot tell whether the
+entry for 107 agrees with the file.
+
+`Darwin.Interrupted.checkedRetry` adds a check at the return from the
+errno accessor. It compares the 268 bytes as fetched words and checks
+the 216 table bytes separately in data memory. It also requires the
+errno cell and saved pair to be present. The model reads zero for an
+absent byte, so comparing loaded values alone would miss some gaps.
+
+`checkedRetry_sound` gives the same retry state as `retry` and splits
+the trace at the return to the caller. The twelve instructions leave
+code and memory unchanged and return −4. They count against the same
+2048-step search. The modeled writer and accessor still supply the
+replies. Memory preservation starts after the accessor. Neither actual
+delivery nor the host behavior is proved.
+
+More generally, for errno below 2^31, `Darwin.Write.Wide.checkReturn_sound`
+gives −4 exactly for errno 4. The signed result lies between −4095 and
+−1 exactly for errno 1 through 3071. Above the table the wide code adds
+1024 before negating. At 3072 this already gives −4096.
+
+After `lake build`, run from `arm64-model` with the addition image above.
+
+```sh
+lake env lean --run darwin/probes/checked_retry.lean good.bin
+```
+
+Both replays should accept the original and reject a change to the
+entry for EINTR. Changing only the high byte for errno 107 leaves the
+ordinary retry intact. The additional check must reject it.
+
 ## Searching after each write
 
 `Darwin.WriteSearch.replay` replaces the remaining intervals of 331
@@ -269,6 +328,15 @@ A missing instruction at the wrong address fails the check.
 requests under the given replies. Actual delivery, host errors, loading
 and the relation to the source program remain outside this result.
 
+A partial write leaves a second question. Does the next request contain
+the entire remaining line, even if the reply only accepts its first byte?
+`replay_requests` proves this for every successful replay. After any strict
+prefix of the reply list, `follow` uses just those replies to find the next
+state. The request there has exactly the original line with the acknowledged
+bytes removed. The remaining replies take that same state to the original
+final state. This strengthens the statement about requests under the same
+scripted replies. It adds no guarantee about delivery.
+
 With the two images verified above, run from `arm64-model` after
 `lake build`.
 
@@ -280,4 +348,67 @@ The probe moves one instruction on the return from a write into
 padding. Each return now takes two more steps. The fixed counts fail
 on that copy. Both addition images must pass three reply schedules
 and reject six others. The XOR control reaches 0 instead of 510.
+After the first byte of 510 and LF, the probe changes only the LF in
+the second request. The next reply would acknowledge just one byte.
+The checker must reject the change on both images.
+A synthetic writer restores the LF before the next request. The tail
+then passes, but the checker must still reject the earlier request with
+the wrong LF. Checking just the acknowledged bytes would miss this.
 All runs interpret bytes in the model.
+
+## Every positive write schedule
+
+For a four-byte line there are eight ways to acknowledge all the bytes
+with positive counts. Three examples can miss a bug. A program that
+fails on a reply of three passes the schedules `[4]`, `[1,2,1]` and
+`[1,1,1,1]`. It fails on `[3,1]` and `[1,3]`.
+
+`Darwin.WriteSearch.allPositive` searches up to the first write once.
+It takes the line length from the expected sum, then tries every ordered
+list of positive counts adding up to that length. The longest line has
+four bytes, including LF. `allPositive_iff` proves this check succeeds
+exactly when replay succeeds for every such list. By `allPositive_sound`,
+each list then has a trace with the full remaining request at every
+write and its own final state. The host still uses the same modeled
+reply function. Zero returns, errors and other host effects are outside
+this claim.
+
+Run with the same images as above.
+
+```sh
+lake env lean --run darwin/probes/positive_writes.lean good.bin mutant.bin
+```
+
+The probe checks both addition layouts and rejects the XOR image.
+It also changes the return path in the model to step onto a zero
+instruction word when the reply is three. It checks which two schedules
+fail and that the combined check rejects this image.
+
+## From the entry stores through main to the printed sum
+
+The same image can pass the layout and every positive write schedule
+without executing one of the six expected stores. In the raw model,
+replace the first store with a NOP and prefill that slot. The bytes
+at main and the printed sum still agree.
+
+`Darwin.ThroughMain.check` requires both the fixed file sum store replay
+and the positive write check. The theorem `Darwin.ThroughMain.sound`
+connects them. The first mapping and signal requests in the startup
+search must be the ones in the entry replay. After the signal reply
+the path to the next allocation goes through the observed main state.
+Its first eight instructions are charged against the same search limit.
+Each positive schedule then has a trace from entry through that read
+and the exact write requests to the final state.
+
+This uses the fixed file sum layout and the same scripted replies.
+The frame condition covers the six individual stores. There is no
+claim about all intervening writes, the loader, other host responses
+or the source of the bytes. The two checks still run separately.
+
+```sh
+lake env lean --run darwin/probes/through_main.lean good.bin mutant.bin
+```
+
+The probe uses two bytes of value 255. It also checks the opposite
+case, where the XOR image passes entry but fails the sum. The prefilled
+image is a model input only.
