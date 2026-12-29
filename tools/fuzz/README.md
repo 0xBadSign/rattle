@@ -103,8 +103,9 @@ same list a seed gives the same program again. `generate.py` has the list, `FEAT
 | `implargs` | `impl Trait` in argument position (`impl Fn`, `impl Into`, `&impl RDescribe`, `impl Iterator`) and as a result (`impl Fn`, `impl FnMut` that keeps its state, `impl Iterator`) |
 | `updates` | struct update syntax: `..Default::default()`, `..base.clone()`, `..base` that moves fields and leaves the others usable, nested updates, updates in a loop |
 | `threads` | `thread::spawn` and `join` in a fixed order, `thread::scope` over chunks, `Arc<Mutex>` and `AtomicU64` with threads that are joined before the value is read, `mpsc::channel` with a producer that is joined first, `thread::Builder` with a name |
+| `niches` | Pass nested `Option<NonZero…>`s through calls, `replace` and `take`. Print the difference between `None`, `Some(None)` and a present integer, without assuming a layout. |
 
-The last ten groups (`shifts` to `threads`) draw from two generators of their own: with the groups left out (`generate(seed, FEATURES[:-10])`) a seed
+The groups after `captures` draw separately: with these groups left out (`generate(seed, BASE_FEATURES)`) a seed
 makes the program that it made before they were added (`test_fuzz.py`, `BEFORE_THE_EDGE_GROUPS`). A program may end with any status from 0 to 127 (`process::exit`);
 `run.py` compares the status, the output, and for a panic its message and its line.
 
@@ -121,8 +122,8 @@ rewrite separately with rustc, sharing the clean run within a seed. Only differe
 counts. A failed build, timeout or abnormal termination stops the measurement. The score measures the generator against simulated
 faults. It says nothing about how many faults a Rattle release has.
 
-- `plant.py` covers shifts, casts, `?`, ranges, exit codes, panic messages, recursion, generics, returned closures, struct updates
-  and threads. The other nine faults narrow an `f64` initializer, capture a value late, omit a destructor, swap the operands of
+- `plant.py` covers shifts, casts, `?`, ranges, exit codes, panic messages, recursion, generics, returned closures, struct updates,
+  threads and the outer tag of a nested `Option`. The other nine faults narrow an `f64` initializer, capture a value late, omit a destructor, swap the operands of
   a tuple match, reverse evaluation order, ignore a slice offset, cut a string at a zero byte, truncate a constant and lose a
   store through a reborrow. `test_fuzz.py` also runs each fault with only its group enabled and checks the base and every
   other group separately for accidental matches.
