@@ -431,7 +431,7 @@ time.sleep(60)
 """
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "`prove` is for Linux only")
+@unittest.skipUnless(sys.platform.startswith(("linux", "win32")), "nobody has tried this elsewhere")
 class Stopped(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -471,14 +471,18 @@ class Stopped(unittest.TestCase):
     def proofs(self):
         return {p.name: p.read_bytes() for p in (self.p / "proofs").iterdir()}
 
-    def stop_the_final_run(self, how):
+    def start_the_final_run(self):
         self.lib.write_bytes(b"old\r\n")
         run = self.start("final")
         self.wait_for((self.where / "ready").is_file)
-        run.send_signal(how)
-        run.wait(30)
         return run
 
+    def stop_the_final_run(self, how=None):
+        run = self.start_the_final_run()
+        run.kill() if how is None else run.send_signal(how)
+        run.wait(30)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs signals and /proc")
     def test_a_signal_in_the_proof_after_the_search_puts_every_byte_back(self):
         for how in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             with self.subTest(how.name):
@@ -487,7 +491,20 @@ class Stopped(unittest.TestCase):
                 self.assertEqual(self.proofs(), {"Lib.antt": b"old\r\n"})
                 self.assertFalse((self.p / "target/fill-pending").exists())
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs signals and /proc")
     def test_a_stopped_search_leaves_no_trial_running(self):
+        self.a_stopped_search_leaves_no_trial_running(signal.SIGTERM, signal.SIGKILL)
+
+    @unittest.skipUnless(os.name == "nt", "the jobs of Windows")
+    def test_on_windows_a_stopped_search_leaves_no_trial_running(self):
+        self.a_stopped_search_leaves_no_trial_running(signal.SIGTERM)  # which ends a process at once there
+
+    @unittest.skipUnless(os.name == "nt", "the process 4 is the system itself on Windows only")
+    def test_on_windows_a_process_that_may_not_be_opened_runs(self):
+        """The next `--fill` would take the files of a search that somebody else runs for left over."""
+        self.assertTrue(load_cargo_rattle()._process_runs(4))
+
+    def a_stopped_search_leaves_no_trial_running(self, *ways):
         (self.p / "src/lib.rt").write_text(LOOPING, encoding="utf-8")
         (self.p / "Rattle.json").write_text('{"name": "f"}', encoding="utf-8")
         self.lib.write_text(fill.DEFAULT + "\n", encoding="utf-8")
@@ -496,12 +513,14 @@ class Stopped(unittest.TestCase):
         log = self.where / "log"
 
         def running(pid):
+            if os.name == "nt":
+                return load_cargo_rattle()._process_runs(pid)
             try:
                 return "State:\tZ" not in Path("/proc/%d/status" % pid).read_text()
             except OSError:
                 return False
 
-        for how in (signal.SIGTERM, signal.SIGKILL):
+        for how in ways:
             with self.subTest(how.name):
                 log.unlink(missing_ok=True)
                 run = self.start("search")
@@ -514,7 +533,7 @@ class Stopped(unittest.TestCase):
                         self.wait_for(lambda: not any(map(running, trials)))
                     finally:
                         for pid in filter(running, trials):
-                            os.kill(pid, signal.SIGKILL)
+                            os.kill(pid, how)
                 finally:
                     # A round that failed leaves no search behind, whose trial would write into the next one's log.
                     run.kill()
@@ -541,15 +560,27 @@ class Stopped(unittest.TestCase):
         return said.getvalue()
 
     def test_the_next_run_names_what_a_killed_one_left(self):
-        self.stop_the_final_run(signal.SIGKILL)
+        self.stop_the_final_run()
         self.assertEqual(sorted(self.proofs()), ["Invariants.antt", "Lib.antt"])
         said = self.note()
         self.assertIn("proofs/Invariants.antt and proofs/Lib.antt: unproved guesses", said)
         self.assertEqual(sorted(self.proofs()), ["Invariants.antt", "Lib.antt"], "it is only told of")
         self.assertNotIn("unproved guesses", self.note(), "once is enough")
 
+    def test_a_run_that_still_goes_is_no_killed_one(self):
+        run = self.start_the_final_run()
+        self.assertNotIn("unproved guesses", self.note())
+        self.assertIsNone(run.poll(), "to ask whether it runs must not end it")
+
+    def test_a_number_that_no_process_can_have_stops_nothing(self):
+        self.stop_the_final_run()
+        record = self.p / "target/fill-pending"
+        _, rest = record.read_text().split("\n", 1)
+        record.write_text("%d\n%s" % (1 << 70, rest))
+        self.note()
+
     def test_what_the_user_has_changed_is_not_called_a_guess(self):
-        self.stop_the_final_run(signal.SIGKILL)
+        self.stop_the_final_run()
         self.lib.write_bytes(b"mine\n")
         (self.p / "proofs/Invariants.antt").write_bytes(b"mine too\n")
         self.assertNotIn("unproved guesses", self.note())
