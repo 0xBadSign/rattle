@@ -24,7 +24,7 @@ use crate::linux_runtime::{self, linux_base_imports};
 use crate::macho::{self, LayoutOffsets};
 use crate::runtime::{self, rt_key};
 use crate::{
-    Arm64Cpu, Arm64Os, align_up, extract_crossing, has_adapter, has_pointer, is_all_zero, push_u64_le,
+    Arm64Cpu, Arm64Os, NO_GOT_SLOT, align_up, extract_crossing, has_adapter, has_pointer, is_all_zero, push_u64_le,
     thread_end_callee,
 };
 use base::ItemId;
@@ -604,9 +604,6 @@ pub struct Arm64Incremental {
     syscall_cache: Vec<Option<CachedCode>>,
     adapter_cache: HashMap<(u64, u32), CachedCode>,
 }
-
-/// Stands in for the GOT slot in the cache key of an `extern "C" fn`'s adapter, which has none.
-const NO_GOT_SLOT: u32 = u32::MAX;
 
 const ZERO_PAGE: [u8; 4096] = [0u8; 4096];
 
@@ -2018,7 +2015,7 @@ impl Arm64Incremental {
                         if let Some(&slot) = foreign_got_by_sym.get(&linux_sym) {
                             slot
                         } else {
-                            let slot = linux_imports.len() as u32;
+                            let slot = crate::import_slot(linux_imports.len())?;
                             linux_imports.push(linux_sym.clone());
                             foreign_got_by_sym.insert(linux_sym, slot);
                             slot
@@ -2042,7 +2039,7 @@ impl Arm64Incremental {
                             } else {
                                 1
                             };
-                            let slot = imports.len() as u32;
+                            let slot = crate::import_slot(imports.len())?;
                             imports.push(DylibImport {
                                 symbol: darwin_sym.clone(),
                                 ordinal,
