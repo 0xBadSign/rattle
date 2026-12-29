@@ -266,4 +266,36 @@ proving theorem app "$one/app.theorem" "$one/src/app/app.rt" --interface "$one/l
 says 'one untracked' "$one" aarch64-linux "$(code aarch64-linux)" "$(passed aarch64-linux)" \
   "    $one/src/lib/b.aarch64-linux.rt" "$(unknown aarch64-linux)" "    $one/app.theorem"
 
+# Only the app theorem keeps tests. A verdict-wide switch would also name the library's file.
+mixed=$work/mixed
+mkdir -p "$mixed/src/lib/probe" "$mixed/src/app/probe/included"
+echo '#[lang = "prelude"] pub mod prelude {} mod probe;' > "$mixed/src/lib/lib.rt"
+echo '#[cfg(all(test, target_os = "macos"))] mod unwanted;' > "$mixed/src/lib/probe.rs"
+echo 'pub fn unused() {}' > "$mixed/src/lib/probe/unwanted.rs"
+echo 'mod probe; fn main() -> u8 { 42 }' > "$mixed/src/app/app.rt"
+echo '#[cfg(test)] mod included;' > "$mixed/src/app/probe.rs"
+echo '#[test] fn basic() {} #[cfg(target_os = "macos")] mod native;' > "$mixed/src/app/probe/included.rs"
+echo '#[test] fn only_on_target() {}' > "$mixed/src/app/probe/included/native.rs"
+prove "$mixed"
+says 'ordinary app' "$mixed" arm64-macos "$(code arm64-macos)"
+proving theorem app "$mixed/app.theorem" "$mixed/src/app/app.rt" --tests \
+  --interface "$mixed/lib.interface" --codegen-interface "$mixed/lib.codegen-interface" \
+  --contracts "$mixed/lib.contracts"
+test -s "$mixed/app.theorem"
+says 'test app, ordinary dependency' "$mixed" arm64-macos "$(code arm64-macos)" "$(passed arm64-macos)" \
+  "    $mixed/src/app/probe/included/native.rs"
+says 'test app on Linux' "$mixed" x86_64-linux
+
+# Switch the two modes. Only the library's test subtree should now be visited.
+echo '#[test] fn basic() {}' >> "$mixed/src/lib/probe.rs"
+run interface lib "$mixed/lib.interface" "$mixed/src/lib/lib.rt" --tests
+run codegen-interface lib "$mixed/lib.codegen-interface" "$mixed/src/lib/lib.rt" --tests
+proving contracts lib "$mixed/lib.contracts" "$mixed/src/lib/lib.rt" --tests
+proving theorem lib "$mixed/lib.theorem" "$mixed/src/lib/lib.rt" --then-typing --contracts "$mixed/lib.contracts" --tests
+proving theorem app "$mixed/app.theorem" "$mixed/src/app/app.rt" --interface "$mixed/lib.interface" \
+  --codegen-interface "$mixed/lib.codegen-interface" --contracts "$mixed/lib.contracts"
+says 'ordinary app, test dependency' "$mixed" arm64-macos "$(code arm64-macos)" "$(passed arm64-macos)" \
+  "    $mixed/src/lib/probe/unwanted.rs"
+says 'ordinary app, test dependency on Linux' "$mixed" x86_64-linux
+
 exit $failed

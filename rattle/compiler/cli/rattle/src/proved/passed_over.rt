@@ -19,6 +19,7 @@
 use crate::inputs::Inputs;
 use cli::arguments::{Arguments, Target};
 use cli::{disk, messages, paths, steps};
+use driver::Tests;
 use files::Disk;
 use pool::Pool;
 use std::collections::HashSet;
@@ -45,7 +46,7 @@ pub fn note(arguments: &Arguments<'_>, made_from: &[Inputs], pool: &Pool) -> Res
         for tree in &trees {
             let mut found = tree.files_by_name(arguments, inputs)?;
             if disk::is_file(&tree.root) {
-                match unread(arguments, krate, &tree.root, pool) {
+                match unread(arguments, inputs.tests(), krate, &tree.root, pool) {
                     Ok((mut all, is_unexpanded)) => {
                         found.append(&mut all);
                         if is_unexpanded && !unexpanded.contains(&krate) {
@@ -146,12 +147,13 @@ impl Tree<'_> {
 #[unconfined]
 fn unread(
     arguments: &Arguments<'_>,
+    tests: Tests,
     krate: &str,
     root: &str,
     pool: &Pool,
 ) -> Result<(Vec<String>, bool), (&'static str, String)> {
-    let (mut files, is_unexpanded) = declared(arguments, arguments.target, krate, root, pool)?;
-    let (all, is_other_unexpanded) = declared(arguments, Target::X86_64Linux, krate, root, pool)?;
+    let (mut files, is_unexpanded) = declared(arguments, arguments.target, tests, krate, root, pool)?;
+    let (all, is_other_unexpanded) = declared(arguments, Target::X86_64Linux, tests, krate, root, pool)?;
     let mut proved = HashSet::new();
     for path in all {
         proved.insert(path);
@@ -166,11 +168,12 @@ fn unread(
 fn declared(
     arguments: &Arguments<'_>,
     target: Target,
+    tests: Tests,
     krate: &str,
     root: &str,
     pool: &Pool,
 ) -> Result<(Vec<String>, bool), (&'static str, String)> {
-    let mut session = match steps::open_source(arguments, target, krate, root, pool) {
+    let mut session = match steps::open_source(arguments, target, tests, krate, root, pool) {
         Ok(session) => session,
         Err(message) => {
             let message = message.strip_prefix("error: ").unwrap_or(&message);

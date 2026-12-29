@@ -463,12 +463,13 @@ pub fn open_lazily(
 pub fn open_source(
     arguments: &Arguments<'_>,
     target: Target,
+    tests: Tests,
     name: &str,
     root: &str,
     pool: &Pool,
 ) -> Result<Session, String> {
     let (limits, effort) = (arguments.limits, arguments.effort());
-    let mut session = Session::new(Mode::OneShot, name, limits, effort, Vec::new(), &[]);
+    let mut session = Session::with_tests(tests, Mode::OneShot, name, limits, effort, Vec::new(), &[]);
     session.set_features(arguments.features_of(name));
     session.set_debug_assertions(arguments.has_debug_assertions(name));
     session.set_edition(arguments.edition_of(name));
