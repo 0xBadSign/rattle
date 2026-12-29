@@ -39,9 +39,9 @@ use foreign::Crossing;
 use layout::{Concrete, ItemMap, Types};
 use limits::{CompilationConfig, MAX_TYPE_BYTES};
 use mir::{
-    BinaryOp, Body, BodyBuf, Constant, ConstantBuf, Constants, Declaration, Entry, Format, Function, FunctionRef,
-    Generics, IntTy, List, Local, Operand, PackedDeclaration, PackedFunction, Rvalue, Statement, Static, Term, TermBuf,
-    Ty, UnaryOp,
+    ArmBuf, BinaryOp, Body, BodyBuf, Constant, ConstantBuf, Constants, Declaration, Entry, Format, Function,
+    FunctionRef, Generics, IntTy, List, Local, Operand, PackedDeclaration, PackedFunction, Rvalue, Statement, Static,
+    Term, TermBuf, Ty, UnaryOp,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -2477,21 +2477,47 @@ fn a_constant_of_any_depth_is_searched_for_its_function() {
     assert!(nested(&[pointer(), Constant::Static(id, 0)]).is_none());
 }
 
-/// Bodies nested far deeper than a stack could follow by recursion.
-#[test]
-fn a_deeply_nested_body_compiles() {
+/// Bodies of all kinds, nested far deeper than a stack could follow by recursion, around one statement.
+fn deeply_nested(inmost: &Statement<'_>, optimizes: bool) -> Result<CodeBuf, String> {
+    let opened = ItemId::root("Opened");
     let mut body = BodyBuf::new();
-    body.push(&Statement::Exit(0));
-    for level in 0..50_000 {
-        let mut outer = BodyBuf::new();
-        match level % 3 {
-            0 => outer.push(&Statement::Block(body.as_body())),
-            1 => outer.push(&Statement::Loop(body.as_body())),
-            _ => outer.push(&Statement::Cond(Operand::Copy(0), body.as_body(), Body::empty())),
+    body.push(inmost);
+    for level in 0..56_000 {
+        let (mut outer, mut empty) = (BodyBuf::new(), BodyBuf::new());
+        let test = Operand::Copy(0);
+        match level % 7 {
+            0 => outer.push_block(&mut body),
+            1 => outer.push_loop(&mut body),
+            2 => outer.push_cond(test, &mut body, &mut empty),
+            3 => outer.push_cond(test, &mut empty, &mut body),
+            4 => outer.push_storage(1, Ty::Int(IntTy::U64), &mut body),
+            5 => {
+                let mut arms = ArmBuf::new();
+                arms.push_arm(List::new(&[5]), &mut body);
+                outer.push_switch(test, &mut arms, &mut empty);
+            }
+            _ => outer.push_witness(Operand::Copy(1), opened, &List::empty(), &List::empty(), &mut body),
         }
         body = outer;
     }
-    assert!(compiled(&[], &[Ty::Int(IntTy::U64)], &body, false).is_ok());
+    let mut interner = Interner::new();
+    interner.witnesses.insert(opened.to_bits(), vec![Concrete::scalar(Ty::Usize)]);
+    compiled_with(&mut interner, &[], &[Ty::Int(IntTy::U64), Ty::NonNull], &body, optimizes)
+}
+
+#[test]
+fn a_deeply_nested_body_compiles() {
+    for optimizes in [false, true] {
+        assert!(deeply_nested(&Statement::Exit(0), optimizes).is_ok());
+    }
+}
+
+/// `Term(9)` is a type that there is not. The innermost opening drops its code, inside all the others.
+#[test]
+fn an_error_deep_inside_a_body_drops_one_arm() {
+    for optimizes in [false, true] {
+        assert!(deeply_nested(&Statement::Assign(0, Rvalue::SizeOf(Ty::Term(9))), optimizes).is_ok());
+    }
 }
 
 /// `--max-type-depth` decides it. Past twice that depth, the function only ends the program.
