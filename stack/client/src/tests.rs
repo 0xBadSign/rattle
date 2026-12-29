@@ -701,6 +701,24 @@ fn opened_body(script: &str, step: usize) -> Result<String, std::io::ErrorKind> 
 }
 
 #[test]
+fn small_reads_of_the_bytes_that_came_with_the_head_leave_them_in_place() {
+    let mut body = crate::Body {
+        stream: None,
+        early: Cursor::new(b"abcd".to_vec()),
+        left: Some(4),
+        idle: Duration::from_secs(1),
+    };
+    let mut buf = [0u8; 3];
+    assert_eq!(body.read(&mut []).unwrap(), 0);
+    assert_eq!(body.read(&mut buf).unwrap(), 3);
+    assert_eq!(&buf, b"abc");
+    assert_eq!(body.early.get_ref().as_slice(), b"abcd");
+    assert_eq!(body.read(&mut buf).unwrap(), 1);
+    assert_eq!(buf[0], b'd');
+    assert_eq!(body.read(&mut buf).unwrap(), 0);
+}
+
+#[test]
 fn an_opened_answer_gives_its_head_and_then_its_body_as_it_comes() {
     for step in [usize::MAX, 1] {
         let until_close = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: 1\n\ndata: 2\n\n";
