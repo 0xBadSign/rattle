@@ -84,6 +84,15 @@ def check_current_exe(compiler, folder, args):
     if run.returncode or run.stdout != f'{binary.resolve()}\n'.encode() or run.stderr:
         raise SystemExit(f'current_exe {args}: exit={run.returncode}, {run.stdout!r}, {run.stderr!r}')
     print(f'current_exe {args[0]} OK', flush=True)
+    # `vtool` clears what is between the load commands and the first section.
+    copy = work / 'copy'
+    sp.run(['vtool', '-set-build-version', 'macos', '15.0', '15.0', '-replace', '-output', copy, binary],
+           cwd=work, check=True, capture_output=True, timeout=30)
+    sp.run(['codesign', '-f', '-s', '-', copy], cwd=work, check=True, capture_output=True, timeout=30)
+    run = sp.run([copy], cwd=work, capture_output=True, timeout=30)
+    if run.returncode or run.stdout != f'{copy.resolve()}\n'.encode() or run.stderr:
+        raise SystemExit(f'vtool {args}: exit={run.returncode}, {run.stdout!r}, {run.stderr!r}')
+    print(f'vtool {args[0]} OK', flush=True)
 
 
 def check_remainder(compiler, folder, args):
