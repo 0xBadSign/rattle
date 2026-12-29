@@ -10,9 +10,9 @@
     python3 tools/quick.py --without-prover --run ...  # the compiler with no prover, for a fault in the front end
     python3 tools/quick.py --session --run FILE.rt     # the same, kept running: each Enter builds and runs again
 
-One finished compiler builds the crates of the checkout, in one step. Everything is kept under a hash of all that it was made
-from, so an undone edit or a change of branch costs nothing twice, and nothing out of date is ever used. AnTT's image is kept the
-same way.
+One finished compiler builds the crates of the checkout, in one step. Everything is kept under a hash of the files of the checkout
+that the step reads, so an undone edit or a change of branch costs nothing twice, and a kept result never goes out of date. AnTT's
+image is kept the same way.
 
 What this makes is no fixed point, and it proves nothing. rattle/bootstrap.sh stays the check before a release. Needs x86-64
 Linux, and Rust the first time that AnTT has to be built. Exit status: that of the program or command, or else 0 built, 1 failed, 2 could
@@ -183,7 +183,9 @@ class Build:
     def _add_std(self):
         crates = Crates(self.rattle, STD)
         level = "baseline" if self.without_prover else "O3"  # That compiler has no optimizer. Else as `rattle build` expects it.
-        plan = Plan(crates, self.sources, self.compiler, level, {}, (), own_std=True)
+        # The contracts.jsonl of a release is written by a compiler that has the `contract-list` step; the one without the
+        # prover has no such step, so its library has no contracts.jsonl.
+        plan = Plan(crates, self.sources, self.compiler, level, {}, (), own_std=True, contracts=not self.without_prover)
         self.steps += plan.steps
         return plan
 
@@ -295,6 +297,7 @@ class Folder:
         self.add(build.compiler_file(), "rattle")
         shutil.copy(build.rattle / "bootstrap/release/build.sh", self.path / "build.sh")
         if build.std:
+            contracts = []
             for crate in build.std.crates.order:
                 name = name_of(crate)
                 for steps, roles in ((build.std.fronts, ("interface", "layouts")), (build.std.bodies, ("bodies", "exports")), (build.std.objects, ("object",))):
@@ -302,6 +305,12 @@ class Folder:
                         if crate in steps:
                             self.add(steps[crate].results[role], f"std/{name}.{ {'interface': 'rti', 'layouts': 'rtc', 'bodies': 'rtb', 'exports': 'rtg', 'object': 'rto'}[role] }")
                 (self.path / f"std/{name}.rts").symlink_to(f"{name}.rto")
+                if crate in build.std.contracts:
+                    text = Path(build.std.contracts[crate].results["contracts"].path).read_text(encoding="utf-8")
+                    # As make-std.sh does: only the contracts of the traits' methods go into contracts.jsonl.
+                    contracts += [line for line in text.splitlines() if '"owner":{"kind":"trait"' in line]
+            if contracts:
+                (self.path / "std/contracts.jsonl").write_text("".join(line + "\n" for line in contracts), encoding="utf-8")
 
     def publish(self):
         """Point NAME at this folder, and remove those of earlier runs that have ended."""
@@ -453,7 +462,7 @@ def publish_session(rattle, folder):
 
 def prepare_live_sources(root, store, given, jobs):
     """Writes the three generated source crates where a live `build --incremental` reads them."""
-    build = Build(root, store, given, "dev", True, False, False)
+    build = Build(root, store, given, "dev", True, False)
     prerequisites = [step for step in build.steps if step.kind in ("antt", "generate", "source-hash")]
     Runner(store, jobs).run(prerequisites)
     generate = next(step for step in prerequisites if step.kind == "generate")
@@ -559,13 +568,13 @@ def live_session(root, store, options):
     rattle = root / "rattle"
     given = compilers.find(root, store, say, options.compiler, options.offline)
     fit = check_fit(root, given, options)
-    if fit["fits"] and not fit["forced"]:
+    if fit["fits"]:
         say(f"given compiler fits these sources: {given.describe()}")
     elif fit["changed"] is None:
         say(f"given compiler: {given.describe()}; cannot tell whether it fits these sources")
     else:
         say(f"given compiler does NOT fit these sources: {len(fit['changed'])} compiler file(s) differ, such as {fit['changed'][0]}")
-    target_app = bool(options.run and fit["fits"] and not fit["forced"] and not options.command)
+    target_app = bool(options.run and fit["fits"] and not options.command)
     if target_app:
         target = "app"
     else:
@@ -594,57 +603,59 @@ def live_session(root, store, options):
                "--library-crates", LIBRARY, *specs]
     say(f"starting the live build in {folder} (edit files, press Enter to rebuild, `q` to quit)")
     proc = None
-    builds, last = 0, 0.0
+    builds, last, failed = 0, 0.0, False
     try:
-        proc = subprocess.Popen(command, cwd=rattle, env=environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, check=False)
+        proc = subprocess.Popen(command, cwd=rattle, env=environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         prompt = f"session {target}: press Enter to rebuild, `q` to quit> "
-        first = True
         while True:
-            if not first:
-                sys.stdout.write(prompt)
-                sys.stdout.flush()
-                line = sys.stdin.readline()
-                if not line or line.strip() == "q":
-                    break
-            first = False
+            # The build runs and answers by itself, and only then waits for a line. The newline goes from the second
+            # round on, so that every answer read here is the one of the build that was asked for.
             began = time.monotonic()
-            if proc.stdin is not None:
-                proc.stdin.write(b"\n")
-                proc.stdin.flush()
-            said = proc.stdout.readline().decode("utf-8", "replace").strip()
+            answer = proc.stdout.readline()
             took = time.monotonic() - began
-            last = took
+            said = answer.decode("utf-8", "replace").strip()
+            if not answer:
+                break  # The compiler ended, and with it the session.
             builds += 1
-            if said != "ok":
-                say(f"live build failed after {took:.2f} s: {said or 'the compiler ended'}")
-                write_session_manifest(root, folder, link, given, fit, target, output, target_app, options.run,
-                                       time.monotonic() - start, builds, last)
-                return 1
-            output.chmod(0o755)
-            say(f"built {output.name} in {took:.2f} s (sha256 {sha256_of(output)[:16]})")
-            if target_app:
-                if subprocess.run([str(output)], env={**environment(), "RATTLE": str(output)}, check=False).returncode:
-                    say(f"program ended with a non-zero status")
+            last = took
+            failed = said != "ok"
+            if failed:
+                # The compiler answers `failed` and waits for the next line, as the README promises, so the session goes on.
+                say(f"live build failed after {took:.2f} s: {said}")
             else:
-                view = type("SessionFolder", (), {"path": folder})()
-                if options.run:
-                    fill_session_std(folder, rattle, store, output, options.jobs)
-                    variables_for = {**os.environ, "RATTLE": str(output), "RATTLE_STD": str(Path(folder, "std"))}
-                    program = compile_program(view, os.path.abspath(options.run), True, variables_for)
-                    if not program:
-                        say("the program did not compile with the new compiler")
-                    elif subprocess.run([str(program)], env=variables_for, check=False).returncode:
-                        say("program ended with a non-zero status")
-                if options.command:
-                    if not Path(folder, "std").is_dir():
+                output.chmod(0o755)
+                say(f"built {output.name} in {took:.2f} s (sha256 {sha256_of(output)[:16]})")
+                if target_app:
+                    if subprocess.run([str(output)], env={**environment(), "RATTLE": str(output)}, check=False).returncode:
+                        say(f"program ended with a non-zero status")
+                else:
+                    view = type("SessionFolder", (), {"path": folder})()
+                    if options.run:
                         fill_session_std(folder, rattle, store, output, options.jobs)
-                    variables_for = {**os.environ, "RATTLE": str(output), "RATTLE_STD": str(Path(folder, "std"))}
-                    subprocess.run(options.command, env=variables_for, check=False)
+                        variables_for = {**os.environ, "RATTLE": str(output), "RATTLE_STD": str(Path(folder, "std"))}
+                        program = compile_program(view, os.path.abspath(options.run), True, variables_for)
+                        if not program:
+                            say("the program did not compile with the new compiler")
+                        elif subprocess.run([str(program)], env=variables_for, check=False).returncode:
+                            say("program ended with a non-zero status")
+                    if options.command:
+                        if not Path(folder, "std").is_dir():
+                            fill_session_std(folder, rattle, store, output, options.jobs)
+                        variables_for = {**os.environ, "RATTLE": str(output), "RATTLE_STD": str(Path(folder, "std"))}
+                        subprocess.run(options.command, env=variables_for, check=False)
             write_session_manifest(root, folder, link, given, fit, target, output, target_app, options.run,
                                    time.monotonic() - start, builds, last)
             say(f"compiler: {link}/{output.name}; sources {session_tree_key(rattle, target_app, options.run)}; "
                 f"key {key_of(['quick-session-1', target, session_tree_key(rattle, target_app, options.run), given.file.sha])}")
             say("This is one step from the given compiler: no fixed point, and no proof. Before a release, run rattle/bootstrap.sh.")
+            sys.stdout.write(prompt)
+            sys.stdout.flush()
+            line = sys.stdin.readline()
+            if not line or line.strip() == "q":
+                break
+            if proc.stdin is not None:
+                proc.stdin.write(b"\n")
+                proc.stdin.flush()
     finally:
         if proc is not None:
             try:
@@ -657,7 +668,7 @@ def live_session(root, store, options):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=5)
-    return 0
+    return 1 if failed else 0
 
 
 def arguments(words):
@@ -667,7 +678,6 @@ def arguments(words):
     parser.add_argument("--without-prover", action="store_true", help="the compiler with no prover, optimizer or AnTT, which has the whole front end")
     parser.add_argument("--session", action="store_true", help="--without-prover, and keep running")
     parser.add_argument("--compiler", metavar="FILE", help="the finished compiler to start from (default: one that is found or downloaded)")
-    parser.add_argument("--compiler-too", action="store_true", help="build the compiler also if only the library was edited")
     parser.add_argument("--with-std", action="store_true", help="build the library for the new compiler also if nothing is run")
     parser.add_argument("--offline", action="store_true", help="download no compiler")
     parser.add_argument("--jobs", type=int, metavar="N", default=len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1,
@@ -703,6 +713,9 @@ def main(words):
                 say(f"{error} changed while it was being built; starting again")
         say("a source changes all the time, so nothing was built")
         return 1
+    except compilers.NoCompiler as error:
+        print(error, file=sys.stderr)
+        return 2
     except Failed as error:
         print(error, file=sys.stderr)
         return 1

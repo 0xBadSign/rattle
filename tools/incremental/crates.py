@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The crates of a program, and the steps that build them with one given compiler.
 
-These are the steps of `optimize` and `link` in rattle/bootstrap/steps.sh. test_steps_sh.py runs both with a compiler that only
-writes down its words, and fails when they no longer agree. Two things differ, and neither changes a byte of the
+These are the steps of `optimize` and `link` in rattle/bootstrap/steps.sh; compare.py runs both with a real compiler,
+and fails when the bytes they make no longer agree. Two things differ, and neither changes a byte of the
 program: one process writes both interfaces of a crate, and at the dev level an object is given what the crates below export instead
 of all their bodies, as in rattle/bazel/rules.bzl. So an edit inside a function reaches fewer objects.
 """
@@ -34,7 +34,7 @@ GENERATED = (LISTINGS, LOGIC_HASHES, SOURCE_HASH)
 
 # The files that the steps write. The compiler refuses other endings for some of them.
 ENDINGS = {"interface": "rti", "layouts": "rtc", "bodies": "rtb", "exports": "rtg", "object": "rto", "program": "link",
-           "source": "rt", "shims": "shims", "imports": "imports", "image": "image", "antt": "antt"}
+           "source": "rt", "shims": "shims", "imports": "imports", "image": "image", "antt": "antt", "contracts": "contracts"}
 
 DEPENDENCY = re.compile(r'^ *(?:deps = \[)?"//([^"\n]*)', re.M)
 
@@ -275,12 +275,14 @@ class SourceHashStep(Step):
 
 
 class Plan:
-    """The steps for some crates with one compiler. `compiler` is a File, or what another step wrote."""
+    """The steps for some crates with one compiler. `compiler` is a File, or what another step wrote. `contracts` adds
+    the `contract-list` step of each crate, which only a compiler that has that step runs."""
 
-    def __init__(self, crates, sources, compiler, level, generated, variables, own_std=False):
+    def __init__(self, crates, sources, compiler, level, generated, variables, own_std=False, contracts=False):
         self.crates, self.sources, self.compiler, self.level = crates, sources, compiler, level
         self.generated, self.variables, self.own_std = generated, variables, own_std
-        self.fronts, self.bodies, self.objects, self.steps = {}, {}, {}, []
+        self.contracts = contracts
+        self.fronts, self.bodies, self.objects, self.contract_lists, self.steps = {}, {}, {}, {}, []
         for crate in crates.order:
             self._add_crate(crate)
 
@@ -307,6 +309,8 @@ class Plan:
         self.fronts[crate] = front
         if self.level == "baseline":
             self.objects[crate] = self.step("object", crate, [*words[:-1], "--baseline", words[-1]], ["object"], sources)
+            if self.contracts:
+                self.contract_lists[crate] = self.step("contract-list", crate, words, ["contracts"], sources)
             return
         bodies = self.step("bodies", crate, ["--export-output", Out("exports"), *words], ["bodies", "exports"], sources)
         self.bodies[crate] = bodies
@@ -318,8 +322,15 @@ class Plan:
             else:
                 level += ["--profile", Source(PROFILE)]
                 sources = self.sources[PROFILE]
-        below = [Of(self.bodies[it], role) for it in self.crates.below[crate]]
-        self.objects[crate] = self.step("object", crate, [*level, Of(bodies, "bodies"), *below], ["object"], sources)
+        if self.own_std:
+            # As make-std.sh does: every crate before this one is given to the object, not only its dependencies.
+            below = self.crates.order[:self.crates.order.index(crate)]
+        else:
+            below = self.crates.below[crate]
+        self.objects[crate] = self.step("object", crate, [*level, Of(bodies, "bodies"), *[Of(self.bodies[it], role) for it in below]],
+                                        ["object"], sources)
+        if self.contracts:
+            self.contract_lists[crate] = self.step("contract-list", crate, words, ["contracts"], sources)
 
     def link(self, program, image=None):
         # In the order of steps.sh, which is that of the files' names.

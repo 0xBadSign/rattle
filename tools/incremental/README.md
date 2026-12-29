@@ -2,8 +2,8 @@
 
 `python3 tools/quick.py` builds the Rattle compiler after an edit in `rattle/compiler` or `rattle/library`, and runs
 again only the steps the edit reaches. One finished compiler builds the crates of the checkout in one step; everything
-is kept under a hash of all that it was made from, so an undone edit or a change of branch costs nothing twice, and
-nothing out of date is ever used. AnTT's image is kept the same way.
+is kept under a hash of the files of the checkout that the step reads, so an undone edit or a change of branch costs
+nothing twice, and a kept result never goes out of date. AnTT's image is kept the same way.
 
 **What this makes is no fixed point, and it proves nothing.** `rattle/bootstrap.sh` stays the check before a release.
 This is for working on the compiler and the library: change a function, and build and run it without the hours a full
@@ -20,7 +20,7 @@ python3 tools/quick.py --without-prover --run ...  # the compiler with no prover
 python3 tools/quick.py --session --run FILE.rt     # kept running: each Enter builds and runs again
 ```
 
-`--help` lists the rest (`--compiler`, `--compiler-too`, `--with-std`, `--offline`, `--jobs`, `--store`,
+`--help` lists the rest (`--compiler`, `--with-std`, `--offline`, `--jobs`, `--store`,
 `--disk-limit`, `--json`).
 
 ## What it needs
@@ -30,11 +30,13 @@ status: that of the program or command, or else 0 built, 1 failed, 2 could not s
 
 ## How it is kept
 
-A result is found by its key alone: a hash of everything that the step read (`store.py`), so a result never goes out of
-date — it is only no longer asked for, and when the folder grows past `--disk-limit`, what nobody asked for the longest
-goes first. Every build reads and hashes all of its sources again (`sources.py`), so no file time decides what is out
-of date. The compiler to start from is `given.py`: one whose `rattle --version` says it was built from changed sources
-is used only if `--compiler` names it.
+A result is found by its key alone: a hash of the files of the checkout that the step reads (`store.py`). What the
+step's tools read beside those — the Rust that builds AnTT, for one — is not in the key. `find` reads every kept file
+and checks its content, so a result never goes out of date — it is only no longer asked for, and when the folder grows
+past `--disk-limit`, what nobody asked for the longest goes first. Every build reads and hashes all of its sources
+again (`sources.py`), so no file time decides what is out of date. The compiler to start from is `given.py`: one whose
+`rattle --version` says it was built from changed sources is used only if `--compiler` names it; one that says nothing
+is used when downloaded (the seed) or named, and the fit check says it cannot tell.
 
 ## The parts
 
@@ -43,7 +45,7 @@ is used only if `--compiler` names it.
 | `build.py` | the command line and the build: what to run, in what order, and the store |
 | `crates.py` | the `optimize` and `link` steps of `bootstrap/steps.sh`, a crate at a time |
 | `sources.py` | reads and hashes the sources, and notices a file that changes mid-step |
-| `store.py` | the folder of kept results, keyed by a hash of all a step read, with a size limit |
+| `store.py` | the folder of kept results, keyed by a hash of the checkout files a step reads, with a size limit |
 | `given.py` | the finished compiler to start from, and what it was built from |
 | `antt.py` | AnTT's image and the `antt` program, kept under a hash like every other result |
 | `compare.py` | compares what `build.py` makes with a clean `bootstrap/steps.sh` build of the same sources |

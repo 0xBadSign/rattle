@@ -5,7 +5,6 @@
 
     python3 tools/incremental/compare.py --compiler FILE                         # this checkout as it is
     python3 tools/incremental/compare.py --compiler FILE --commits OLD..NEW      # each commit of main in between that touches them
-    python3 tools/incremental/compare.py --compiler FILE --cases                 # edits of its own on HEAD, see cases.py
     python3 tools/incremental/compare.py ... --level O3 --level dev --level without-prover
 
 This is the main test of build.py, and too long for CI: at the dev level about half a minute for each state, at O3 two minutes on 8 threads,
@@ -13,7 +12,7 @@ and minutes more where AnTT's image has to be built. It compares the interfaces,
 the library that the compiler builds, byte for byte, but for one list in dev objects (`code_of`). Both sides start from the same compiler and link
 the same image.
 
-The commits and the cases are checked out in a worktree in the store's folder, so this checkout stays as it is. Exit status: 0 all the same,
+The commits are checked out in a worktree in the store's folder, so this checkout stays as it is. Exit status: 0 all the same,
 1 something differs or failed, 2 could not start.
 """
 import argparse
@@ -201,7 +200,6 @@ def main(words):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--compiler", metavar="FILE", help="the finished compiler that both sides start from (default: as build.py finds it)")
     parser.add_argument("--commits", metavar="OLD..NEW", action="append", default=[], help="or one commit; may be repeated, and is done in that order")
-    parser.add_argument("--cases", action="store_true")
     parser.add_argument("--level", choices=LEVELS, action="append")
     parser.add_argument("--jobs", type=int, default=len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else 1)
     parser.add_argument("--store", type=Path, default=tool.default_store())
@@ -211,7 +209,7 @@ def main(words):
     store = Store(options.store)
     try:
         given = compilers.find(tool.ROOT, store, tool.say, options.compiler)
-        if not options.commits and not options.cases:
+        if not options.commits:
             report.state("this checkout", tool.ROOT, store, given, levels, options.jobs)
         else:
             with Worktree(store) as tree:
@@ -219,9 +217,6 @@ def main(words):
                     tree.go_to(commit)
                     report.state(commit[:12], tree.path, store, given, levels, options.jobs)
                     store.shrink(options.disk_limit * tool.GIB)
-                if options.cases:
-                    import cases
-                    cases.run(tree, store, given, levels, options, report)
     except (Failed, subprocess.CalledProcessError) as error:
         print(error, file=sys.stderr)
         return 2

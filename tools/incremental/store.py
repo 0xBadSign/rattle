@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Where build.py keeps the results of its steps, for all the worktrees of one user.
 
-A result is found by its key alone: a hash of everything that the step read (build.py says what that is). So a
-result never goes out of date. It is only no longer asked for, and when the folder grows past its limit, what
-nobody asked for the longest goes first.
+A result is found by its key alone: a hash of the files of the checkout that the step reads (build.py says what that is).
+What the step's tools read beside those — the Rust that builds AnTT, for one — is not in the key. `find` reads every kept
+file and checks its content, so a result never goes out of date: it is only no longer asked for, and when the folder grows
+past its limit, what nobody asked for the longest goes first.
 
     results/KEY.json   the names, sizes and hashes of the files that a step wrote, and how long it took
     files/SHA.ENDING   each file under the hash of its content, read-only
@@ -97,15 +98,15 @@ class Store:
         return Path(tempfile.mkdtemp(dir=self.tmp))
 
     def find(self, key):
-        """The files that are kept under this key, by role, or None. A file that was changed or cut short doesn't count."""
+        """The files that are kept under this key, by role, or None. A file whose content is not what was kept doesn't count,
+        whatever its size or time say."""
         record = self.results / f"{key}.json"
         try:
             files = json.loads(record.read_text(encoding="utf-8"))["files"]
             found = {}
-            for role, (name, sha, size, written) in files.items():
+            for role, (name, sha, size, _) in files.items():
                 path = self.files / name
-                state = path.stat()
-                if (state.st_size, state.st_mtime_ns) != (size, written):
+                if path.stat().st_size != size or sha256_of(path) != sha:
                     return None
                 found[role] = File(path, sha)
             os.utime(record)  # The time of its last use, for `shrink`.

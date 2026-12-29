@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Finds a finished compiler to start from, and says how well it fits the checkout.
 
-What a compiler was built from is in what `rattle --version` prints. One that says nothing, or that it was built from changed
-sources, is used only if `--compiler` names it.
+What a compiler was built from is in what `rattle --version` prints. One that says nothing cannot be judged, so it is used
+only if `--compiler` names it, or when it is what was downloaded: the seed that CI starts from is such a compiler, and it
+still builds the rest, with the fit check saying it cannot tell. One that was built from changed sources is used only if
+`--compiler` names it.
 """
 import os
 import re
@@ -15,16 +17,27 @@ from pathlib import Path
 from crates import Failed, environment
 from store import File, key_of, sha256_of
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "ci"))
+from compiler import INPUT_FILES, INPUT_PREFIXES, is_input  # noqa: E402 (the one rule for what a compiler is built from is written there)
+
 COMPILER_PY = Path(__file__).resolve().parents[1] / "ci" / "compiler.py"
 VERSION = re.compile(r"^rattle (.+) \(commit (\S+), target (\S+)\)$", re.M)
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
-# What a finished compiler is built from, but for the library: with other files of these, the checkout needs a compiler of its own.
+# The folders and files the fit check reads, as git pathspecs: of what they hold, `is_input` says which are the compiler's.
+ROOTS = tuple(dict.fromkeys([prefix.rstrip("/") for prefix in INPUT_PREFIXES] + list(INPUT_FILES)))
+# What counts as a commit that touches the compiler or the library, for the distance and the download. The fit check reads
+# `is_input` instead: it takes the `specs` and the tests that are modules of the compiler, and the `third_party` folders
+# that many compiler sources are links into, which these pathspecs leave out.
 COMPILER_PATHS = ("rattle/compiler", "rattle/logic", "rattle/bazel", "rattle/bootstrap", "rattle/bootstrap.sh", "antt", "x86-model",
                   ":(exclude)rattle/compiler/**/tests/**", ":(exclude)rattle/compiler/**/proofs/**", ":(exclude)rattle/compiler/**/specs/**",
                   ":(exclude)antt/docs/**", ":(exclude)antt/mathlib/**", ":(exclude)**/*.md")
 SOURCE_PATHS = (*COMPILER_PATHS, "rattle/library")
 # How many commits of main to ask for: each keeps its compiler for a day only.
 TRIES = 5
+
+
+class NoCompiler(Failed):
+    """There is no compiler to start from, so the build cannot start; the README says that ends with status 2."""
 
 
 def git(root, *words):
@@ -49,7 +62,9 @@ class Given:
         return (not self.is_ancestor, self.distance is None, self.distance or 0)
 
     def describe(self):
-        text = f"{self.path} ({self.place}), built from {self.commit[:12] if COMMIT.match(self.commit) else self.commit}"
+        text = f"{self.path} ({self.place}), built from {self.commit[:12] if self.commit and COMMIT.match(self.commit) else (self.commit or 'an unknown source')}"
+        if self.commit is None:
+            return text + ". It says nothing about what it was built from, so nothing says whether it fits these sources"
         if self.distance is None:
             return text + ". This repository doesn't know that commit, so nothing says whether it fits these sources"
         if not self.is_ancestor:
@@ -70,9 +85,19 @@ def version_of(path):
     return found[2] if found else None
 
 
+def runs(path):
+    """Whether this is a program that runs here, whatever it says about itself."""
+    try:
+        subprocess.run([str(path), "--version"], env=environment(), stdin=subprocess.DEVNULL, capture_output=True,
+                       timeout=20, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return True
+
+
 def judge(root, path, place, commit):
     given = Given(path, place, commit)
-    if COMMIT.match(commit) and git(root, "cat-file", "-e", f"{commit}^{{commit}}") is not None:
+    if commit and COMMIT.match(commit) and git(root, "cat-file", "-e", f"{commit}^{{commit}}") is not None:
         given.is_ancestor = git(root, "merge-base", "--is-ancestor", commit, "HEAD") is not None
         count = git(root, "rev-list", "--count", f"{commit}...HEAD", "--", *SOURCE_PATHS)
         given.distance = int(count) if count else None
@@ -131,28 +156,40 @@ def download(root, store, say):
         say(f"asking for a finished compiler: compiler.py {' '.join(words)}")
         done = subprocess.run([sys.executable, "-B", str(COMPILER_PY), *words, "--out", str(out)], cwd=root, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", check=False)
-        if done.returncode == 0 and version_of(out):
+        if done.returncode == 0 and out.is_file():
+            # The seed that CI starts from is an old release that says nothing about its version. It is still a compiler
+            # to build the rest from; it cannot be judged, so the fit check says it cannot tell.
+            commit = version_of(out)
+            if commit is None and not runs(out):
+                said = f"{out} is no compiler that runs on this machine"
+                shutil.rmtree(folder, ignore_errors=True)
+                continue
             place = store.folder / "given" / sha256_of(out)[:16] / "rattle"
             place.parent.mkdir(parents=True, exist_ok=True)
             os.replace(out, place)
-            return judge(root, place, "downloaded", version_of(place))
+            return judge(root, place, "downloaded", commit)
         said = (done.stdout.strip().splitlines() or [""])[-1]
-    raise Failed("no finished compiler is on this machine, and none could be downloaded: " + said)
+    raise NoCompiler("no finished compiler is on this machine, and none could be downloaded: " + said)
 
 
 def find(root, store, say, named=None, offline=False):
     """The compiler to start from, as a file of the store, so that replacing the original doesn't disturb a build."""
     if named:
-        commit = version_of(named)
-        if commit is None:
-            raise Failed(f"{named} isn't a compiler that runs on this machine")
-        given = judge(root, os.path.realpath(named), "named by --compiler", commit)
+        path = Path(named)
+        if not path.is_file():
+            raise NoCompiler(f"{named} is no file")
+        # A compiler that says nothing is accepted when it is named, as the text at the top of this file says: it cannot
+        # be judged, so the fit check says it cannot tell, and the build goes on from it.
+        commit = version_of(path)
+        if commit is None and not runs(path):
+            raise NoCompiler(f"{named} isn't a compiler that runs on this machine")
+        given = judge(root, os.path.realpath(path), "named by --compiler", commit)
     else:
         there = found_on_this_machine(root, store, say)
         if there:
             given = there[0]
         elif offline:
-            raise Failed("no finished compiler is on this machine. Without --offline, one is downloaded")
+            raise NoCompiler("no finished compiler is on this machine. Without --offline, one is downloaded")
         else:
             given = download(root, store, say)
     given.file = keep(store, given.path)
@@ -175,14 +212,16 @@ def keep(store, path):
 
 
 def compiler_changes(root, given):
-    """The files of the compiler that differ from those that the given one was built from. None if that can't be told."""
+    """The files of the compiler that differ from those that the given one was built from. None if that can't be told.
+    What counts as a file of the compiler is `is_input` (tools/ci/compiler.py), the one rule for it: it takes the
+    `third_party` folders that many compiler sources are links into, and the `specs` that are modules of a crate."""
     if given.distance is None:
         return None
-    flagged = git(root, "ls-files", "-v", "--", *COMPILER_PATHS)
-    changed = git(root, "diff", "--name-only", "--no-renames", given.commit, "--", *COMPILER_PATHS)
-    added = git(root, "ls-files", "--others", "--exclude-standard", "--", *COMPILER_PATHS)
+    flagged = git(root, "ls-files", "-v", "--", *ROOTS)
+    changed = git(root, "diff", "--name-only", "--no-renames", given.commit, "--", *ROOTS)
+    added = git(root, "ls-files", "--others", "--exclude-standard", "--", *ROOTS)
     if None in (flagged, changed, added):
         return None
     # git shows no change in a file that is marked `assume-unchanged` or `skip-worktree`.
     hidden = [line[2:] for line in flagged.splitlines() if line[:1].islower() or line[:1] == "S"]
-    return sorted({*changed.splitlines(), *added.splitlines(), *hidden})
+    return sorted({path for path in {*changed.splitlines(), *added.splitlines(), *hidden} if is_input(path)})
