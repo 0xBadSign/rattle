@@ -1221,6 +1221,11 @@ class Packer(unittest.TestCase):
                            ("common.bazelrc", "common --remote_cache=http://x\n")):
             with self.subTest(name=name, line=line):
                 def with_cache():
+                    # Only the file this case names holds a cache: the other is removed first, or a
+                    # common.bazelrc case would find the user.bazelrc of the case before it and pass
+                    # even if common.bazelrc were never read.
+                    for rc in ("user.bazelrc", "common.bazelrc"):
+                        (self.root / rc).unlink(missing_ok=True)
                     write(self.root / name, line)
                 done, out = self.pack(before=with_cache)
                 self.assertEqual(done.returncode, 1, done.stdout)

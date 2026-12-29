@@ -7,7 +7,7 @@
     python3 tools/cache.py on --limit 4G       # the size that the folder shrinks back to (default 8G)
     python3 tools/cache.py off                 # take the setting out again; the folder stays
     python3 tools/cache.py off --delete        # and delete the folder
-    python3 tools/cache.py off --here          # only in this worktree: before you run a branch that you haven't read
+    python3 tools/cache.py off --here          # only in this worktree
     python3 tools/cache.py status
 
 It writes four lines into `rattle/user.bazelrc`, which Git ignores and which the workspaces of `rattle/` and `stack/` read. Your
@@ -18,8 +18,9 @@ on no kept result, run `bazel clean` and then build with `--disk_cache= --remote
 
 The folder is a trust boundary: Bazel takes what is in it under the name its key gives and does not check a kept file against
 the key, so a kept result is only as good as the folder — whoever can write to it can make a build take a forged result, a
-proof among them. This tool cannot fix that; it is Bazel's disk cache. The kit guard and the benchmarks keep a forged result
-away from a release's verdict.
+proof among them. This tool cannot fix that; it is Bazel's disk cache. The kit guard only catches a cache that is still
+switched on in the two rc files it reads when the kit is packed; a cache in `~/.bazelrc` or on the command line is out of
+its sight, and the clean build without a cache is the real condition for a release.
 """
 import argparse
 import re

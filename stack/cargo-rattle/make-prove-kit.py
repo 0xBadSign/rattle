@@ -108,7 +108,10 @@ def check_compiler(root, compiler):
 
 def check_cache_off(root):
     """A kit for a release holds only results that were made now. A disk or remote cache can hand it a kept one, and nothing
-    here tells the two apart, so a release's kit is not packed while one is on (rattle/user.bazelrc, set by tools/cache.py)."""
+    here tells the two apart. This only catches a cache that is still switched on in the two rc files it reads at packing
+    time (rattle/user.bazelrc and common.bazelrc); a cache in ~/.bazelrc, in rattle/.bazelrc or on the command line is out of
+    its sight, and a kit turned off after the build is accepted with kept results in it. The clean build without a cache is
+    the real condition: make the kit after `bazel clean` with no disk or remote cache (turn tools/cache.py off if you turned it on)."""
     for name in ("user.bazelrc", "common.bazelrc"):
         path = os.path.join(root, name)
         if not os.path.isfile(path):
