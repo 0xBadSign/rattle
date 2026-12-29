@@ -9,6 +9,7 @@ import Darwin.Read
 import Darwin.Write.Wide
 import Darwin.Exit
 import Darwin.Startup
+import Darwin.StackGuard
 import Darwin.FileSum
 import Darwin.Interrupted
 import Darwin.CheckedRetry
