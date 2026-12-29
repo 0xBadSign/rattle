@@ -21,6 +21,7 @@ import Darwin.ReadSearch
 import Darwin.InlineRead
 import Darwin.InlineAdd
 import Darwin.ReadAdd
+import Darwin.ReadWrite
 import Darwin.WriteSearch
 import Darwin.PositiveWrites
 import Darwin.ThroughMain
@@ -35,8 +36,9 @@ import Darwin.Write.Install
 `win-model/win-user/lean/WinUser/Axioms.lean`.
 
 1. Scans non-internal-detail `Darwin.*` theorems, definitions, opaques, and axioms in the imported
-   environment (`Darwin.Signature`, `Darwin.Rows`, `Darwin.Call`, `Darwin.Checks`, `Darwin.Read`, `Darwin.Exit`, `Darwin.Startup`, `Darwin.FileSum`, `Darwin.EntryPath`, `Darwin.StartupSearch`, `Darwin.ReadSearch`, `Darwin.InlineRead`, `Darwin.InlineAdd`, `Darwin.ReadAdd`,
-   `Darwin.WriteSearch`, `Darwin.PositiveWrites`, `Darwin.Write.*`) and fails
+   environment (`Darwin.Signature`, `Darwin.Rows`, `Darwin.Call`, `Darwin.Checks`, `Darwin.Read`, `Darwin.Exit`, `Darwin.Startup`, `Darwin.FileSum`, `Darwin.EntryPath`, `Darwin.StartupSearch`, `Darwin.ReadSearch`, `Darwin.InlineRead`, `Darwin.InlineAdd`, `Darwin.ReadAdd`, `Darwin.ReadWrite`,
+   `Darwin.WriteSearch`, `Darwin.PositiveWrites`, `Darwin.ThroughMain`, `Darwin.Selected`,
+   `Darwin.Commands`, `Darwin.Placement`, `Darwin.Write.*`) and fails
    `lake build` if any is an `axiom` or rests on an axiom outside Lean's core three (`propext`,
    `Classical.choice`, `Quot.sound`) — catching `sorry` and `native_decide` in those declarations
    and in whatever they depend on. A declaration that is `private`, or whose name is not under
