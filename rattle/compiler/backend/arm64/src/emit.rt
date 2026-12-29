@@ -3,6 +3,8 @@
 
 //! Monomorphizing ARM64 MIR function code generator.
 
+ghost { from RattleLemmas.Results use IfOk, IfErr };
+
 use crate::arm64::*;
 use crate::buf::*;
 use crate::data::Interner;
@@ -341,6 +343,20 @@ fn align_up(v: u64, align: u64) -> u64 {
     } else {
         v.saturating_add(a.wrapping_sub(rem))
     }
+}
+
+/// Byte displacement from the start of a SIMD value.
+pub(crate) fn lane_offset(index: u64, stride: u64) -> Result<i64, Stop>
+    ensures exact { IfOk result λ it. it ≡ pos (index * stride) }
+    ensures fits { IfOk result λ it. index * stride < 2 ^ 63 }
+    ensures refused { IfErr result λ why. (index * stride < 2 ^ 63) → ⊥ }
+{
+    if let Some(bytes) = index.checked_mul(stride) {
+        if bytes < 1u64 << 63 {
+            return Ok(bytes as i64);
+        }
+    }
+    Err(unsupported("arm64: vector lane offset out of range"))
 }
 
 /// The depth of a slot of `size` bytes below `depth`. `measure_body` and the emitter both ask here, since a slot
@@ -2307,7 +2323,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                     let lw = Width::from_bytes(lsz);
                     let mut i: u64 = 0;
                     while i < count {
-                        let off = i.wrapping_mul(lsz) as i64;
+                        let off = lane_offset(i, lsz)?;
                         self.emit_mask_lane_cond(mask, i)?;
                         self.load_lane(*a_op, i, X1)?;
                         self.load_lane(*b_op, i, X2)?;
@@ -2325,7 +2341,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                     let lw = Width::from_bytes(lsz);
                     let mut i: u64 = 0;
                     while i < count {
-                        let off = i.wrapping_mul(lsz) as i64;
+                        let off = lane_offset(i, lsz)?;
                         match inner {
                             Rvalue::Operand(splat_op) => {
                                 self.load_lane(*splat_op, i, X0)?;
@@ -2466,7 +2482,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                     while i < count {
                         self.b.load_imm(X0, i);
                         self.b
-                            .store_at(lw, X0, FP, neg_off(h.depth).wrapping_add((i.wrapping_mul(lsz)) as i64));
+                            .store_at(lw, X0, FP, neg_off(h.depth).wrapping_add(lane_offset(i, lsz)?));
                         i = i.wrapping_add(1);
                     }
                 }
@@ -2494,7 +2510,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                         } else {
                             self.load_lane(*second, idx.wrapping_sub(fcount), X0)?;
                         }
-                        self.b.store_at(lw, X0, SP, (i.wrapping_mul(lsz)) as i64);
+                        self.b.store_at(lw, X0, SP, lane_offset(i, lsz)?);
                         i = i.wrapping_add(1);
                     }
                     if h.size > 0 {
@@ -2548,7 +2564,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                         self.b.load_at(lw, X0, X10, 0);
 
                         self.b.bind(got_lane);
-                        self.b.store_at(lw, X0, SP, (i.wrapping_mul(lsz)) as i64);
+                        self.b.store_at(lw, X0, SP, lane_offset(i, lsz)?);
                         i = i.wrapping_add(1);
                     }
                     if h.size > 0 {
@@ -2602,7 +2618,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                         self.b.emit(movz(X0, 0, 0));
 
                         self.b.bind(got_lane);
-                        self.b.store_at(lw, X0, SP, (i.wrapping_mul(lsz)) as i64);
+                        self.b.store_at(lw, X0, SP, lane_offset(i, lsz)?);
                         i = i.wrapping_add(1);
                     }
                     if h.size > 0 {
@@ -2621,7 +2637,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                         self.emit_mask_lane_cond(mask, i)?;
                         self.b.emit(cmp_imm(X0, 0));
                         self.b.emit(cset(X0, Cond::Ne));
-                        self.b.store_at(Width::B8, X0, FP, neg_off(h.depth).wrapping_add(i as i64));
+                        self.b.store_at(Width::B8, X0, FP, neg_off(h.depth).wrapping_add(lane_offset(i, 1)?));
                         i = i.wrapping_add(1);
                     }
                 }
@@ -2632,7 +2648,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                     let lw = Width::from_bytes(lsz);
                     let mut i: u64 = 0;
                     while i < count {
-                        let off = i.wrapping_mul(lsz) as i64;
+                        let off = lane_offset(i, lsz)?;
                         let inactive = self.b.new_label();
                         let got = self.b.new_label();
                         self.emit_mask_lane_cond(mask, i)?;
@@ -2654,7 +2670,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                     let lw = Width::from_bytes(lsz);
                     let mut i: u64 = 0;
                     while i < count {
-                        let off = i.wrapping_mul(lsz) as i64;
+                        let off = lane_offset(i, lsz)?;
                         let inactive = self.b.new_label();
                         let got = self.b.new_label();
                         self.emit_mask_lane_cond(mask, i)?;
@@ -2677,7 +2693,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                     let lw = Width::from_bytes(lsz);
                     let mut i: u64 = 0;
                     while i < count {
-                        let off = i.wrapping_mul(lsz) as i64;
+                        let off = lane_offset(i, lsz)?;
                         let skip = self.b.new_label();
                         self.emit_mask_lane_cond(mask, i)?;
                         self.b.cbz(X0, skip);
@@ -2741,7 +2757,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
             let lsz = self.types.layout(lane_ty).map(|l| l.size()).unwrap_or(1);
             let lw = Width::from_bytes(lsz);
             self.b
-                .load_at(lw, dst, FP, neg_off(lh.depth).wrapping_add((lane.wrapping_mul(lsz)) as i64));
+                .load_at(lw, dst, FP, neg_off(lh.depth).wrapping_add(lane_offset(lane, lsz)?));
         } else {
             self.load_word(op, dst);
         }
