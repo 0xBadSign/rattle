@@ -688,6 +688,10 @@ pub fn halve(a: u32) -> u32
 `--deny-loose` ends with status 101 if a function is loose with no such line; `--message-format json` gives one object
 for each function.
 
+For `&mut [T]`, a witness can change the elements, not the length. For instance, a contract that promises only
+`length items.new ≡ length items.old` can allow both `[0]` and `[1]` for the same input `[0]`. If the only legal
+input is `[]`, there is no such pair.
+
 **Inputs of a type with private fields** are made by calling its public constructors (`#[total]`, with an `ensures`),
 as a program would. What the constructor's `ensures` says of the value is taken at its word: `prove` checks it.
 
