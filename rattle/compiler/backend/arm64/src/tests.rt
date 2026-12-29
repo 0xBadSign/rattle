@@ -31,7 +31,7 @@ use crate::runtime::{
     emit_limit, emit_limit_in_stack, emit_offer_limit, emit_syscall, emit_take_limit, foreign_adapter_frame, MOVED_BYTES,
 };
 use crate::incremental::{Arm64Incremental, encode_plain_stub, encode_runtime_buf};
-use crate::macho::{build_fixups, build_import_pages, refuse_imports};
+use crate::macho::{LayoutOffsets, build_fixups, build_import_pages, emit_executable, refuse_imports};
 use crate::{Arm64Os, called_by_runtime, emit_program, thread_end_callee};
 use base::{IdVec, ItemId, Name};
 use codegen::{Named, Unit};
@@ -1430,6 +1430,62 @@ fn an_import_whose_name_begins_too_far_is_refused() {
                 assert_eq!(&fixups[name..name + 6], b"_last\0");
             }
         }
+    }
+}
+
+/// Tools such as `llvm-strip` copy only what is in a section.
+#[test]
+fn a_mac_program_has_all_its_data_in_sections() {
+    let (page, base) = (16384, 0x1_0000_0000);
+    let pages = |size: usize| size.div_ceil(page).max(1) * page;
+    for (rodata, data, zeroed, count) in [(page + 1, 40, 100, 1), (0, 0, 0, 1), (8, page, 1 << 33, 2049)] {
+        let mut imports = Vec::new();
+        for i in 0..count {
+            imports.push(DylibImport { symbol: format!("_f{i}"), ordinal: 1 });
+        }
+        let parts = [vec![1; 8], vec![2; rodata], vec![3; 2 * page], vec![4; data]];
+        let layout = LayoutOffsets::compute(8, rodata as u64, 2 * page as u64, data as u64, zeroed as u64, 8, count);
+        let program =
+            emit_executable(layout, layout.text_start, &parts[0], &parts[1], &parts[2], &parts[3], &imports, None).unwrap();
+
+        let text = 2 * page + pages(rodata);
+        let got = text + 2 * page;
+        let initialized = got + pages(8 * count);
+        let bss = initialized + pages(data);
+        // After the zeroed variables come a page of tables and the thread locals.
+        let end = bss + pages(zeroed) + 2 * page;
+        for (start, part) in [page, 2 * page, text, initialized].into_iter().zip(&parts) {
+            assert_eq!(&program[start..start + part.len()], part.as_slice());
+        }
+        // Name, start, size, place in the file, alignment and flags.
+        let expected = [
+            ("__const", page, text - page, page, 14, 0),
+            ("__text", text, got - text, text, 2, 0x8000_0400),
+            ("__got", got, 8 * count, got, 3, 6),
+            ("__data", initialized, bss - initialized, initialized, 14, 0),
+            ("__bss", bss, end - bss, 0, 14, 1),
+        ];
+        let mut found = 0;
+        let mut at = 32;
+        for _ in 0..number_at(&program, 16, 4) {
+            if number_at(&program, at, 4) == 0x19 {
+                for i in 0..number_at(&program, at + 64, 4) as usize {
+                    let section = at + 72 + 80 * i;
+                    let (name, start, size, offset, alignment, flags) = expected[found];
+                    assert!(program[section..].starts_with(format!("{name}\0").as_bytes()));
+                    assert_eq!(number_at(&program, section + 32, 8), base + start as u64);
+                    assert_eq!(number_at(&program, section + 40, 8), size as u64);
+                    assert_eq!(number_at(&program, section + 48, 4), offset as u64);
+                    assert_eq!(number_at(&program, section + 52, 4), alignment);
+                    assert_eq!(number_at(&program, section + 64, 4), flags);
+                    found += 1;
+                }
+            }
+            at += number_at(&program, at + 4, 4) as usize;
+        }
+        assert_eq!(found, expected.len());
+        assert_eq!(at, 32 + number_at(&program, 20, 4) as usize);
+        assert!(at <= page);
     }
 }
 

@@ -142,8 +142,9 @@ allows what that system's `pthread_getspecific`, `pthread_setspecific` and `mmap
 
 Built with `--unproved`, a program has macOS's numbers where Rust's `std` has them: in `raw_os_error`, `custom_flags`,
 `ExitStatusExt`, `dev` and `rdev`. `cfg` and `std::env::consts` say macOS too, so a program or a crate such as `libc` that
-picks a number by them is right for all that Rust's `std` has too. What only Rattle's `std` has, such as `std::os::linux`,
-`os::unproved` and `io::Errno`, takes Linux's numbers. [NUMBERS.md](NUMBERS.md) lists the places that are known.
+picks a number by them is right for all that Rust's `std` has too. `Signal::number` and `Signal::from_number` use macOS's
+numbers too. The raw calls in `std::os::linux` and `os::unproved`, including `kill`, still take Linux's numbers,
+as does `io::Errno`. [NUMBERS.md](NUMBERS.md) lists the places that are known.
 
 A program built with `--unproved` has macOS's numbers: `raw_os_error()` is 63 for a name that is too long, and `consts::OS`
 is "macos". A program with a proof is made with the `std` that is proved, x86-64 Linux's: there they are 36 and "linux".

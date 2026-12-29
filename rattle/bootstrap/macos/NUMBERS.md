@@ -16,6 +16,11 @@ Inside, `std` works with Linux's numbers (x86-64) on every system, and the runti
 | `os::unix::fs::MetadataExt::dev`, `rdev` | the major number from bit 8 | macOS's `dev_t`: the major number from bit 24, and the sign widened |
 | `os::unix::net::SocketAddr::from_pathname` | up to 107 bytes | up to 103, and so `from_abstract_name`, whose names macOS doesn't have |
 | `env::consts`, and `cfg` in `.rs` files | x86_64, linux, `.so` | aarch64, macos, `.dylib` |
+| `signal::Signal::number` and `from_number` | User1 and User2 are 10 and 12 | 30 and 31 |
+
+On a Mac, `Signal::from_number` accepts 1, 2, 3, 15, 28, 30 and 31. It gives `None` for every other number, including 10 and 12 (SIGBUS and SIGSYS). For each supported signal, `Signal::from_number(signal.number())` gives `Some(signal)`.
+
+Keep the Linux numbers when using the raw calls below. In particular, a Mac program that used to pass `Signal::User1.number()` or `Signal::User2.number()` to `os::unproved::kill` must pass 10 or 12 there instead. The runtime already translates those numbers. The same rule applies to bits in the raw signal mask. This change does not implement `signalfd` on macOS.
 
 ## Linux's numbers
 
@@ -26,7 +31,6 @@ These are Rattle's own, and Rust's `std` for macOS doesn't have them.
 | `std::os::linux`, `os::linux::fs::MetadataExt` (`st_dev` and `st_rdev` too) | Linux's calls, by name |
 | `std::os::unproved` | raw answers, signals, masks and wait words of the same calls |
 | `io::Errno`, and what gives one: `io::read`, `io::write`, the vectored functions and the messages | "Linux's number for an error" |
-| `signal::Signal::number`, `from_number` | `os::unproved::kill` and the signal mask take it |
 
 So a program that picks a number by `cfg`, or takes it from the `libc` crate, must not give it to one of these. Nothing says that it is wrong:
 
