@@ -2945,6 +2945,10 @@ impl<'a, 'b> FnCtx<'a, 'b> {
         let mut error = error;
         while let Some(after) = walk.leave() {
             let _ = self.open.pop();
+            // A loop that is given up is not around what follows.
+            if let After::Loop(_, _, around) = &after {
+                self.in_loop = *around;
+            }
             if let After::Opening(mut opening) = after {
                 self.leave_arm(&mut opening);
                 match self.end_arm(Err(error), opening.mark, opening.exits, opening.done) {
@@ -3622,6 +3626,9 @@ fn function_code(
     }
 
     ctx.emit_body(&func.body, cursor)?;
+    if ctx.in_loop.is_some() {
+        return Err(unsupported("arm64: a loop is still open at the end of a function"));
+    }
     if is_large && !is_sharing {
         noted.uses = ctx.uses.iter().map(|uses| uses.get()).collect();
         noted.loops = std::mem::take(&mut ctx.loops);

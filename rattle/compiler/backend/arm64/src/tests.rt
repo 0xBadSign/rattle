@@ -2012,9 +2012,9 @@ fn each_local_whose_address_is_passed_is_in_memory() {
     assert_eq!(frame_accesses(&code), [vec![], vec![passed[0], low, passed[0], low]]);
 }
 
-/// The arm of an opening uses local 0 and passes its address, and then names a type that there is not, so its code is
-/// dropped. Local 1 has the same place after it. Its code begins before the word where local 0 began, and goes on past
-/// that word and the one where the address was taken.
+/// The arm of an opening uses local 0 and passes its address, and then, in a loop, names a type that there is not, so
+/// its code is dropped. Local 1 has the same place after it. Its code begins before the word where local 0 began, and
+/// goes on past that word and the one where the address was taken.
 #[test]
 fn code_that_was_dropped_has_no_say_in_what_a_place_holds() {
     let mut arm = BodyBuf::new();
@@ -2023,7 +2023,9 @@ fn code_that_was_dropped_has_no_say_in_what_a_place_holds() {
     }
     arm.push(&set(0, 7));
     push_call(&mut arm, &[Operand::Copy(0)]);
-    arm.push(&Statement::Assign(40, Rvalue::SizeOf(Ty::Term(9))));
+    let mut inside = BodyBuf::new();
+    inside.push(&Statement::Assign(40, Rvalue::SizeOf(Ty::Term(9))));
+    arm.push_loop(&mut inside);
     let mut body = BodyBuf::new();
     let table = Operand::Constant(Ty::Usize, 0);
     body.push_witness(table, ItemId::root("Opened"), &List::empty(), &List::empty(), &mut arm);
