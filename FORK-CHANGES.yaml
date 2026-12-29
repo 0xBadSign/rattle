@@ -1335,6 +1335,12 @@ files:
   - {"path": "rattle/tools/format/cli/src/main.rt", "change": "edited", "why": "The formatter is built for Windows too, so the Windows package can hold rattle_format.exe"}
   - {"path": "rattle/library/third_party/rust/std/src/collections/vec_deque/capacity.rt", "change": "edited", "why": "`VecDeque::try_reserve` and `try_reserve_exact` say that `Ok` means the length plus the request fits a `usize` (#87)"}
   - {"path": "rattle/library/alloc/proofs/Vec/Gap.antt", "change": "edited", "why": "The proof of the new clauses of `neighbors_mut` (#87)"}
+  - {"path": "rattle/library/alloc/specs/Retaining.antt", "change": "edited", "why": "Describe the comparisons and writes of Vec::dedup_by (#17)"}
+  - {"path": "rattle/library/third_party/rust/alloc/src/vec/removing.rt", "change": "edited", "why": "Give Vec::dedup_by its comparison contract (#17)"}
+  - {"path": "rattle/library/alloc/proofs/Invariants/Vec.antt", "change": "edited", "why": "Relate each remaining run of dedup_by to the original call (#17)"}
+  - {"path": "rattle/library/alloc/proofs/Vec/Gap.antt", "change": "edited", "why": "Prove how dedup_by treats the two neighbors before and after a gap (#17)"}
+  - {"path": "rattle/library/std/tests/collections/elements/src/vectors.rt", "change": "edited", "why": "Check a writing comparison and short vectors with dedup_by (#17)"}
+  - {"path": "rattle/library/std/tests/collections/elements/proofs/Lib.antt", "change": "edited", "why": "Use the comparison contract when there is no pair to compare (#17)"}
   - {"path": "rattle/library/alloc/src/vec/gap.rt", "change": "edited", "why": "`neighbors_mut` says which two values it lends and what writing through them changes (#87)"}
   - {"path": "rattle/library/core/proofs/Sequences/Slice/Lender.antt", "change": "edited", "why": "The by-hand proof of `give_back` answers its new clause (#87)"}
   - {"path": "rattle/library/core/proofs/Unsafe/MaybeUninit.antt", "change": "edited", "why": "The by-hand proof of `as_mut_ptr` answers its new clause (#87)"}
