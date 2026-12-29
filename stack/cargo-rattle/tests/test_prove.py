@@ -1296,6 +1296,27 @@ class Packer(unittest.TestCase):
         done, out = self.pack("--allow-newer-sources", before=old)
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    def test_a_cache_that_could_have_made_the_results_is_refused(self):
+        for name, line in (("user.bazelrc", "build --disk_cache=/home/x/.cache/rattle/bazel\n"),
+                           ("user.bazelrc", "build --remote_cache=grpc://x\n"),
+                           ("common.bazelrc", "common --remote_cache=http://x\n")):
+            with self.subTest(name=name, line=line):
+                def with_cache():
+                    # Only the file this case names holds a cache: the other is removed first, or a
+                    # common.bazelrc case would find the user.bazelrc of the case before it and pass
+                    # even if common.bazelrc were never read.
+                    for rc in ("user.bazelrc", "common.bazelrc"):
+                        (self.root / rc).unlink(missing_ok=True)
+                    write(self.root / name, line)
+                done, out = self.pack(before=with_cache)
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertIn("sets a cache", done.stderr)
+                self.assertFalse((out / "KIT.json").exists())
+
+    def test_a_cache_turned_off_with_tools_cache_does_not_stop_it(self):
+        done, out = self.pack(before=lambda: write(self.root / "user.bazelrc", "build --jobs=4\n# tools/cache.py: last line\n"))
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_a_step_of_a_crate_that_is_not_proved_is_refused(self):
         for word in ("--lossy-casts", "--checks", "--unproved"):
             with self.subTest(word):
