@@ -336,9 +336,10 @@ class UnprovedTests(unittest.TestCase):
                 {
                     "demo/BUILD.bazel": 'load("//bazel:rules.bzl", "rattle_library")\nrattle_library(name = "demo", unproved = ["outer"])\n',
                     "demo/src/lib.rt": "mod outer;\n",
-                    "demo/src/outer.rt": "mod child;\nfn top() {}\n",
+                    "demo/src/outer.rt": "mod child;\nmod rs_child;\nfn top() {}\n",
                     "demo/src/outer/child.rt": "fn leaf() {}\n",
                     "demo/src/outer/child.windows.rt": "fn win_leaf() {}\n",
+                    "demo/src/outer/rs_child.rs": "fn rs_leaf() {}\n",
                 },
             )
             self.assertEqual(
@@ -347,8 +348,58 @@ class UnprovedTests(unittest.TestCase):
                     ("demo", "outer", "outer.rt", "top"): 1,
                     ("demo", "outer", "outer/child.rt", "leaf"): 1,
                     ("demo", "outer", "outer/child.windows.rt", "win_leaf"): 1,
+                    ("demo", "outer", "outer/rs_child.rs", "rs_leaf"): 1,
                 },
             )
+
+    def test_edge_cases_from_review_hardening(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # Missing --root fails rather than erasing the lockfile on --write.
+            missing_root = os.path.join(tmp, "does_not_exist")
+            lockfile = os.path.join(tmp, "unproved.txt")
+            unproved.write_text(lockfile, unproved.HEADER + "demo | x | x.rt | f | 1 | keep\n")
+            code, out = self.run_cli(missing_root, lockfile, "--write")
+            self.assertEqual(code, 1)
+            self.assertIn("does not exist", out)
+            self.assertIn("demo | x | x.rt | f | 1 | keep", open(lockfile, encoding="utf-8").read())
+
+            # Aliased load, array impl header, non-test cfg(testing), and #[path] children.
+            root = os.path.join(tmp, "library")
+            make_files(
+                root,
+                {
+                    "demo/BUILD.bazel": 'load("//bazel:rules.bzl", lib = "rattle_library")\nlib(name = "demo", unproved = ["u"])\n',
+                    "demo/src/lib.rt": '#[path = "custom/entry.rt"]\nmod u;\n',
+                    "demo/src/custom/entry.rt": (
+                        "mod sub;\n"
+                        "trait Tr { fn arr_fn(); }\n"
+                        "impl Tr for [u8; 1] { fn arr_fn() {} }\n"
+                        "#[cfg(testing)]\n"
+                        "fn kept_cfg_testing() {}\n"
+                    ),
+                    "demo/src/custom/sub.rt": "fn from_path_child() {}\n",
+                },
+            )
+            self.assertEqual(
+                unproved.scan_library(root),
+                {
+                    ("demo", "u", "custom/entry.rt", "arr_fn"): 2,
+                    ("demo", "u", "custom/entry.rt", "kept_cfg_testing"): 1,
+                    ("demo", "u", "custom/sub.rt", "from_path_child"): 1,
+                },
+            )
+
+            # Keyword unpacking (`**`) in rattle_library(...) is rejected.
+            bad_root = os.path.join(tmp, "bad_library")
+            make_files(
+                bad_root,
+                {
+                    "demo/BUILD.bazel": 'load("//bazel:rules.bzl", "rattle_library")\nrattle_library(name = "demo", **{"proved": False})\n',
+                    "demo/src/lib.rt": "fn f() {}\n",
+                },
+            )
+            with self.assertRaisesRegex(ValueError, "keyword unpacking"):
+                unproved.scan_library(bad_root)
 
     def test_real_repository_lockfile_is_clean(self) -> None:
         code, out = self.run_cli(unproved.LIBRARY, unproved.LOCKFILE, "--check")

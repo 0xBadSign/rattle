@@ -138,9 +138,9 @@ def _eval_string_list(node: ast.AST, path: str) -> list[str]:
 
 def read_library_rules(root: str = LIBRARY) -> list[LibraryRule]:
     """Read `rattle_library(...)` rules from each production crate under `root`."""
-    rules: list[LibraryRule] = []
     if not os.path.isdir(root):
-        return rules
+        raise ValueError(f"{root}: library folder does not exist")
+    rules: list[LibraryRule] = []
     for entry in sorted(os.listdir(root)):
         if entry.startswith(".") or entry in SKIP_DIRS:
             continue
@@ -149,9 +149,17 @@ def read_library_rules(root: str = LIBRARY) -> list[LibraryRule]:
         if not os.path.isdir(crate_dir) or not os.path.isfile(build_path):
             continue
         tree = ast.parse(read_text(build_path), filename=build_path)
+        rule_names: set[str] = {"rattle_library"}
         for node in ast.walk(tree):
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "rattle_library"):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "load":
+                for kw in node.keywords:
+                    if kw.arg is not None and isinstance(kw.value, ast.Constant) and kw.value.value == "rattle_library":
+                        rule_names.add(kw.arg)
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in rule_names):
                 continue
+            if any(kw.arg is None for kw in node.keywords):
+                raise ValueError(f"{build_path}: keyword unpacking (`**`) is not allowed in rattle_library(...)")
             kwargs = {kw.arg: kw.value for kw in node.keywords if kw.arg is not None}
             crate_name = _eval_string(kwargs["name"], build_path) if "name" in kwargs else entry
             proved = _eval_bool(kwargs["proved"], build_path) if "proved" in kwargs else True
@@ -171,7 +179,7 @@ def read_library_rules(root: str = LIBRARY) -> list[LibraryRule]:
 
 
 def _is_test_marked(marks: Iterable[str]) -> bool:
-    return any(m == "test" or m.startswith("cfg ( test") for m in marks)
+    return any(m == "test" or m == "cfg ( test )" for m in marks)
 
 
 def _skip_fn_header(toks: Sequence[Token], i: int) -> int:
@@ -279,7 +287,12 @@ def parse_items(toks: Sequence[Token], *, in_body: bool = False) -> list[ParsedI
         elif t in ("mod", "trait", "impl", "extern") and a0:
             end = i + 1
             while end < n and toks[end][0] not in ("{", ";"):
-                end = angle_end(toks, end) if toks[end][0] == "<" else end + 1
+                if toks[end][0] == "<":
+                    end = angle_end(toks, end)
+                elif toks[end][0] in ("(", "["):
+                    end = over(toks, end)
+                else:
+                    end += 1
             is_inline = end < n and toks[end][0] == "{"
             if is_inline:
                 close = match_close(toks, end, "{", "}")
@@ -351,33 +364,39 @@ def _collect_fn_names(items: Sequence[ParsedItem], out: list[str], *, descend_mo
 # ---------------------------------------------------------------- module tree walking
 
 
-def _variant_files(base_rt: str) -> list[str]:
-    """Return `base_rt` (if present) and any platform variants like `foo.windows.rt`, sorted."""
-    if not base_rt.endswith(".rt"):
-        return [base_rt] if os.path.isfile(base_rt) else []
-    folder = os.path.dirname(base_rt)
-    stem = os.path.basename(base_rt)[:-3]
+SOURCE_EXTS = (".rt", ".rs")
+
+
+def _variant_files(base_path: str) -> list[str]:
+    """Return `base_path` (if present) and any platform variants like `foo.windows.rt`, sorted."""
+    ext = next((e for e in SOURCE_EXTS if base_path.endswith(e)), None)
+    if ext is None:
+        return [base_path] if os.path.isfile(base_path) else []
+    folder = os.path.dirname(base_path)
+    stem = os.path.basename(base_path)[: -len(ext)]
     if not os.path.isdir(folder):
         return []
     found: list[str] = []
     for name in sorted(os.listdir(folder)):
-        if name == stem + ".rt" or (name.startswith(stem + ".") and name.endswith(".rt")):
+        if name == stem + ext or (name.startswith(stem + ".") and name.endswith(ext)):
             full = os.path.join(folder, name)
             if os.path.isfile(full):
                 found.append(full)
     return found
 
 
-def _child_files(item: ParsedItem, parent_file: str, folder: str) -> list[str]:
-    """Locate source files (including platform variants) for an external `mod foo;`."""
+def _child_files(item: ParsedItem, parent_file: str, folder: str) -> tuple[list[str], bool]:
+    """Locate source files (including platform variants) for an external `mod foo;`, plus whether `#[path]` was used."""
     given = [m.split('"')[1] for m in item.marks if m.startswith('path = "') and m.count('"') >= 2]
     if given:
         target = os.path.normpath(os.path.join(os.path.dirname(parent_file), given[0]))
-        return _variant_files(target)
-    found = _variant_files(os.path.join(folder, item.name + ".rt"))
-    found.extend(_variant_files(os.path.join(folder, item.name, "mod.rt")))
+        return _variant_files(target), True
+    found: list[str] = []
+    for ext in SOURCE_EXTS:
+        found.extend(_variant_files(os.path.join(folder, item.name + ext)))
+        found.extend(_variant_files(os.path.join(folder, item.name, "mod" + ext)))
     # Deduplicate while preserving deterministic order.
-    return list(dict.fromkeys(os.path.normpath(p) for p in found))
+    return list(dict.fromkeys(os.path.normpath(p) for p in found)), False
 
 
 def _matching_region(mod_path: tuple[str, ...], regions: Sequence[tuple[str, tuple[str, ...]]]) -> str | None:
@@ -411,7 +430,9 @@ class _CrateScanner:
             return
         if not self.regions:
             return
-        root_files = _variant_files(os.path.join(self.src_dir, "lib.rt"))
+        root_files: list[str] = []
+        for ext in SOURCE_EXTS:
+            root_files.extend(_variant_files(os.path.join(self.src_dir, "lib" + ext)))
         for path in root_files:
             self._load_file(path, self.src_dir, ())
         unmatched = [name for name, _ in self.regions if name not in self.matched_regions]
@@ -435,7 +456,7 @@ class _CrateScanner:
         for dirpath, dirnames, filenames in os.walk(self.src_dir):
             dirnames.sort()
             for filename in sorted(filenames):
-                if not filename.endswith(".rt"):
+                if not filename.endswith(SOURCE_EXTS):
                     continue
                 path = os.path.join(dirpath, filename)
                 items = parse_items(rt_tokens(self._read(path)))
@@ -484,11 +505,12 @@ class _CrateScanner:
             if item.is_inline:
                 self._walk_module(item.items, file_path, child_folder, child_path)
             else:
-                for child_file in _child_files(item, file_path, folder):
-                    # When a module is at `foo/mod.rt`, its children live under `foo/`.
+                child_files, has_path_attr = _child_files(item, file_path, folder)
+                for child_file in child_files:
+                    # Children of `foo/mod.rt` or a `#[path = "..."]` file live beside that file.
                     next_folder = (
                         os.path.dirname(child_file)
-                        if os.path.basename(child_file).startswith("mod.")
+                        if has_path_attr or os.path.basename(child_file).startswith("mod.")
                         else child_folder
                     )
                     self._load_file(child_file, next_folder, child_path)
