@@ -68,6 +68,25 @@ pub(crate) fn atomic_width(bytes: u64) -> Result<Width, Stop> {
     Ok(Width::from_bytes(bytes))
 }
 
+/// The shift count is masked by the width minus one. Each lane must fit a register and have a power-of-two width.
+pub(crate) fn funnel_bits(bytes: u64) -> Result<u32, Stop>
+    ensures width { IfOk result λ it. it ≡ bytes * 8 }
+    ensures bounds { IfOk result λ it. (8 ≤ it) × (it ≤ 64) }
+    ensures supported { IfOk result λ it. (bytes ≡ 1) ⊎ (bytes ≡ 2) ⊎ (bytes ≡ 4) ⊎ (bytes ≡ 8) }
+    ensures byte { IfErr result λ why. (bytes ≡ 1) → ⊥ }
+    ensures half { IfErr result λ why. (bytes ≡ 2) → ⊥ }
+    ensures word { IfErr result λ why. (bytes ≡ 4) → ⊥ }
+    ensures double { IfErr result λ why. (bytes ≡ 8) → ⊥ }
+{
+    match bytes {
+        1 => Ok(8),
+        2 => Ok(16),
+        4 => Ok(32),
+        8 => Ok(64),
+        _ => Err(unsupported("arm64: unsupported funnel shift width")),
+    }
+}
+
 /// Puts in X0 the index of the variant whose tag is at `[base + at]`, or that of the `untagged` one if no variant has
 /// that tag. `tags` holds the tag of each variant, and nothing if there is no tag to read. It uses X9, X11 and X15.
 /// An enum can have more than 2^16 variants, so an index doesn't always fit in one `movz`.
@@ -2238,7 +2257,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                         }
                         self.store_128(to, X0, X1);
                     } else {
-                        let bits = (h.size.wrapping_mul(8)) as u32;
+                        let bits = funnel_bits(h.size)?;
                         self.load_word(hi, X0);
                         self.load_word(lo, X1);
                         self.load_word(sh, X2);
@@ -2433,7 +2452,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                                         if let (Some(&hi), Some(&lo), Some(&sh)) =
                                             (ops.get(0), ops.get(1), ops.get(2))
                                         {
-                                            let bits = lsz.wrapping_mul(8) as u32;
+                                            let bits = funnel_bits(lsz)?;
                                             self.load_lane(hi, i, X0)?;
                                             self.load_lane(lo, i, X1)?;
                                             self.load_lane(sh, i, X2)?;

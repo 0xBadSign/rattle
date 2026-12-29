@@ -669,6 +669,74 @@ fn a_message_may_ask_for_no_signal() {
     }
 }
 
+#[test]
+fn funnel_shift_widths_fit_a_word() {
+    use crate::emit::funnel_bits;
+    assert!(matches!(funnel_bits(1), Ok(8)));
+    assert!(matches!(funnel_bits(2), Ok(16)));
+    assert!(matches!(funnel_bits(4), Ok(32)));
+    assert!(matches!(funnel_bits(8), Ok(64)));
+    assert!(funnel_bits(0).is_err());
+    assert!(funnel_bits(3).is_err());
+    assert!(funnel_bits(16).is_err());
+    assert!(funnel_bits(u64::MAX).is_err());
+}
+
+#[test]
+fn funnel_shifts_use_the_width_of_one_lane() {
+    use mir::{Intrinsic, VectorOp};
+    for (kind, bits) in [(IntTy::U8, 8u32), (IntTy::U16, 16), (IntTy::U32, 32), (IntTy::U64, 64)] {
+        let ty = Ty::Int(kind);
+        for left in [true, false] {
+            let args = [Operand::Constant(ty, 3), Operand::Constant(ty, 5), Operand::Constant(ty, 1)];
+            let intr = if left { Intrinsic::FunnelShl } else { Intrinsic::FunnelShr };
+            let op = Rvalue::Intrinsic(intr, List::new(&args));
+            let mut scalar = BodyBuf::new();
+            scalar.push(&Statement::Assign(0, op));
+            let intr = if left { Intrinsic::FunnelShl } else { Intrinsic::FunnelShr };
+            let op = Rvalue::Intrinsic(intr, List::new(&args));
+            let mut vector = BodyBuf::new();
+            vector.push(&Statement::Vector(0, VectorOp::EachLane(op)));
+            let single = compiled(&[], &[ty], &scalar, false).unwrap();
+            let pair = compiled(&[Term::FixedSimd(ty, 2)], &[Ty::Term(0)], &vector, false).unwrap();
+            for (code, count, reg) in [(&single, 1, X9), (&pair, 2, X3)] {
+                let mut found = 0;
+                for i in 1..code.words.len() {
+                    // AND X2, X2, X9 after MOVZ X9, #(bits - 1), then CBZ and the width.
+                    if code.words[i] == 0x8a09_0042 {
+                        assert_eq!(code.words[i - 1], movz(X9, bits - 1, 0));
+                        assert_eq!(code.words[i + 2], movz(reg, bits, 0));
+                        found += 1;
+                    }
+                }
+                assert_eq!(found, count);
+            }
+        }
+    }
+}
+
+#[test]
+fn scalar_u128_uses_two_registers_but_a_lane_must_fit_one() {
+    use mir::{Intrinsic, VectorOp};
+    let ty = Ty::Int(IntTy::U128);
+    let args = [Operand::WideConstant(ty, 3), Operand::WideConstant(ty, 5), Operand::Constant(Ty::Int(IntTy::U32), 1)];
+    for left in [true, false] {
+        let intr = if left { Intrinsic::FunnelShl } else { Intrinsic::FunnelShr };
+        let mut scalar = BodyBuf::new();
+        scalar.push(&Statement::Assign(0, Rvalue::Intrinsic(intr, List::new(&args))));
+        let single = compiled(&[], &[ty], &scalar, false).unwrap();
+        assert!(has_word(&single, movz(X9, 127, 0)));
+        let intr = if left { Intrinsic::FunnelShl } else { Intrinsic::FunnelShr };
+        let op = Rvalue::Intrinsic(intr, List::new(&args));
+        let mut vector = BodyBuf::new();
+        vector.push(&Statement::Vector(0, VectorOp::EachLane(op)));
+        match compiled(&[Term::FixedSimd(ty, 2)], &[Ty::Term(0)], &vector, false) {
+            Err(note) => assert!(note.contains("unsupported funnel shift width")),
+            Ok(_) => panic!("unexpected 128-bit SIMD shift"),
+        }
+    }
+}
+
 /// Compiles a function with no parameters. `optimizes` is for `-O3`.
 fn compiled(terms: &[Term<'_>], variables: &[Ty], body: &BodyBuf, optimizes: bool) -> Result<CodeBuf, String> {
     compiled_with(&mut Interner::new(), terms, variables, body, optimizes)
