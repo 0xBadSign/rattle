@@ -128,12 +128,15 @@ static PAGES: [&str; 3] = [\"$text\", \"short\", \"${text%?}!\"];
 static NAME: std::RefCStr<'static> = c\"${text%?}\";
 pub fn text() -> &'static str ensures { get_elem? result.bytes.now 0 ≡ some 114 } { TEXT }
 pub fn page() -> &'static Page ensures { result.now.size ≡ 7 } { &PAGE }
-pub fn last() -> &'static str { PAGES[2] }
+pub fn last() -> &'static str ensures { get_elem? result.bytes.now $((length - 1)) ≡ some 33 } { PAGES[2] }
 pub fn name() -> std::RefCStr<'static> { NAME }" > "$work/held.rt"
   prove held std
   types held std
-  sed -i 's/some 114/some 115/' "$work/held.rt"
-  refused "text-returns-goal" prove held std
+  sed 's/some 114/some 115/' "$work/held.rt" > "$work/wrong.rt"
+  refused "text-returns-goal" prove wrong std
+  # Same length and same prefix, but the last byte of PAGES[0] is not '!'.
+  sed 's/PAGES\[2\]/PAGES[0]/' "$work/held.rt" > "$work/wrong.rt"
+  refused "last-returns-goal" prove wrong std
 done
 
 echo "pub static TEXT: &str = \"$(text 1048576)\";
