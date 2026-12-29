@@ -491,3 +491,23 @@ that covers the entry field, a second LC_MAIN, a second __TEXT, a short
 segment header and a final command extending into the code window.
 The probe runs the combined check on each original image at input
 65535. Acceptance of other inputs is not assumed.
+
+### Checking a prediction against the image
+
+```
+lake env lean --run darwin/probes/value.lean good.bin mutant.bin
+```
+
+On the input bytes 255 and 255, addition predicts `510\n` and bitwise
+XOR predicts `0\n`. The probe checks each image against its prediction,
+then swaps the predictions. Both swapped checks must fail. It reads the
+files as data and uses the same scripted host model for both operations.
+
+`Darwin.Selected.Commands.verify_sound` takes a function from the input
+word to the expected natural number. A successful check bounds the
+result by 510 and gives a modeled trace for every positive split of
+the output line. The original `checked_sound` specializes this to addition.
+By `one_result`, two successful checks on the same bytes and input must
+agree on the value at that input. A passing check on 0 and 0 cannot
+distinguish addition from XOR. None of these checks establishes which
+source generated the image or how it behaves on other inputs.

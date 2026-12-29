@@ -43,23 +43,25 @@ def bootSelected (b : ByteArray) : Option State := do
   driveUntil 32768 (startup.map Prod.snd) (start b)
 
 /-- Replay the complete read and every positive write schedule from the selected entry. -/
-def check (b : ByteArray) (w : Word) : Bool :=
+def checkValue (value : Word → Nat) (b : ByteArray) (w : Word) : Bool :=
   match bootSelected b with
   | none => false
   | some s =>
     match readToWrite s w with
     | none => false
     | some t =>
-      checkLine t (sumOf w) &&
-        (schedules (lineBytes (sumOf w)).length).all fun plan =>
+      checkLine t (value w) &&
+        (schedules (lineBytes (value w)).length).all fun plan =>
           (observedDynamic plan t).isSome
 
-theorem sound {b : ByteArray} {w : Word} (ok : check b w = true)
-    (plan : List Nat) (sum : plan.sum = (lineBytes (sumOf w)).length)
+def check (b : ByteArray) (w : Word) := checkValue sumOf b w
+
+theorem value_sound {value : Word → Nat} {b : ByteArray} {w : Word} (ok : checkValue value b w = true)
+    (plan : List Nat) (sum : plan.sum = (lineBytes (value w)).length)
     (pos : ∀ n ∈ plan, 0 < n) :
-    header b = true ∧ ∃ t, TraceFrom ExactRequests ReadMoves 7136
+    header b = true ∧ ∃ t, TraceValue value ExactRequests ReadMoves 7136
       (Path 32768 (startup.map Prod.snd)) (start b) (BitVec.ofNat 64 (offset b)) w plan t := by
-  unfold check at ok
+  unfold checkValue at ok
   split at ok
   · contradiction
   · rename_i s bootHit
@@ -73,7 +75,7 @@ theorem sound {b : ByteArray} {w : Word} (ok : check b w = true)
       simp [bootSelected,guard,Option.bind_eq_some_iff] at bootHit
       obtain ⟨⟨hdr,pre⟩,h⟩ := bootHit
       have path := drive_sound _ _ _ _ h
-      refine ⟨hdr,last,trace_from (entry pre) path (reaches_read path) (write_sound writeOk) good ?_⟩
+      refine ⟨hdr,last,trace_value (value := value) (entry pre) path (reaches_read path) (write_sound writeOk) good ?_⟩
       intro req
       refine ⟨completeDynamic req exitOk,?_⟩
       intro prior n ns eq
@@ -85,6 +87,13 @@ theorem sound {b : ByteArray} {w : Word} (ok : check b w = true)
       · cases exitOk
 
 open Darwin.EntryPath Darwin.EntryStores Darwin.ThroughMain
+
+theorem sound {b : ByteArray} {w : Word} (ok : check b w = true)
+    (plan : List Nat) (sum : plan.sum = (lineBytes (sumOf w)).length)
+    (pos : ∀ n ∈ plan, 0 < n) :
+    header b = true ∧ ∃ t, TraceFrom ExactRequests ReadMoves 7136
+      (Path 32768 (startup.map Prod.snd)) (start b) (BitVec.ofNat 64 (offset b)) w plan t :=
+  value_sound (value := sumOf) ok plan sum pos
 
 def selectedLayout (b : ByteArray) := layoutAt (Darwin.Selected.offset b) b
 
@@ -153,16 +162,27 @@ theorem splice {b : ByteArray} {u t : State}
     exact ⟨layoutOK,n,room,m,sig,_,alloc,steps,acc,slots,copy,ok,enter,main,checkBytes_sound tableOK,checkBytes_sound dataOK,
       r,by omega,tail,req,afterCall⟩
 
-def combined (b : ByteArray) (w : Word) := (replayEntry b).isSome && Darwin.Selected.check b w
+def combinedValue (value : Word → Nat) (b : ByteArray) (w : Word) :=
+  (replayEntry b).isSome && checkValue value b w
+
+def combined (b : ByteArray) (w : Word) := combinedValue sumOf b w
+
+theorem combined_value_sound {value : Word → Nat} {b : ByteArray} {w : Word} (pass : combinedValue value b w = true)
+    (plan : List Nat) (sum : plan.sum = (lineBytes (value w)).length)
+    (pos : ∀ n ∈ plan, 0 < n) :
+    header b = true ∧ selectedLayout b = true ∧
+      ∃ t, TraceValue value ExactRequests ReadMoves 7136 (viaMain b) (start b) (delta b) w plan t := by
+  obtain ⟨someEntry,ok⟩ := Bool.and_eq_true_iff.mp pass
+  obtain ⟨u,hit⟩ := Option.isSome_iff_exists.mp someEntry
+  obtain ⟨hdr,t,s,src,v,pre,path,rest⟩ := value_sound ok plan sum pos
+  obtain ⟨layoutOK,route⟩ := splice hit path
+  exact ⟨hdr,layoutOK,t,s,src,v,pre,route,rest⟩
 
 theorem combined_sound {b : ByteArray} {w : Word} (pass : combined b w = true)
     (plan : List Nat) (sum : plan.sum = (lineBytes (sumOf w)).length)
     (pos : ∀ n ∈ plan, 0 < n) :
     header b = true ∧ selectedLayout b = true ∧
-      ∃ t, TraceFrom ExactRequests ReadMoves 7136 (viaMain b) (start b) (delta b) w plan t := by
-  obtain ⟨someEntry,ok⟩ := Bool.and_eq_true_iff.mp pass
-  obtain ⟨u,hit⟩ := Option.isSome_iff_exists.mp someEntry
-  obtain ⟨hdr,t,s,src,v,pre,path,rest⟩ := Darwin.Selected.sound ok plan sum pos
-  obtain ⟨layoutOK,route⟩ := splice hit path
-  exact ⟨hdr,layoutOK,t,s,src,v,pre,route,rest⟩
+      ∃ t, TraceFrom ExactRequests ReadMoves 7136 (viaMain b) (start b) (delta b) w plan t :=
+  combined_value_sound (value := sumOf) pass plan sum pos
+
 end Darwin.Selected

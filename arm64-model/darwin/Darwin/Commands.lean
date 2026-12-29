@@ -90,15 +90,41 @@ theorem sound {b : ByteArray} (pass : validate b = true) (hdr : header b = true)
     rfl
 
 /-- This fixed layout is checked on the same bytes as the two execution replays. -/
-def checked (b : ByteArray) (w : Word) := validate b && combined b w
+def verify (value : Word → Nat) (b : ByteArray) (w : Word) :=
+  validate b && combinedValue value b w
+
+def checked (b : ByteArray) (w : Word) := verify sumOf b w
+
+theorem verify_sound {value : Word → Nat} {b : ByteArray} {w : Word} (pass : verify value b w = true)
+    (plan : List Nat) (sum : plan.sum = (lineBytes (value w)).length)
+    (pos : ∀ n ∈ plan, 0 < n) :
+    Layout b ∧ header b = true ∧ selectedLayout b = true ∧
+      ∃ t, TraceValue value ExactRequests ReadMoves 7136 (viaMain b) (start b) (delta b) w plan t := by
+  obtain ⟨valid,run⟩ := Bool.and_eq_true_iff.mp pass
+  have trace := combined_value_sound run plan sum pos
+  exact ⟨sound valid trace.1, trace⟩
 
 theorem checked_sound {b : ByteArray} {w : Word} (pass : checked b w = true)
     (plan : List Nat) (sum : plan.sum = (lineBytes (sumOf w)).length)
     (pos : ∀ n ∈ plan, 0 < n) :
     Layout b ∧ header b = true ∧ selectedLayout b = true ∧
-      ∃ t, TraceFrom ExactRequests ReadMoves 7136 (viaMain b) (start b) (delta b) w plan t := by
-  obtain ⟨valid,run⟩ := Bool.and_eq_true_iff.mp pass
-  have trace := combined_sound run plan sum pos
-  exact ⟨sound valid trace.1, trace⟩
+      ∃ t, TraceFrom ExactRequests ReadMoves 7136 (viaMain b) (start b) (delta b) w plan t :=
+  verify_sound (value := sumOf) pass plan sum pos
+
+/-- Two successful specifications must agree at this input. -/
+theorem one_result {b : ByteArray} {w : Word} {f g : Word → Nat}
+    (hf : verify f b w = true) (hg : verify g b w = true) : f w = g w := by
+  have e := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp hf).2).2
+  have h := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp hg).2).2
+  unfold checkValue at e h
+  cases hb : bootSelected b <;> simp only [hb] at e h
+  case none => contradiction
+  case some s =>
+    cases hr : readToWrite s w <;> simp only [hr] at e h
+    case none => contradiction
+    case some t =>
+      have a := (Bool.and_eq_true_iff.mp e).1
+      have z := (Bool.and_eq_true_iff.mp h).1
+      exact unique_sum (line_bound a) (line_bound z) (line_sound a) (line_sound z)
 
 end Darwin.Selected.Commands
