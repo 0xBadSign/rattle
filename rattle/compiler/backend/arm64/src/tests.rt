@@ -1470,6 +1470,18 @@ fn dyld_finds_each_import_on_each_page() {
         assert!(names >= starts + 22 + 2 * pages);
         assert_eq!(number_at(&fixups, 12, 4) as usize, names + 4 * count);
         assert_eq!(number_at(&fixups, 16, 4) as usize, count);
+        let symbols = names + 4 * count;
+        let mut start = 1;
+        for i in 0..count {
+            let entry = number_at(&fixups, names + 4 * i, 4) as usize;
+            assert_eq!(entry & 511, 1);
+            assert_eq!(entry >> 9, start);
+            let symbol = imports[i].symbol.as_bytes();
+            let at = symbols + start;
+            assert_eq!(&fixups[at..at + symbol.len()], symbol);
+            assert_eq!(fixups[at + symbol.len()], 0);
+            start += symbol.len() + 1;
+        }
     }
 }
 
