@@ -2337,11 +2337,12 @@ CONTROLS = [
      "test_step_memory.Running", "test_a_step_above_its_figure_makes_the_run_fail"),
 ]
 
-COPY = [CI.rstrip("/"), "rattle/reference/stage0/stage0.sh", "rattle/reference/antt-project.json", "rattle/reference/stage0/antt-project.json", "tools/fuzz", "tools/cache.py", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "rattle/bootstrap/for-musl.sh", "rattle/bootstrap/release.sh", "rattle/bootstrap/image/Cargo.toml", "rattle/bootstrap/image/main.rs", "rattle/bazel/rust.bzl", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "antt/tools/par-tests", "stack/cargo-rattle", "tools/packages", ".github/rulesets", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/bazel/step_cache.sh", "rattle/bazel/step_cache_test.sh", "rattle/bazel/test_step_cache.py", "rattle/tests/windows/build", "rattle/compiler/syntax/tests/roundtrip/BUILD.bazel",
+COPY = [CI.rstrip("/"), "rattle/reference/stage0/stage0.sh", "rattle/reference/antt-project.json", "rattle/reference/stage0/antt-project.json", "tools/fuzz", "tools/cache.py", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "rattle/bootstrap/for-musl.sh", "rattle/bootstrap/release.sh", "rattle/bootstrap/image/Cargo.toml", "rattle/bootstrap/image/main.rs", "rattle/bazel/rust.bzl", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", ".github/rulesets", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/bazel/step_cache.sh", "rattle/bazel/step_cache_test.sh", "rattle/bazel/test_step_cache.py", "rattle/tests/windows/build", "rattle/compiler/syntax/tests/roundtrip/BUILD.bazel",
         "rattle/compiler/backend/abi/tables/listings/BUILD.bazel", "rattle/compiler/cli/source-hash/BUILD.bazel", "stack/deploy/live", "tools/release", "tools/partners", "tools/contracts", "tools/sync", "tools/hooks", "docs/templates"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]
 
 
 COPY.append("stack/proof_controls.py")
+COPY.append("antt/tools/par-tests")
 
 
 def apply(base, rel, old, new):
