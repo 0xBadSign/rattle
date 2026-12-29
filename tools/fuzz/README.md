@@ -155,6 +155,9 @@ faults. It says nothing about how many faults a Rattle release has.
   a timeout, or a Linux shard without an interpreter comparison makes the night red. Only `result.json` goes into an artifact. The public
   summary gives counts and seed ranges, never a program, its output or the compiler's diagnostics. We investigate differences privately
   because a wrong translation can also touch a proved program.
+  The queue check picks the UTC date once, before the Linux and Windows jobs start. A manual date overrides it.
+  The summary refuses to total duplicate shards, mixed dates or a range or platform that doesn't belong to its shard.
+  Each shard must compare a compiled build, even if the interpreter agreed with rustc.
 
 Not yet: `async`, unions (Rattle refuses them), integer overflow in constants that rustc rejects, anything that reads a file or the clock,
 `let` chains, panics inside threads, trait objects with generics and `where` clauses together.

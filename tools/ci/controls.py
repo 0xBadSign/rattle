@@ -1368,9 +1368,23 @@ CONTROLS = [
     # a night that gives way only above the limit
     (CI + "free_night.py", "return count is not None and count >= limit", "return count is not None and count > limit",
      "test_free_night", ("test_the_night_gives_way_at_the_limit_and_not_below",)),
-    # every shard of every night gets the same seeds
+    # every shard of a night gets the same seeds
     (CI + "free_night.py", "return (day * SHARDS + shard) * STRIDE", "return (day * SHARDS) * STRIDE",
-     "test_free_night", "test_each_date_and_shard_has_a_range_of_its_own"),
+     "test_free_night", ("test_a_difference_is_red_names_its_seeds_and_keeps_no_program",
+                         "test_each_date_and_shard_has_a_range_of_its_own")),
+    # a retry counts twice, or a result belongs to another night
+    (CI + "free_night.py", "if shard in seen or not 0 <= shard < expected:", "if not 0 <= shard < expected:",
+     "test_free_night", "test_an_ambiguous_batch_has_no_total_even_when_every_job_succeeded"),
+    (CI + "free_night.py", 'if r["date"] != rows[0]["date"]:', "if False:",
+     "test_free_night", "test_an_ambiguous_batch_has_no_total_even_when_every_job_succeeded"),
+    # the range overlaps the next shard, or is reported by the wrong platform
+    (CI + "free_night.py", '0 <= r["seeds"] <= STRIDE', '0 <= r["seeds"]',
+     "test_free_night", "test_an_ambiguous_batch_has_no_total_even_when_every_job_succeeded"),
+    (CI + "free_night.py", ' or r["os"] != ("linux" if shard < LINUX_SHARDS else "windows")', "",
+     "test_free_night", "test_an_ambiguous_batch_has_no_total_even_when_every_job_succeeded"),
+    # the interpreter alone counts as a compiled comparison
+    (CI + "free_night.py", 'if not r["seeds"] or not compared(r)', 'if not r["seeds"]',
+     "test_free_night", "test_an_interpreter_result_cannot_replace_a_compiled_comparison"),
     # the night's own runs count as a queue
     (CI + "free_night.py", 'if not str(p).endswith(tuple("/" + f for f in own))', "if True",
      "test_free_night", "test_the_nights_own_runs_do_not_count"),
