@@ -2024,7 +2024,9 @@ files:
   - {"path": "antt/crates/antt-elab/src/scope.rs", "change": "edited", "why": "A header glob's name covers no library below the header (R111, the origin's #1915)"}
   - {"path": "antt/crates/antt-elab/src/scope/late_lines.rs", "change": "edited", "why": "A constructor through a type's name must be that type's own (R101), and a glob's name covers no library (R111); the origin's #1913, #1915"}
   - {"path": "antt/docs/elaborator/codes/Scope-d-l.md", "change": "edited", "why": "The code glob-covers-a-library (R111, the origin's #1915)"}
-  - {"path": "rattle/library/core/src/slice/moves.rt", "change": "edited", "why": "Panics of copy_within, clone_from_slice and swap_with_slice in Rust's words"}
+  - {"path": "rattle/library/core/src/slice/moves.rt", "change": "edited", "why": "Panics of copy_within, clone_from_slice and swap_with_slice in Rust's words; specify the elements and drops of fill_with (#17)"}
+  - {"path": "rattle/library/core/proofs/Invariants/Slice.antt", "change": "edited", "why": "Extend the generator's remaining steps over the prefix already filled by fill_with (#17)"}
+  - {"path": "rattle/library/core/tests/closures/src/main.rt", "change": "edited", "why": "Check generator order, empty slices and returned loans in fill_with callers (#17)"}
   - {"path": "rattle/library/third_party/rust/alloc/src/vec/growing.rt", "change": "edited", "why": "into_flattened panics with Rust's words"}
   - {"path": "rattle/library/third_party/rust/core/src/slice/sort/unstable.rt", "change": "edited", "why": "select_nth_unstable panics with Rust's words"}
   - {"path": "antt/crates/antt-elab/src/session/kernel.rs", "change": "edited", "why": "A host's extension under one of AnTT's names is not bound (record row N3)"}
