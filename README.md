@@ -1,4 +1,4 @@
-<h1 align="center"><a href="https://rattlefoundation.org/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg"><img src="docs/images/logo.svg" width="260" alt="Rattle"></picture></a></h1>
+<h1 align="center"><a href="https://rattlefoundation.org/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg"><source media="(prefers-color-scheme: light) and (width: 0)" srcset="docs/images/logo-light.svg"><img src="docs/images/logo.svg" width="260" alt="Rattle"></picture></a></h1>
 
 <p align="center">Write it like Rust. Prove that it works.</p>
 
