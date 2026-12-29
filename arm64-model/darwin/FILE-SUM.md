@@ -415,3 +415,33 @@ lake env lean --run darwin/probes/through_main.lean good.bin mutant.bin
 The probe uses two bytes of value 255. It also checks the opposite
 case, where the XOR image passes entry but fails the sum. The prefilled
 image is a model input only.
+
+## Selecting the entry from the file
+
+The original file sum starts at file offset `0xc314`. A second baseline
+build of the same source starts at `0xc374`. The fixed replay checks
+the original layout. To try either image without selecting the offset
+by hand, use the following command after `lake build`. Additional addition
+images are optional arguments after the first two paths.
+
+```sh
+lake env lean --run darwin/probes/selected.lean good.bin mutant.bin
+```
+
+`Darwin.Selected.combined_sound` is about one byte array, input word
+and positive write schedule. Acceptance checks the entry field at the
+example's fixed load-command position against the two immediate loads
+that form the offset. The trace begins at that entry. It includes the
+six stores, the preservation of other bytes at each store, the copied
+bytes at main and the suffix requests through the final exit request.
+Search still charges the first six instructions to the budget for the
+first mapping and the eight steps into main to the next allocation.
+
+The model assumes the same mapping and host replies as before. It keeps
+the code window, command positions, destination at `0xc000`, store sites
+relative to entry and two observed first words at main. It does not
+parse arbitrary Mach-O files or establish their behavior under a loader.
+The probe reads images as data. It checks input 255 and 255, two
+inconsistent entry encodings and a synthetic missing store with its
+result already in model memory. Only the original addition and XOR
+fixtures are required.
