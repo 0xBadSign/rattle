@@ -663,6 +663,14 @@ fn ensure_opt_slot<T: Drop>(v: &mut Vec<Option<T>>, idx: usize) {
     }
 }
 
+/// A cached fixup names the first byte of a four-byte instruction.
+pub(crate) fn fixup_byte_offset(word: usize) -> Result<u32, String> {
+    if word > 0x3FFF_FFFF {
+        return Err(String::from("arm64: fixup byte offset does not fit in 32 bits"));
+    }
+    Ok((word as u32).wrapping_mul(4))
+}
+
 /// Convert a hand-written runtime `CodeBuf` (which references only `KIND_RUNTIME`, optionally one function,
 /// `function_ccid`, and an adapter itself) into a `CachedCode`.
 #[partial]
@@ -692,7 +700,7 @@ fn encode_buf(buf: &CodeBuf, function: CanonTarget) -> Result<CachedCode, String
                 return Err(format!("arm64: a routine names an item of kind {}", fix.target.kind));
             };
             fixups.push(CanonFixup {
-                byte_off: (fix.word_idx as u32).wrapping_mul(4),
+                byte_off: fixup_byte_offset(fix.word_idx)?,
                 target,
                 kind: fix.kind,
             });
@@ -722,7 +730,7 @@ pub(crate) fn encode_plain_stub(buf: &CodeBuf) -> Result<CachedCode, String> {
                 return Err(format!("arm64: a routine names an item of kind {}", fix.target.kind));
             }
             fixups.push(CanonFixup {
-                byte_off: (fix.word_idx as u32).wrapping_mul(4),
+                byte_off: fixup_byte_offset(fix.word_idx)?,
                 target: CanonTarget::Runtime(fix.target.id),
                 kind: fix.kind,
             });
@@ -821,7 +829,7 @@ fn translate_code_buf(
             )?;
             seen_targets.insert(target);
             fixups.push(CanonFixup {
-                byte_off: (fix.word_idx as u32).wrapping_mul(4),
+                byte_off: fixup_byte_offset(fix.word_idx)?,
                 target,
                 kind: fix.kind,
             });
