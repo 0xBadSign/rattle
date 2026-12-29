@@ -20,6 +20,7 @@ import Darwin.EntrySearch
 import Darwin.StartupSearch
 import Darwin.ReadSearch
 import Darwin.InlineRead
+import Darwin.ShortRead
 import Darwin.InlineAdd
 import Darwin.ReadAdd
 import Darwin.ReadWrite
