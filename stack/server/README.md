@@ -231,6 +231,71 @@ app.example.com {
 }
 ```
 
+## Running and updating behind a proxy
+
+Use two private addresses on the same machine, for example `127.0.0.1:8080` and
+`127.0.0.1:8081`. Only the proxy listens on public ports. A local process can reach
+loopback too: keep the stop control on a private pipe, not on a public route.
+Run each service under its own unprivileged account. Budget for both copies during
+the change, including [open connections](#connections) and database pools.
+
+For nginx, keep the active `proxy_pass http://127.0.0.1:8080;` in `current.conf`
+beside `nginx.conf`. An example inside `http`:
+
+```nginx
+log_format service '$pid $request_id $request_method $status $request_time '
+                   '$upstream_addr $upstream_status $upstream_response_time';
+server {
+    listen 443 ssl;
+    server_name app.example.com;
+    ssl_certificate     /etc/ssl/app/fullchain.pem;
+    ssl_certificate_key /etc/ssl/app/key.pem;
+    access_log /var/log/nginx/service.log service;
+    location / {
+        proxy_set_header Host $host;
+        proxy_set_header X-Request-ID $request_id;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_next_upstream off;
+        include current.conf;
+    }
+}
+```
+
+Provision the certificate for the public name. Keep its key readable only by the
+proxy, out of the application and repository. On renewal, check the configuration,
+reload the proxy and verify the name, chain and expiry from a client. Alert before
+expiry. Keep the previous working pair until that check passes. Caddy can do the
+renewal itself. Don't log tokens, request bodies or query strings. Correlate the
+proxy's request ID with application logs, including the build ID and errors; watch
+upstream response times, 5xx, open files and memory across the change.
+
+1. Leave the old process serving. Start the new one on the other address. Check
+   readiness directly: return a build ID only when dependencies are usable. Both
+   versions must understand the data format during the overlap and rollback.
+2. Save the old include. Replace it by rename on the same filesystem, check the
+   configuration and gracefully reload nginx. Serialize reloads, including renewals.
+   If the check fails, restore the include. If the new version fails after reload,
+   restore it, reload again and drain the unsuccessful generation the same way.
+3. Open a **new** HTTPS connection and check the build ID. This checks the switch,
+   not the drain: an old nginx worker can still be reading a body before it even
+   connects to the old server. Wait for **all** previous workers to exit. Track
+   their process identities before reloading. Set a policy for long streams and
+   upgraded connections: a forced deadline can interrupt them.
+4. Tell the old process to [stop](#stopping-cleanly). Wait for `serve` to return
+   and inspect `Report`: `woken` should be true and `cut_off` zero. A signal sent
+   instead of `stop` is not a drain. Keep the old binary for rollback. Never
+   blindly replay a write whose response was lost; deduplication is a separate
+   application guarantee.
+
+Rehearse this locally with `python3 -B stack/server/clients/test.py --update`.
+It needs Linux with `pidfd_open`, Python 3.11+, rustc, nginx with SSL, OpenSSL, NSS
+`certutil` and curl. It uses a temporary CA, two real servers and an unprivileged
+nginx. It switches, rolls back, then switches while the old handler holds a POST.
+The test checks the response body, the upstream and status in the access log,
+worker exit and both drain reports. It does not cover a crashed proxy or a
+database migration.
+
 ## Under load
 
 [LOAD.md](LOAD.md) has requests a second and latency percentiles under [`load`](../load/README.md), with and without kept connections, next to nginx on the same machine, and a soak of 30 minutes.
