@@ -878,7 +878,8 @@ CONTROLS = [
     # --- the kept image: off by default, under a key of all that it is made of, and checked against the sha256 beside it
     ("rattle/bootstrap/steps.sh", '[ -f "$image_cache/$key.image" ]', '[ -f "$image_cache/$key.no" ]',
      "test_bootstrap_image", ("test_the_same_files_link_once", "test_the_kept_line_says_the_key",
-                              "test_a_kept_image_is_what_a_fresh_build_makes", "test_the_rust_version_is_in_the_key")),
+                              "test_a_kept_image_is_what_a_fresh_build_makes", "test_the_rust_version_is_in_the_key",
+                              "test_a_commented_include_is_still_a_key")),
     ("rattle/bootstrap/steps.sh", '[ "$(sha256sum "$image_cache/$key.image" | cut -d\' \' -f1)" = "$(cat "$image_cache/$key.sha256")" ]; then',
      '[ -f "$image_cache/$key.image" ]; then',
      "test_bootstrap_image", "test_a_damaged_kept_image_is_rebuilt"),
@@ -894,7 +895,7 @@ CONTROLS = [
      "test_bootstrap_image", ("test_the_same_files_link_once", "test_a_kept_image_is_what_a_fresh_build_makes",
                               "test_the_kept_line_says_the_key", "test_the_rust_version_is_in_the_key",
                               "test_a_stopped_build_caches_nothing", "test_the_two_profiles_are_kept_under_different_keys",
-                              "test_an_edit_during_the_build_is_not_kept")),
+                              "test_an_edit_during_the_build_is_not_kept", "test_a_commented_include_is_still_a_key")),
     ("rattle/bootstrap/steps.sh", "sha256sum bootstrap/for-musl.sh bootstrap/steps.sh bazel/rust.bzl",
      "sha256sum bootstrap/steps.sh bazel/rust.bzl",
      "test_bootstrap_image", ("test_each_changed_file_links_again", "test_a_missing_key_input_is_no_key")),
@@ -936,7 +937,8 @@ CONTROLS = [
     ("rattle/bootstrap/steps.sh", '-o -path "$workspace/Cargo.lock" ', "",
      "test_bootstrap_image", ("test_the_same_files_link_once", "test_a_kept_image_is_what_a_fresh_build_makes",
                               "test_the_kept_line_says_the_key", "test_the_rust_version_is_in_the_key",
-                              "test_a_stopped_build_caches_nothing", "test_the_two_profiles_are_kept_under_different_keys")),
+                              "test_a_stopped_build_caches_nothing", "test_the_two_profiles_are_kept_under_different_keys",
+                              "test_a_commented_include_is_still_a_key")),
     # The key is computed again before storing, so a source that changed during the build is not kept under the old key.
     ("rattle/bootstrap/steps.sh", 'recomputed=$(image_key "$profile") || recomputed=', "recomputed=$key",
      "test_bootstrap_image", "test_an_edit_during_the_build_is_not_kept"),
