@@ -147,11 +147,21 @@ fn exchanged(router: &Router<Handler>, request: &[u8]) -> (String, bool) {
                     true
                 }
             };
-            (String::from_utf8(pipe.output).unwrap(), cut)
+            (undated(&String::from_utf8(pipe.output).unwrap()), cut)
         })
         .collect();
     assert_eq!(answers[0], answers[1], "{}", String::from_utf8_lossy(request));
     answers[0].clone()
+}
+
+/// `out` without its `Date` lines, which say when the test ran. `tests/date.rs` looks at them.
+fn undated(out: &str) -> String {
+    let mut parts = out.split("\r\nDate: ");
+    let mut kept = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        kept.push_str(&part[part.find("\r\n").unwrap_or(part.len())..]);
+    }
+    kept
 }
 
 fn status(response: &str) -> &str {
@@ -392,7 +402,7 @@ fn http_1_0_is_closed_even_when_it_asks_to_stay() {
 fn exchange_in_steps(router: &Router<Handler>, request: &[u8], step: usize) -> String {
     let mut pipe = Pipe { step, input: Cursor::new(request.to_vec()), output: Vec::new() };
     handle(&mut pipe, router).unwrap();
-    String::from_utf8(pipe.output).unwrap()
+    undated(&String::from_utf8(pipe.output).unwrap())
 }
 
 #[test]
@@ -620,7 +630,7 @@ fn a_read_that_a_signal_interrupts_is_made_again() {
         for step in [1, usize::MAX] {
             let mut stream = Signals::new(request.as_bytes(), step, true);
             handle(&mut stream, &router).unwrap();
-            assert_eq!(String::from_utf8(stream.pipe.output).unwrap(), expected, "{step}: {request}");
+            assert_eq!(undated(&String::from_utf8(stream.pipe.output).unwrap()), expected, "{step}: {request}");
         }
     }
 }
@@ -914,7 +924,7 @@ fn a_streamed_response_reads_nothing_for_head_204_205_and_304() {
     let router = streams(Arc::clone(&pulled));
     let mut pipe = Pipe { step: usize::MAX, input: Cursor::new(b"HEAD /pieces HTTP/1.1\r\nHost: a\r\n\r\nGET /nocontent HTTP/1.1\r\nHost: a\r\n\r\nGET /unchanged HTTP/1.1\r\nHost: a\r\n\r\nGET /reset HTTP/1.1\r\nHost: a\r\n\r\n".to_vec()), output: Vec::new() };
     handle(&mut pipe, &router).unwrap();
-    let out = String::from_utf8(pipe.output).unwrap();
+    let out = undated(&String::from_utf8(pipe.output).unwrap());
     assert_eq!(
         out,
         "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nHTTP/1.1 204 No Content\r\n\r\nHTTP/1.1 304 Not Modified\r\n\r\nHTTP/1.1 205 Reset Content\r\nContent-Length: 0\r\n\r\n"
@@ -1945,6 +1955,7 @@ fn a_thread_that_a_101_gave_to_the_program_is_not_used_again() {
 }
 
 mod h2;
+mod date;
 mod nodelay;
 #[cfg(any(unix, windows))]
 mod asynch;

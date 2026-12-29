@@ -33,6 +33,7 @@
 //! and then a clean end: the write side is shut down, and what comes is read
 //! and dropped for at most `DRAIN_TIME` and `MAX_DRAIN` bytes (`Drain`,
 //! the tests in `tests/drain.rs`);
+//! every final answer has one `Date`, the handler's own if it sets one;
 //! `HEAD` takes the first matching `HEAD` or `GET` route. The server
 //! sends the headers but not the body. An HTTP/1.1 request with
 //! `Expect: 100-continue` gets `100 Continue` before its body is read, unless
@@ -115,7 +116,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown as How, SocketAddr, TcpListe
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How long a thread that has served a connection, and finds `ACCEPTORS` others in `accept`, waits to be needed there
 /// before it ends.
@@ -754,7 +755,7 @@ fn turn_away<T: Transport>(socket: &Arc<TcpStream>, response: Response, shared: 
         return;
     }
     // (This short answer fits in the empty buffer of a new connection, so it cannot wait for a slow reader.)
-    let _ = (&**socket).write_all(&closing(response).to_bytes());
+    let _ = (&**socket).write_all(&closing(dated(response)).to_bytes());
     if shared.stopping() {
         return drain(socket, &shared.stopping);
     }
@@ -1265,13 +1266,14 @@ fn run(stream: &mut (impl Read + Write), router: &Router<Handler>, life: &Life) 
                     return Ok(answer.response.take_over().map_or(End::Answered, |then| End::Switch(then, buffer)));
                 }
             };
-            let refusal = closing(refusal);
+            let refusal = closing(dated(refusal));
             // A refused switch still answers a `HEAD` with no body.
             put(stream, life, &if answer.head { refusal.to_head_bytes() } else { refusal.to_bytes() })?;
             stream.flush()?;
             return Ok(End::Answered);
         }
-        let response = if keep { answer.response } else { closing(answer.response) };
+        let response = dated(answer.response);
+        let response = if keep { response } else { closing(response) };
         if response.is_streamed() {
             match send_streamed(stream, life, &response, answer.head)? {
                 Sent::Whole if keep => continue,
@@ -1473,7 +1475,7 @@ fn send_streamed(stream: &mut impl Write, life: &Life, response: &Response, head
     let has_body = !head && response.has_body();
     let mut next = if has_body { Some(pull(response)) } else { None };
     if let Some(Some(Err(_))) = next {
-        put(stream, life, &closing(Response::text(500, "internal server error")).to_bytes())?;
+        put(stream, life, &closing(dated(Response::text(500, "internal server error"))).to_bytes())?;
         stream.flush()?;
         return Ok(Sent::Refused);
     }
@@ -1537,6 +1539,27 @@ fn ends_at_close(response: &Response, head: bool) -> bool {
 
 fn closing(response: Response) -> Response {
     response.header("Connection", "close").expect("valid header")
+}
+
+/// The second that was last written out, and its `Date`.
+static DATE: Mutex<(u64, String)> = Mutex::new((u64::MAX, String::new()));
+
+/// The `Date` of the second `now`, from `cache` if it holds that second.
+fn date_of(cache: &mut (u64, String), now: u64) -> &str {
+    if cache.0 != now {
+        *cache = (now, datetime::http::format(i64::try_from(now).unwrap_or(i64::MAX)));
+    }
+    &cache.1
+}
+
+/// `response` with a `Date` (RFC 9110 section 6.6.1), unless the handler set one, or the answer is interim.
+fn dated(response: Response) -> Response {
+    if response.status < 200 || response.headers().iter().any(|(name, _)| name.eq_ignore_ascii_case("date")) {
+        return response;
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+    let mut cache = DATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    response.header("Date", date_of(&mut cache, now)).expect("a date is a valid header value")
 }
 
 #[cfg(test)]
