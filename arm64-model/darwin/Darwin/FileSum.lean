@@ -335,21 +335,13 @@ theorem accepted_read (s : State) (lib : Nat → Prop) (space err : Nat) (cell w
   · intro a _ _ outside
     have no : ¬ ((s.regs 1).toNat ≤ a ∧ a < (s.regs 1).toNat + (s.regs 2).toNat) :=
       fun hit => outside ⟨_,List.mem_singleton_self _,hit⟩
-    simp only [pair,reply,store]
-    rw [if_neg]
-    intro bad
-    have d : (BitVec.ofNat 64 a - s.regs 1).toNat < 2 := bad.2
-    rw [BitVec.toNat_sub,BitVec.toNat_ofNat] at d
-    omega
+    exact store_outside s 1 (s.regs 1) w a room
+      (show a < (s.regs 1).toNat ∨ (s.regs 1).toNat + 2 ≤ a by omega)
   · refine ⟨⟨len,trivial⟩,⟨rfl,len,?_⟩,by decide,rfl⟩
     intro i hi
     change i < 2 at hi
-    have delta : (BitVec.ofNat 64 ((s.regs 1).toNat + i) - s.regs 1).toNat = i := by
-      rw [BitVec.toNat_sub,BitVec.toNat_ofNat]
-      omega
-    have valid : (s.regs 1).toNat + i < 2^64 := by omega
     change (store s 1 (s.regs 1) w).mem ((s.regs 1).toNat+i) = _
-    simp only [store,delta,valid]
+    rw [store_byte s 1 (s.regs 1) w i room hi]
     match i with
     | 0 => rfl
     | 1 => rfl
