@@ -9061,7 +9061,9 @@ CONTROLS = [
      'asynch::the_defaults_are_a_few_threads_and_ten_thousand_connections'),
     ('server', 'server/src/asynch.rs',
      'shared.threads.fetch_add(1, Ordering::SeqCst);', 'shared.threads.fetch_add(0, Ordering::SeqCst);',
-     'asynch::two_thousand_idle_connections_and_active_requests_are_served_by_a_fixed_number_of_threads'),
+     # (the "?" one waits for this count, and passes only if it looks before the loop that gave up has ended)
+     ('asynch::two_thousand_idle_connections_and_active_requests_are_served_by_a_fixed_number_of_threads',
+      '?asynch::a_loop_that_gives_up_leaves_the_others_serving_and_its_error_comes_when_none_accepts')),
     ('server', 'server/src/asynch.rs',
      'match guarded(&io.gate, Some(&io.ctx.shared.stopping), idle_until, io.stream.read(&mut first)).await {', 'match guarded(&io.gate, None, idle_until, io.stream.read(&mut first)).await {',
      ('asynch::an_idle_kept_connection_is_closed_at_once_not_after_the_timeout', 'asynch::a_stop_ends_every_waiting_connection_whatever_their_number', 'asynch::two_thousand_idle_connections_and_active_requests_are_served_by_a_fixed_number_of_threads', 'asynch::what_never_ends_is_cut_off_at_the_deadline_and_counted')),
