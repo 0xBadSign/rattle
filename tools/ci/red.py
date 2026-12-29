@@ -325,15 +325,17 @@ MERGE = re.compile(r"^HEAD is now at [0-9a-f]+ Merge ([0-9a-f]{40}) into ([0-9a-
 
 def checkout_merge(log):
     """(the commit of the change, the commit of main that CI merged it into), from the checkout step: git's
-    `HEAD is now at` line sits inside the step's ##[group], which lines_of leaves out as hidden, so it is read here."""
+    `HEAD is now at` line sits inside the step's `##[group]Checking out the ref`, which lines_of leaves out
+    as hidden, so it is read here. Only that group holds it: the step's own `Run actions/checkout@...` group
+    does not, and neither does any other step."""
     group = ""
     for raw in log.split("\n"):
         line = UNPRINTABLE.sub("", TIME.sub("", raw))
         if line.startswith("##[group]"):
-            group = line[len("##[group]"):].lower()
+            group = line[len("##[group]"):].strip()
         elif line.startswith("##[endgroup]"):
             group = ""
-        elif group and "checkout" in group:
+        elif group == "Checking out the ref":
             m = MERGE.match(line)
             if m:
                 return m.groups()
@@ -571,6 +573,30 @@ def sign_of(failure):
     return (failure.kind, failure.name, why) if why else None
 
 
+def is_base_run(gh, run, base):
+    """Whether this run is a run of the base branch itself. A run whose head branch is named like the base is
+    not one of the base's when it is a pull request of a fork: a fork's own `main` has that name too, and its
+    red run is not a red run of the base. Only a run that is no pull request, or whose head repository is
+    this one, counts."""
+    if run.get("head_branch") != base:
+        return False
+    if run.get("event") != "pull_request":
+        return True
+    return ((run.get("head_repository") or {}).get("full_name")) == gh.repo
+
+
+def branch_of(gh, other, base):
+    """The branch a run's head is named as, for the report and for judge. A fork's own `main` is not the
+    base's `main`, so it is named by the fork, and judge does not call a red run there a red run of the base."""
+    branch = clean(other.get("head_branch") or "")
+    if is_base_run(gh, other, base):
+        return branch
+    if branch == base:
+        owner = ((other.get("head_repository") or {}).get("owner") or {}).get("login") or "fork"
+        return f"{owner}/{branch}"
+    return branch
+
+
 def elsewhere(gh, run, failures, pool, base="main"):
     """{sign: [(run, branch)]} of failures that runs of other changes had in the same days. Red runs of the base branch
     are asked first: only a red run there lets a failure be called the base's, never another change stacked on this one."""
@@ -590,8 +616,8 @@ def elsewhere(gh, run, failures, pool, base="main"):
 
     # Most red runs are red for another reason, and each costs one question: only those with such a job count. The base
     # branch is looked at even when many other branches are nearer in time.
-    base_runs = [r for r in runs if r["head_branch"] == base]
-    other_runs = [r for r in runs if r["head_branch"] != base]
+    base_runs = [r for r in runs if is_base_run(gh, r, base)]
+    other_runs = [r for r in runs if not is_base_run(gh, r, base)]
     alike = [jobs for jobs in pool.map(red_jobs, base_runs[:4]) if jobs]
     other_alike = [jobs for jobs in pool.map(red_jobs, other_runs[:3 * OTHER_RUNS]) if jobs]
     found = [pair for jobs in alike + other_alike[:OTHER_RUNS] for pair in jobs]
@@ -602,8 +628,8 @@ def elsewhere(gh, run, failures, pool, base="main"):
             if sign is None:
                 continue
             seen = out.setdefault(sign, [])
-            if clean(other["head_branch"]) not in [b for _, b in seen]:
-                seen.append((other["id"], clean(other["head_branch"])))
+            if branch_of(gh, other, base) not in [b for _, b in seen]:
+                seen.append((other["id"], branch_of(gh, other, base)))
     return out
 
 

@@ -2059,6 +2059,13 @@ CONTROLS = [
      '          if [ "$state" = green ] && [ "$PINNED" != true ]; then\n            echo "no compiler pinned: nothing ran, leaving any open issue untouched"\n            exit 0\n          fi\n',
      "",
      "test_nightly_bench_workflow", "test_unpinned_run_skips_without_closing_open_issue"),
+    # The merge line is read from a group that is not the checkout's own.
+    (CI + "red.py", 'elif group == "Checking out the ref":', 'elif group == "Checking out":',
+     "test_red.Bazel.test_the_merge_commit_is_read_from_the_checkout_group_not_from_a_test_print",
+     "test_the_merge_commit_is_read_from_the_checkout_group_not_from_a_test_print"),
+    # A fork's own main is taken for the base's, and its red run is called the base's.
+    (CI + "red.py", 'return ((run.get("head_repository") or {}).get("full_name")) == gh.repo', "return True",
+     "test_red.Elsewhere.test_a_fork_s_own_main_is_not_the_base", "test_a_fork_s_own_main_is_not_the_base"),
 ]
 
 COPY = [CI.rstrip("/"), "rattle/reference/stage0/stage0.sh", "rattle/reference/antt-project.json", "rattle/reference/stage0/antt-project.json", "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", ".github/rulesets", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/bazel/step_cache.sh", "rattle/bazel/step_cache_test.sh", "rattle/bazel/test_step_cache.py", "rattle/tests/windows/build", "rattle/compiler/syntax/tests/roundtrip/BUILD.bazel",

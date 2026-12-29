@@ -118,18 +118,28 @@ thread 'main' panicked at src/main.rt:3:5: attempt to add with overflow
         self.assertNotIn("every test that ran passed", why)
 
     def test_the_merge_commit_is_read_from_the_checkout_group_not_from_a_test_print(self):
-        real = """2026-12-22T15:32:53.0053103Z   git switch -c <new-branch-name>
-2026-12-22T15:32:53.0054639Z ##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-2026-12-22T15:32:53.0054639Z HEAD is now at 227500cbe Merge ca48ca85bf367821571061ab01950f900dbd6a99 into e5906128bc5926482fe222d1b9110dbbd4429118
+        # The real shape: the checkout step's own group, and inside it `Checking out the ref`, where git
+        # prints the line. The step's `Run actions/checkout@...` group does not hold it.
+        real = """2026-12-22T15:32:53.0053103Z ##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+2026-12-22T15:32:53.0054639Z ##[group]Checking out the ref
+2026-12-22T15:32:53.0060000Z   git switch -c <new-branch-name>
+2026-12-22T15:32:53.0070000Z HEAD is now at 227500cbe Merge ca48ca85bf367821571061ab01950f900dbd6a99 into e5906128bc5926482fe222d1b9110dbbd4429118
+2026-12-22T15:32:53.0124140Z ##[endgroup]
 2026-12-22T15:32:53.0124140Z ##[endgroup]
 """
         got = reading(real)
         self.assertEqual(got.merge, ("ca48ca85bf367821571061ab01950f900dbd6a99", "e5906128bc5926482fe222d1b9110dbbd4429118"))
-        visible = "HEAD is now at 227500cbe Merge ca48ca85bf367821571061ab01950f900dbd6a99 into e5906128bc5926482fe222d1b9110dbbd4429118\n"
-        self.assertEqual(reading(visible).merge, ())
-        other_group = ("##[group]Run a test\nHEAD is now at 227500cbe Merge "
-                       "ca48ca85bf367821571061ab01950f900dbd6a99 into e5906128bc5926482fe222d1b9110dbbd4429118\n##[endgroup]\n")
-        self.assertEqual(reading(other_group).merge, ())
+        # Under the step's own group git does not print it, and a test that prints the line is not the checkout.
+        for wrong in ("##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+                      "HEAD is now at 227500cbe Merge "
+                      "ca48ca85bf367821571061ab01950f900dbd6a99 into e5906128bc5926482fe222d1b9110dbbd4429118\n"
+                      "##[endgroup]\n",
+                      "HEAD is now at 227500cbe Merge "
+                      "ca48ca85bf367821571061ab01950f900dbd6a99 into e5906128bc5926482fe222d1b9110dbbd4429118\n",
+                      "##[group]Run a test\nHEAD is now at 227500cbe Merge "
+                      "ca48ca85bf367821571061ab01950f900dbd6a99 into e5906128bc5926482fe222d1b9110dbbd4429118\n"
+                      "##[endgroup]\n"):
+            self.assertEqual(reading(wrong).merge, (), wrong)
 
     def test_a_name_from_a_log_that_is_not_a_name_reaches_no_command(self):
         # Made up: a crafted label that must not be read as one at all.
@@ -476,6 +486,45 @@ class Elsewhere(unittest.TestCase):
             got = red.elsewhere(GH(), run, [failure], pool, base="main")
         self.assertEqual(got, {red.sign_of(failure): [(3, "feat-stacked")]})
         self.assertEqual(red.judge(failure, [], got)[0], "open")
+
+    def test_a_fork_s_own_main_is_not_the_base(self):
+        # A pull request from a fork whose own branch is named `main` has that name too; its red run is
+        # not a red run of the base, and judge must not call the failure the base's. A run of this
+        # repository's own main, no pull request, is the base's.
+        run = {"id": 1, "workflow_id": 7, "head_sha": "a" * 40, "head_branch": "feat", "created_at": "2026-12-27T10:00:00Z"}
+        fork_main = {"id": 2, "head_sha": "b" * 40, "head_branch": "main", "event": "pull_request",
+                     "head_repository": {"full_name": "someone/repo", "owner": {"login": "someone"}},
+                     "created_at": "2026-12-27T09:00:00Z"}
+        own_main = {"id": 3, "head_sha": "d" * 40, "head_branch": "main", "event": "push",
+                    "head_repository": {"full_name": "owner/repo", "owner": {"login": "owner"}},
+                    "created_at": "2026-12-27T08:00:00Z"}
+        jobs = {2: [{"id": 20, "name": "Rattle proofs, shard 2 of 16", "conclusion": "failure"}],
+                3: [{"id": 30, "name": "Rattle proofs, shard 3 of 16", "conclusion": "failure"}]}
+        logs = {20: "ERROR: /r/BUILD:1:1: Checking the theorem of //x:y failed: (Exit 1)\n  error: fault\n",
+                30: "ERROR: /r/BUILD:1:1: Checking the theorem of //x:y failed: (Exit 1)\n  error: fault\n"}
+
+        class GH:
+            repo = "owner/repo"
+
+            def get(self, path, what="such page"):
+                if path.startswith("actions/workflows/7/runs"):
+                    return {"workflow_runs": [fork_main, own_main]}
+                m = re.fullmatch(r"actions/runs/(\d+)/jobs\?.*", path)
+                if m:
+                    return {"jobs": jobs.get(int(m.group(1)), [])}
+                raise AssertionError(path)
+
+            def log(self, job_id):
+                return logs.get(int(job_id))
+
+        failure = red.Failure("theorem", "//x:y", "rattle", ["error: fault"], jobs=["Rattle proofs, shard 1 of 16"])
+        with ThreadPoolExecutor(2) as pool:
+            got = red.elsewhere(GH(), run, [failure], pool, base="main")
+        self.assertEqual(got[red.sign_of(failure)], [(3, "main"), (2, "someone/main")])
+        self.assertEqual(red.judge(failure, [], got)[0], "the base")
+        # Without the run of the base's own main, the fork's red run does not make it the base's.
+        only_fork = {red.sign_of(failure): [(2, "someone/main")]}
+        self.assertEqual(red.judge(failure, [], only_fork)[0], "open")
 
     def test_a_too_long_failure_is_not_compared(self):
         run = {"id": 1, "workflow_id": 7, "head_sha": "a" * 40, "head_branch": "feat", "created_at": "2026-12-27T10:00:00Z"}
