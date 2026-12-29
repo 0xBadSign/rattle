@@ -8,6 +8,7 @@ use crate::darwin::DylibImport;
 use crate::sha256;
 
 pub const PAGE_SIZE: u64 = 16384;
+const PAGE_ALIGN_LOG2: u32 = 14;
 pub const IMAGE_BASE: u64 = 0x1_0000_0000;
 
 pub fn align_page(n: u64) -> u64 {
@@ -456,8 +457,18 @@ pub fn emit_executable(
     let linkedit_filesize = total_file_size.wrapping_sub(linkedit_fileoff);
     let linkedit_vmsize = align_page(linkedit_filesize);
 
-    // Load commands
-    let text_sect = section64(
+    // Load commands. All data is in sections too: `llvm-strip` copies nothing else, and `vtool` clears what is before
+    // the first one.
+    let mut text_sects = section64(
+        "__const",
+        "__TEXT",
+        IMAGE_BASE.wrapping_add(layout.pointers_start),
+        layout.text_start.wrapping_sub(layout.pointers_start),
+        layout.pointers_start as u32,
+        PAGE_ALIGN_LOG2,
+        0,
+    );
+    text_sects.extend_from_slice(&section64(
         "__text",
         "__TEXT",
         IMAGE_BASE.wrapping_add(layout.text_start),
@@ -465,8 +476,8 @@ pub fn emit_executable(
         layout.text_start as u32,
         2,
         0x8000_0400, // S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS
-    );
-    let got_sect = section64(
+    ));
+    let mut data_sects = section64(
         "__got",
         "__DATA",
         IMAGE_BASE.wrapping_add(layout.imports_start),
@@ -475,6 +486,24 @@ pub fn emit_executable(
         3,
         0x0000_0006, // S_NON_LAZY_SYMBOL_POINTERS
     );
+    data_sects.extend_from_slice(&section64(
+        "__data",
+        "__DATA",
+        IMAGE_BASE.wrapping_add(layout.data_start),
+        layout.bss_start.wrapping_sub(layout.data_start),
+        layout.data_start as u32,
+        PAGE_ALIGN_LOG2,
+        0,
+    ));
+    data_sects.extend_from_slice(&section64(
+        "__bss",
+        "__DATA",
+        IMAGE_BASE.wrapping_add(layout.bss_start),
+        layout.end_of_image.wrapping_sub(layout.bss_start),
+        0,
+        PAGE_ALIGN_LOG2,
+        0x0000_0001, // S_ZEROFILL
+    ));
 
     let mut lcs: Vec<Vec<u8>> = Vec::new();
     lcs.push(lc_segment64("__PAGEZERO", 0, IMAGE_BASE, 0, 0, 0, 0, 0, &[]));
@@ -486,8 +515,8 @@ pub fn emit_executable(
         layout.imports_start,
         5,
         5,
-        1,
-        &text_sect,
+        2,
+        &text_sects,
     ));
     lcs.push(lc_segment64(
         "__DATA",
@@ -497,8 +526,8 @@ pub fn emit_executable(
         layout.bss_start.wrapping_sub(layout.imports_start),
         3,
         3,
-        1,
-        &got_sect,
+        3,
+        &data_sects,
     ));
     lcs.push(lc_segment64(
         "__LINKEDIT",
