@@ -575,6 +575,73 @@ pub fn array(items: &mut [u8; 2])
                            for p in package.rglob("*") if p.is_file())
             self.assertEqual(before, after, "strength changed the package")
 
+    def test_constructor_calls_are_not_necessarily_different_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp)
+            (package / "src").mkdir()
+            shutil.copy(CASES / "Rattle.json", package)
+            shutil.copytree(CASES / "proofs", package / "proofs")
+            (package / "src" / "lib.rt").write_text('''#![targets("x86_64-linux")]
+
+#[derive(Drop)]
+pub struct Id { n: u8 }
+
+impl Id {
+    #[total]
+    pub fn new(tag: u8) -> Id
+        ensures { result.n ≡ cond (eqb tag 2) 1 0 }
+    {
+        Id { n: if tag == 2 { 1 } else { 0 } }
+    }
+}
+
+#[total]
+pub fn choose() -> Id
+    ensures { result.n ≤ 1 }
+{
+    Id::new(0)
+}
+
+#[derive(Drop)]
+pub struct Zero { n: u8 }
+
+impl Zero {
+    #[total]
+    pub fn new(_tag: u8) -> Zero
+        ensures { result.n ≡ 0 }
+    {
+        Zero { n: 0 }
+    }
+}
+
+#[total]
+pub fn reset(out: &mut Zero)
+    ensures { out.new.n ≤ 1 }
+{
+    *out = Zero::new(0);
+}
+
+#[total]
+pub fn padded() -> (u8, Zero)
+    ensures { (result.0 ≡ 0) × (result.1.n ≤ 1) }
+{
+    (0, Zero::new(0))
+}
+''', encoding="utf-8")
+            run = subprocess.run([sys.executable, str(TOOL), "strength", "--message-format", "json",
+                                  "--compiler", real_compiler()], cwd=package, capture_output=True, text=True,
+                                 encoding="utf-8", timeout=1800)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            found = {e["function"]: e for e in map(json.loads, run.stdout.splitlines())}
+            for name in ("reset", "padded"):
+                self.assertEqual(found[name]["verdict"], "open", found[name])
+                self.assertIsNone(found[name]["witness"])
+            choice = found["choose"]
+            self.assertEqual(choice["verdict"], "loose", choice)
+            pair = {choice["witness"][side] for side in ("first", "second")}
+            self.assertIn("result = Id::new(2)", pair)
+            self.assertTrue(pair & {"result = Id::new(0)", "result = Id::new(1)"}, pair)
+
 
 if __name__ == "__main__":
     unittest.main()
