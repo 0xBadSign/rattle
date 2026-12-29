@@ -30,6 +30,15 @@ action 'Checking the verdict of //tests/dialect/moves:moves'
   ExecutionInfo: {{cpu:1: , resources:memory:4000: }}
 """
 
+# The same theorem with a reservation of 1 MB, so the figure grown back from it is 1 MB and any step that runs is
+# above it: this is what main() measures a started step against when the test wants the run to fail.
+AQUERY_TINY = f"""action 'Checking the theorem of //tests/dialect/moves:moves'
+  Mnemonic: RattleTheorem
+  Target: //tests/dialect/moves:moves
+  Outputs: [{OUT}, {OUT}.cache]
+  ExecutionInfo: {{cpu:1: , resources:memory:1: }}
+"""
+
 
 class Reading(unittest.TestCase):
     def test_a_step_is_known_by_its_command_line(self):
@@ -64,10 +73,31 @@ class Judging(unittest.TestCase):
         self.assertEqual(wrong, 0, lines)
 
     def test_a_step_above_its_figure_is_named_with_the_figure_to_set(self):
+        # The reservation is grown back to the figure 4400 (3520 is its 80 %); a step above it is a fault, and the
+        # remedy is the reservation four fifths of the peak, so the figure grown back from it is the peak and the
+        # same step passes afterwards.
         lines, wrong = step_memory.report({("theorem", OUT): 4500}, self.reserved)
         self.assertEqual(wrong, 1)
         self.assertIn("//tests/dialect/moves:moves: its theorem took 4500 MB, above the 4400 MB figure the rules "
-                      "measured for it (it reserves 3520). Set proof_megabytes = 5400.", "\n".join(lines))
+                      "measured for it (it reserves 3520). Set proof_megabytes = 3600.", "\n".join(lines))
+
+    def test_a_library_step_is_read_at_its_135_percent(self):
+        # The library's theorem reserves 135 % of its figure, so the figure is the reservation grown back by 135,
+        # not 80: a reservation of 4050 is the figure 3000, and a step of 3000 MB is within it while 3100 is above.
+        reserved = {"lib.theorem": ("//library/core:core", 4050)}
+        lines, wrong = step_memory.report({("theorem", "lib.theorem"): 3000}, reserved)
+        self.assertEqual(wrong, 0, lines)
+        lines, wrong = step_memory.report({("theorem", "lib.theorem"): 3100}, reserved)
+        self.assertEqual(wrong, 1)
+        self.assertIn("above the 3000 MB figure", "\n".join(lines))
+
+    def test_a_library_step_that_is_not_one_of_the_three_is_read_at_80(self):
+        # The library's verdict is not in proofs.bzl's _LARGE_MEGABYTES, so it reserves 80 % like every other.
+        reserved = {"lib.verdict": ("//library/core:core", 4000)}
+        lines, wrong = step_memory.report({("verdict", "lib.verdict"): 5000}, reserved)
+        self.assertEqual(wrong, 0, lines)  # figure 5000, the step is within it
+        lines, wrong = step_memory.report({("verdict", "lib.verdict"): 5100}, reserved)
+        self.assertEqual(wrong, 1)
 
     def test_the_remedy_of_a_contracts_step_names_proofs_bzl(self):
         # proof_megabytes does not reach a contracts or typing step of a large crate, so the remedy says so instead
@@ -123,20 +153,32 @@ class Watching(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "main() reads /proc and needs Linux")
 class Running(unittest.TestCase):
-    """main() with a stand-in for bazel: the exit status follows the build, and the report's words come out."""
+    """main() with a stand-in for bazel: the exit status follows the build, the report's words come out, and a step
+    the build starts is measured like a real one."""
 
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.root = os.path.realpath(self.folder.name)
         self.base = self.root + "/base"
-        os.makedirs(self.base)
+        os.makedirs(self.base + "/execroot")
         self.code = self.root + "/code"
+        # A stand-in for the compiler: a process whose command line looks like a theorem step, so the watcher reads
+        # it. It lives long enough for the watcher to read its peak, and its peak is far above any tiny figure.
+        with open(self.base + "/rattle", "w") as f:
+            f.write("#!/usr/bin/env python3\nimport time\ntime.sleep(0.4)\n")
+        os.chmod(self.base + "/rattle", 0o755)
         with open(self.root + "/bazel", "w") as f:
             f.write(f"""#!/bin/sh
 case "$1" in
   info) echo {self.base} ;;
-  build) exit $(cat {self.code}) ;;
+  build)
+    if [ -f {self.root}/step ]; then
+      cd {self.base}/execroot
+      {self.base}/rattle theorem --output {OUT}
+    fi
+    exit $(cat {self.code})
+    ;;
   aquery) cat {self.root}/aquery.txt ;;
 esac
 """)
@@ -165,6 +207,23 @@ esac
         with open(self.code, "w") as f:
             f.write("3")
         self.assertEqual(self.run_main(), 3)
+
+    def test_a_step_above_its_figure_makes_the_run_fail(self):
+        # The build starts a process whose command line looks like a theorem step; with the reservation of 1 MB the
+        # figure is 1 MB and the step is above it, so the run exits 1 even though the build itself passed. This is
+        # the case that a `1 if wrong` made `0`, or a watcher that never looks, would let pass.
+        with open(self.root + "/aquery.txt", "w") as f:
+            f.write(AQUERY_TINY)
+        with open(self.root + "/step", "w") as f:
+            f.write("")
+        self.assertEqual(self.run_main(), 1)
+
+    def test_a_step_within_its_figure_does_not_make_the_run_fail(self):
+        # The same started step, against the real reservation: its figure is 4400 MB and the step is within it, so
+        # the run exits with the build's status (0), not 1.
+        with open(self.root + "/step", "w") as f:
+            f.write("")
+        self.assertEqual(self.run_main(), 0)
 
 
 if __name__ == "__main__":

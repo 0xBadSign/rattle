@@ -33,15 +33,34 @@ STEPS = ("contracts", "theorem", "typing", "verdict")
 EVERY = 0.03
 # A process is a shell or a sandbox at first and becomes the compiler, so its command line is read this many times.
 LOOKS = 10
-# What `proof_megabytes` should have above the peak, and what it is rounded up to.
-MARGIN, ROUND = 1.2, 100
+# What `proof_megabytes` (the reservation itself) should be of the peak, and what it is rounded up to: four fifths of
+# the peak, so that the figure grown back from it is the peak and the same step passes afterwards.
+MARGIN, ROUND = 0.8, 100
 # The share of its figure that a step reserves (rattle/bazel/proofs.bzl, _RESERVED_PERCENT), so the figure the rules
 # measured for a step is the reservation grown back by it. A step above that figure took more than the rules measured.
-# The library's contracts, theorem and typing steps reserve 135 % of their figure, above what they take, so reading
-# them at this 80 % share makes the tool read them too lenient, never too strict: one would have to pass that
-# generous reservation to be a risk, and the library is proved within 8 GB. The compiler's figures are four fifths
-# of their peaks, so the tool reads them right.
+# The library's contracts, theorem and typing steps reserve 135 % of their figure (_RESERVED_LIBRARY_PERCENT), not
+# 80 %, and the tool reads them at that share, told from the target's label, so no step is read too leniently.
 RESERVED_PERCENT = 80
+RESERVED_LIBRARY_PERCENT = 135
+# The steps of a library crate that reserve the larger share (proofs.bzl: _LARGE_MEGABYTES).
+LIBRARY_STEPS = ("contracts", "theorem", "typing")
+
+
+def is_library_target(target):
+    """Whether an `aquery` target is a crate in its own folder of //library, as proofs.bzl's is_library asks: the
+    package is library/NAME and the target's name, before any dot and suffix, is NAME. `//library/core:core` and
+    `//library/core:core.tests` are the library's; `//library/core:other` is not."""
+    package, colon, name = target.partition(":")
+    if not colon or not package.startswith("//library/"):
+        return False
+    return name.partition(".")[0] == package[len("//library/"):]
+
+
+def figure_of(kind, target, memory):
+    """The figure the rules measured for a step: its reservation grown back by the share the rules reserve of it.
+    The library's contracts, theorem and typing reserve 135 % of their figure, every other step 80 %."""
+    percent = RESERVED_LIBRARY_PERCENT if is_library_target(target) and kind in LIBRARY_STEPS else RESERVED_PERCENT
+    return memory * 100 // percent
 
 
 def step_of(words):
@@ -125,9 +144,9 @@ def report(peaks, reserved):
                 unknown += 1
                 continue
             target, memory = reserved[output]
-            # The rules reserve this share of the figure they measured for a step, so the figure is the reservation
+            # The rules reserve a share of the figure they measured for a step, so the figure is the reservation
             # grown back; a step above the figure took more than the rules measured for it.
-            figure = memory * 100 // RESERVED_PERCENT
+            figure = figure_of(kind, target, memory)
             if peak > figure:
                 above += 1
                 needed = -int(-peak * MARGIN // ROUND) * ROUND
