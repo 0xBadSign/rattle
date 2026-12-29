@@ -38,6 +38,7 @@ PAIRS = {
     "macos-metadata": ("fs/status.rt", "fs/status.arm64-macos.rt"),
     "macos-options": ("fs/options.rt", "fs/options.arm64-macos.rt"),
     "macos-os": ("os.rt", "os.arm64-macos.rt"),
+    "macos-signal": ("signal.rt", "signal.arm64-macos.rt"),
     "macos-status": ("process/status.rt", "process/status.arm64-macos.rt"),
 }
 
@@ -156,6 +157,16 @@ INTERFACE_DIFFERENCES = {
         ("        requires io {\n            (specs.control.are_valid self.now ≡ true)\n            × specs.fs.IsPath (P-AsPath.text path)\n            × specs.fs.MayOpen File-ghosts.allows this-call.ends io.old\n                (specs.control.IsOpenBy self.now (P-AsPath.text path ++ [ 0 ]))\n        }\n        always io { specs.fs.Follows File-ghosts.allows io.log }\n        ensures io {\n            specs.fs.Opens (λ error. error) this-call.ends io.old io.new\n              (specs.control.IsOpenBy self.now (P-AsPath.text path ++ [ 0 ])) result\n        }", "", "`open`: `specs.control` reads the custom flags as Linux's"),
         ("        ensures valid { specs.control.are_valid self.now ≡ true → result ≡ None }\n        ensures may_add { result ≡ None → specs.control.may_add self.now.custom ≡ true }\n    {", "", "`refusal`: the same"),
         ("        requires { specs.control.may_add self.now.custom ≡ true }\n        ensures may_open { specs.fs.may_open result.0 result.1 ≡ true }\n        ensures flags { result.0 ≡ specs.control.flags self.now }\n        ensures mode {\n            result.1 ≡ cond (specs.control.creates self.now || specs.control.needs_mode self.now.custom) self.now.mode 0\n        }\n    {", "", "`for_linux`: the same"),
+    ],
+    "macos-signal": [
+        ("", "use crate::os::darwin::{darwin_signal, linux_signal};", "convert between public Darwin numbers and the Linux numbers used by the runtime"),
+        ("", "        ensures value { result ≡ specs.signals.darwin_number self }\n        ensures range { 1 ≤ result × result ≤ 31 }\n    {",
+         "`number` returns the Darwin number, in the same range as a signal in a Mac wait status"),
+        ("", "    pub fn from_number(number: u32) -> Option<Signal>\n        ensures { (it : _) → (result ≡ Some it) ↔ (specs.signals.darwin_number it ≡ number) }\n    {",
+         "`from_number` accepts the public Darwin number"),
+        ("", "    fn linux_number(self) -> u32", "the private helper keeps the Linux contract for the signal mask"),
+        ("    pub fn from_number(number: u32) -> Option<Signal>", "    fn from_linux_number(number: u32) -> Option<Signal>",
+         "the private helper keeps the Linux contract for signals read from the runtime"),
     ],
     "macos-status": [
         ("        ensures { result ≡ word }\n    {", "use crate::os::darwin::darwin_wait_word;", "`from_linux_wait` makes macOS's word of it"),

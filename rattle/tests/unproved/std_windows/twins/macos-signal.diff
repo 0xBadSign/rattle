@@ -1,0 +1,44 @@
+--- signal.rt
++++ signal.arm64-macos.rt
+@@ -3,2 +3,5 @@
+
++//! On macOS the public numbers agree with ExitStatus. The runtime still consumes Linux numbers.
++//! This target-specific file is outside the Linux proof. The conversions do not add signalfd support.
++//!
+ //! Receiving signals. No handler runs: a signal stays pending until the program reads it.
+@@ -15,2 +18,3 @@
+ use crate::os::linux;
++use crate::os::darwin::{darwin_signal, linux_signal};
+ use crate::thread;
+@@ -41,2 +45,16 @@
+     pub fn number(self) -> u32
++        ensures value { result ≡ specs.signals.darwin_number self }
++        ensures range { 1 ≤ result × result ≤ 31 }
++    {
++        darwin_signal(self.linux_number())
++    }
++
++    pub fn from_number(number: u32) -> Option<Signal>
++        ensures { (it : _) → (result ≡ Some it) ↔ (specs.signals.darwin_number it ≡ number) }
++    {
++        if number >= 32 { return None; }
++        Signal::from_linux_number(linux_signal(number))
++    }
++
++    fn linux_number(self) -> u32
+         ensures value { result ≡ specs.signals.number self }
+@@ -55,3 +73,3 @@
+
+-    pub fn from_number(number: u32) -> Option<Signal>
++    fn from_linux_number(number: u32) -> Option<Signal>
+         ensures { (it : _) → (result ≡ Some it) ↔ (specs.signals.number it ≡ number) }
+@@ -121,3 +139,3 @@
+                 Ok(0) => return Err(Error::from(ErrorKind::InvalidData)),
+-                Ok(_) => return Signal::from_number(details[0] as u32).ok_or(Error::from(ErrorKind::InvalidData)),
++                Ok(_) => return Signal::from_linux_number(details[0] as u32).ok_or(Error::from(ErrorKind::InvalidData)),
+                 Err(errno) => Error::from_errno(errno).unless_interrupted()?,
+@@ -168,3 +186,3 @@
+     for signal in signals {
+-        set |= 1 << (signal.number() - 1);
++        set |= 1 << (signal.linux_number() - 1);
+     }
