@@ -21,10 +21,10 @@ use crate::buf::{
 use crate::darwin::{
     darwin_value, lookup_syscall, CallKind, DylibImport, Translated, IMP_CLOCK_SETTIME, IMP_ERROR, IMP_EXIT,
     IMP_EXIT_AT_ONCE, IMP_FCNTL, IMP_FSYNC, IMP_GETTIMEOFDAY, IMP_LINKAT, IMP_PTHREAD_GETSPECIFIC,
-    IMP_PTHREAD_KEY_CREATE, IMP_PTHREAD_SETSPECIFIC, IMP_SETTIMEOFDAY, IMP_TIME, IMP_TIMES, IMP_UTIME,
-    LIBSYSTEM_IMPORTS, MOST_BUFFERS, MOST_BYTES, NO_SUCH_NUMBER,
+    IMP_PTHREAD_KEY_CREATE, IMP_PTHREAD_MAIN_NP, IMP_PTHREAD_SETSPECIFIC, IMP_SETTIMEOFDAY, IMP_TIME, IMP_TIMES,
+    IMP_UTIME, IMP_WRITE, LIBSYSTEM_IMPORTS, MOST_BUFFERS, MOST_BYTES, NO_SUCH_NUMBER,
 };
-use crate::linux_runtime::emit_spawn_dynamic;
+use crate::linux_runtime::{SYS_GETPID, SYS_GETTID, SYS_WRITE, emit_spawn_dynamic};
 use crate::numbers::*;
 use crate::runtime::{
     emit_create_locals_key, emit_export_trampoline, emit_foreign_adapter, emit_forget_locals, emit_import_pointer,
@@ -768,26 +768,78 @@ fn a_stack_check_has_to_jump_to_the_right_routine() {
     assert_eq!(checked(&code, 1 << 20, 0), Some(true));
 }
 
-/// The routine names each text with its whole length, first the main thread's, and it ends in `RT_OVERFLOW`.
+/// Runs `RT_STACK_OVERFLOW` on the main thread or on another one, up to its jump to `RT_OVERFLOW`, and plays the system: a
+/// function of C changes the registers that it may, and the write fails. Gives what was written.
+fn said_by_a_full_stack(is_linux: bool, is_main: bool) -> Vec<u8> {
+    let code = emit_stack_overflow(is_linux);
+    assert!(code.failure().is_none());
+    let bytes: Vec<u8> = code.words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let mut x = [0xAB00; 32];
+    let (mut at, mut said) = (0, Vec::new());
+    loop {
+        at += run(&code.words[at..], &mut x);
+        if jumps_to(&code, at, RT_OVERFLOW) {
+            // Only the texts come after the jump.
+            let texts = OVERFLOWED.iter().map(|text| text.len().div_ceil(4)).sum::<usize>();
+            assert_eq!(code.words.len() - (at + 2), texts);
+            return said;
+        }
+        let word = code.words[at];
+        at += 1;
+        if word & 0x9f00_001f == adr(X1, 0) {
+            x[X1 as usize] = 4 * (at as u64 - 1) + ((word >> 3 & 0x1f_fffc) | (word >> 29 & 3)) as u64;
+            continue;
+        }
+        if word == uxt(Width::B32, X9, X0) {
+            x[X9 as usize] = x[X0 as usize] & 0xffff_ffff;
+            continue;
+        }
+        if word == crate::arm64::cset(X9, Cond::Eq) {
+            // `run` has stopped here, and with it the flags are gone.
+            assert_eq!(code.words[at - 2], cmp_reg(X0, X19));
+            x[X9 as usize] = (x[X0 as usize] == x[X19 as usize]) as u64;
+            continue;
+        }
+        let is_write = if is_linux {
+            assert_eq!(word, crate::arm64::svc(0));
+            x[8] == SYS_WRITE as u64
+        } else {
+            assert_eq!(word, add_reg(X16, BASE_REG, X16));
+            let (item, offset) = loaded(&code, at - 1, X16).unwrap();
+            assert_eq!(item, routine(MARKER_IMPORTS_START));
+            assert_eq!(&code.words[at..at + 2], &[ldr_uoff(Width::B64, X16, X16, 0), blr(X16)]);
+            at += 2;
+            assert!(offset == IMP_WRITE as u64 * 8 || offset == IMP_PTHREAD_MAIN_NP as u64 * 8);
+            offset == IMP_WRITE as u64 * 8
+        };
+        if is_write {
+            assert_eq!(x[X0 as usize], 2);
+            let start = x[X1 as usize] as usize;
+            said.extend_from_slice(&bytes[start..start + x[X2 as usize] as usize]);
+            x[X0 as usize] = u64::MAX;
+        } else if is_linux {
+            assert!(x[8] == SYS_GETPID as u64 || x[8] == SYS_GETTID as u64);
+            x[X0 as usize] = if is_main || x[8] == SYS_GETPID as u64 { 70 } else { 71 };
+        } else {
+            // The upper half of an `int` can have anything.
+            x[X0 as usize] = 0xDEAD << 32 | is_main as u64;
+        }
+        if !is_linux {
+            for i in 1..18 {
+                x[i] = 0xDEAD;
+            }
+        }
+    }
+}
+
+/// Each thread's own text, whole, and only once.
 #[test]
 fn a_full_stack_says_what_happened() {
     for is_linux in [false, true] {
-        let code = emit_stack_overflow(is_linux);
-        assert!(code.failure().is_none());
-        let bytes: Vec<u8> = code.words.iter().flat_map(|word| word.to_le_bytes()).collect();
-        let mut said = Vec::new();
-        for (at, pair) in code.words.windows(2).enumerate() {
-            // `ADR X1, text` and then `MOVZ X2, length`.
-            if pair[0] & 0x9f00_001f == adr(X1, 0) && pair[1] & 0xffe0_001f == movz(X2, 0, 0) {
-                let start = 4 * at + ((pair[0] >> 3 & 0x1f_fffc) | (pair[0] >> 29 & 3)) as usize;
-                said.push(bytes[start..start + (pair[1] >> 5 & 0xffff) as usize].to_vec());
-            }
+        for (is_main, name) in [(true, "main"), (false, "<unknown>")] {
+            let text = format!("thread '{name}' has overflowed its stack\nfatal runtime error: stack overflow\n");
+            assert_eq!(said_by_a_full_stack(is_linux, is_main), text.as_bytes());
         }
-        assert_eq!(said, OVERFLOWED.map(|text| text.as_bytes().to_vec()));
-        let end = code.fixups.last().unwrap().word_idx + 2;
-        assert!(jumps_to(&code, end, RT_OVERFLOW));
-        // Only the texts come after the jump.
-        assert_eq!(code.words.len() - (end + 2), OVERFLOWED.iter().map(|text| text.len().div_ceil(4)).sum::<usize>());
     }
 }
 
