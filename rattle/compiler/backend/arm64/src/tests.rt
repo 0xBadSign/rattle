@@ -230,6 +230,20 @@ fn what_comes_after_a_longer_branch_moves_with_it() {
 }
 
 #[test]
+fn branch_distances_are_checked_before_the_signed_cast() {
+    use crate::buf::branch_delta;
+    for (wide, reach) in [(false, 262144usize), (true, 33554432usize)] {
+        assert_eq!(branch_delta(0, reach - 1, wide), Some((reach - 1) as i64));
+        assert_eq!(branch_delta(0, reach, wide), None);
+        assert_eq!(branch_delta(reach, 0, wide), Some(0i64.wrapping_sub(reach as i64)));
+        assert_eq!(branch_delta(reach + 1, 0, wide), None);
+        assert_eq!(branch_delta(usize::MAX, 0, wide), None);
+        assert_eq!(branch_delta(0, usize::MAX, wide), None);
+        assert_eq!(branch_delta(usize::MAX - 1, usize::MAX, wide), Some(1));
+    }
+}
+
+#[test]
 fn an_address_that_is_too_far_is_still_refused() {
     let mut b = CodeBuf::new();
     let label = b.new_label();
