@@ -137,6 +137,11 @@ def lost_reborrow_store(text):
     return text.replace("let q = &mut *r;", "let q = &mut { *r };")
 
 
+def lost_outer_tag(text):
+    """Writing Some(None) loses the outer discriminant, as if zero denoted both missing values."""
+    return text.replace("std::mem::replace(slot, new)", "std::mem::replace(slot, new.flatten().map(Some))")
+
+
 PLANTS = {"shift_at_the_width": ("shifts", shift_at_the_width), "cast_that_wraps": ("casts", cast_that_wraps),
           "question_mark_that_does_not_return": ("tryops", question_mark_that_does_not_return),
           "inclusive_range_at_the_top": ("flow", inclusive_range_at_the_top), "exit_code_cut": ("exits", exit_code_cut),
@@ -144,6 +149,7 @@ PLANTS = {"shift_at_the_width": ("shifts", shift_at_the_width), "cast_that_wraps
           "depth_by_min": ("recenums", depth_by_min), "apply_one_short": ("wheres", apply_one_short),
           "counter_one_behind": ("implargs", counter_one_behind), "update_ignores_the_base": ("updates", update_ignores_the_base),
           "atomic_add_without_the_step": ("threads", atomic_add_without_the_step),
+          "lost_outer_tag": ("niches", lost_outer_tag),
           "rounded_twice": ("floats", rounded_twice), "late_capture": ("closures", late_capture),
           "missing_drop": ("drop", missing_drop), "swapped_scrutinees": ("patterns", swapped_scrutinees),
           "right_operand_first": ("order", right_operand_first), "slice_at_zero": ("slices", slice_at_zero),
