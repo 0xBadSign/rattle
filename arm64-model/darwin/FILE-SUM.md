@@ -446,6 +446,26 @@ inconsistent entry encodings and a synthetic missing store with its
 result already in model memory. Only the original addition and XOR
 fixtures are required.
 
+### Moving the first six instructions
+
+```
+lake env lean --run darwin/probes/placement.lean good.bin mutant.bin
+```
+
+For an image passing the command, header and prefix checks below,
+`Darwin.Selected.Placement.entry_bytes` relates each of the six
+instruction fetches to four in-bounds file bytes in little-endian order.
+`placed_registers` allows a different base address. Assume that execution
+starts at that base plus the entry offset, that the same six words are
+mapped there and that the next PC fits in 64 bits. Six modeled steps
+then put the new base in X27, copy X1 and X2 into X19 and X20, preserve
+X18, SP, memory and code, and advance PC by 24.
+
+The probe models four placements per file and removes each word in turn.
+It reads the files as data. The model does not say that macOS can map
+these addresses, load the image or run the rest of it there. The full
+file-sum replay still uses the preferred base.
+
 ### Checking the load-command boundaries
 
 ```
