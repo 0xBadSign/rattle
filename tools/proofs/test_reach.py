@@ -52,6 +52,10 @@ class Selection(unittest.TestCase):
         query, _ = reach.selection_queries(plan("rattle/library/std/src/lib.rt"), "rattle")
         self.assertTrue(query.endswith(" union (rdeps(//..., set(//library/std:*)))"), query)
 
+    def test_a_label_of_the_exceptions_is_taken_out_of_the_query_and_an_empty_list_changes_nothing(self):
+        self.assertEqual(reach.without_left_out("q", {"//a:b": "why", "//c:d": "why"}), "q except set(//a:b //c:d)")
+        self.assertEqual(reach.without_left_out("q", {}), "q")
+
     def test_nothing_reached_is_none_not_everything(self):
         p = plan("stack/server/src/lib.rs")
         self.assertFalse(p.selects_anything())

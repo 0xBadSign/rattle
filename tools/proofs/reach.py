@@ -140,14 +140,19 @@ _MANUAL = 'attr("tags", "\\bmanual\\b", //...)'
 _TESTS = '(tests(//...) except %s) union tests(//compiler:proved)' % _MANUAL
 # The one list of proved crates that no run builds, each with why. `manual_tests.py check` fails when a crate is built by nothing
 # and is not here, and when a line here is no longer true.
-LEFT_OUT = {
-    "//examples/kernel:kernel": "checking its theorem takes 26.6 GiB of memory (its contracts 14.8); a runner has 16",
-    "//examples/kernel/cli:cli": "building it proves //examples/kernel:kernel",
-}
+# {label: why}. None now.
+LEFT_OUT = {}
+
+
+def without_left_out(query, left_out):
+    """QUERY without the labels of LEFT_OUT."""
+    return "%s except set(%s)" % (query, " ".join(left_out)) if left_out else query
+
+
 # Building what depends on an unproved crate proves nothing below it, so such a test does not count.
-UNTESTED_CRATES = ('let built = attr("proves_on_build", "1", attr("proved", "1", kind("^_(library|binary) rule$", //...))) in '
-                   '$built except %s except deps((%s) except rdeps(//..., attr("proved", "0", kind(rule, //...)))) except set(%s)'
-                   % (_MANUAL, _TESTS, " ".join(LEFT_OUT)))
+UNTESTED_CRATES = without_left_out(('let built = attr("proves_on_build", "1", attr("proved", "1", kind("^_(library|binary) rule$", //...))) in '
+                   '$built except %s except deps((%s) except rdeps(//..., attr("proved", "0", kind(rule, //...))))'
+                                    % (_MANUAL, _TESTS)), LEFT_OUT)
 
 
 # Everything a workspace can prove. rattle/: the tests above and every crate that none of them proves. A stack workspace: every rule;

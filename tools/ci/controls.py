@@ -1933,6 +1933,8 @@ CONTROLS = [
      "test_bazel_select", "test_a_proved_crate_that_no_test_names_is_built_with_the_proofs"),
     (CI + "bazel_select.py", "    timings = {**timings, \"targets\": {**small, **timings.get(\"targets\", {})}}\n", "",
      "test_bazel_select", "test_a_proved_crate_that_no_test_names_is_built_with_the_proofs"),
+    ("tools/proofs/reach.py", '" ".join(left_out)) if left_out else query', '" ".join(left_out)) if False else query',
+     "test_reach.Selection", "test_a_label_of_the_exceptions_is_taken_out_of_the_query_and_an_empty_list_changes_nothing"),
     (CI + "manual_tests.py", "    for label in sorted(unproved - set(reach.LEFT_OUT)):", "    for label in ():",
      "test_manual_tests", "test_a_proved_crate_that_the_whole_run_does_not_build_is_named"),
     (CI + "manual_tests.py", "    for label in sorted(set(reach.LEFT_OUT) - unproved):", "    for label in ():",

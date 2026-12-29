@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import manual_tests as M  # noqa: E402
@@ -19,11 +20,20 @@ def tree(text):
     return root
 
 
-def answers(*labels, unproved=(), left_out=M.reach.LEFT_OUT):
+# A list of exceptions of these tests' own: the real one may be empty.
+LEFT_OUT = {"//tests/c:too_large": "why"}
+
+
+def answers(*labels, unproved=(), left_out=tuple(LEFT_OUT)):
     return lambda expr, cwd, bazel="bazel": {*unproved, *left_out} if expr == M.UNPROVED else set(labels)
 
 
 class ManualTests(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(M.reach, "LEFT_OUT", LEFT_OUT)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_a_list_that_agrees_with_bazel_is_quiet(self):
         self.assertEqual(M.check(tree(LISTED), answers("//tests/a:one_test", "//tests/b:two_test")), [])
 
@@ -35,7 +45,8 @@ class ManualTests(unittest.TestCase):
 
     def test_a_crate_left_out_by_name_that_is_built_again_is_named(self):
         got = M.check(tree(LISTED), answers("//tests/a:one_test", "//tests/b:two_test", left_out=[]))
-        self.assertEqual(len(got), len(M.reach.LEFT_OUT))
+        self.assertEqual(len(got), 1)
+        self.assertIn("//tests/c:too_large", got[0])
         self.assertIn("take it out", got[0])
 
     def test_a_new_manual_test_with_no_line_is_named(self):
