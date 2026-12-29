@@ -2388,6 +2388,9 @@ CONTROLS = [
      "test_step_memory.Judging", "test_the_same_peak_passes_with_the_suggested_reservation"),
     (CI + "step_memory.py", "math.ceil(peak) * percent", "peak * percent",
      "test_step_memory.Judging", "test_the_same_peak_passes_with_the_suggested_reservation"),
+    # A miss is said again at the end, where the log of CI still shows it.
+    (CI + "controls.py", "    for line in missed:\n        print(line)\n", "",
+     "test_controls_choice", "test_a_miss_is_named_again_at_the_end"),
     # A step above its figure does not fail the run.
     (CI + "step_memory.py", "1 if wrong else 0", "0",
      "test_step_memory.Running", "test_a_step_above_its_figure_makes_the_run_fail"),
@@ -2483,7 +2486,7 @@ def main(argv):
         for rel, _, _, module, test in controls:
             print(f"{rel}: {module}.{names(test)}")
         return 0
-    bad = not_run = 0
+    missed, not_run = [], 0
     # Each control runs in a copy of its own; the report keeps the order of the list.
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         for control, (fails, errors, skipped) in zip(controls, pool.map(run, controls)):
@@ -2499,10 +2502,13 @@ def main(argv):
                 not_run += 1
                 print(f"SKIPPED {module}.{names(test)} ({rel}): the test does not run on this system: {why}")
                 continue
-            bad += 1
-            print(f"MISSED  {module}.{names(test)} ({rel}): {why}")
-    print(f"ci-controls: {len(controls) - bad - not_run} of {len(controls)} caught" + (f", {not_run} cannot run on this system" if not_run else ""))
-    return 1 if bad else 0
+            missed.append(f"MISSED  {module}.{names(test)} ({rel}): {why}")
+            print(missed[-1])
+    # Once more at the end: check.py shows only the last lines of a step, and hundreds may follow a miss.
+    for line in missed:
+        print(line)
+    print(f"ci-controls: {len(controls) - len(missed) - not_run} of {len(controls)} caught" + (f", {not_run} cannot run on this system" if not_run else ""))
+    return 1 if missed else 0
 
 
 if __name__ == "__main__":
