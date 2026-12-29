@@ -926,8 +926,10 @@ CONTROLS = [
     ("rattle/bootstrap/steps.sh", "for name in config.toml config; do", "for name in config.toml; do",
      "test_bootstrap_image", "test_the_old_config_name_is_in_the_key"),
     # A config that includes another file is not followed here, so it is no key; a key with a gap in it
-    # would keep an image a config change should have missed.
-    ("rattle/bootstrap/steps.sh", "if grep -qE '^[[:space:]]*include[[:space:]]*=' \"$dir/$name\"; then exit 1; fi\n", "",
+    # would keep an image a config change should have missed. TOML can spell the key `include =`,
+    # `[[include]]`, `[include]` or `"include" =`, so any line outside a comment with the word `include`
+    # in it is no key, on the safe side.
+    ("rattle/bootstrap/steps.sh", "if awk '!/^[[:space:]]*#/ && $0 ~ /(^|[^A-Za-z0-9_])include([^A-Za-z0-9_]|$)/ { found = 1 } END { exit !found }' \"$dir/$name\"; then exit 1; fi\n", "",
      "test_bootstrap_image", "test_a_cargo_config_with_an_include_is_no_key"),
     # The workspace's Cargo.lock is a copy that Cargo rewrites during the build; a key that names the
     # copy never matches again, and no image is ever kept.
@@ -944,9 +946,15 @@ CONTROLS = [
      "test_release_sh", "test_the_image_cache_switch_is_refused"),
     # A release never carries a kept image: bootstrap.sh leaves a trace beside build/rattle from the start
     # of a run with the switch, and removes it only after the new compiler is installed at the end of a
-    # run without it; release.sh refuses while it is there, whatever the later shell's environment says.
-    ("rattle/bootstrap/release.sh", "[ ! -e build/rattle.kept-image ] || fail", "[ ! -e build/rattle.kept-image.nothing ] || fail",
-     "test_release_sh", "test_a_kept_image_trace_is_refused_even_without_the_switch"),
+    # run without it; release.sh refuses while it is there beside the compiler it takes, whatever the
+    # later shell's environment says.
+    ("rattle/bootstrap/release.sh", "[ ! -e \"$compiler.kept-image\" ] || fail", "[ ! -e \"$compiler.kept-image.nothing\" ] || fail",
+     "test_release_sh", ("test_a_kept_image_trace_is_refused_even_without_the_switch",
+                         "test_a_kept_image_trace_beside_a_compiler_from_another_checkout_is_refused")),
+    # The trace is looked for beside the compiler that is taken, not at a fixed path: with RATTLE naming a
+    # compiler of another checkout, the trace lying beside that file is the one that matters.
+    ("rattle/bootstrap/release.sh", "[ ! -e \"$compiler.kept-image\" ] || fail", "[ ! -e build/rattle.kept-image ] || fail",
+     "test_release_sh", "test_a_kept_image_trace_beside_a_compiler_from_another_checkout_is_refused"),
     ("rattle/bootstrap.sh", ": > build/rattle.kept-image", ": > build/rattle.kept-image.nothing",
      "test_bootstrap_image", ("test_bootstrap_leaves_a_trace_when_the_switch_is_on",
                               "test_a_run_with_the_switch_leaves_the_trace_from_the_start")),

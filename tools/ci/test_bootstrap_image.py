@@ -225,14 +225,33 @@ class Image(unittest.TestCase):
 
     def test_a_cargo_config_with_an_include_is_no_key(self):
         # A config that includes another file is not followed here, and a key with a gap in it is no key:
-        # the run takes no kept image and caches none, and the image is still made.
+        # the run takes no kept image and caches none, and the image is still made. TOML can spell the
+        # key `include =`, `[[include]]`, `[include]` or `"include" =`, so any line outside a comment
+        # with the word `include` in it is no key, on the safe side.
+        for text in ('include = "other.toml"\n[build]\n',
+                     '[[include]]\npath = "other.toml"\n[build]\n',
+                     '[include]\npath = "other.toml"\n[build]\n',
+                     '"include" = "other.toml"\n[build]\n',
+                     'build = { include = "other.toml" }\n'):
+            with self.subTest(text=text):
+                cargo_home = self.root / "cargo-home"
+                cargo_home.mkdir(parents=True, exist_ok=True)
+                (cargo_home / "config.toml").write_text(text)
+                done = self.build("build_image release", CARGO_HOME=str(cargo_home), **SWITCH)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn("key could not be computed", done.stderr)
+                self.assertEqual(self.cached(), [])
+                self.assertTrue(self.is_right())
+
+    def test_a_commented_include_is_still_a_key(self):
+        # The word `include` in a comment is not the key: the config is hashed, and the next build
+        # finds the image this one kept.
         cargo_home = self.root / "cargo-home"
         cargo_home.mkdir(parents=True, exist_ok=True)
-        (cargo_home / "config.toml").write_text('include = "other.toml"\n[build]\n')
-        done = self.build("build_image release", CARGO_HOME=str(cargo_home), **SWITCH)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("key could not be computed", done.stderr)
-        self.assertEqual(self.cached(), [])
+        (cargo_home / "config.toml").write_text('# include = "other.toml"\n[build]\n')
+        self.built("release", CARGO_HOME=str(cargo_home), **SWITCH)
+        self.built("release", CARGO_HOME=str(cargo_home), **SWITCH)
+        self.assertEqual(self.runs(), 1)
         self.assertTrue(self.is_right())
 
     def test_a_missing_key_input_is_no_key(self):

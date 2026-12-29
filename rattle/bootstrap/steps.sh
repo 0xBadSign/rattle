@@ -356,7 +356,7 @@ image_key() (
     for dir in "${dirs[@]}"; do
       for name in config.toml config; do
         if [ -f "$dir/$name" ]; then
-          if grep -qE '^[[:space:]]*include[[:space:]]*=' "$dir/$name"; then exit 1; fi
+          if awk '!/^[[:space:]]*#/ && $0 ~ /(^|[^A-Za-z0-9_])include([^A-Za-z0-9_]|$)/ { found = 1 } END { exit !found }' "$dir/$name"; then exit 1; fi
           sha256sum "$dir/$name" || exit 1
         fi
       done
