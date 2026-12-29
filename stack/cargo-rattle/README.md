@@ -581,6 +581,12 @@ the contents of the part of a slice already searched. If the postcondition descr
 indices `i < result` and all indices `result ≤ i`, `--fill` can try those claims for
 `i < left` and `right ≤ i`, leaving the middle undecided. A failed guess adds no assumption.
 
+A loop can also test whether a whole block fits: `while size - offset >= chunk` or
+`while 4 <= size - offset`. The guess is `offset ≤ size` and the distance `size - offset`.
+The same guess works for a slice length, as in `while text.len() - end > 32`.
+The bound keeps the subtraction safe even on the last test. Advancing by zero doesn't prove
+progress, and advancing by five when only four fit can break the bound.
+
 If AnTT reaches its step limit, use `cargo rattle prove --step-limit COUNT` to change the budget for
 each proof task. `COUNT` is a positive integer less than 2^64. Without the option, each task has
 50 million steps. The budget also applies to proof steps rerun by `--recheck`. `--check-kit` does not

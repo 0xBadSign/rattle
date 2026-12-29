@@ -158,6 +158,38 @@ class Fill(unittest.TestCase):
                 _, loop = one(f"fn f(mut n: u32, floor: u32) {{ while {guard} {{ n -= 1; }} }}")
                 self.assertEqual(loop.measure, distance)
 
+    def test_a_block_guard_bounds_the_offset_and_measures_what_is_left(self):
+        for guard, field in (("4 <= size - used", "loop-size"), ("size-used>=width", "loop-size"),
+                             ("width <= size - used && more", "loop-width")):
+            with self.subTest(guard=guard):
+                _, loop = one(f"fn f(size: usize, width: usize, more: bool) {{ let mut used = 0; "
+                              f"while {guard} {{ used += width; }} }}")
+                self.assertEqual(loop.field, field)
+                self.assertEqual(fill.base(loop), ["now.used ≤ now.args.size"])
+                self.assertEqual(loop.measure, "(now.args.size - now.used)")
+
+    def test_a_block_can_end_at_the_length_of_a_slice(self):
+        for guard in ("text.len() - end > 32", "32 <= text.len() - end", "32 < text.len() - end"):
+            with self.subTest(guard=guard):
+                _, loop = one(f"fn f(text: &[u8]) {{ let mut end = 0; while {guard} {{ end += 32; }} }}")
+                self.assertEqual(loop.field, "loop-text")
+                self.assertEqual(fill.base(loop), ["now.end ≤ length now.args.text.now"])
+                self.assertEqual(loop.measure, "(length now.args.text - now.end)")
+
+    def test_the_first_variable_names_a_block_loop(self):
+        _, loop = one("fn f(n: u32) { let w = 4; let mut i = 0; while w <= n - i { i += w; } }")
+        self.assertEqual(loop.field, "loop-w")
+        _, loop = one("fn f() { let mut i = 0u32; while 16 - i >= 4 { i += 4; } }")
+        self.assertEqual((loop.field, loop.measure), ("loop-i", "(16 - now.i)"))
+
+    def test_a_label_does_not_number_an_inferred_field_of_the_same_name(self):
+        f = next(fill.functions("fn f(n: u32) { let mut i = 0; "
+                                "'n: while 2 <= n - i { i += 2; } while n - i >= 1 { i += 1; } }"))
+        self.assertEqual([loop.field for loop in fill.loops(f)], ["n", "loop-n"])
+        f = next(fill.functions("fn f(n: u32) { let mut i = 0; "
+                                "'given: while 2 <= n - i { i += 2; } 'given: while i < n { i += 1; } }"))
+        self.assertEqual([loop.field for loop in fill.loops(f)], ["loop-given", "loop-given-2"])
+
     def test_each_partition_stops_at_its_own_end(self):
         f, loop = one("""pub fn cut(xs: &[u8], k: u8) -> usize
             ensures before { (j : ℕ) → j < result → left xs.now j k }
@@ -311,6 +343,71 @@ def load_cargo_rattle():
 @unittest.skipUnless((Path(os.environ.get("RATTLE_COMPILER", ".")) / "prove/KIT.json").is_file(),
                      "needs a compiler package with proofs")
 class CheckedInterval(unittest.TestCase):
+    def test_a_whole_block_must_fit_and_the_counter_must_advance(self):
+        source = """#[total]
+pub fn first_tail(size: u32) -> u32
+    ensures extent { result ≤ size }
+    ensures tail { size - result < 4 }
+{
+    let mut offset = 0;
+    'blocks: while 4 <= size - offset { offset += 4; }
+    offset
+}
+
+#[total]
+pub fn first_short(size: usize, chunk: usize) -> usize
+    requires { 0 < chunk }
+    ensures extent { result ≤ size }
+    ensures tail { size - result < chunk }
+{
+    let mut consumed = 0;
+    while size - consumed >= chunk { consumed += chunk; }
+    consumed
+}
+
+#[total]
+pub fn remainder(size: u32) -> u32
+    ensures { result < 2 }
+{
+    let mut used = 0;
+    'given: while size - used >= 2 { used += 2; }
+    size - used
+}
+
+#[total]
+pub fn toward(text: &[u8], start: usize) -> usize
+    requires { start < length text.now }
+    ensures extent { result ≤ length text.now }
+    ensures tail { length text.now - result ≤ 32 }
+{
+    let mut end = start;
+    while text.len() - end > 32 { end += 32; }
+    end
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            (root / "proofs").mkdir()
+            (root / "Rattle.json").write_text('{"name":"blocks","version":"0.1.0",'
+                                              '"crates":{"blocks":{"path":".","deps":["std"]}}}', encoding="utf-8")
+            (root / "proofs/Lib.antt").write_text(fill.DEFAULT + "\n", encoding="utf-8")
+            program = root / "src/lib.rt"
+            program.write_text(source, encoding="utf-8")
+            cmd = [sys.executable, "-B", load_cargo_rattle().__file__, "prove", "--offline", "--no-cache", "-j", "1"]
+            run = subprocess.run([*cmd, "--fill"], cwd=root, capture_output=True, text=True, timeout=600, check=False)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(program.read_text(encoding="utf-8"), source)
+            wrong = source.replace("offset += 4", "offset += 5").replace("consumed += chunk", "consumed += 0")
+            program.write_text(wrong.replace("end += 32", "end += 34"), encoding="utf-8")
+            run = subprocess.run([*cmd, "--message-format", "json"], cwd=root,
+                                 capture_output=True, text=True, timeout=600, check=False)
+            self.assertEqual(run.returncode, 101, run.stderr)
+            goals = {r["name"] for r in map(json.loads, run.stdout.splitlines()) if r["reason"] == "goal"}
+            self.assertIn("blocks-preserved", goals)
+            self.assertIn("loop-size-smaller", goals)
+            self.assertIn("loop-text-preserved", goals)
+
     def test_an_interval_is_checked_and_must_shrink(self):
         source = """ghost { from native.List use get_elem? as at_index };
 
