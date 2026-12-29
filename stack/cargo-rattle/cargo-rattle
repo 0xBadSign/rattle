@@ -16197,6 +16197,23 @@ def _st_constructors(functions):
 _ST_MOST_FIELDS = 32  # of a struct that `strength` makes values of
 
 
+def _st_numbers(f):
+    for _, clause in f.clauses:
+        for match in re.finditer(r"(?<![\w.^])\d{1,20}(?![\w.^])", clause):
+            yield int(match[0])
+
+
+def _st_integers(kind, numbers):
+    signed = kind in _ST_SINTS
+    bits = (_ST_SINTS if signed else _ST_UINTS)[kind]
+    low, high = (-2 ** (bits - 1), 2 ** (bits - 1) - 1) if signed else (0, 2 ** bits - 1)
+    wanted = [0, 1] + ([-1] if signed else []) + [2]
+    for n in numbers:
+        wanted += [n, n - 1, n + 1]
+    wanted += [high, low]
+    return list(dict.fromkeys(v for v in wanted if low <= v <= high))[:10]
+
+
 class _StTypes:
     def __init__(self, structs, numbers, consts=None, closed=(), defs=None, models=(), enums=None, ctors=None):
         self.structs, self.numbers, self.consts = structs, numbers, consts or {}
@@ -16297,14 +16314,7 @@ class _StTypes:
         if depth > 3:
             raise _StNoValues(kind)
         if kind in _ST_UINTS or kind in _ST_SINTS:
-            signed = kind in _ST_SINTS
-            bits = (_ST_SINTS if signed else _ST_UINTS)[kind]
-            low, high = (-2 ** (bits - 1), 2 ** (bits - 1) - 1) if signed else (0, 2 ** bits - 1)
-            wanted = [0, 1] + ([-1] if signed else []) + [2]
-            for n in self.numbers:
-                wanted += [n, n - 1, n + 1]
-            wanted += [high, low]
-            return list(dict.fromkeys(v for v in wanted if low <= v <= high))[:10]
+            return _st_integers(kind, self.numbers)
         if kind == "bool":
             return [False, True]
         if kind in ("", "()"):
@@ -16435,7 +16445,7 @@ class _StTypes:
         kind = re.sub(r"^&\s*(?:'\w+\s+)?", "", kind)
         if isinstance(value, dict) and "made" in value:
             return [(None, text) for text in self.said(path, value)]
-        if re.match(r"^Result\s*<", kind) or kind in self.enums:
+        if kind in self.enums:
             raise _StNoValues(kind)
         if kind in _ST_UINTS:
             return [(path, str(value))]
@@ -16470,9 +16480,16 @@ class _StTypes:
     def term(self, kind, value):
         if isinstance(value, dict) and "made" in value:
             raise _StNoValues(kind)
+        if kind == "()":
+            return "tt"
         option = re.match(r"^Option\s*<(.+)>$", kind)
         if option:
             return "None" if value == ("None",) else "(Some %s)" % self.term(option.group(1), value[1])
+        result = re.match(r"^Result\s*<(.+)>$", kind)
+        if result:
+            tag, payload = value
+            inner = _st_type_args(result.group(1))[tag == "Err"]
+            return f"({tag} ({self.term(inner, payload)}))"
         listed = re.match(r"^(?:Vec\s*<(.+)>|\[([^;]+?)(?:;\s*\w+)?\])$", kind)
         if listed:
             each = listed.group(1) or listed.group(2)
@@ -16589,8 +16606,8 @@ class _StHelpers:
         return self.function(name, f.generics, params, returns, where,
                              self.clauses(("requires",), extra + ensures), body)
 
-    def inputs(self, name, values):
-        """A caller with literal inputs: it is proved only if they meet every `requires`."""
+    def inputs(self, name, values, exclude=None):
+        """A literal call: prove its `requires` and, if asked, that its result cannot be `exclude`."""
         body, args = [], []
         for n, ((p, kind, how), v) in enumerate(zip(self.f.params, values)):
             kind = self.concrete(kind)
@@ -16600,6 +16617,9 @@ class _StHelpers:
             args.append({"own": "", "ref": "&", "mut": "&mut "}[how] + "a%d" % n)
         returns = self.concrete(self.f.returns) if self.returnable() else ""
         body.append("let r = %s;" % self.call(args))
+        if exclude is not None:
+            body.append(f"let other = {self.types.code(returns, exclude)};")
+            body.append("prove! { r ≡ other → ⊥ };")
         if returns:
             body.append("r")
         return self.function(name, "", [], returns, "", [], body)
@@ -16872,6 +16892,7 @@ class _Strength(Prove):
 class _StVerdict:
     def __init__(self, f, verdict, why="", witness=None, seconds=None):
         self.f, self.verdict, self.why, self.witness, self.seconds = f, verdict, why, witness, seconds
+        self.examples = None
 
 
 def _st_canary(path, size):
@@ -16919,7 +16940,7 @@ def _st_pairs(helpers, trials, proved, apart):
             yield (values, a, b), evidence + [apart[key][0]]
 
 
-def _st_one_crate(job, name, functions, types):
+def _st_one_crate(job, name, functions, types, examples=False):
     """The verdicts for these functions of one crate."""
     item = job.items[name]
     root = item["crate"].root
@@ -17064,13 +17085,15 @@ def _st_one_crate(job, name, functions, types):
 
     sent.update((h[0], h) for h in second)
     proved, failed, _ = job.judge(name, canary + second) if second else (set(), {}, {})
+    fixed_inputs = {} if examples else None
     for f in needs_input:
         if f not in out:
-            ok = next(("strength_%d_in%d" % (f.number, n) for n in range(len(asked[f]))
-                       if "strength_%d_in%d" % (f.number, n) in proved), None)
-            if ok:
-                rests[f] = ["strength_%d_det" % f.number, ok]
-            out[f] = (_StVerdict(f, "fixed") if ok else
+            ok = next((n for n in range(len(asked[f])) if "strength_%d_in%d" % (f.number, n) in proved), None)
+            if ok is not None:
+                rests[f] = [f"strength_{f.number}_det", f"strength_{f.number}_in{ok}"]
+                if examples:
+                    fixed_inputs[f] = asked[f][ok]
+            out[f] = (_StVerdict(f, "fixed") if ok is not None else
                       _StVerdict(f, "open", "proved equal under its `requires`, but no input that meets them was found "
                                  "(they may contradict each other)"))
 
@@ -17112,12 +17135,82 @@ def _st_one_crate(job, name, functions, types):
         for f in sure:  # which of them it is
             if len(sure) == 1 or not job.passes(name, [sent[h] for h in rests[f]]):
                 out[f] = _StVerdict(f, "open", "a trial proof of just the helpers of this answer doesn't succeed")
+    if examples:
+        _st_examples(job, name, canary, made, out, fixed_inputs)
     return [out[f] for f in functions]
+
+
+def _st_inputs(f, values):
+    return ", ".join("%s = %s" % (p, _st_show(x)) for (p, _, _), x in zip(f.params, values))
+
+
+def _st_examples(job, name, canary, made, out, fixed_inputs):
+    """One call, up to three allowed results and one excluded. A failed proof counts for neither."""
+    def integer(kind):
+        return kind in _ST_UINTS or kind in _ST_SINTS
+
+    trials, helpers = {}, []
+    for f, make in made.items():
+        verdict = out[f]
+        if verdict.verdict == "open" or f.texts("spec") or f.texts("always") or not integer(f.returns):
+            continue
+        if any(how == "mut" or not (integer(k) or k == "bool") for _, k, how in f.params):
+            continue
+        if verdict.witness:
+            values, first, second = verdict.witness
+            allowed = sorted((first[0], second[0]))
+        else:
+            # A fixed result with preconditions already has a checked caller. Otherwise try zeros.
+            values = fixed_inputs.get(f)
+            if values is None:
+                values = tuple(False if k == "bool" else 0 for _, k, _ in f.params)
+            allowed = []
+        verdict.examples = {"inputs": _st_inputs(f, values), "allowed": allowed, "excluded": None}
+        trials[f] = []
+        # Numbers from unrelated functions must not crowd this contract out of the bounded search.
+        numbers = list(dict.fromkeys(_st_numbers(f)))[:6]
+        for n, x in enumerate(_st_integers(f.returns, numbers)):
+            if x in allowed:
+                continue
+            yes, no = (f"strength_{f.number}_{tag}{n}" for tag in ("allow", "exclude"))
+            if not _st_hopeless(f, "ensures", _st_env(f, values, (x, ()))):
+                helpers.append((yes, f.path, f.at, make.twin(yes, values, (x, ())), f.prefix + yes))
+            helpers.append((no, f.path, f.at, make.inputs(no, values, exclude=x), f.prefix + no))
+            trials[f].append((x, yes, no))
+    if not helpers:
+        return
+    proved, _, goals = job.judge(name, canary + helpers)
+    if "strength_canary_det" not in goals:
+        return
+    # Keep these optional checks separate: a missing example must not change the verdict.
+    choices = set()
+    for attempts in trials.values():
+        for index in (1, 2):
+            for attempt in attempts:
+                if attempt[index] in proved:
+                    choices.add(attempt[index])
+                    break
+    chosen = [h for h in helpers if h[0] in choices]
+    if not chosen:
+        return
+    _, _, refused = job.judge(name, canary + [_st_control(h) for h in chosen])
+    checked = [h for h in chosen if h[0] + "_c" in refused]
+    if not checked or not job.passes(name, checked):
+        return
+    passed = {h[0] for h in checked}
+    for f, attempts in trials.items():
+        examples = out[f].examples
+        examples["allowed"].extend(x for x, yes, _ in attempts if yes in passed)
+        # The postconditions may contradict each other on just this input. In that case
+        # a caller can rule out every result. Show an exclusion only alongside a witness.
+        if examples["allowed"]:
+            examples["allowed"].sort()
+            examples["excluded"] = next((x for x, _, no in attempts if no in passed), None)
 
 
 def _st_witness(v):
     values, a, b = v.witness
-    inputs = ", ".join("%s = %s" % (p, _st_show(x)) for (p, _, _), x in zip(v.f.params, values))
+    inputs = _st_inputs(v.f, values)
     mutable = [p for p, _, how in v.f.params if how == "mut"]
 
     def say_one(outcome):
@@ -17186,8 +17279,7 @@ def _st_run(args, work):
             functions += more
         for f in functions:
             f.number, number = number, number + 1
-            for _, clause in f.clauses:
-                numbers += [int(x) for x in re.findall(r"(?<![\w.^])\d{1,20}(?![\w.^])", clause)]
+            numbers.extend(_st_numbers(f))
         ctors = _st_constructors(functions)
         if args.function:
             functions = [f for f in functions if f.name in args.function or f.title in args.function]
@@ -17211,10 +17303,10 @@ def _st_run(args, work):
             if args.each:
                 for f in functions:
                     at = time.monotonic()
-                    verdicts += [(name, v) for v in _st_one_crate(job, name, [f], types)]
+                    verdicts += [(name, v) for v in _st_one_crate(job, name, [f], types, args.examples)]
                     verdicts[-1][1].seconds = time.monotonic() - at
             else:
-                verdicts += [(name, v) for v in _st_one_crate(job, name, functions, types)]
+                verdicts += [(name, v) for v in _st_one_crate(job, name, functions, types, args.examples)]
         job.write(name, [])
         if any(name in job.items[other]["deps"] for other in order):
             status, text = job.check_crate(name, False)
@@ -17238,15 +17330,24 @@ def _st_report(args, job, verdicts, passed_over, seconds):
             entry = {"crate": name, "function": f.title, "place": place, "verdict": v.verdict, "why": v.why or None,
                      "witness": _st_witness(v) if v.witness else None, "on_purpose": f.reason,
                      "total": not partial, "seconds": v.seconds and round(v.seconds, 2)}
+            if args.examples:
+                entry["examples"] = v.examples
             print(json.dumps(entry, ensure_ascii=True))
             continue
         print("%-6s %s  %s:%s%s%s" % (v.verdict, f.title, name, place,
                                        "  (not #[total]: nothing on a panic or no end)" if partial and v.verdict != "open" else "",
                                        "  %.1fs" % v.seconds if v.seconds is not None else ""))
-        if v.witness:
+        if v.examples:
+            e = v.examples
+            print("       " + (e["inputs"] or "no inputs"))
+            print("       allowed results found: " + (", ".join(map(str, e["allowed"])) or "none"))
+            print("       ruled out: " + (str(e["excluded"]) if e["excluded"] is not None else "none found"))
+        elif v.witness:
             w = _st_witness(v)
             print("       %s\n       keeps the contract: %s\n       keeps it too:       %s"
                   % (w["inputs"] or "no inputs", w["first"], w["second"]))
+        elif args.examples:
+            print("       no examples found")
         if v.witness and any(isinstance(x, dict) and "made" in x for x in v.witness[0]):
             print("       (an input made by a public constructor, whose `ensures` is taken at its word: "
                   "`prove` checks it)")
@@ -19493,18 +19594,25 @@ def _name_guess(name):
     return re.sub(r"[^a-z0-9_-]", "", text.lower().replace(" ", "-"))
 
 
-def package_name_problem(name):
-    """Why `name` is not a package name, or None."""
+def _reserved_crate_name(name):
     cname = crate_name_for(name)
     if cname in _WINDOWS_DEVICES:
         return "`%s` is the name of a device of Windows" % name
-    if _NAME_OK.match(name) and cname not in _DOC_LIBRARIES:
-        return None
     if cname in _DOC_LIBRARIES:
         return "`%s` is a crate of the standard library" % name
+    # The compiler's command line refuses the first four. The resolver reserves
+    # the path `use` for an object's list of versions.
+    if cname in ("crate", "extern", "self", "super", "use"):
+        return "`%s` is reserved by the compiler" % name
+    return None
+
+
+def package_name_problem(name):
+    """Why `name` is not a package name, or None."""
+    if _NAME_OK.match(name):
+        return _reserved_crate_name(name)
     guess = _name_guess(name)
-    hint = (" (try `%s`)" % guess
-            if _NAME_OK.match(guess) and crate_name_for(guess) not in _DOC_LIBRARIES else "")
+    hint = " (try `%s`)" % guess if _NAME_OK.match(guess) and not _reserved_crate_name(guess) else ""
     return ("`%s` is not a package name: use lowercase letters, digits, underscores and "
             "dashes, starting with a letter%s" % (name, hint))
 
@@ -23785,6 +23893,8 @@ def main():
                    help="only this function (or TYPE::NAME); may be given again")
     p.add_argument("--list", action="store_true", help="only list the functions that would be asked about")
     p.add_argument("--each", action="store_true", help="ask about one function at a time and time each (slower)")
+    p.add_argument("--examples", action="store_true",
+                   help="try to show three allowed integer results and one ruled out for the same input")
     p.add_argument("--deny-loose", action="store_true",
                    help="end with status 101 if a function is loose and is not marked so")
     p.add_argument("--message-format", choices=("human", "json"), default="human",

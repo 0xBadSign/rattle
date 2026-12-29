@@ -119,6 +119,8 @@ ends in `Proved` at once ([Prove a package](#prove-a-package)). `new PATH --lib`
 are there (it writes `proofs/Lib.antt` only where it also writes the source, and never over a `proofs/` that exists): without `--bin` or `--lib` it goes by `src/` (a lone `lib.rt` or `lib.rs` makes a
 library, a lone `main.*` or neither file a program, both is refused). A package name is lowercase letters, digits, `-` and `_`, starting with a letter (`--name` gives one
 when the folder's name is not). The crate of `my-app` is `my_app`, as in Cargo.
+The compiler reserves `crate`, `extern`, `self`, `super` and `use`. In a folder called
+`use`, for example, run `cargo rattle init --name use-tools`.
 
 **For coding agents.** `new` and `init` also write `AGENTS.md` (what Rattle is, the loop `check`, `prove`, `status`,
 the three mistakes that everybody makes, and the rule not to weaken a contract to get a `Proved`), and `CLAUDE.md`
@@ -666,6 +668,7 @@ and `b`" may return 4294967295).
 ```sh
 cargo rattle strength                          # all your crates
 cargo rattle strength --function max --each    # one function, with its time
+cargo rattle strength --function max --examples
 ```
 
 | Verdict | Means |
@@ -686,6 +689,18 @@ A `fixed` or a `loose` counts only once a trial proof of just its helpers succee
 `False` to prove are refused. The compiler prints only the first 100 errors; when it leaves some out, the command asks
 again in smaller portions.
 
+**Examples.** For an integer result, `--examples` looks for up to three allowed answers and one that the
+contract rules out, all on the same input. For example, `x ≤ result` and `result ≤ 7` allow 5, 6 and 7 at
+`x = 5`. To rule out 0, a caller has to **prove** that the result cannot be 0. Failing to prove that 0 is
+allowed wouldn't show that.
+The postconditions might even be impossible on this particular input. The command only shows a
+ruled-out answer alongside an allowed one.
+
+This search needs extra proof runs. It tries a few numbers, not the whole type. It handles integer and
+boolean arguments by value or shared reference, without `spec` or `always` clauses. It doesn't run the function.
+With `--message-format json`, `examples` gives `inputs`, `allowed` and `excluded` (`null` if none was
+proved excluded). `examples` itself is `null` for an open verdict or an unsupported signature.
+
 **Loose on purpose.** Say so above the function, with a reason that the output shows:
 
 ```rust
@@ -696,6 +711,9 @@ pub fn halve(a: u32) -> u32
 
 `--deny-loose` ends with status 101 if a function is loose with no such line; `--message-format json` gives one object
 for each function.
+
+An input can be a `Result`, too. If only `Err(1)` meets `requires`, both proposed outcomes must keep the
+contract on `Err(1)`, not just on some error. This needs a payload the command can write in a clause.
 
 For `&mut [T]`, a witness can change the elements, not the length. For instance, a contract that promises only
 `length items.new ≡ length items.old` can allow both `[0]` and `[1]` for the same input `[0]`. If the only legal
