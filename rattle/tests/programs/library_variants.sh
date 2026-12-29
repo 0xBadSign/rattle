@@ -1,4 +1,5 @@
 # Copyright 2026 Anthropic PBC
+# Modified by the Rattle Foundation contributors, 2026.
 # SPDX-License-Identifier: Apache-2.0
 
 # The cases of variants.sh that break the library's own bodies.
@@ -192,11 +193,11 @@ check_vectors() {
         vec-editing-impl-Vec-T-A-try_reserve vec-growing-impl-Vec-T-A-{insert_mut,try_reserve_exact} \
         vec-copying-impl-Vec-T-resize_with_copies \
         vec-removing-{deduped,retained-loose-preserved} vec-growing-impl-Vec-T-A-extend_from_within-closure-1-FnOnce-call_once \
-        vec-removing-impl-Vec-T-A-pop_if vec-drain-impl-Drop-for-Drain-a-T-drop \
+        vec-removing-impl-Vec-T-A-pop_if{,-returns-clause-changes} vec-drain-impl-Drop-for-Drain-a-T-drop \
         vec-extending-extended{,-loop-items-preserved} \
         vec-editing-impl-Vec-T-A-{push_mut-returns{,-clause-writes_back},remove,swap_remove-returns{,-clause-rest}} \
         vec-editing-impl-Vec-T-A-{split_off,append} \
-        vec-bounds-impl-{Index-usize-for-Vec-T-index,IndexMut-usize-for-Vec-T-index_mut} vec-growing-impl-Vec-T-N-into_flattened \
+        vec-bounds-impl-{Index-usize-for-Vec-T-A-index,IndexMut-usize-for-Vec-T-A-index_mut} vec-growing-impl-Vec-T-N-into_flattened \
         vec-replacing-impl-Iterator-for-ExtractIf-a-T-F-next lang-rust-impl-Vec-T-A-dedup \
         vec-editing-impl-Vec-T-A-resize_with-loop-missing-preserved
 }
