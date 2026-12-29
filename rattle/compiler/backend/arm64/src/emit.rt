@@ -3,6 +3,8 @@
 
 //! Monomorphizing ARM64 MIR function code generator.
 
+ghost { from RattleLemmas.Results use IfOk, IfErr };
+
 use crate::arm64::*;
 use crate::buf::*;
 use crate::data::Interner;
@@ -55,6 +57,18 @@ pub(crate) fn refuse_missing(op: BinaryOp) -> Result<(), Stop> {
         BinaryOp::CarrylessMul => Err(unsupported("arm64: CarrylessMul is not implemented")),
         _ => Ok(()),
     }
+}
+
+/// ToBitmask returns one u64. The shift instruction would use bit zero again for lane 64.
+pub(crate) fn bitmask_count(count: u64) -> Result<u32, Stop>
+    ensures exact { IfOk result λ it. it ≡ count }
+    ensures bound { IfOk result λ it. it ≤ 64 }
+    ensures refused { IfErr result λ why. (count ≤ 64) → ⊥ }
+{
+    if count > 64 {
+        return Err(unsupported("arm64: ToBitmask takes at most 64 lanes"));
+    }
+    Ok(count as u32)
 }
 
 /// The width of an atomic access. Sixteen bytes need `ldxp`/`stxp` or `casp`, which nothing here writes, and
@@ -2276,6 +2290,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
             VectorOp::ToBitmask(mask_op) => {
                 let mty = self.operand_ty(*mask_op)?;
                 if let View::Simd(lane_ty, count) = self.types.view(mty) {
+                    let count = bitmask_count(count)?;
                     let lsz = self.types.layout(lane_ty).map(|l| l.size()).unwrap_or(1);
                     let is_bool = matches!(self.types.view(lane_ty), View::Scalar(Ty::Bool));
                     let sign_shift = if is_bool {
@@ -2284,16 +2299,16 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                         (lsz.wrapping_mul(8).wrapping_sub(1)) as u32
                     };
                     self.b.emit(movz(X0, 0, 0));
-                    let mut i: u64 = 0;
+                    let mut i: u32 = 0;
                     while i < count {
-                        self.load_lane(*mask_op, i, X9)?;
+                        self.load_lane(*mask_op, i as u64, X9)?;
                         if sign_shift > 0 {
                             self.b.emit(lsr_imm(X9, X9, sign_shift));
                         }
                         self.b.emit(movz(X10, 1, 0));
                         self.b.emit(and_reg(X9, X9, X10));
                         if i > 0 {
-                            self.b.emit(lsl_imm(X9, X9, i as u32));
+                            self.b.emit(lsl_imm(X9, X9, i));
                         }
                         self.b.emit(orr_reg(X0, X0, X9));
                         i = i.wrapping_add(1);
