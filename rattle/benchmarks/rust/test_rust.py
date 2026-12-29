@@ -119,7 +119,7 @@ class Pinning(unittest.TestCase):
         with patch.object(bench, "environment", return_value=env):
             driver = bench.Bench(args)
         with (patch.object(driver, "build_cmd", side_effect=lambda v, p: (None, None, driver.src(p))),
-              patch.object(driver, "compare_outputs"), patch.object(driver, "log"),
+              patch.object(driver, "compare_outputs", return_value={"sort": b"", "par_sort": b""}), patch.object(driver, "log"),
               patch.object(bench, "timed", return_value={"status": 0, "wall": 1}) as timed):
             driver.run_stage("run", ["rattle-O3"], "big")
         self.assertEqual(driver.res["environment"]["program_cpus"], expected)

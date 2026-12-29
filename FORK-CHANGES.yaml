@@ -659,6 +659,19 @@ files:
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "Show when a total loop needs only a measure and which level arguments to use (#443)"}
   - {"path": "rattle/tests/prover/advice.sh", "change": "edited", "why": "Exercise loop measures alone, a missing fact, mixed fields and a typo (#443)"}
   - {"path": "rattle/compiler/proving/proof-terms/src/builder.rt", "change": "edited", "why": "Share the test for the claim level with the loop hint (#443)"}
+  - {"path": "rattle/logic/generated/src/Terms.antt", "change": "edited", "why": "`sixteen_bytes`, which stands for sixteen bytes of a quoted text (#453)"}
+  - {"path": "rattle/compiler/proving/quote/src/bodies.rt", "change": "edited", "why": "Quote sixteen bytes in a row as one number, so that a long text nests less deep (#453)"}
+  - {"path": "rattle/compiler/proving/quote/specs/Bodies.antt", "change": "edited", "why": "Say which bytes are quoted as one number (#453)"}
+  - {"path": "rattle/compiler/proving/quote/specs/Internal/Parts.antt", "change": "edited", "why": "The meaning of what `sixteen_bytes` gives (#453)"}
+  - {"path": "rattle/compiler/proving/quote/specs/Lemmas.antt", "change": "edited", "why": "List the lemmas on packed bytes (#453)"}
+  - {"path": "rattle/compiler/proving/quote/proofs/Invariants.antt", "change": "edited", "why": "The invariant of the loop that packs bytes (#453)"}
+  - {"path": "rattle/compiler/limits/src/lib.rt", "change": "edited", "why": "`MAX_PROVED_BYTES`, the longest text that a proof takes (#453)"}
+  - {"path": "rattle/compiler/limits/specs/TheConstants.antt", "change": "edited", "why": "List `MAX_PROVED_BYTES` (#453)"}
+  - {"path": "rattle/compiler/proving/goals/src/mentions.rt", "change": "edited", "why": "Give strings and tables of bytes a limit of their own (#453)"}
+  - {"path": "rattle/compiler/proving/proof-terms/README.md", "change": "edited", "why": "The limit for texts, and the time and memory that one takes (#453)"}
+  - {"path": "rattle/compiler/proving/proof-terms/src/callees/statics.rt", "change": "edited", "why": "Say how long a text or a table may be, and to split it (#453)"}
+  - {"path": "rattle/compiler/proving/proof-terms/tests/unsupported/data/src/statics.rt", "change": "edited", "why": "Test the new limit for bytes, and the old one with `u16` (#453)"}
+  - {"path": "rattle/tests/prover/imports/statics.sh", "change": "edited", "why": "Use a table of `u16`, since one of bytes may now be longer (#453)"}
   - {"path": "rattle/compiler/backend/codegen/common/graph/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/codegen/optimizing/passes/columns/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/codegen/quick/ir/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
@@ -772,7 +785,7 @@ files:
   - {"path": "rattle/compiler/typeck/src/checker/methods/search.rt", "change": "edited", "why": "Library methods on the shared borrow of a slice come before the unique borrow, and a *mut T finds the methods of *const T, as rustc does; In the dialect, lookup pins no value that dereferences to another"}
   - {"path": "rattle/compiler/typeck/src/checker/methods/pinned.rt", "change": "edited", "why": "A trait's &self method on the pinned pointer comes before as_mut and set, as rustc does"}
   - {"path": "rattle/tests/library/threads/BUILD.bazel", "change": "edited", "why": "The test `names`"}
-  - {"path": "rattle/library/std/src/rt.rt", "change": "edited", "why": "`enter_main` is in `rt/enter.rt`, which has a twin for Windows (#526)"}
+  - {"path": "rattle/library/std/src/rt.rt", "change": "edited", "why": "A panic's own location stays a value, made without a lock or memory"}
   - {"path": "rattle/compiler/typeck/src/checker/closures/entry.rt", "change": "edited", "why": "What `enter_main` is for on Windows (#526)"}
   - {"path": "rattle/compiler/resolve/src/body.rt", "change": "edited", "why": "`main_may_print` holds for every `main` on Windows (#526)"}
   - {"path": "rattle/compiler/resolve/specs/Allows.antt", "change": "edited", "why": "The derived `clone` of the new enum `Convention` (#886)"}
@@ -1524,7 +1537,7 @@ files:
   - {"path": "rattle/library/std/src/fs.rt", "change": "edited", "why": "Names that Rust deprecated or moved and keeps, so older code builds"}
   - {"path": "rattle/library/std/src/lang/rust/thread.rt", "change": "edited", "why": "`Debug` that prints what Rust's does"}
   - {"path": "rattle/library/std/src/lib.rt", "change": "edited", "why": "The module `ascii`, for the deprecated `AsciiExt`; Re-export `r#try!`"}
-  - {"path": "rattle/library/std/src/panic.rt", "change": "edited", "why": "Names that Rust deprecated or moved and keeps, so older code builds"}
+  - {"path": "rattle/library/std/src/panic.rt", "change": "edited", "why": "A panic's own location stays a value, made without a lock or memory"}
   - {"path": "rattle/library/std/src/prelude.rt", "change": "edited", "why": "The preludes of each edition by name, as in Rust"}
   - {"path": "rattle/library/std/src/string.rt", "change": "edited", "why": "Names that Rust deprecated or moved and keeps, so older code builds"}
   - {"path": "rattle/library/std/src/sync.rt", "change": "edited", "why": "Names that Rust deprecated or moved and keeps, so older code builds"}
@@ -1597,7 +1610,7 @@ files:
   - {"path": "rattle/library/third_party/rust/std/src/io/cursor.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/third_party/wyhash/core/src/hash/fold.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/logic/semantics/ieee/tests/src/Lib.antt", "change": "edited", "why": "Name the two new test modules, Extra and TestFloat (vectors of Berkeley TestFloat checked against the float model)"}
-  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "Say the resolver keeps a nameserver whose IPv6 address has a zone (#148, #105); a refused `spawn` ends silently, so use a `Builder`; `process::Command` builds a command but can't start one yet (#237); each collection's own `extend` says what it adds (#17)"}
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "What `Location::caller` takes at its first run, and that it is no `const fn`"}
   - {"path": "rattle/library/std/src/string.rt", "change": "edited", "why": "`mod capacity` and `mod lossy` for `try_reserve_exact` and `from_utf8_lossy_owned`; `mod box_str`, `mod byte_order` and `mod views` for collecting `Box<str>`, `from_utf16le`/`be` and their lossy forms, and `AsRef` of a `Drain` (#881); each collection's own `extend` says what it adds (#17)"}
   - {"path": "rattle/library/core/proofs/Sequences.antt", "change": "edited", "why": "A contract for what `extend`, `is_sorted_by`, `next_if_map` and an array iterator's slices give (#17)"}
   - {"path": "rattle/library/core/proofs/Sequences/Array.antt", "change": "edited", "why": "A contract for what `extend`, `is_sorted_by`, `next_if_map` and an array iterator's slices give (#17)"}
@@ -2063,6 +2076,28 @@ files:
   - {"path": "rattle/library/std/src/lang/rust/borrow.rt", "change": "edited", "why": "A `Vec` is borrowed as a slice through its own methods, since `AsSlice` is for any allocator (#786)"}
   - {"path": "rattle/library/std/README.md", "change": "edited", "why": "`dbg!` prints its place now"}
   - {"path": "rattle/docs/THREAT_MODEL.md", "change": "edited", "why": "Explain which guarantees apply to Apple silicon on macOS (#459)"}
+  - {"path": "rattle/library/std/src/panic/location.rt", "change": "edited", "why": "`Location::caller` gives a `&'static Location<'static>`, as Rust's does, so the crate `log` builds"}
+  - {"path": "rattle/library/core/proofs/Invariants/TwoWay.antt", "change": "edited", "why": "The search for a text takes 32 positions at a time, not 16, and picks another byte when the needle's ends are the same (#929)"}
+  - {"path": "rattle/library/core/proofs/Sequences/TwoWay/Answers.antt", "change": "edited", "why": "The search for a text takes 32 positions at a time, not 16, and picks another byte when the needle's ends are the same (#929)"}
+  - {"path": "rattle/library/core/proofs/Sequences/TwoWay/Candidates.antt", "change": "edited", "why": "The search for a text takes 32 positions at a time, not 16, and picks another byte when the needle's ends are the same (#929)"}
+  - {"path": "rattle/library/core/specs/Text/Bytes.antt", "change": "edited", "why": "The search for a text takes 32 positions at a time, not 16, and picks another byte when the needle's ends are the same (#929)"}
+  - {"path": "rattle/library/core/src/third_party/memchr/two_way.rt", "change": "edited", "why": "The search for a text takes 32 positions at a time, not 16, and picks another byte when the needle's ends are the same (#929)"}
   - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "`antt check`, `report` and `interface` check the project that they read when they looked a folder up, and do not read its file again after that"}
   - {"path": "antt/docs/soundness-record.md", "change": "edited", "why": "Row C126 is shut"}
   - {"path": "antt/docs/overview.md", "change": "edited", "why": "One open stale answer of the cache fewer (row C126)"}
+  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "`rattle @FILE` takes its words from that file (#791)"}
+  - {"path": "rattle/compiler/cli/rattle/specs/Allows.antt", "change": "edited", "why": "`from_file` may only read a file (#791)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The usage says what `rattle @FILE` is, and a step doesn't write over that file (#791)"}
+  - {"path": "rattle/compiler/cli/rattle/src/proofs.rt", "change": "edited", "why": "`written_beside` names the files that a step writes beside its output (#791)"}
+  - {"path": "rattle/compiler/cli/rattle/src/proofs/beside.rt", "change": "edited", "why": "`path_of` makes the path of a file beside the contracts (#791)"}
+  - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "Declares the module `words` (#791)"}
+  - {"path": "rattle/compiler/cli/specs/Lib.antt", "change": "edited", "why": "Declares `Words`, which says what the lines of a file are (#791)"}
+  - {"path": "rattle/compiler/cli/proofs/Lib.antt", "change": "edited", "why": "Declares `Words`, the lemmas about them (#791)"}
+  - {"path": "rattle/compiler/cli/proofs/Answers.antt", "change": "edited", "why": "Declares `Words`, the answers for `words::words_of` (#791)"}
+  - {"path": "rattle/compiler/cli/proofs/Invariants.antt", "change": "edited", "why": "Takes the invariant of `words::words_of` (#791)"}
+  - {"path": "rattle/compiler/driver/files/src/disk.rt", "change": "edited", "why": "`read_up_to` reads the file of `rattle @FILE` up to a limit (#791)"}
+  - {"path": "rattle/compiler/driver/files/src/lib.rt", "change": "edited", "why": "Exports `read_up_to` (#791)"}
+  - {"path": "rattle/compiler/driver/files/specs/Allows.antt", "change": "edited", "why": "`read_up_to` may only read a file (#791)"}
+  - {"path": "rattle/compiler/driver/files/tests/src/lib.rt", "change": "edited", "why": "Tests `read_up_to` (#791)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "What `rattle @FILE` takes (#791)"}
+  - {"path": "rattle/tests/prover/BUILD.bazel", "change": "edited", "why": "The test `words`: a step does the same with its words in a file (#791)"}

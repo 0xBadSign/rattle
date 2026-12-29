@@ -15742,6 +15742,7 @@ def _st_term_name(name):
 
 
 _ST_MARK = re.compile(r"//\s*strength:\s*loose:\s*(.*)$")
+_ST_SLICE = re.compile(r"\[([^;]+)\]")
 _ST_UINTS = {"u8": 8, "u16": 16, "u32": 32, "u64": 64, "u128": 128, "usize": 64}
 _ST_SINTS = {"i8": 8, "i16": 16, "i32": 32, "i64": 64, "i128": 128, "isize": 64}
 _ST_PORTION = 90  # helpers in one run when the compiler cut its list of errors, which it does at 100
@@ -16531,7 +16532,7 @@ class _StHelpers:
         body, args = [], []
         for n, ((p, kind, how), v) in enumerate(zip(self.f.params, values)):
             kind = self.concrete(kind)
-            slice_ = re.match(r"^\[[^;]+\]$", kind)
+            slice_ = _ST_SLICE.fullmatch(kind)
             body.append("let %sa%d%s = %s;" % ("mut " if how == "mut" else "", n,
                                                "" if slice_ else ": " + kind, self.types.code(kind, v)))
             args.append({"own": "", "ref": "&", "mut": "&mut "}[how] + "a%d" % n)
@@ -16553,7 +16554,15 @@ class _StHelpers:
             extra += ["requires {\n        %s\n    }" % said if term is None else "requires { %s ≡ %s }" % (term, said)
                       for term, said in self.types.facts(path, kind, v)]
             if how == "mut":
-                body.append("*%s = %s;" % (p, self.types.code(kind, next(mutable))))
+                final = next(mutable)
+                slice_ = _ST_SLICE.fullmatch(kind)
+                if slice_:
+                    # A slice can change its elements, not the storage it borrows.
+                    for i, (old, new) in enumerate(zip(v, final, strict=True)):
+                        if old != new:
+                            body.append("%s[%d] = %s;" % (p, i, self.types.code(slice_[1], new)))
+                else:
+                    body.append("*%s = %s;" % (p, self.types.code(kind, final)))
         returns = self.concrete(self.f.returns)
         if returns not in ("", "()"):
             body.append(self.types.code(returns, result))
@@ -16868,7 +16877,7 @@ def _st_one_crate(job, name, functions, types):
         kinds = [helpers.concrete(k) for _, k, _ in f.params]
         domains = [types.values(k) for k in kinds]
         result_kind = helpers.concrete(f.returns)
-        finals = [types.values(k) for (_, _, how), k in zip(f.params, kinds) if how == "mut"]
+        mutable = [(i, _ST_SLICE.fullmatch(kinds[i])) for i, (_, _, how) in enumerate(f.params) if how == "mut"]
         shown = {}
         for g in counter:
             for term, value in _BB_PAIR.findall(" ".join(g["notes"])):
@@ -16894,6 +16903,10 @@ def _st_one_crate(job, name, functions, types):
             if result_kind in _ST_UINTS or result_kind in _ST_SINTS:
                 every = types.values(result_kind)
                 returns += [v + d for v in own for d in (1, -1) if min(every) <= v + d <= max(every)]
+            # Match each slice to its own input before the bounded product: a different
+            # length is not an outcome and must not use up a place in the search.
+            finals = [[v for v in domains[i] if len(v) == len(values[i])] if slice_ else domains[i]
+                      for i, slice_ in mutable]
             outcomes, seen = [], set()
             for both in _StTypes.product([returns] + finals, most=60) if finals else [(r,) for r in returns]:
                 outcome = (both[0], both[1:])

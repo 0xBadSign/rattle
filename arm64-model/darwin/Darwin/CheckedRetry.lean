@@ -78,6 +78,19 @@ def checkReturn (w : State) (e : Nat) : Bool :=
   (List.range 4).all (fun i => (w.mem ((w.regs 0).toNat+i)).isSome) &&
   readU32 w (w.regs 0) == BitVec.ofNat 32 e
 
+/-- Even a byte read as zero must be present in the model. This says nothing
+about host permissions or whether the two regions overlap. -/
+theorem checkReturn_present {w : State} {e : Nat} (ok : checkReturn w e = true) :
+    (∀ i : Nat, i < 16 → ∃ x, w.mem (w.sp.toNat+i) = some x) ∧
+    (∀ i : Nat, i < 4 → ∃ x, w.mem ((w.regs 0).toNat+i) = some x) := by
+  simp only [checkReturn, Bool.and_eq_true] at ok
+  obtain ⟨⟨⟨_,frame⟩,cell⟩,_⟩ := ok
+  constructor
+  · intro i lt
+    exact Option.isSome_iff_exists.mp (List.all_eq_true.mp frame i (List.mem_range.mpr lt))
+  · intro i lt
+    exact Option.isSome_iff_exists.mp (List.all_eq_true.mp cell i (List.mem_range.mpr lt))
+
 theorem checkReturn_sound {w : State} {e : Nat} (pass : checkReturn w e = true) :
     ∃ y, run (if 107 < e then 7 else 12) w = some y ∧
       y.pc = readMem w (w.sp+8) ∧ y.sp = w.sp + 16 ∧

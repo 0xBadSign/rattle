@@ -63,6 +63,21 @@ theorem preserves {fuel : Nat} {img : Image} {b : ByteArray} {t : State}
   simp [check,guard,Option.bind_eq_some_iff]
   exact ⟨layoutOK,mainOK,pre,p,six,m,seek,sig,copy,signal,last,finish,table,data,done,eq⟩
 
+theorem slots_of_writes {b : ByteArray} {loc : Nat} {s : State}
+    (limit : base + bounds b + 48 ≤ 2^64)
+    (all : ∀ p ∈ sites, Writes loc (base+bounds b) s p) :
+    ∀ i : Fin 6, ∃ p ∈ sites, p.slot = i.val ∧ expected[i.val]? = some p.value ∧
+      WritesOnly s (base+bounds b) p := by
+  intro i
+  have full : ∀ k : Fin 6, k.val ∈ sites.map Site.slot := by decide
+  obtain ⟨p,hp,eq⟩ := List.mem_map.mp (full i)
+  obtain ⟨u,v,pre,one,_,code,dec,store,data⟩ := all p hp
+  have fits : base+bounds b+8*p.slot+8 ≤ 2^64 := by omega
+  have values : ∀ q ∈ sites, expected[q.slot]? = some q.value := by decide
+  refine ⟨p,hp,eq,by rw [← eq]; exact values p hp,fits,u,v,pre,one,code,dec,store,data,?_⟩
+  rw [store]
+  exact write_frame u _ _ fits
+
 /-- The first host call may occur later on a larger image. The same six
 store effects and outside-slot preservation apply after the modeled reply. -/
 theorem all_slots {fuel : Nat} {img : Image} {b : ByteArray} {t : State}
@@ -74,14 +89,5 @@ theorem all_slots {fuel : Nat} {img : Image} {b : ByteArray} {t : State}
   obtain ⟨ok,_,_,k,lt,m,_,hm,_,acc,_,_,_,_,_,_,all⟩ := sound pass
   have valid := of_decide_eq_true (show decide _ = true from ok)
   have limit : base + bounds b + 48 ≤ 2^64 := by unfold bounds; omega
-  refine ⟨k,lt,m,hm,acc,?_⟩
-  intro i
-  have full : ∀ k : Fin 6, k.val ∈ sites.map Site.slot := by decide
-  obtain ⟨p,hp,eq⟩ := List.mem_map.mp (full i)
-  obtain ⟨u,v,pre,one,_,code,dec,store,data⟩ := all p hp
-  have fits : base+bounds b+8*p.slot+8 ≤ 2^64 := by omega
-  have values : ∀ q ∈ sites, expected[q.slot]? = some q.value := by decide
-  refine ⟨p,hp,eq,by rw [← eq]; exact values p hp,fits,u,v,pre,one,code,dec,store,data,?_⟩
-  rw [store]
-  exact write_frame u _ _ fits
+  exact ⟨k,lt,m,hm,acc,slots_of_writes limit all⟩
 end Darwin.EntrySearch
