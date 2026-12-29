@@ -1599,6 +1599,10 @@ files:
   - {"path": "rattle/library/alloc/README.md", "change": "edited", "why": "Replace the old Vec::new_in abort warning with its proved guarantee (#448)"}
   - {"path": "rattle/library/alloc/proofs/Vec/Empty.antt", "change": "edited", "why": "Transfer the supplied allocator into the empty Vec with a zero-capacity buffer (#448)"}
   - {"path": "rattle/library/alloc/proofs/Vec/Answers.antt", "change": "edited", "why": "Use unconditional termination of slice access when cloning a Vec (#448)"}
+  - {"path": "rattle/library/alloc/proofs/Vec/Editing.antt", "change": "edited", "why": "Prove pop_if from last_mut, the closure postcondition and pop (#17)"}
+  - {"path": "rattle/library/third_party/rust/alloc/src/vec/removing.rt", "change": "edited", "why": "Specify how pop_if keeps or returns the last element after the predicate writes it (#17)"}
+  - {"path": "rattle/library/std/tests/collections/elements/src/vectors.rt", "change": "edited", "why": "Check pop_if with a writing predicate and an empty vector (#17)"}
+  - {"path": "rattle/tests/programs/library_variants.sh", "change": "edited", "why": "Check the pop_if writeback answer and the allocator-generic indexing answers in the Vec mutations (#17)"}
   - {"path": "rattle/library/alloc/proofs/Lib.antt", "change": "edited", "why": "Export the proof of the shared empty Vec constructor (#448)"}
   - {"path": "rattle/library/arena/tests/vector/src/main.rt", "change": "edited", "why": "Prove generic construction and indexing on vectors allocated in an arena (#448)"}
   - {"path": "rattle/library/third_party/rust/core/src/alloc/layout.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
