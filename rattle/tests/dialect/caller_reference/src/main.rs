@@ -48,7 +48,9 @@ fn main() {
 
     // The library keeps its places in 64 lists by line and column, so these two share one.
     #[rustfmt::skip]
-    let apart = [place(),                                                        place()];
+    let pair = || [place(),                                                        place()];
+    let (apart, again) = (pair(), pair());
+    assert!(ptr::eq(apart[0], again[0]) && ptr::eq(apart[1], again[1]));
     println!("{} {}", apart[1].column() - apart[0].column(), ptr::eq(apart[0], apart[1]));
 
     let lines = [
