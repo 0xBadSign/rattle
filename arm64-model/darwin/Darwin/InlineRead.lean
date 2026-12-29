@@ -185,4 +185,30 @@ theorem sum_loads {s t : State} {w : Word} (ok : sumRequest s w = some t) :
     reply_loads (read_ready s ready.1.2 ready.2) ready.1.2 post path
   exact ⟨e,c,a,u,pe,he,pc,hc,one,two,k,write⟩
 
+/-- Check a claimed instruction count from just after the second load to
+    the first write request. Exclude the host call and the loads themselves. -/
+def countedRequest (s : State) (w : Word) (k : Nat) : Option State := do
+  guard (k < 7136 && atReadRequest s)
+  let u ← consume (s.regs 1).toNat (pair s w)
+  let t ← run k u
+  guard (callAt t writeTarget && checkLine t (sumOf w))
+  return t
+
+/-- Acceptance gives the ordinary sum check and the exact threshold for
+    the same boundary search, including rejection at every smaller budget. -/
+theorem counted_sound {s t : State} {w : Word} {k : Nat}
+    (pass : countedRequest s w k = some t) :
+    sumRequest s w = some t ∧
+    ∃ u, consume (s.regs 1).toNat (pair s w) = some u ∧ run k u = some t ∧
+      ∀ n, seekBoundary (fun v => callAt v writeTarget) n u =
+        if k < n then some t else none := by
+  simp [countedRequest,guard,Option.bind_eq_some_iff] at pass
+  obtain ⟨⟨lt,ready⟩,u,cons,path,hit,line⟩ := pass
+  have missing : t.code t.pc.toNat = none := by
+    simp [callAt] at hit
+    exact hit.1.2
+  have exactCost := seek_exact (ok := fun v => callAt v writeTarget) path missing hit
+  refine ⟨?_,u,cons,path,exactCost⟩
+  simp [sumRequest,toOutput,ready,cons,exactCost,lt,line,guard]
+
 end Darwin.InlineRead
