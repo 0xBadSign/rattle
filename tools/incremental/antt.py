@@ -62,12 +62,29 @@ def antt_sources(root, reader):
 
 def copy_changed(sources, work):
     """Makes the copy in `work` hold these files and no others, and writes only those that differ."""
+
+    def remove(place):
+        """Removes what stands at a place: a file, a link, or a folder."""
+        if place.is_symlink() or place.is_file():
+            place.unlink(missing_ok=True)
+        elif place.is_dir():
+            shutil.rmtree(place, ignore_errors=True)
+
     for name, sha in sources.hashes.items():
         place = work / name
-        if sha is None or name == CONFIGURATION:
+        if name == CONFIGURATION:
+            continue
+        if sha is None:
+            remove(place)  # The source is gone: an old copy would be built from.
             continue
         if not (place.is_file() and sha256_of(place) == sha):
-            place.parent.mkdir(parents=True, exist_ok=True)
+            # The place may hold what the layout no longer has: a folder where a file is, or a file where a folder
+            # is. Either would break the copy, so whatever stands there goes.
+            remove(place)
+            parent = place.parent
+            if parent.exists() and not parent.is_dir():
+                remove(parent)
+            parent.mkdir(parents=True, exist_ok=True)
             draft = place.with_name(place.name + ".draft")
             shutil.copyfile(sources.paths[name], draft)
             shutil.copymode(sources.paths[name], draft)

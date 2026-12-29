@@ -136,6 +136,11 @@ def found_on_this_machine(root, store, say):
         seen.add(real)
         commit = version_of(real)
         if commit is None:
+            # The seed that download kept says nothing about its version, but download checked that it runs here, so
+            # it is a compiler of this machine and is found again rather than downloaded anew each run. Any other
+            # compiler that says nothing cannot be judged and is not taken.
+            if place == "downloaded before" and runs(real):
+                found.append(judge(root, real, place, None))
             continue
         if not COMMIT.match(commit):
             say(f"not taken: {path} says that it was built from `{commit}`, not from a commit; `--compiler` can still name it")
@@ -175,7 +180,7 @@ def download(root, store, say):
 def find(root, store, say, named=None, offline=False):
     """The compiler to start from, as a file of the store, so that replacing the original doesn't disturb a build."""
     if named:
-        path = Path(named)
+        path = Path(named).resolve()  # what is judged and run is the same file, whatever the name was
         if not path.is_file():
             raise NoCompiler(f"{named} is no file")
         # A compiler that says nothing is accepted when it is named, as the text at the top of this file says: it cannot

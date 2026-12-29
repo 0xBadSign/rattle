@@ -30,7 +30,7 @@ import build as tool
 import given as compilers
 from crates import RATTLE, WITHOUT_PROVER, Failed, GenerateStep, environment, name_of
 from sources import Changed
-from store import Store
+from store import File, NotAStore, Store
 
 LEVELS = ("dev", "O3", "without-prover")
 CLEAN_ENDINGS = {"interface": "interface", "layouts": "codegen-interface", "bodies": "bodies", "object": "object"}
@@ -206,14 +206,26 @@ def main(words):
     parser.add_argument("--disk-limit", type=float, metavar="GIB", default=tool.DISK_LIMIT)
     options = parser.parse_args(words)
     levels, report = options.level or ["dev"], Report()
-    store = Store(options.store)
+    try:
+        store = Store(options.store)
+    except NotAStore as error:
+        print(error, file=sys.stderr)
+        return 2
     try:
         given = compilers.find(tool.ROOT, store, tool.say, options.compiler)
+        # The seed stays outside what shrink may remove: a long comparison must not lose the compiler it started from.
+        seed = store.folder / "compare-seed"
+        shutil.copyfile(given.file.path, seed)
+        given.file = File(str(seed), given.file.sha)
         if not options.commits:
             report.state("this checkout", tool.ROOT, store, given, levels, options.jobs)
         else:
+            chosen = [it for text in options.commits for it in commits_of(text)]
+            if not chosen:
+                print("no commits to check: the selection names none that touch rattle/compiler or rattle/library", file=sys.stderr)
+                return 2
             with Worktree(store) as tree:
-                for commit in [it for text in options.commits for it in commits_of(text)]:
+                for commit in chosen:
                     tree.go_to(commit)
                     report.state(commit[:12], tree.path, store, given, levels, options.jobs)
                     store.shrink(options.disk_limit * tool.GIB)
@@ -221,6 +233,7 @@ def main(words):
         print(error, file=sys.stderr)
         return 2
     finally:
+        store.shrink(options.disk_limit * tool.GIB)
         store.close()
     print(f"{report.bad} differ or failed" if report.bad else "all the same")
     return 1 if report.bad else 0

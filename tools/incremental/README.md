@@ -3,7 +3,8 @@
 `python3 tools/quick.py` builds the Rattle compiler after an edit in `rattle/compiler` or `rattle/library`, and runs
 again only the steps the edit reaches. One finished compiler builds the crates of the checkout in one step; everything
 is kept under a hash of the files of the checkout that the step reads, so an undone edit or a change of branch costs
-nothing twice, and a kept result never goes out of date. AnTT's image is kept the same way.
+nothing twice, and a kept result is not used once the files recorded for it have changed. AnTT's image is kept the
+same way.
 
 **What this makes is no fixed point, and it proves nothing.** `rattle/bootstrap.sh` stays the check before a release.
 This is for working on the compiler and the library: change a function, and build and run it without the hours a full
@@ -21,7 +22,9 @@ python3 tools/quick.py --session --run FILE.rt     # kept running: each Enter bu
 ```
 
 `--help` lists the rest (`--compiler`, `--with-std`, `--offline`, `--jobs`, `--store`,
-`--disk-limit`, `--json`).
+`--disk-limit`, `--json`). A session judges the fit again at every build: when the compiler's sources change it changes
+to the bootstrap target, so the compiler rebuilds itself; the library a command gets is refreshed after every
+successful build.
 
 ## What it needs
 
@@ -32,9 +35,11 @@ status: that of the program or command, or else 0 built, 1 failed, 2 could not s
 
 A result is found by its key alone: a hash of the files of the checkout that the step reads (`store.py`). What the
 step's tools read beside those — the Rust that builds AnTT, for one — is not in the key. `find` reads every kept file
-and checks its content, so a result never goes out of date — it is only no longer asked for, and when the folder grows
-past `--disk-limit`, what nobody asked for the longest goes first. Every build reads and hashes all of its sources
-again (`sources.py`), so no file time decides what is out of date. The compiler to start from is `given.py`: one whose
+and checks its content, so a kept result is not used once the files recorded for it have changed — it is only no longer
+asked for, and when the folder grows past `--disk-limit`, what nobody asked for the longest goes first. A folder is
+only ever shrunk when it carries the store's marker file, so a `--store` set to somebody else's folder is left alone.
+Every build reads and hashes all of its sources again (`sources.py`), so no file time decides what is out of date. The
+compiler to start from is `given.py`: one whose
 `rattle --version` says it was built from changed sources is used only if `--compiler` names it; one that says nothing
 is used when downloaded (the seed) or named, and the fit check says it cannot tell.
 

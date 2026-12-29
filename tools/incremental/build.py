@@ -37,7 +37,7 @@ from antt import ImageStep, ProgramStep
 from crates import (GENERATED, LEVELS, LIBRARY, LISTINGS, LOGIC_HASHES, PROFILE, RATTLE, SOURCE_HASH, STD, WITHOUT_PROVER, Computed, Crates, Failed,
                     GenerateStep, Of, Plan, SourceHashStep, environment, folder_of, name_of)
 from sources import Changed, Reader, Sources
-from store import File, Lock, Store, key_of, sha256_of
+from store import File, Lock, NotAStore, Store, key_of, sha256_of
 
 ROOT = Path(__file__).resolve().parents[2]
 GIB = 1 << 30
@@ -305,8 +305,8 @@ class Folder:
                         if crate in steps:
                             self.add(steps[crate].results[role], f"std/{name}.{ {'interface': 'rti', 'layouts': 'rtc', 'bodies': 'rtb', 'exports': 'rtg', 'object': 'rto'}[role] }")
                 (self.path / f"std/{name}.rts").symlink_to(f"{name}.rto")
-                if crate in build.std.contracts:
-                    text = Path(build.std.contracts[crate].results["contracts"].path).read_text(encoding="utf-8")
+                if crate in build.std.contract_lists:
+                    text = Path(build.std.contract_lists[crate].results["contracts"].path).read_text(encoding="utf-8")
                     # As make-std.sh does: only the contracts of the traits' methods go into contracts.jsonl.
                     contracts += [line for line in text.splitlines() if '"owner":{"kind":"trait"' in line]
             if contracts:
@@ -563,7 +563,7 @@ def write_session_manifest(root, folder, link, given, fit, target, output, targe
 
 def live_session(root, store, options):
     """Keeps one compiler process alive, rebuilding the no-prover compiler or the program at each Enter."""
-    start = time.monotonic()
+    started = time.monotonic()
     root = Path(root)
     rattle = root / "rattle"
     given = compilers.find(root, store, say, options.compiler, options.offline)
@@ -575,10 +575,8 @@ def live_session(root, store, options):
     else:
         say(f"given compiler does NOT fit these sources: {len(fit['changed'])} compiler file(s) differ, such as {fit['changed'][0]}")
     target_app = bool(options.run and fit["fits"] and not options.command)
-    if target_app:
-        target = "app"
-    else:
-        target = "bootstrap"
+    target = "app" if target_app else "bootstrap"
+    if not target_app:
         say("preparing generated sources for the live build")
         prepare_live_sources(root, store, given, options.jobs)
     base = rattle / "build/incremental"
@@ -586,26 +584,51 @@ def live_session(root, store, options):
     folder = Path(tempfile.mkdtemp(prefix=f"session.{target}.", dir=base))
     folder.chmod(0o755)
     link = publish_session(rattle, folder)
-    output = folder / ("rattle" if not target_app else "program")
-    crates = Crates(rattle, STD if target_app else WITHOUT_PROVER)
-    specs = []
-    for crate in crates.order:
-        root_path = (f"build/{folder_of(crate)}/src/lib.rt" if crate in GENERATED else crates.root(crate))
-        specs.append(f"{name_of(crate)}={root_path}," + ",".join(name_of(dep) for dep in crates.dependencies[crate]))
-    if target_app:
-        specs.append(f"app={os.path.abspath(options.run)},core,std")
-        name, extra = "app", []
-    else:
-        name = "bootstrap"
-        words = dict(variables())
-        extra = ["--unchecked", "--env", f"cli/RATTLE_COMMIT={words['RATTLE_COMMIT']}", "--env", f"cli/RATTLE_VERSION={words['RATTLE_VERSION']}"]
-    command = [str(given.file.path), "build", "--unproved", "--incremental", *extra, "--crate-name", name, "--output", str(output),
-               "--library-crates", LIBRARY, *specs]
+
+    def start(target):
+        """Starts the session compiler for a target, and says the file each build writes. The app target builds the
+        library and the program with the given compiler; the bootstrap target builds the compiler itself from these
+        sources, which is what a build of the compiler needs."""
+        if target == "app":
+            name, extra, made, crates = "app", [], folder / "program", Crates(rattle, STD)
+        else:
+            name, made, crates = "bootstrap", folder / "rattle", Crates(rattle, WITHOUT_PROVER)
+            words = dict(variables())
+            extra = ["--unchecked", "--env", f"cli/RATTLE_COMMIT={words['RATTLE_COMMIT']}", "--env", f"cli/RATTLE_VERSION={words['RATTLE_VERSION']}"]
+        specs = []
+        for crate in crates.order:
+            root_path = (f"build/{folder_of(crate)}/src/lib.rt" if crate in GENERATED else crates.root(crate))
+            specs.append(f"{name_of(crate)}={root_path}," + ",".join(name_of(dep) for dep in crates.dependencies[crate]))
+        if target == "app":
+            specs.append(f"app={os.path.abspath(options.run)},core,std")
+        command = [str(given.file.path), "build", "--unproved", "--incremental", *extra, "--crate-name", name, "--output", str(made),
+                   "--library-crates", LIBRARY, *specs]
+        return subprocess.Popen(command, cwd=rattle, env=environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE), made
+
+    def stop(proc):
+        """Ends the session compiler and waits for it, so that no build is left running."""
+        if proc is None:
+            return
+        try:
+            if proc.stdin is not None:
+                proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+
     say(f"starting the live build in {folder} (edit files, press Enter to rebuild, `q` to quit)")
     proc = None
     builds, last, failed = 0, 0.0, False
     try:
-        proc = subprocess.Popen(command, cwd=rattle, env=environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        proc, output = start(target)
         prompt = f"session {target}: press Enter to rebuild, `q` to quit> "
         while True:
             # The build runs and answers by itself, and only then waits for a line. The newline goes from the second
@@ -615,9 +638,39 @@ def live_session(root, store, options):
             took = time.monotonic() - began
             said = answer.decode("utf-8", "replace").strip()
             if not answer:
-                break  # The compiler ended, and with it the session.
+                # The compiler ended without an answer: it crashed, or it is no build with --incremental. That is no
+                # success, so the session ends with a failure rather than an empty exit status.
+                failed = True
+                ended = None
+                try:
+                    ended = proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                except OSError:
+                    pass
+                say(f"the compiler ended without an answer (exit status {ended}): it crashed, or it is no build with --incremental")
+                break
             builds += 1
             last = took
+            if target == "app":
+                # The fit is judged again each round: a compiler edit means the build above was made by a compiler that
+                # no longer matches these sources, and the app target never builds the compiler itself. The session
+                # changes to the bootstrap target, so the compiler rebuilds itself and the program follows with it.
+                now = check_fit(root, given, options)
+                if not now["fits"]:
+                    changed = now["changed"]
+                    say(f"the compiler sources changed ({len(changed)} file(s), such as {changed[0]}): the program above "
+                        f"was built by a compiler that no longer fits these sources; changing the session to the bootstrap target")
+                    fit = now
+                    target, target_app = "bootstrap", False
+                    prompt = f"session {target}: press Enter to rebuild, `q` to quit> "
+                    stop(proc)
+                    try:
+                        prepare_live_sources(root, store, given, options.jobs)
+                    except (Failed, Changed) as error:
+                        say(f"generated sources could not be refreshed: {error}")
+                    proc, output = start(target)
+                    continue
             failed = said != "ok"
             if failed:
                 # The compiler answers `failed` and waits for the next line, as the README promises, so the session goes on.
@@ -631,20 +684,32 @@ def live_session(root, store, options):
                 else:
                     view = type("SessionFolder", (), {"path": folder})()
                     if options.run:
-                        fill_session_std(folder, rattle, store, output, options.jobs)
-                        variables_for = {**os.environ, "RATTLE": str(output), "RATTLE_STD": str(Path(folder, "std"))}
-                        program = compile_program(view, os.path.abspath(options.run), True, variables_for)
-                        if not program:
-                            say("the program did not compile with the new compiler")
-                        elif subprocess.run([str(program)], env=variables_for, check=False).returncode:
-                            say("program ended with a non-zero status")
-                    if options.command:
-                        if not Path(folder, "std").is_dir():
+                        # A library that does not build is no end to the session, as a failed build is not: say so and
+                        # go on. Changed (a file saved while the library was being built) is caught here too, or it
+                        # would end the session with a traceback.
+                        try:
                             fill_session_std(folder, rattle, store, output, options.jobs)
-                        variables_for = {**os.environ, "RATTLE": str(output), "RATTLE_STD": str(Path(folder, "std"))}
-                        subprocess.run(options.command, env=variables_for, check=False)
+                        except (Failed, Changed) as error:
+                            say(f"the library did not build with the new compiler: {error}")
+                        else:
+                            variables_for = {**os.environ, "RATTLE": str(output), "RATTLE_STD": str(Path(folder, "std"))}
+                            program = compile_program(view, os.path.abspath(options.run), True, variables_for)
+                            if not program:
+                                say("the program did not compile with the new compiler")
+                            elif subprocess.run([str(program)], env=variables_for, check=False).returncode:
+                                say("program ended with a non-zero status")
+                    if options.command:
+                        # The library is refreshed after every successful build, so an edit in rattle/library or in the
+                        # compiler reaches the library the command gets; what did not change is reused by its key.
+                        try:
+                            fill_session_std(folder, rattle, store, output, options.jobs)
+                        except (Failed, Changed) as error:
+                            say(f"the library did not build with the new compiler: {error}")
+                        if Path(folder, "std").is_dir():
+                            variables_for = {**os.environ, "RATTLE": str(output), "RATTLE_STD": str(Path(folder, "std"))}
+                            subprocess.run(options.command, env=variables_for, check=False)
             write_session_manifest(root, folder, link, given, fit, target, output, target_app, options.run,
-                                   time.monotonic() - start, builds, last)
+                                   time.monotonic() - started, builds, last)
             say(f"compiler: {link}/{output.name}; sources {session_tree_key(rattle, target_app, options.run)}; "
                 f"key {key_of(['quick-session-1', target, session_tree_key(rattle, target_app, options.run), given.file.sha])}")
             say("This is one step from the given compiler: no fixed point, and no proof. Before a release, run rattle/bootstrap.sh.")
@@ -653,21 +718,18 @@ def live_session(root, store, options):
             line = sys.stdin.readline()
             if not line or line.strip() == "q":
                 break
+            if target == "bootstrap":
+                # The generated sources are written again before each build, so an edit to the logic or to the
+                # listings' tables reaches the build below, and the session's key shows it.
+                try:
+                    prepare_live_sources(root, store, given, options.jobs)
+                except (Failed, Changed) as error:
+                    say(f"generated sources could not be refreshed: {error}; the build below uses the ones already written")
             if proc.stdin is not None:
                 proc.stdin.write(b"\n")
                 proc.stdin.flush()
     finally:
-        if proc is not None:
-            try:
-                if proc.stdin is not None:
-                    proc.stdin.close()
-            except OSError:
-                pass
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
+        stop(proc)
     return 1 if failed else 0
 
 
@@ -702,7 +764,11 @@ def main(words):
         say("this needs x86-64 Linux: that is what a finished compiler runs on")
         return 2
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    store = Store(options.store)
+    try:
+        store = Store(options.store)
+    except NotAStore as error:
+        print(error, file=sys.stderr)
+        return 2
     try:
         if options.session:
             return live_session(ROOT, store, options)

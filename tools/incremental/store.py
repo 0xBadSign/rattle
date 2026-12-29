@@ -32,6 +32,15 @@ except ImportError:  # Windows, where only the tests run
 # A result that took this many seconds is removed only when no quicker one is left to remove.
 COSTLY = 60
 
+# The file that says a folder is this tool's store. `shrink` empties tmp/ and removes what no record names, so it only
+# ever runs on a folder that carries this marker: a folder named as the store that has it not, and is not new or empty,
+# is somebody else's (a home folder with its own tmp/, say), and is left alone.
+MARKER = "rattle-incremental-store"
+
+
+class NotAStore(Exception):
+    """The folder named as the store is not this tool's and is not empty, so nothing is made in it and nothing removed."""
+
 
 def sha256_of(path):
     digest = hashlib.sha256()
@@ -83,7 +92,18 @@ class Lock:
 
 class Store:
     def __init__(self, folder):
-        self.folder = Path(folder)
+        self.folder = Path(folder).resolve()
+        marker = self.folder / MARKER
+        if not marker.exists():
+            # Only a new or empty folder becomes a store; any other folder without the marker is left alone, so that
+            # `shrink` cannot empty a tmp/ or remove files that belong to somebody else.
+            if self.folder.exists() and any(self.folder.iterdir()):
+                raise NotAStore(f"{self.folder} is not a store of this tool (it has no {MARKER}) and is not empty, so it is "
+                                "left alone. Name a folder of its own with --store or RATTLE_BUILD_STORE; a store folder "
+                                "of an earlier version of this tool can be removed and is made anew.")
+            self.folder.mkdir(parents=True, exist_ok=True)
+            marker.write_text("The store of tools/incremental: results/, files/, tmp/ and cargo/ live here, and only a\n"
+                              "folder with this marker is ever shrunk. Nothing else belongs in it.\n", encoding="utf-8")
         self.results, self.files, self.tmp = (self.folder / name for name in ("results", "files", "tmp"))
         for path in (self.results, self.files, self.tmp):
             path.mkdir(parents=True, exist_ok=True)
