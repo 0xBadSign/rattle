@@ -254,6 +254,30 @@ reaches the line for 0 instead. Separate synthetic states exercise
 the buffer guard, an early address match and a wrong file descriptor.
 All checks run in the model.
 
+### Inlined byte loads after close
+
+Some optimized file-sum images load the bytes directly after close.
+`Darwin.InlineRead.output_sound` takes a supplied state and
+follows the two-byte reply, EOF, close and two executed byte loads to
+the first write call. The loads must address the start of the buffer
+and the next byte in that order. Each writes the zero-extended byte
+to a register other than XZR. The search checks that the two input
+bytes survive through the second load.
+
+This is a separate path from the X0 handoff in `Darwin.ReadSearch`.
+The caller of `toOutput` must establish the first read request
+separately. For the file sum, `sumRequest` checks that request and
+the line requested at the first write. Its soundness theorem includes
+the modeled two-byte read return. It says nothing about the path to
+the first read, completion of the write, or exit. A missing witness
+within the search bounds rejects the replay.
+
+From `arm64-model`, run the instruction probe with
+
+```sh
+lake env lean --run darwin/probes/inline_read.lean
+```
+
 ## Checking the return from an interrupted write
 
 After the first byte of 510 and LF, let the next write report EINTR.
