@@ -790,6 +790,11 @@ CONTROLS = [
     ("http", "http/src/response.rs",
      "b == b'\\r' || b == b'\\n' || b == 0", "b == b'\\r' || b == 0",
      "responses_carry_the_real_length_and_refuse_split_headers"),
+    # The short way for text with nothing to decode is only for such text.
+    ("http", "http/src/router.rs",
+     "if !s.contains('%') {", "if !s.starts_with('%') {",
+     ("percent_decoding_refuses_broken_escapes", "a_get_route_takes_head_and_advertises_it_once",
+      "a_last_star_segment_takes_the_rest_of_the_path", "routes_match_whole_segments_first_route_wins")),
     ("http", "http/src/router.rs",
      "Segment::Literal(literal) if literal == have => {}",
      "Segment::Literal(literal) if have.starts_with(literal.as_str()) => {}",
