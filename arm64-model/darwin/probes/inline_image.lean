@@ -26,6 +26,14 @@ def main (args : List String) : IO Unit := do
   for w in ([0, 0xff01, 0xffff] : List Word) do
     unless (sumRequest s w).isSome do throw (IO.userError s!"sum request failed for {w}")
 
+  -- The sum crosses both decimal width boundaries. A search with fuel
+  -- equal to the step count cannot inspect the final request yet.
+  for (w,k) in ([(9,2970),(10,3004),(99,3004),(100,3043)] : List (Word × Nat)) do
+    unless (countedRequest s w k).isSome && (countedRequest s w (k-1)).isNone &&
+        (countedRequest s w (k+1)).isNone do
+      throw (IO.userError s!"wrong step count for {w}")
+  IO.println "PASS exact steps to the first write"
+
   -- MOVZ X11, #1 becomes MOVZ X11, #0. The second load now repeats
   -- the first. For ff ff the requested line still says 510.
   let some t := bootSelected (b.set! 54708 0x0b) | throw (IO.userError "control startup failed")
