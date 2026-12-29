@@ -119,6 +119,8 @@ ends in `Proved` at once ([Prove a package](#prove-a-package)). `new PATH --lib`
 are there (it writes `proofs/Lib.antt` only where it also writes the source, and never over a `proofs/` that exists): without `--bin` or `--lib` it goes by `src/` (a lone `lib.rt` or `lib.rs` makes a
 library, a lone `main.*` or neither file a program, both is refused). A package name is lowercase letters, digits, `-` and `_`, starting with a letter (`--name` gives one
 when the folder's name is not). The crate of `my-app` is `my_app`, as in Cargo.
+The compiler reserves `crate`, `extern`, `self`, `super` and `use`. In a folder called
+`use`, for example, run `cargo rattle init --name use-tools`.
 
 **For coding agents.** `new` and `init` also write `AGENTS.md` (what Rattle is, the loop `check`, `prove`, `status`,
 the three mistakes that everybody makes, and the rule not to weaken a contract to get a `Proved`), and `CLAUDE.md`

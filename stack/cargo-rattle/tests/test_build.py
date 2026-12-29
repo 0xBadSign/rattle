@@ -226,6 +226,28 @@ class New(Base):
                 self.assertIn("try `%s`" % hint, err)
             self.assertFalse((self.work / given).exists(), given)
 
+    def test_new_refuses_names_the_compiler_reserves_before_creating_a_folder(self):
+        for name in ("crate", "extern", "self", "super", "use"):
+            code, _, err = self.run_in(self.work, "new", name)
+            self.assertEqual(code, 1, name)
+            self.assertIn("`%s` is reserved by the compiler" % name, err)
+            self.assertIn("--name", err)
+            self.assertFalse((self.work / name).exists())
+        code, _, err = self.run_in(self.work, "new", "Use")
+        self.assertEqual(code, 1)
+        self.assertNotIn("try `use`", err)
+
+    def test_init_in_a_folder_with_a_reserved_name_needs_a_name_of_its_own(self):
+        folder = self.work / "use"
+        folder.mkdir()
+        code, _, err = self.run_in(folder, "init", "--lib")
+        self.assertEqual(code, 1)
+        self.assertIn("--name", err)
+        self.assertEqual(list(folder.iterdir()), [])
+        code, _, err = self.run_in(folder, "init", "--lib", "--name", "use-tools")
+        self.assertEqual(code, 0, err)
+        self.assertTrue((folder / "src/lib.rt").is_file())
+
     def test_a_folder_with_spaces_and_umlauts_needs_a_name_of_its_own(self):
         folder = "my project/gr\u00fc\u00dfe"
         code, _, err = self.run_in(self.work, "new", folder)
