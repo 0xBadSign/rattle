@@ -772,7 +772,7 @@ files:
   - {"path": "rattle/compiler/typeck/src/checker/methods/search.rt", "change": "edited", "why": "Library methods on the shared borrow of a slice come before the unique borrow, and a *mut T finds the methods of *const T, as rustc does; In the dialect, lookup pins no value that dereferences to another"}
   - {"path": "rattle/compiler/typeck/src/checker/methods/pinned.rt", "change": "edited", "why": "A trait's &self method on the pinned pointer comes before as_mut and set, as rustc does"}
   - {"path": "rattle/tests/library/threads/BUILD.bazel", "change": "edited", "why": "The test `names`"}
-  - {"path": "rattle/library/std/src/rt.rt", "change": "edited", "why": "`enter_main` is in `rt/enter.rt`, which has a twin for Windows (#526)"}
+  - {"path": "rattle/library/std/src/rt.rt", "change": "edited", "why": "A panic's own location stays a value, made without a lock or memory"}
   - {"path": "rattle/compiler/typeck/src/checker/closures/entry.rt", "change": "edited", "why": "What `enter_main` is for on Windows (#526)"}
   - {"path": "rattle/compiler/resolve/src/body.rt", "change": "edited", "why": "`main_may_print` holds for every `main` on Windows (#526)"}
   - {"path": "rattle/compiler/resolve/specs/Allows.antt", "change": "edited", "why": "The derived `clone` of the new enum `Convention` (#886)"}
@@ -1524,7 +1524,7 @@ files:
   - {"path": "rattle/library/std/src/fs.rt", "change": "edited", "why": "Names that Rust deprecated or moved and keeps, so older code builds"}
   - {"path": "rattle/library/std/src/lang/rust/thread.rt", "change": "edited", "why": "`Debug` that prints what Rust's does"}
   - {"path": "rattle/library/std/src/lib.rt", "change": "edited", "why": "The module `ascii`, for the deprecated `AsciiExt`; Re-export `r#try!`"}
-  - {"path": "rattle/library/std/src/panic.rt", "change": "edited", "why": "Names that Rust deprecated or moved and keeps, so older code builds"}
+  - {"path": "rattle/library/std/src/panic.rt", "change": "edited", "why": "A panic's own location stays a value, made without a lock or memory"}
   - {"path": "rattle/library/std/src/prelude.rt", "change": "edited", "why": "The preludes of each edition by name, as in Rust"}
   - {"path": "rattle/library/std/src/string.rt", "change": "edited", "why": "Names that Rust deprecated or moved and keeps, so older code builds"}
   - {"path": "rattle/library/std/src/sync.rt", "change": "edited", "why": "Names that Rust deprecated or moved and keeps, so older code builds"}
@@ -1597,7 +1597,7 @@ files:
   - {"path": "rattle/library/third_party/rust/std/src/io/cursor.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/library/third_party/wyhash/core/src/hash/fold.rt", "change": "edited", "why": "More methods are `const`, as in Rust"}
   - {"path": "rattle/logic/semantics/ieee/tests/src/Lib.antt", "change": "edited", "why": "Name the two new test modules, Extra and TestFloat (vectors of Berkeley TestFloat checked against the float model)"}
-  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "Say the resolver keeps a nameserver whose IPv6 address has a zone (#148, #105); a refused `spawn` ends silently, so use a `Builder`; `process::Command` builds a command but can't start one yet (#237); each collection's own `extend` says what it adds (#17)"}
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "What `Location::caller` takes at its first run, and that it is no `const fn`"}
   - {"path": "rattle/library/std/src/string.rt", "change": "edited", "why": "`mod capacity` and `mod lossy` for `try_reserve_exact` and `from_utf8_lossy_owned`; `mod box_str`, `mod byte_order` and `mod views` for collecting `Box<str>`, `from_utf16le`/`be` and their lossy forms, and `AsRef` of a `Drain` (#881); each collection's own `extend` says what it adds (#17)"}
   - {"path": "rattle/library/core/proofs/Sequences.antt", "change": "edited", "why": "A contract for what `extend`, `is_sorted_by`, `next_if_map` and an array iterator's slices give (#17)"}
   - {"path": "rattle/library/core/proofs/Sequences/Array.antt", "change": "edited", "why": "A contract for what `extend`, `is_sorted_by`, `next_if_map` and an array iterator's slices give (#17)"}
@@ -2063,6 +2063,7 @@ files:
   - {"path": "rattle/library/std/src/lang/rust/borrow.rt", "change": "edited", "why": "A `Vec` is borrowed as a slice through its own methods, since `AsSlice` is for any allocator (#786)"}
   - {"path": "rattle/library/std/README.md", "change": "edited", "why": "`dbg!` prints its place now"}
   - {"path": "rattle/docs/THREAT_MODEL.md", "change": "edited", "why": "Explain which guarantees apply to Apple silicon on macOS (#459)"}
+  - {"path": "rattle/library/std/src/panic/location.rt", "change": "edited", "why": "`Location::caller` gives a `&'static Location<'static>`, as Rust's does, so the crate `log` builds"}
   - {"path": "rattle/library/core/proofs/Invariants/TwoWay.antt", "change": "edited", "why": "The search for a text takes 32 positions at a time, not 16, and picks another byte when the needle's ends are the same (#929)"}
   - {"path": "rattle/library/core/proofs/Sequences/TwoWay/Answers.antt", "change": "edited", "why": "The search for a text takes 32 positions at a time, not 16, and picks another byte when the needle's ends are the same (#929)"}
   - {"path": "rattle/library/core/proofs/Sequences/TwoWay/Candidates.antt", "change": "edited", "why": "The search for a text takes 32 positions at a time, not 16, and picks another byte when the needle's ends are the same (#929)"}
