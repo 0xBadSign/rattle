@@ -147,6 +147,12 @@ def captured_macro_argument(text):
     return text.replace("sum + $base", "sum + base")
 
 
+def ungrouped_macro_argument(text):
+    """Expand the tokens of `a + n` in place of one operand: `b * a + n` instead of `b * (a + n)`."""
+    return text.replace("$($term:expr),+", "$($term:ident $op:tt $n:literal),+").replace(
+        "base * $term;", "base * $term $op $n;")
+
+
 PLANTS = {"shift_at_the_width": ("shifts", shift_at_the_width), "cast_that_wraps": ("casts", cast_that_wraps),
           "question_mark_that_does_not_return": ("tryops", question_mark_that_does_not_return),
           "inclusive_range_at_the_top": ("flow", inclusive_range_at_the_top), "exit_code_cut": ("exits", exit_code_cut),
@@ -156,6 +162,7 @@ PLANTS = {"shift_at_the_width": ("shifts", shift_at_the_width), "cast_that_wraps
           "atomic_add_without_the_step": ("threads", atomic_add_without_the_step),
           "lost_outer_tag": ("niches", lost_outer_tag),
           "captured_macro_argument": ("macros", captured_macro_argument),
+          "ungrouped_macro_argument": ("macros", ungrouped_macro_argument),
           "rounded_twice": ("floats", rounded_twice), "late_capture": ("closures", late_capture),
           "missing_drop": ("drop", missing_drop), "swapped_scrutinees": ("patterns", swapped_scrutinees),
           "right_operand_first": ("order", right_operand_first), "slice_at_zero": ("slices", slice_at_zero),

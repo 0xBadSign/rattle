@@ -124,8 +124,9 @@ counts. A failed build, timeout or abnormal termination stops the measurement. T
 faults. It says nothing about how many faults a Rattle release has.
 
 - `plant.py` covers shifts, casts, `?`, ranges, exit codes, panic messages, recursion, generics, returned closures, struct updates,
-  threads, the outer tag of a nested `Option` and a macro that captures its caller's name. The other nine faults
-  narrow an `f64` initializer, capture a value late, omit a destructor, swap the operands of
+  threads and the outer tag of a nested `Option`. Two macro faults capture the caller's name or turn
+  `b * (a + n)` into `b * a + n`. The other nine faults narrow an `f64` initializer, capture a value late,
+  omit a destructor, swap the operands of
   a tuple match, reverse evaluation order, ignore a slice offset, cut a string at a zero byte, truncate a constant and lose a
   store through a reborrow. `test_fuzz.py` also runs each fault with only its group enabled and checks the base and every
   other group separately for accidental matches.
