@@ -668,6 +668,7 @@ and `b`" may return 4294967295).
 ```sh
 cargo rattle strength                          # all your crates
 cargo rattle strength --function max --each    # one function, with its time
+cargo rattle strength --function max --examples
 ```
 
 | Verdict | Means |
@@ -687,6 +688,18 @@ never `loose`. Every run also plants a function with a lax contract, and if that
 A `fixed` or a `loose` counts only once a trial proof of just its helpers succeeds, and once the same helpers with
 `False` to prove are refused. The compiler prints only the first 100 errors; when it leaves some out, the command asks
 again in smaller portions.
+
+**Examples.** For an integer result, `--examples` looks for up to three allowed answers and one that the
+contract rules out, all on the same input. For example, `x ≤ result` and `result ≤ 7` allow 5, 6 and 7 at
+`x = 5`. To rule out 0, a caller has to **prove** that the result cannot be 0. Failing to prove that 0 is
+allowed wouldn't show that.
+The postconditions might even be impossible on this particular input. The command only shows a
+ruled-out answer alongside an allowed one.
+
+This search needs extra proof runs. It tries a few numbers, not the whole type. It handles integer and
+boolean arguments by value or shared reference, without `spec` or `always` clauses. It doesn't run the function.
+With `--message-format json`, `examples` gives `inputs`, `allowed` and `excluded` (`null` if none was
+proved excluded). `examples` itself is `null` for an open verdict or an unsupported signature.
 
 **Loose on purpose.** Say so above the function, with a reason that the output shows:
 
