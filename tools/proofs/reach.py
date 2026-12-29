@@ -149,16 +149,26 @@ def without_left_out(query, left_out):
     return "%s except set(%s)" % (query, " ".join(left_out)) if left_out else query
 
 
-# Building what depends on an unproved crate proves nothing below it, so such a test does not count.
+# A test proves a crate only if building it needs that crate's theorem. Some rules read an interface or an object and no more
+# (errors_test, imports_test, ...), so the kinds that build the proof are listed: a new kind counts as proving nothing until
+# it is added here. It was compared with Bazel's action graph on the tree of 29 Dec 2026: no crate counted as proved that is not.
+_PROVING_RULES = "^(_theorem_test|_verdict_test|_run_test|_crate_test|sh_test) rule$"
+# A test counts for nothing if something below it is unproved, if a rule in between reads only a part of a crate, or if a
+# `select` chooses there: a query follows every branch, and a build only one.
+_NOT_THE_WHOLE_PROOF = ('attr("proved", "0", kind(rule, //...))'
+                        ' union kind("^(_hosted_binary|_imports|_shims|_dev) rule$", //...)'
+                        ' union kind("^_(library|binary) rule$", rdeps(//..., kind("^config_setting rule$", //...), 1))')
+_PROVING = '(kind("%s", %s) except rdeps(//..., %s))' % (_PROVING_RULES, _TESTS, _NOT_THE_WHOLE_PROOF)
 UNTESTED_CRATES = without_left_out(('let built = attr("proves_on_build", "1", attr("proved", "1", kind("^_(library|binary) rule$", //...))) in '
-                   '$built except %s except deps((%s) except rdeps(//..., attr("proved", "0", kind(rule, //...))))'
-                                    % (_MANUAL, _TESTS)), LEFT_OUT)
+                                    '$built except %s except deps(%s)' % (_MANUAL, _PROVING)), LEFT_OUT)
 
 
 # Everything a workspace can prove. rattle/: the tests above and every crate that none of them proves. A stack workspace: every rule;
 # the proofs run when a rattle_library is built.
 ALL_RATTLE = '%s union (%s)' % (_TESTS, UNTESTED_CRATES)
 ALL_STACK = "kind('rule', //...)"
+# What a whole run of rattle/ proves: everything that it builds, without what hangs only from a test that proves nothing.
+PROVEN_BY_A_WHOLE_RUN = 'deps((%s) except ((%s) except %s))' % (ALL_RATTLE, _TESTS, _PROVING)
 
 
 def affected_rules(plan, ws):
@@ -183,6 +193,11 @@ def selection_queries(plan, ws):
         return everything, everything
     # rattle/: the tests (of a suite too) and whatever else is reached, of which `everything` keeps the untested crates
     return (f"tests({reach}) union ({reach})" if ws == RATTLE else f"kind('rule', {reach})"), everything
+
+
+def crates_query(ws):
+    """The query for the crates of a workspace that are built, not tested: what `everything` names beside the tests."""
+    return UNTESTED_CRATES if ws == RATTLE else None
 
 
 def built_not_tested(plan, ws):

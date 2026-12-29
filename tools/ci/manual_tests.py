@@ -31,7 +31,10 @@ QUERY = ('attr(tags, "\\bmanual\\b", tests(//...)) except tests(%s) except kind(
 # to leave this empty; manual crates are left out on purpose.
 UNPROVED = ('let built = attr("proves_on_build", "1", attr("proved", "1", kind("^_(library|binary) rule$", //...))) in '
             '$built except attr("tags", "\\bmanual\\b", $built) '
-            'except deps((%s) except rdeps(//..., attr("proved", "0", kind(rule, //...))))' % reach.ALL_RATTLE)
+            'except %s' % reach.PROVEN_BY_A_WHOLE_RUN)
+# Proved crates that only an errors_test names, which reads their interfaces alone. Such a test must not count, so the whole
+# run has to build each of these itself.
+READ_IN_PART = ("//tests/language/rival_impls/callable:callable",)
 
 
 def bazel_query(expr, cwd, bazel="bazel"):
@@ -68,6 +71,9 @@ def check(root, query=bazel_query, bazel="bazel"):
                         "tools/proofs/reach.py")
     for label in sorted(set(reach.LEFT_OUT) - unproved):
         problems.append(f"LEFT_OUT in tools/proofs/reach.py names {label}, which is not a crate that the whole run misses: take it out")
+    for label in sorted(set(READ_IN_PART) - query(reach.UNTESTED_CRATES, root, bazel)):
+        problems.append(f"{label} counts as proved by a test, but the one that named it was an errors_test, which proves nothing: "
+                        "see _PROVING_RULES in tools/proofs/reach.py, or take the line out of READ_IN_PART if a test proves it now")
     if not found:
         problems.append("bazel named no manual test at all: the query is broken, not the tree")
     for label in sorted(found - set(rows)):

@@ -24,8 +24,9 @@ def tree(text):
 LEFT_OUT = {"//tests/c:too_large": "why"}
 
 
-def answers(*labels, unproved=(), left_out=tuple(LEFT_OUT)):
-    return lambda expr, cwd, bazel="bazel": {*unproved, *left_out} if expr == M.UNPROVED else set(labels)
+def answers(*labels, unproved=(), left_out=tuple(LEFT_OUT), built=M.READ_IN_PART):
+    said = {M.UNPROVED: {*unproved, *left_out}, M.reach.UNTESTED_CRATES: set(built)}
+    return lambda expr, cwd, bazel="bazel": said.get(expr, set(labels))
 
 
 class ManualTests(unittest.TestCase):
@@ -48,6 +49,11 @@ class ManualTests(unittest.TestCase):
         self.assertEqual(len(got), 1)
         self.assertIn("//tests/c:too_large", got[0])
         self.assertIn("take it out", got[0])
+
+    def test_a_crate_that_only_an_errors_test_names_and_is_not_built_itself_is_named(self):
+        got = M.check(tree(LISTED), answers("//tests/a:one_test", "//tests/b:two_test", built=[]))
+        self.assertEqual(len(got), len(M.READ_IN_PART))
+        self.assertIn(M.READ_IN_PART[0], got[0])
 
     def test_a_new_manual_test_with_no_line_is_named(self):
         got = M.check(tree(LISTED), answers("//tests/a:one_test", "//tests/b:two_test", "//tests/c:new_test"))
