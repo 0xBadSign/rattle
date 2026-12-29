@@ -73,18 +73,18 @@ class MacTests(unittest.TestCase):
         for mac, windows in ((True, False), (False, True), (False, False)):
             with self.subTest(mac=mac, windows=windows), mock.patch.multiple(m, IS_MAC=mac, IS_WINDOWS=windows):
                 linux = not mac and not windows
-                self.assertIn("run `cargo rattle prove`;" if linux else "run `cargo rattle prove`, on Linux only;", m._plain_dialect_note())
-                self.assertIn("`cargo rattle prove` asks" if linux else "`cargo rattle prove`, on Linux only, asks", m.exit_hint(-8))
+                self.assertIn("run `cargo rattle prove`;" if linux else "run `cargo rattle prove`, not on this system yet;", m._plain_dialect_note())
+                self.assertIn("`cargo rattle prove` asks" if linux else "`cargo rattle prove`, not on this system yet, asks", m.exit_hint(-8))
                 says = "a new package builds, runs and is proved." if linux else "a new package builds and runs."
                 self.assertTrue(m._doctor_text(left_out).endswith(says), m._doctor_text(left_out))
         self.assertEqual(m.PLAIN_DIALECT_NOTE, m._plain_dialect_note())
-        self.assertIn("and on Linux proves it.", " ".join(run_cargo_rattle("doctor", "--help")[1].split()))
+        self.assertIn("and proves it where `prove` runs.", " ".join(run_cargo_rattle("doctor", "--help")[1].split()))
 
     def test_test_in_a_package_says_where_prove_runs(self):
         """A Mac has an answer of its own here, so this is for Windows."""
         with tempfile.TemporaryDirectory() as folder, _cwd(Path(folder)):
             Path("Rattle.json").write_text("{}")
-            for windows, says in ((True, "`cargo rattle prove`, on Linux only, proves them"), (False, "`cargo rattle prove` proves them")):
+            for windows, says in ((True, "`cargo rattle prove`, not on this system yet, proves them"), (False, "`cargo rattle prove` proves them")):
                 with self.subTest(windows=windows), mock.patch.multiple(m, IS_MAC=False, IS_WINDOWS=windows):
                     code, _, err = run_cargo_rattle("test")
                     self.assertEqual(code, 1)
