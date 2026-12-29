@@ -30,6 +30,7 @@ import Darwin.PositiveWrites
 import Darwin.ThroughMain
 import Darwin.Selected
 import Darwin.Commands
+import Darwin.TinyReturn
 import Darwin.FixtureImports
 import Darwin.FixtureCalls
 import Darwin.WriteCost
