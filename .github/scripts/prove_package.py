@@ -2,7 +2,7 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 """Does `cargo-rattle prove` work from the published Linux package, on a machine that has no checkout? Used by
-.github/workflows/prove-package.yml.
+.github/workflows/prove-package.yml, and by nightly.yml for the package that the night makes of main.
 
   prove_package.py fetch DEST [--repo OWNER/NAME] [--tag TAG]
       Downloads the newest published Rattle package for Linux (the newest release that is not a draft and has one),
