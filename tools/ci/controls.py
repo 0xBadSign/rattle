@@ -243,6 +243,36 @@ CONTROLS = [
     # The night runs the controls of a list of crates, not of every crate.
     (".github/workflows/nightly.yml", '        run: python3 -B stack/controls.py --shard "$PART/$PARTS"\n', '        run: python3 -B stack/controls.py --shard "$PART/$PARTS" log\n',
      "test_stack_scope", "test_the_night_runs_every_planted_bug_of_stack"),
+    # The night leaves out one part of AnTT's long tests.
+    (".github/workflows/nightly.yml", "          - part: names-2\n            limit: 80\n", "",
+     "test_antt_long", "test_the_night_runs_every_part"),
+    # A red part of AnTT's long tests leaves the night green.
+    (".github/workflows/nightly.yml", "select, tests, antt-long, proofs,", "select, tests, proofs,",
+     "test_antt_long", "test_a_red_part_makes_the_night_red"),
+    # The long tests start beside the proofs, and the night takes more jobs than its plan.
+    (".github/workflows/nightly.yml", "    needs: [changed, proofs]\n", "    needs: changed\n",
+     "test_antt_long", "test_it_starts_after_the_proofs_also_when_they_failed"),
+    # A test name that matches nothing counts as passed: the harness says "ok. 0 passed".
+    (CI + "antt_long.py", "    if ran == 0 or name and ran != 1:\n", "    if name and ran > 1:\n",
+     "test_antt_long", ("test_a_name_that_ran_nothing_is_a_failure", "test_one_failure_fails_the_part_and_the_rest_still_runs")),
+    # The last name of the list is in no part.
+    (CI + "antt_long.py", 'PARTS.index("names-1")::2]', 'PARTS.index("names-1"):-1:2]',
+     "test_antt_long", "test_the_parts_together_run_each_test_of_the_real_lists_once"),
+    # A word of LANDING_SKIP that is not package:target is passed over.
+    (CI + "antt_long.py", "    if odd or len(set(words)) != len(words):\n", "    if False:\n",
+     "test_antt_long", "test_no_word_of_the_programs_is_dropped_unseen"),
+    # The variables of the build differ from those of cache.yml, so the cache of main is never read.
+    (".github/workflows/nightly.yml", "      CARGO_TERM_COLOR: always\n", "",
+     "test_antt_long", "test_it_reads_the_build_cache_that_main_writes"),
+    # A list that was not found counts as an empty one.
+    (CI + "antt_long.py", "    if ALONE not in programs or len(programs) < 2 or len(names) < 2:\n", "    if False:\n",
+     "test_antt_long", "test_a_list_that_cannot_be_read_stops_the_run"),
+    # The exit status of a program without the test harness is not looked at.
+    (CI + "antt_long.py", "    if status != 0:\n        return f\"ended", "    if status != 0 and harness:\n        return f\"ended",
+     "test_antt_long", "test_a_program_without_the_harness_goes_by_its_status"),
+    # A failed test is told, and the part ends green.
+    (CI + "antt_long.py", "            bad += 1\n", "",
+     "test_antt_long", "test_one_failure_fails_the_part_and_the_rest_still_runs"),
     # The report of the night does not wait for the planted bugs.
     (".github/workflows/nightly.yml", "proofs, stack-plan, stack-controls, lean]", "proofs, lean]",
      "test_stack_scope", "test_a_red_part_makes_the_night_red"),
@@ -2307,7 +2337,7 @@ CONTROLS = [
      "test_step_memory.Running", "test_a_step_above_its_figure_makes_the_run_fail"),
 ]
 
-COPY = [CI.rstrip("/"), "rattle/reference/stage0/stage0.sh", "rattle/reference/antt-project.json", "rattle/reference/stage0/antt-project.json", "tools/fuzz", "tools/cache.py", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "rattle/bootstrap/for-musl.sh", "rattle/bootstrap/release.sh", "rattle/bootstrap/image/Cargo.toml", "rattle/bootstrap/image/main.rs", "rattle/bazel/rust.bzl", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", ".github/rulesets", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/bazel/step_cache.sh", "rattle/bazel/step_cache_test.sh", "rattle/bazel/test_step_cache.py", "rattle/tests/windows/build", "rattle/compiler/syntax/tests/roundtrip/BUILD.bazel",
+COPY = [CI.rstrip("/"), "rattle/reference/stage0/stage0.sh", "rattle/reference/antt-project.json", "rattle/reference/stage0/antt-project.json", "tools/fuzz", "tools/cache.py", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "rattle/bootstrap/for-musl.sh", "rattle/bootstrap/release.sh", "rattle/bootstrap/image/Cargo.toml", "rattle/bootstrap/image/main.rs", "rattle/bazel/rust.bzl", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "antt/tools/par-tests", "stack/cargo-rattle", "tools/packages", ".github/rulesets", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/bazel/step_cache.sh", "rattle/bazel/step_cache_test.sh", "rattle/bazel/test_step_cache.py", "rattle/tests/windows/build", "rattle/compiler/syntax/tests/roundtrip/BUILD.bazel",
         "rattle/compiler/backend/abi/tables/listings/BUILD.bazel", "rattle/compiler/cli/source-hash/BUILD.bazel", "stack/deploy/live", "tools/release", "tools/partners", "tools/contracts", "tools/sync", "tools/hooks", "docs/templates"] + ["rattle/library/%s/BUILD.bazel" % crate for crate in ("core", "os", "access", "global", "alloc", "heap", "std")]
 
 
