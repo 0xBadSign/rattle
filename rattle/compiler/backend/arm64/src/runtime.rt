@@ -3907,6 +3907,30 @@ fn emit_load_c_in(b: &mut CodeBuf, loc: CInLoc, dst: u32) {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn incoming_frame_header_addition_does_not_wrap() {
+    for short in [false, true] {
+        let mut expected = CodeBuf::new();
+        expected.short_branches = short;
+        expected.jump_item(rt_key(RT_OVERFLOW));
+        for off in [u64::MAX, u64::MAX - 15, MAX_FRAME - 16] {
+            let mut b = CodeBuf::new();
+            b.short_branches = short;
+            emit_load_c_in(&mut b, CInLoc::Stack { off, size: 8 }, X10);
+            assert_eq!(b.words, expected.words);
+            assert_eq!(b.fixups.len(), 1);
+            assert_eq!(b.fixups[0].target.kind, KIND_RUNTIME);
+            assert_eq!(b.fixups[0].target.id, RT_OVERFLOW);
+        }
+        let mut valid = CodeBuf::new();
+        valid.short_branches = short;
+        emit_load_c_in(&mut valid, CInLoc::Stack { off: 8, size: 8 }, X10);
+        assert_eq!(valid.words.len(), 1);
+        assert_eq!(valid.words[0], ldr_uoff(Width::B64, X10, FP, 3));
+    }
+}
+
 fn emit_entry_arg_val(b: &mut CodeBuf, act: EntryParamAction, dst: u32) {
     match act {
         EntryParamAction::Zero { .. } => {
