@@ -14,6 +14,7 @@ never counted as proved.
 Run: python3 -m unittest discover -s tests -p test_strength.py -v
 """
 
+import itertools
 import json
 import os
 import shutil
@@ -133,6 +134,20 @@ class Values(unittest.TestCase):
         self.assertEqual(self.types.values("bool"), [False, True])
         with self.assertRaises(cargo_rattle._StNoValues):
             self.types.values("f64")
+
+    def test_bounded_search_matches_the_ranked_product(self):
+        for lengths in ((), (2, 0), (1,), (2, 1, 4, 3, 1), (3, 2, 3, 3, 3), (7, 1, 2)):
+            domains = [range(n) for n in lengths]
+            ranked = sorted(itertools.product(*(d[:6] for d in domains)),
+                            key=lambda t: (max(t, default=0), sum(t), t))
+            for limit in (0, 1, 12, 60, 200):
+                with self.subTest(lengths=lengths, limit=limit):
+                    self.assertEqual(self.types.product(domains, limit), ranked[:limit])
+
+    def test_each_argument_can_supply_the_only_nonzero_value(self):
+        domains = [range(6)] * 32
+        choices = self.types.product(domains, most=33)
+        self.assertEqual(choices, [(0,) * 32] + [(0,) * i + (1,) + (0,) * (31 - i) for i in reversed(range(32))])
 
     def test_code_and_facts(self):
         types = self.types
@@ -542,6 +557,43 @@ pub fn array(items: &mut [u8; 2])
             self.assertEqual(run.returncode, 0, run.stderr)
             many = [e for e in map(json.loads, run.stdout.splitlines()) if e["function"].startswith("many_")]
             self.assertEqual([e["verdict"] for e in many], ["loose"] * 130)
+
+    def test_reachable_first_and_seventh_arguments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp)
+            (package / "src").mkdir()
+            shutil.copyfile(CASES / "Rattle.json", package / "Rattle.json")
+            shutil.copytree(CASES / "proofs", package / "proofs")
+            (package / "src/lib.rt").write_text("""#![targets("x86_64-linux")]
+
+#[total]
+pub fn first(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8) -> u8
+    requires { a ≡ 1 }
+    requires { b ≤ 7 }
+    ensures { result ≡ a }
+{ a }
+
+#[total]
+pub fn seventh(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8) -> u8
+    requires { g ≡ 1 }
+    ensures { result ≤ g }
+{ g }
+
+#[total]
+pub fn impossible(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8) -> u8
+    requires { g ≡ 1 }
+    requires { g ≡ 0 }
+    ensures { result ≡ g }
+{ g }
+""", encoding="utf-8", newline="\n")
+            run = subprocess.run([sys.executable, str(TOOL), "strength", "--message-format", "json",
+                                  "--compiler", real_compiler()], cwd=package, capture_output=True, text=True,
+                                 encoding="utf-8", timeout=1800)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            found = {e["function"]: e for e in map(json.loads, run.stdout.splitlines())}
+            self.assertEqual({f: e["verdict"] for f, e in found.items()},
+                             {"first": "fixed", "seventh": "loose", "impossible": "open"})
+            self.assertIsNone(found["impossible"]["witness"])
 
     def test_ten_lax_and_ten_fixed_contracts(self):
         with tempfile.TemporaryDirectory() as tmp:

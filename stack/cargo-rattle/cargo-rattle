@@ -16360,13 +16360,37 @@ class _StTypes:
 
     @staticmethod
     def product(lists, most=12):
-        """Tuples from the lists, those with the earliest values first."""
-        if not lists:
-            return [()]
-        import itertools
-        indices = itertools.product(*[range(min(len(x), 6)) for x in lists[:6]], *[range(1)] * len(lists[6:]))
-        best = sorted(itertools.islice(indices, 5000), key=lambda t: (max(t), sum(t), t))[:most]
-        return [tuple(x[i] for x, i in zip(lists, t)) for t in best]
+        """The first `most` combinations by largest index, then sum of indices, then indices."""
+        import heapq
+        if any(not domain for domain in lists):
+            return []
+        # Rank the product itself, not a prefix in which whole arguments never vary.
+        # `last` points into the varying axes, at the rightmost nonzero index (-1 for all zero).
+        axes = [i for i, domain in enumerate(lists) if len(domain) > 1]
+        pending = [(0, 0, (0,) * len(lists), -1)]
+        out = []
+        while pending and len(out) < most:
+            peak, total, indices, last = heapq.heappop(pending)
+            out.append(tuple(domain[i] for domain, i in zip(lists, indices)))
+            if len(out) == most:
+                break
+            # Each tuple has just one predecessor: a final 1 starts at the far right
+            # and moves left over zeros; a larger final index grows in place.
+            if last + 1 < len(axes):
+                i = axes[-1]
+                added = indices[:i] + (1,) + indices[i + 1:]
+                heapq.heappush(pending, (max(peak, 1), total + 1, added, len(axes) - 1))
+            if last >= 0:
+                i = axes[last]
+                value = indices[i] + 1
+                if value < min(len(lists[i]), 6):
+                    raised = indices[:i] + (value,) + indices[i + 1:]
+                    heapq.heappush(pending, (max(peak, value), total + 1, raised, last))
+                if last and indices[i] == 1 and not indices[axes[last - 1]]:
+                    j = axes[last - 1]
+                    moved = indices[:j] + (1,) + indices[j + 1:i] + (0,) + indices[i + 1:]
+                    heapq.heappush(pending, (peak, total, moved, last - 1))
+        return out
 
     def code(self, kind, value):
         """Rattle code that gives the value."""
