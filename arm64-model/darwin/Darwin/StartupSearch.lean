@@ -56,28 +56,31 @@ theorem drive_sound (fuel : Nat) (es : List Event) (s t : State)
     obtain ⟨_,lt,path,_,good⟩ := seek_sound (fun t => accepts t e) fuel s u first
     exact .next lt path good (ih _ rest)
 
+/-- The search inspects the starting state. Reaching the first missing word
+    after k instructions takes exactly k+1 units of search fuel. -/
+theorem seek_exact {ok : State → Bool} {s t : State} {k : Nat}
+    (path : run k s = some t) (missing : t.code t.pc.toNat = none) (hit : ok t = true) :
+    ∀ m, seekBoundary ok m s = if k < m then some t else none := by
+  induction k generalizing s with
+  | zero =>
+    simp [run] at path
+    subst s
+    intro m
+    cases m <;> simp [seekBoundary,missing,hit]
+  | succ k ih =>
+    rw [run] at path
+    obtain ⟨u,st,tail⟩ := Option.bind_eq_some_iff.mp path
+    have present : (s.code s.pc.toNat).isNone = false := by
+      cases h : s.code s.pc.toNat with
+      | none => simp [step,h] at st
+      | some _ => rfl
+    intro m
+    cases m <;> simp [seekBoundary,present,st,ih tail]
+
 theorem seek_complete {ok : State → Bool} {s t : State} {k n : Nat}
     (lt : k < n) (steps : run k s = some t) (missing : t.code t.pc.toNat = none)
     (good : ok t = true) : seekBoundary ok n s = some t := by
-  induction k generalizing s n with
-  | zero =>
-    simp [run] at steps
-    subst s
-    cases n with
-    | zero => omega
-    | succ n => simp [seekBoundary,missing,good]
-  | succ k ih =>
-    cases n with
-    | zero => omega
-    | succ n =>
-      rw [run] at steps
-      obtain ⟨a,st,rest⟩ := Option.bind_eq_some_iff.mp steps
-      have hit : (s.code s.pc.toNat).isNone = false := by
-        cases h : s.code s.pc.toNat with
-        | none => simp [step,h] at st
-        | some w => rfl
-      rw [seekBoundary,hit]
-      simpa [st] using ih (n := n) (by omega) rest
+  rw [seek_exact steps missing good,if_pos lt]
 
 theorem drive_complete {fuel : Nat} {es : List Event} {s t : State}
     (p : Path fuel es s t) : driveUntil fuel es s = some t := by
