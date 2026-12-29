@@ -117,29 +117,31 @@ def compile_graph(
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
         mir_futures: dict[str, concurrent.futures.Future] = {}
 
+        def compile_step(c: str, step: str, outputs: list[Path], options: list[str]) -> str:
+            # A directory may contain a partial build, or crates from several check-crate runs.
+            # Remember the target separately for each step and bind it to all of that step's outputs.
+            stamp = outputs[0].with_name(outputs[0].name + ".target")
+
+            def signature() -> bytes:
+                hashes = [sha256_file(p) for p in outputs]
+                return " ".join([*flags, *hashes]).encode()
+
+            if skip_existing and stamp.is_file() and all(p.is_file() for p in outputs):
+                if stamp.read_bytes() == signature():
+                    return c
+            stamp.unlink(missing_ok=True)
+            run_step(compiler, out_dir, c, step, [*flags, *options, root_map[c]], dep_map[c])
+            stamp.write_bytes(signature())
+            return c
+
         def do_iface(c: str) -> str:
             cname = crate_name(c)
             iface = out_dir / f"{cname}.interface"
             ciface = out_dir / f"{cname}.rtc"
-            if skip_existing and iface.exists() and ciface.exists():
-                return c
-            run_step(
-                compiler,
-                out_dir,
-                c,
-                "interface",
-                [*flags, "--codegen-output", str(ciface), root_map[c]],
-                dep_map[c],
-            )
-            return c
+            return compile_step(c, "interface", [iface, ciface], ["--codegen-output", str(ciface)])
 
         def do_mir(c: str) -> str:
-            cname = crate_name(c)
-            mir_file = out_dir / f"{cname}.mir"
-            if skip_existing and mir_file.exists():
-                return c
-            run_step(compiler, out_dir, c, "mir", [*flags, root_map[c]], dep_map[c])
-            return c
+            return compile_step(c, "mir", [out_dir / f"{crate_name(c)}.mir"], [])
 
         wave = 0
         while remaining:

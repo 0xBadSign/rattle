@@ -82,6 +82,50 @@ class Facade(unittest.TestCase):
             self.assertTrue(made[0] == made[1], "two folders gave two libraries: compare `otool -l` and `strings -a` of them")
 
 
+class Reuse(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.out = Path(temp.name)
+
+    def compile(self, target, *, skip=True, fail=False):
+        calls = []
+
+        def step(compiler, folder, crate, kind, args, deps):
+            calls.append(kind)
+            data = args[1] if args[0] == "--target" else "legacy"
+            (folder / f"core.{kind}").write_bytes(data.encode())
+            if kind == "interface":
+                (folder / "core.rtc").write_bytes(data.encode())
+            elif fail:
+                raise RuntimeError("interrupted")
+
+        with mock.patch.object(build, "run_step", step):
+            build.compile_graph(Path("compiler"), "library/core", self.out, jobs=1, skip_existing=skip, target=target)
+        return calls
+
+    def test_switch_in_both_directions_and_resume(self):
+        self.compile(None, skip=False)
+        for target in (build.TARGET, None):
+            self.assertEqual(self.compile(target), ["interface", "mir"])
+            self.assertEqual(self.compile(target), [])
+
+    def test_unmarked_and_replaced_files(self):
+        for suffix in ("interface", "rtc", "mir"):
+            (self.out / f"core.{suffix}").write_bytes(b"legacy")
+        self.assertEqual(self.compile(build.TARGET), ["interface", "mir"])
+        (self.out / "core.rtc").write_bytes(b"legacy")
+        self.assertEqual(self.compile(build.TARGET), ["interface"])
+        (self.out / "core.mir").write_bytes(b"legacy")
+        self.assertEqual(self.compile(build.TARGET), ["mir"])
+
+    def test_interrupted_rebuild_cannot_leave_an_old_stamp(self):
+        self.compile(None)
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            self.compile(None, skip=False, fail=True)
+        self.assertEqual(self.compile(None), ["mir"])
+
+
 class OlderCompiler(unittest.TestCase):
     @unittest.skipIf(sys.platform == "win32", "the compiler is a shell script")
     def test_a_compiler_that_takes_no_target_is_named_with_the_flag_that_helps(self):
