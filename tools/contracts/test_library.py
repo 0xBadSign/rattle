@@ -192,6 +192,48 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.lacks["core::macros::numbers!::<$T>::least"], [])
         self.assertEqual(self.lacks["core::macros::numbers!::$name"], ["result"])
 
+    def test_methods_of_a_supertrait_in_a_private_module(self):
+        source = """
+mod hidden {
+    pub trait Base { fn tag() -> usize; }
+    pub trait Other { fn missing() -> usize; }
+}
+use hidden::Base;
+pub trait Visible: Base {}
+"""
+        with tempfile.TemporaryDirectory() as root:
+            make(root, {"core/src/lib.rt": source})
+            rows = library.survey(root)
+            self.assertEqual(library.silent_lines(rows), ["core::hidden::Base::tag: result"])
+            self.assertEqual(len(library.compare(rows, [])[0]), 1)
+
+    def test_types_reached_through_a_signature(self):
+        source = """
+mod inner {
+    pub struct Ticket;
+    impl Ticket { pub fn id(&self) -> u8 { 8 } }
+}
+"""
+        for signature, visible in [
+            ("pub fn take(t: inner::Ticket) {}", True),
+            ("pub fn take(t: inner::Ticket, n: u8) -> u8 { n }", True),
+            ("pub struct S { #[doc = \"the ticket\"] pub t: inner::Ticket }", True),
+            ("pub struct S(pub (inner::Ticket, u8));", True),
+            ("pub struct S(pub (crate::inner::Ticket, u8));", True),
+            ("pub struct S<F> where F: Fn(u8) { pub t: inner::Ticket, f: F }", True),
+            ("pub enum E { A, B { t: inner::Ticket } }", True),
+            ("pub enum E { A, B(inner::Ticket) }", True),
+            ("pub struct S { t: &inner::Ticket }", False),
+            ("pub struct S(pub(crate) inner::Ticket);", False),
+            ("pub struct S { pub(in crate) t: inner::Ticket }", False),
+            ("pub struct S(inner::Ticket);", False),
+            ("use inner::Ticket; pub fn take(Ticket: u8) {}", False),
+        ]:
+            with self.subTest(signature=signature), tempfile.TemporaryDirectory() as root:
+                make(root, {"core/src/lib.rt": source + signature})
+                silent = library.silent_lines(library.survey(root))
+                self.assertEqual("core::inner::Ticket::id: result" in silent, visible)
+
     def test_an_impl_is_silent_where_it_leaves_a_ghost_member_empty(self):
         silent = [path for path in self.lacks if " as " in path]
         self.assertEqual(silent, ["alloc::<Boxes as Iterator>::next", "core::iter::<Silent<T> as Iterator>::next"])
@@ -218,6 +260,13 @@ impl Read for Specified {
             rows = library.survey(root)
             self.assertEqual(library.silent_lines(rows), ["core::<Missing as Read>::get: result"])
             self.assertEqual(len(library.compare(rows, [])[0]), 1)
+
+    def test_a_default_with_one_real_factor_is_not_empty(self):
+        def empty(body):
+            return library.is_vacuous([word for word, _ in library.rt_tokens(body)])
+
+        self.assertTrue(empty("λ _. (⊤ × Unit {l})"))
+        self.assertFalse(empty("λ x. (Unit {l} × P x {l})"))
 
     def test_only_the_empty_part_of_a_nested_product_is_ignored(self):
         source = ITER.replace("next_gives self.old result self.new",
