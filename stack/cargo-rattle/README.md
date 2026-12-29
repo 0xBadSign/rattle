@@ -331,7 +331,8 @@ On a Mac the compiler needs a whole program. `check` builds the selected program
 For libraries that none of those programs use, including a package with only libraries, it builds a
 temporary program with an empty `main` and removes it after the check. It never runs that program.
 Use `check --lib` for the libraries alone or `check --bin NAME` for one program and its dependencies.
-The Mac compiler still cannot build a library on its own or prove the result.
+The Mac compiler still cannot build a library on its own or prove the result. In a package that has programs
+too, `build` makes the programs and checks the libraries that none of them use.
 
 When the code checks, it also shows the warnings of `rattle lint` for the crates of the package and of each
 package that it takes from a folder of yours: an unused variable, import, `mut`, item or result
