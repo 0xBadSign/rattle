@@ -82,6 +82,8 @@ impl CanonTypes {
         id
     }
 
+    /// The id of a type, after those of its parts. Types nest as deep as a program writes them, so what is left
+    /// to do is kept on the heap, the next one last.
     #[partial]
     fn from_concrete(
         &mut self,
@@ -89,46 +91,57 @@ impl CanonTypes {
         c: Concrete,
         memo: &mut HashMap<Concrete, u32>,
     ) -> u32 {
-        if let Some(&id) = memo.get(&c) {
-            return id;
+        let mut pending = Vec::new();
+        pending.push(c);
+        while let Some(&top) = pending.last() {
+            if memo.contains_key(&top) {
+                let _ = pending.pop();
+                continue;
+            }
+            let view = types.view(top);
+            let mut parts = Vec::new();
+            match view {
+                View::Array(elem, _) => parts.push(elem),
+                View::Simd(lane, _) => parts.push(lane),
+                View::MaybeUninit(inner) => parts.push(inner),
+                View::Instance(_) | View::Witness(_) => parts = types.arguments_of(top),
+                _ => {}
+            }
+            let mut arg_ids = Vec::with_capacity(parts.len());
+            for part in &parts {
+                if let Some(&id) = memo.get(part) {
+                    arg_ids.push(id);
+                }
+            }
+            if arg_ids.len() < parts.len() {
+                // The first part is on top, so ids are given in the order of the parts.
+                let mut i = parts.len();
+                while i > 0 {
+                    i = i.wrapping_sub(1);
+                    if let Some(&part) = parts.get(i) {
+                        pending.push(part);
+                    }
+                }
+                continue;
+            }
+            let first = arg_ids.first().copied().unwrap_or(0);
+            let node = match view {
+                View::Scalar(ty) => CanonNode::Scalar(ty),
+                View::Const(n) => CanonNode::Const(n),
+                View::Array(_, len) => CanonNode::Array(first, len),
+                View::Simd(_, count) => CanonNode::Simd(first, count),
+                View::MaybeUninit(_) => CanonNode::MaybeUninit(first),
+                View::Instance(item_id) => CanonNode::Instance(item_id, arg_ids),
+                View::Witness(item_id) => CanonNode::Witness(item_id, arg_ids),
+            };
+            let id = self.intern(node);
+            memo.insert(top, id);
+            let _ = pending.pop();
         }
-        let node = match types.view(c) {
-            View::Scalar(ty) => CanonNode::Scalar(ty),
-            View::Const(n) => CanonNode::Const(n),
-            View::Array(elem, len) => {
-                let eid = self.from_concrete(types, elem, memo);
-                CanonNode::Array(eid, len)
-            }
-            View::Simd(lane, count) => {
-                let lid = self.from_concrete(types, lane, memo);
-                CanonNode::Simd(lid, count)
-            }
-            View::MaybeUninit(inner) => {
-                let iid = self.from_concrete(types, inner, memo);
-                CanonNode::MaybeUninit(iid)
-            }
-            View::Instance(item_id) => {
-                let raw_args = types.arguments_of(c);
-                let mut arg_ids = Vec::with_capacity(raw_args.len());
-                for a in raw_args {
-                    arg_ids.push(self.from_concrete(types, a, memo));
-                }
-                CanonNode::Instance(item_id, arg_ids)
-            }
-            View::Witness(item_id) => {
-                let raw_args = types.arguments_of(c);
-                let mut arg_ids = Vec::with_capacity(raw_args.len());
-                for a in raw_args {
-                    arg_ids.push(self.from_concrete(types, a, memo));
-                }
-                CanonNode::Witness(item_id, arg_ids)
-            }
-        };
-        let id = self.intern(node);
-        memo.insert(c, id);
-        id
+        memo.get(&c).copied().unwrap_or(0)
     }
 
+    /// Writes a canonical type into `buf`, after its parts.
     #[partial]
     fn emit_term(
         &self,
@@ -137,50 +150,73 @@ impl CanonTypes {
         local: &mut HashMap<u32, u32>,
         emitted: &mut Vec<(u32, u32)>,
     ) -> Result<u32, String> {
-        if let Some(&tidx) = local.get(&id) {
-            return Ok(tidx);
+        let mut pending = Vec::new();
+        pending.push(id);
+        while let Some(&top) = pending.last() {
+            if local.contains_key(&top) {
+                let _ = pending.pop();
+                continue;
+            }
+            let Some(node) = self.nodes.get(top as usize) else {
+                return Err(String::from("arm64: missing canonical type node"));
+            };
+            let mut parts = Vec::new();
+            match node {
+                CanonNode::Array(part, _) | CanonNode::Simd(part, _) | CanonNode::MaybeUninit(part) => {
+                    parts.push(*part);
+                }
+                CanonNode::Instance(_, args) | CanonNode::Witness(_, args) => {
+                    for &a in args {
+                        parts.push(a);
+                    }
+                }
+                _ => {}
+            }
+            let mut terms = Vec::with_capacity(parts.len());
+            for part in &parts {
+                if let Some(&tidx) = local.get(part) {
+                    terms.push(tidx);
+                }
+            }
+            if terms.len() < parts.len() {
+                let mut i = parts.len();
+                while i > 0 {
+                    i = i.wrapping_sub(1);
+                    if let Some(&part) = parts.get(i) {
+                        pending.push(part);
+                    }
+                }
+                continue;
+            }
+            let first = terms.first().copied().unwrap_or(0);
+            let tidx = match node {
+                CanonNode::Scalar(ty) => buf.push(&Term::Type(*ty)),
+                CanonNode::Const(n) => buf.push(&Term::Const(*n)),
+                CanonNode::Array(_, len) => buf.push(&Term::FixedArray(Ty::Term(first), *len)),
+                CanonNode::Simd(_, count) => {
+                    if *count <= u32::MAX as u64 {
+                        buf.push(&Term::FixedSimd(Ty::Term(first), *count as u32))
+                    } else {
+                        let ci = buf.push(&Term::Const(*count));
+                        buf.push(&Term::Simd(first, ci))
+                    }
+                }
+                CanonNode::MaybeUninit(_) => buf.push(&Term::MaybeUninit(Ty::Term(first))),
+                CanonNode::Instance(item_id, _) => {
+                    buf.push(&Term::Named(*item_id, List::new(terms.as_slice())))
+                }
+                CanonNode::Witness(item_id, _) => {
+                    buf.push(&Term::Impl(*item_id, List::new(terms.as_slice())))
+                }
+            };
+            local.insert(top, tidx);
+            emitted.push((top, tidx));
+            let _ = pending.pop();
         }
-        let Some(node) = self.nodes.get(id as usize) else {
-            return Err(String::from("arm64: missing canonical type node"));
-        };
-        let tidx = match node {
-            CanonNode::Scalar(ty) => buf.push(&Term::Type(*ty)),
-            CanonNode::Const(n) => buf.push(&Term::Const(*n)),
-            CanonNode::Array(elem, len) => {
-                let ei = self.emit_term(*elem, buf, local, emitted)?;
-                buf.push(&Term::FixedArray(Ty::Term(ei), *len))
-            }
-            CanonNode::Simd(lane, count) => {
-                let li = self.emit_term(*lane, buf, local, emitted)?;
-                if *count <= u32::MAX as u64 {
-                    buf.push(&Term::FixedSimd(Ty::Term(li), *count as u32))
-                } else {
-                    let ci = buf.push(&Term::Const(*count));
-                    buf.push(&Term::Simd(li, ci))
-                }
-            }
-            CanonNode::MaybeUninit(inner) => {
-                let ii = self.emit_term(*inner, buf, local, emitted)?;
-                buf.push(&Term::MaybeUninit(Ty::Term(ii)))
-            }
-            CanonNode::Instance(item_id, args) => {
-                let mut arg_tidxs = Vec::with_capacity(args.len());
-                for &a in args {
-                    arg_tidxs.push(self.emit_term(a, buf, local, emitted)?);
-                }
-                buf.push(&Term::Named(*item_id, List::new(arg_tidxs.as_slice())))
-            }
-            CanonNode::Witness(item_id, args) => {
-                let mut arg_tidxs = Vec::with_capacity(args.len());
-                for &a in args {
-                    arg_tidxs.push(self.emit_term(a, buf, local, emitted)?);
-                }
-                buf.push(&Term::Impl(*item_id, List::new(arg_tidxs.as_slice())))
-            }
-        };
-        local.insert(id, tidx);
-        emitted.push((id, tidx));
-        Ok(tidx)
+        match local.get(&id) {
+            Some(&tidx) => Ok(tidx),
+            None => Err(String::from("arm64: missing canonical type node")),
+        }
     }
 
     #[partial]
