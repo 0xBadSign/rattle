@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Which proof steps take more memory than Bazel reserves for them (rattle/bazel/proofs.bzl)?
+"""Which proof steps take more memory than the rules measured for them (rattle/bazel/proofs.bzl)?
 
     cd rattle
     python3 ../tools/ci/step_memory.py //tests/dialect/...                     # builds the targets and watches their steps
     python3 ../tools/ci/step_memory.py --option=--define=checked=off TARGET..  # any option of `bazel build`
 
-Bazel starts a step when the memory that it reserves is free, and doesn't look at what it takes then. So a step that reserves too
-little can end a machine with 16 GB in a kill by the kernel, at a time that depends on what runs beside it. This reads the peak
-of every step that runs (VmHWM in /proc), compares it with the reservation in `bazel aquery`, and exits with 1 if one is above it. The
-remedy is the crate's `proof_megabytes`, which it prints.
+Bazel starts a step when the memory that it reserves is free. The rules reserve a share of the figure they
+measured for a step — 80 % of it for most steps — so a step can take more than it reserves and still be within
+its figure: an ordinary theorem reserves 3520 of the figure 4400, and one that takes 4000 MB is within its figure
+and healthy. This reads the peak of every step that runs (VmHWM in /proc), grows the reservation in `bazel aquery`
+back to the figure the rules measured for it, and exits with 1 if a step took more than that figure: a step above
+its figure took more than the rules measured for it, and the plan that keeps the steps beside it within a
+machine's memory no longer holds. The remedy is the crate's `proof_megabytes`, which it prints — for a contracts
+or typing step of a large crate the figure is proofs.bzl's, which that attribute does not reach.
 
-A step that Bazel has done already doesn't run, so it isn't measured: the last line says how many were. Linux only, standard library only.
+A step that Bazel has done already doesn't run, so it isn't measured: the last line says how many were. A step whose growth
+came after the last reading, or whose sandbox lies outside Bazel's output base, is not seen either. A step with no
+reservation in `bazel aquery` is not judged, and the run still exits with 1 for it. Linux only, standard library only.
 """
 import argparse
 import os
@@ -29,6 +35,13 @@ EVERY = 0.03
 LOOKS = 10
 # What `proof_megabytes` should have above the peak, and what it is rounded up to.
 MARGIN, ROUND = 1.2, 100
+# The share of its figure that a step reserves (rattle/bazel/proofs.bzl, _RESERVED_PERCENT), so the figure the rules
+# measured for a step is the reservation grown back by it. A step above that figure took more than the rules measured.
+# The library's contracts, theorem and typing steps reserve 135 % of their figure, above what they take, so reading
+# them at this 80 % share makes the tool read them too lenient, never too strict: one would have to pass that
+# generous reservation to be a risk, and the library is proved within 8 GB. The compiler's figures are four fifths
+# of their peaks, so the tool reads them right.
+RESERVED_PERCENT = 80
 
 
 def step_of(words):
@@ -40,9 +53,10 @@ def step_of(words):
 
 
 def peak_of(status):
-    """The peak in MB in the text of /proc/PID/status. A process that has ended has none."""
+    """The peak in MB in the text of /proc/PID/status. A process that has ended has none. Bazel counts memory in
+    units of 1024 * 1024 bytes, and VmHWM is in kB, so the peak in those units is the kB value over 1024."""
     found = re.search(r"^VmHWM:\s+(\d+) kB", status, re.M)
-    return int(found[1]) * 1024 / 1e6 if found else 0
+    return int(found[1]) / 1024 if found else 0
 
 
 class Watch(threading.Thread):
@@ -89,8 +103,18 @@ def reservations(text):
     return found
 
 
+def remedy(kind, needed):
+    """What to set for a step above its figure. `proof_megabytes` reaches a theorem or a verdict step, and a contracts
+    or typing step of a crate that is not large; a large crate's contracts and typing take proofs.bzl's figure, which
+    the attribute does not reach, so saying only the attribute would send them back to the same failure."""
+    if kind in ("theorem", "verdict"):
+        return f"Set proof_megabytes = {needed}."
+    return (f"Set proof_megabytes = {needed} in a crate that is not large; a large crate's {kind} takes its figure "
+            "from proofs.bzl, which that attribute does not reach.")
+
+
 def report(peaks, reserved):
-    """The lines to print, and how many steps are above their reservation."""
+    """The lines to print, and how many steps are above their figure."""
     lines, above, unknown = [], 0, 0
     for kind in STEPS:
         mine = sorted(((peak, output) for (step, output), peak in peaks.items() if step == kind), reverse=True)
@@ -101,13 +125,17 @@ def report(peaks, reserved):
                 unknown += 1
                 continue
             target, memory = reserved[output]
-            if peak > memory:
+            # The rules reserve this share of the figure they measured for a step, so the figure is the reservation
+            # grown back; a step above the figure took more than the rules measured for it.
+            figure = memory * 100 // RESERVED_PERCENT
+            if peak > figure:
                 above += 1
                 needed = -int(-peak * MARGIN // ROUND) * ROUND
-                lines.append(f"  {target}: its {kind} took {peak:.0f} MB and reserves {memory}. Set proof_megabytes = {needed}")
+                lines.append(f"  {target}: its {kind} took {peak:.0f} MB, above the {figure} MB figure the rules "
+                             f"measured for it (it reserves {memory}). {remedy(kind, needed)}")
     if unknown:
         lines.append(f"{unknown} steps have no reservation in `bazel aquery`, so they are not judged")
-    lines.append(f"{len(peaks)} steps ran and were measured, {above} took more than they reserve")
+    lines.append(f"{len(peaks)} steps ran and were measured, {above} took more than their figure")
     return lines, above + unknown
 
 

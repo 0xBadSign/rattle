@@ -2,6 +2,8 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 """Tests of step_memory.py: python3 -B tools/ci/test_step_memory.py"""
+import contextlib
+import io
 import os
 import sys
 import tempfile
@@ -11,20 +13,21 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import step_memory  # noqa: E402
 
 OUT = "bazel-out/k8-fastbuild/bin/tests/dialect/moves/moves.theorem"
-# As Bazel 9.3.1 prints it, with the lines that aren't read cut.
+# As Bazel 9.3.1 prints it for //tests/dialect/moves:moves with the rules on main, with the lines that aren't read
+# cut: the theorem reserves 3520, the 80 % of the figure 4400 the rules measured for it, and the verdict 4000 of 5000.
 AQUERY = f"""action 'Checking the theorem of //tests/dialect/moves:moves'
   Mnemonic: RattleTheorem
   Target: //tests/dialect/moves:moves
   Configuration: k8-fastbuild
   Execution platform: @@platforms//host:host
   Outputs: [{OUT}, {OUT}.cache]
-  ExecutionInfo: {{cpu:1: , resources:memory:1300: }}
+  ExecutionInfo: {{cpu:1: , resources:memory:3520: }}
 
 action 'Checking the verdict of //tests/dialect/moves:moves'
   Mnemonic: RattleVerdict
   Target: //tests/dialect/moves:moves
   Outputs: [{OUT.replace("theorem", "verdict")}]
-  ExecutionInfo: {{cpu:1: , resources:memory:1500: }}
+  ExecutionInfo: {{cpu:1: , resources:memory:4000: }}
 """
 
 
@@ -40,27 +43,39 @@ class Reading(unittest.TestCase):
             self.assertIsNone(step_memory.step_of(words), words)
 
     def test_the_peak_is_in_megabytes(self):
-        self.assertAlmostEqual(step_memory.peak_of("Name:\trattle\nVmHWM:\t 1000000 kB\nVmRSS:\t 5 kB\n"), 1024.0)
+        # Bazel counts memory in units of 1024 * 1024 bytes and VmHWM is in kB, so 1048576 kB is 1024 of them.
+        self.assertAlmostEqual(step_memory.peak_of("Name:\trattle\nVmHWM:\t 1048576 kB\nVmRSS:\t 5 kB\n"), 1024.0)
         self.assertEqual(step_memory.peak_of("Name:\trattle\nState:\tZ (zombie)\n"), 0)
 
     def test_the_reservations_of_each_output(self):
         found = step_memory.reservations(AQUERY)
-        self.assertEqual(found[OUT], ("//tests/dialect/moves:moves", 1300))
-        self.assertEqual(found[OUT.replace("theorem", "verdict")], ("//tests/dialect/moves:moves", 1500))
+        self.assertEqual(found[OUT], ("//tests/dialect/moves:moves", 3520))
+        self.assertEqual(found[OUT.replace("theorem", "verdict")], ("//tests/dialect/moves:moves", 4000))
 
 
 class Judging(unittest.TestCase):
     def setUp(self):
         self.reserved = step_memory.reservations(AQUERY)
 
-    def test_a_step_within_its_reservation_passes(self):
-        lines, wrong = step_memory.report({("theorem", OUT): 1300}, self.reserved)
+    def test_a_step_within_its_figure_passes(self):
+        # The rules reserve 80 % of the figure, so a step may take more than it reserves and still be within the
+        # figure 4400 the rules measured for this theorem: 4000 MB is no fault.
+        lines, wrong = step_memory.report({("theorem", OUT): 4000}, self.reserved)
         self.assertEqual(wrong, 0, lines)
 
-    def test_a_step_above_it_is_named_with_the_figure_to_set(self):
-        lines, wrong = step_memory.report({("theorem", OUT): 1301}, self.reserved)
+    def test_a_step_above_its_figure_is_named_with_the_figure_to_set(self):
+        lines, wrong = step_memory.report({("theorem", OUT): 4500}, self.reserved)
         self.assertEqual(wrong, 1)
-        self.assertIn("//tests/dialect/moves:moves: its theorem took 1301 MB and reserves 1300. Set proof_megabytes = 1600", "\n".join(lines))
+        self.assertIn("//tests/dialect/moves:moves: its theorem took 4500 MB, above the 4400 MB figure the rules "
+                      "measured for it (it reserves 3520). Set proof_megabytes = 5400.", "\n".join(lines))
+
+    def test_the_remedy_of_a_contracts_step_names_proofs_bzl(self):
+        # proof_megabytes does not reach a contracts or typing step of a large crate, so the remedy says so instead
+        # of sending its reader back to the same failure.
+        reserved = {"c.out": ("//library/big:big", 6000)}
+        lines, wrong = step_memory.report({("contracts", "c.out"): 8000}, reserved)
+        self.assertEqual(wrong, 1)
+        self.assertIn("a large crate's contracts takes its figure from proofs.bzl", "\n".join(lines))
 
     def test_a_step_that_no_reservation_is_known_of_does_not_pass(self):
         lines, wrong = step_memory.report({("theorem", "elsewhere"): 1}, self.reserved)
@@ -93,9 +108,9 @@ class Watching(unittest.TestCase):
         self.process(7, ["bash"], 1)
         watch.look()
         self.assertEqual(watch.peaks, {})
-        self.process(7, words, 2_000_000)
+        self.process(7, words, 2_097_152)
         watch.look()
-        self.process(7, words, 1_000_000)
+        self.process(7, words, 1_048_576)
         watch.look()
         self.assertEqual(watch.peaks, {("theorem", OUT): 2048.0})
 
@@ -104,6 +119,52 @@ class Watching(unittest.TestCase):
         self.process(8, ["bin/rattle", "theorem", "--output", OUT], 5, cwd=self.folder.name)
         watch.look()
         self.assertEqual(watch.peaks, {})
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "main() reads /proc and needs Linux")
+class Running(unittest.TestCase):
+    """main() with a stand-in for bazel: the exit status follows the build, and the report's words come out."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = os.path.realpath(self.folder.name)
+        self.base = self.root + "/base"
+        os.makedirs(self.base)
+        self.code = self.root + "/code"
+        with open(self.root + "/bazel", "w") as f:
+            f.write(f"""#!/bin/sh
+case "$1" in
+  info) echo {self.base} ;;
+  build) exit $(cat {self.code}) ;;
+  aquery) cat {self.root}/aquery.txt ;;
+esac
+""")
+        os.chmod(self.root + "/bazel", 0o755)
+        with open(self.root + "/aquery.txt", "w") as f:
+            f.write(AQUERY)
+        with open(self.code, "w") as f:
+            f.write("0")
+
+    def run_main(self):
+        old = sys.argv
+        sys.argv = ["step_memory.py", "--bazel", self.root + "/bazel", "//tests/dialect/moves:moves"]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                step_memory.main()
+        except SystemExit as exit_:
+            return exit_.code
+        finally:
+            sys.argv = old
+        return 0
+
+    def test_a_build_that_passes_with_no_step_exits_zero(self):
+        self.assertEqual(self.run_main(), 0)
+
+    def test_a_build_that_fails_fails_the_run(self):
+        with open(self.code, "w") as f:
+            f.write("3")
+        self.assertEqual(self.run_main(), 3)
 
 
 if __name__ == "__main__":
