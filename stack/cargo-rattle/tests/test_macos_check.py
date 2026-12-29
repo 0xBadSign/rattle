@@ -281,8 +281,28 @@ class CheckTests(Project):
                 code, out, err = run_cargo_rattle(command, "--bin", "hello", "--compiler", str(self.package))
                 self.assertEqual(code, 0, out + err)
             code, out, err = run_cargo_rattle("build", "--compiler", str(self.package))
-            self.assertEqual(code, 1, out + err)
-            self.assertIn("the build of a library", err)
+            self.assertEqual(code, 101, out + err)
+            self.assertIn("unused/src/lib.rt", err)
+
+    def test_build_makes_the_program_of_a_package_that_has_a_library_too(self):
+        self.mixed_project(True)
+        (self.folder / "unused/src/lib.rt").write_text("pub fn fine() -> u8 { 1 }\n", encoding="utf-8")
+        seen = []
+        with mock.patch.object(m.Build, "run", fake_build(seen)), _cwd(self.folder):
+            code, out, err = run_cargo_rattle("build", "--compiler", str(self.package))
+            self.assertEqual(code, 0, out + err)
+            self.assertEqual(err.count("a library gets no file of its own on a Mac"), 1)
+            self.assertNotIn("not there on a Mac yet", err)
+            # One build of the program with the library that it uses, and one that checks the other library.
+            builds = [" ".join(c) for c in seen if c[1] == "build"]
+            self.assertEqual(len(builds), 2)
+            self.assertIn("used=", builds[0])
+            self.assertIn("unused=", builds[1])
+            self.assertIn("rattle_check", builds[1])
+            # A library that is asked for by name is refused as before.
+            code, out, err = run_cargo_rattle("build", "--lib", "--compiler", str(self.package))
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("the build of a library", err)
 
     def test_a_good_main_does_not_hide_a_broken_lib_in_the_same_crate(self):
         with mock.patch.object(m.Build, "run", self.mixed_project(False)), _cwd(self.folder):
