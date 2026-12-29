@@ -1605,11 +1605,17 @@ CONTROLS = [
      "    if False:",
      "test_prove_package", "test_another_verdict_is_a_problem"),
     # The last line may name another exit status than the real one.
-    (".github/scripts/prove_package.py", '    if end.get("exit_status") != status:',
+    (".github/scripts/prove_package.py", '    if not is_number(end.get("exit_status"), status):',
      "    if False:",
-     "test_prove_package", "test_a_last_line_with_another_exit_status_than_the_real_one_is_a_problem"),
+     "test_prove_package", ("test_a_last_line_with_another_exit_status_than_the_real_one_is_a_problem",
+                            "test_a_number_of_the_last_line_that_is_no_whole_number_is_a_problem")),
+    # `true` and 1.0 pass for 1.
+    (".github/scripts/prove_package.py", "    return type(value) is int and value == wanted",
+     "    return value == wanted",
+     "test_prove_package", ("test_a_line_of_another_version_is_a_problem",
+                            "test_a_number_of_the_last_line_that_is_no_whole_number_is_a_problem")),
     # A line of a version that the script does not know is read.
-    (".github/scripts/prove_package.py", '        elif type(line.get("version")) is not int or line["version"] != JSON_VERSION:',
+    (".github/scripts/prove_package.py", '        elif not is_number(line.get("version"), JSON_VERSION):',
      "        elif False:",
      "test_prove_package", "test_a_line_of_another_version_is_a_problem"),
     # An output that was cut off is read.
@@ -1683,7 +1689,24 @@ CONTROLS = [
      "test_prove_package_workflow", "test_it_runs_by_hand_and_once_a_week_and_for_nothing_else"),
     # The planted faults are not run on Linux.
     (".github/workflows/prove-package.yml", ' --plant "$plant" >', " >",
-     "test_prove_package_workflow", "test_it_runs_the_real_check_and_then_each_planted_fault"),
+     "test_prove_package_workflow", ("test_it_runs_the_real_check_and_then_each_planted_fault",
+                                     "test_a_planted_run_counts_only_if_each_case_answers_once_and_its_own_alone_fails")),
+    # A planted run that ends with exit status 0 is let through.
+    (".github/workflows/prove-package.yml", 'did not notice the planted fault $plant"; cat "plant-$plant.txt"; exit 1',
+     'did not notice the planted fault $plant"; cat "plant-$plant.txt"',
+     "test_prove_package_workflow", "test_a_planted_run_counts_only_if_each_case_answers_once_and_its_own_alone_fails"),
+    # A planted run that did not answer each case once is let through.
+    (".github/workflows/prove-package.yml", 'did not answer each case once: $cases"; cat "plant-$plant.txt"; exit 1',
+     'did not answer each case once: $cases"; cat "plant-$plant.txt"',
+     "test_prove_package_workflow", "test_a_planted_run_counts_only_if_each_case_answers_once_and_its_own_alone_fails"),
+    # The cases of a planted run are not read from what it printed.
+    (".github/workflows/prove-package.yml", "cases=$(sed -nE 's/^(FAILED|ok) +([a-z]+): .*/\\2/p' \"plant-$plant.txt\" | xargs)",
+     'cases="proved false again new hole byte missing"',
+     "test_prove_package_workflow", "test_a_planted_run_counts_only_if_each_case_answers_once_and_its_own_alone_fails"),
+    # A planted run whose own case did not fail alone is let through.
+    (".github/workflows/prove-package.yml", 'did not fail the case $case alone"; cat "plant-$plant.txt"; exit 1',
+     'did not fail the case $case alone"; cat "plant-$plant.txt"',
+     "test_prove_package_workflow", "test_a_planted_run_counts_only_if_each_case_answers_once_and_its_own_alone_fails"),
     # A job gets a permission beyond reading the repository.
     (".github/workflows/prove-package.yml", "    permissions:\n      contents: read\n", "    permissions:\n      contents: read\n      actions: read\n",
      "test_prove_package_workflow", "test_it_starts_with_no_permission_and_each_job_reads_the_repository_only"),
