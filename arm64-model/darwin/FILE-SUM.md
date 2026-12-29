@@ -278,6 +278,45 @@ From `arm64-model`, run the instruction probe with
 lake env lean --run darwin/probes/inline_read.lean
 ```
 
+### Replaying the inlined loads on an optimized image
+
+Use the Linux compiler and checkout from the build above. Start in a
+fresh directory with the addition source above saved as `main.rt`.
+The command below uses the library sources from that checkout.
+
+```bash
+lib="$scratch/rattle/library"
+"$compiler" build --unproved --target arm64-macos -O3 --whole-program --no-fallback \
+  --threads 1 --crate-name pair_sum --output pair_sum \
+  --library-crates core,os,global,access,alloc,heap,std \
+  "core=$lib/core/src/lib.rt" "os=$lib/os/src/lib.rt,core" \
+  "global=$lib/global/src/lib.rt,core" "access=$lib/access/src/lib.rt,core,os" \
+  "alloc=$lib/alloc/src/lib.rt,core,global" "heap=$lib/heap/src/lib.rt,core,os,access,alloc" \
+  "std=$lib/std/src/lib.rt,core,os,access,heap,global,alloc" \
+  pair_sum=main.rt,core,os,std
+sha256sum pair_sum
+```
+
+Check for SHA-256
+`cd36850b23e4f65062f47f3c6f57f8c1fe90d77435912fed351f89f054c923ac`.
+After `lake build`, run from `arm64-model` with the path to that file.
+
+```sh
+lake env lean --run darwin/probes/inline_image.lean /path/to/pair_sum
+```
+
+The probe reads the image as data. It checks the first write request
+for the byte pairs `00 00`, `01 ff` and `ff ff` in file order. In a copy,
+it changes the index for the second load from one to zero. With two
+equal bytes the repeated load still leads to a request for `510` and LF.
+The probe requires that result and checks that `consume` rejects the copy.
+
+This uses `bootSelected` and the synthetic startup replies. The entry
+is at file offset `0xdc10`. The model fetches instructions only in
+`[0xc000, 0x2c000)`, a subset of this image's text segment. The probe
+does not validate the full load commands, prove the compiler correct
+or check what happens after the first write request.
+
 ## Checking the return from an interrupted write
 
 After the first byte of 510 and LF, let the next write report EINTR.
