@@ -1527,6 +1527,18 @@ const MIXED: [(u64, u64); 12] = [
 ];
 
 #[test]
+fn wide_fields_count_back_from_the_frame_pointer() {
+    use crate::buf::MAX_FRAME;
+    use crate::emit::wide_field_offset;
+    assert!(matches!(wide_field_offset(96, 0), Ok(-96)));
+    assert!(matches!(wide_field_offset(96, 16), Ok(-80)));
+    assert!(matches!(wide_field_offset(MAX_FRAME - 1, MAX_FRAME - 9), Ok(-8)));
+    assert!(wide_field_offset(MAX_FRAME, 0).is_err());
+    assert!(wide_field_offset(96, 97).is_err());
+    assert!(wide_field_offset(96, u64::MAX).is_err());
+}
+
+#[test]
 fn homes_do_not_overlap_and_keep_their_alignment() {
     let (homes, end) = placed(&MIXED);
     for (i, a) in homes.iter().enumerate() {

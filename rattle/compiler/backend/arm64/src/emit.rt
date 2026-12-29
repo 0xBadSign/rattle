@@ -3,6 +3,8 @@
 
 //! Monomorphizing ARM64 MIR function code generator.
 
+ghost { from RattleLemmas.Results use IfOk, IfErr };
+
 use crate::arm64::*;
 use crate::buf::*;
 use crate::data::Interner;
@@ -325,6 +327,18 @@ pub(crate) fn begins_in_the_end(begins: &[usize]) -> Vec<usize> {
 /// The low 64 bits. An `as` alone must fit.
 fn low_half(bits: u128) -> u64 {
     (bits & 0xFFFF_FFFF_FFFF_FFFF) as u64
+}
+
+/// A field at byte offset `field` in a home starting at FP - depth.
+pub(crate) fn wide_field_offset(depth: u64, field: u64) -> Result<i64, Stop>
+    ensures displacement { IfOk result λ it. it ≡ pos field -ℤ pos depth }
+    ensures bounds { IfOk result λ it. (field ≤ depth) × (depth < 2 ^ 62) }
+    ensures refused { IfErr result λ why. (depth < 2 ^ 62) → (field ≤ depth) → ⊥ }
+{
+    if depth >= MAX_FRAME || field > depth {
+        return Err(unsupported("arm64: wide result field outside the frame"));
+    }
+    Ok(0i64.wrapping_sub((depth - field) as i64))
 }
 
 fn neg_off(d: u64) -> i64 {
@@ -1694,6 +1708,8 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                     Some(s) => (s.offset(0, 0).unwrap_or(0), s.offset(0, 1).unwrap_or(8)),
                     None => (0, 8),
                 };
+                let first = wide_field_offset(h.depth, o0)?;
+                let second = wide_field_offset(h.depth, o1)?;
                 if matches!(ity, IntTy::U128 | IntTy::I128) {
                     let signed = ity.is_signed();
                     self.load_128(a, X0, X1);
@@ -1727,9 +1743,9 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                                 self.b.emit(cmp_imm(X6, 0));
                                 self.b.emit(cset(X6, Cond::Ne));
                             }
-                            self.b.store_at(Width::B64, X4, FP, neg_off(h.depth).wrapping_add(o0 as i64));
-                            self.b.store_at(Width::B64, X5, FP, neg_off(h.depth).wrapping_add(o0 as i64).wrapping_add(8));
-                            self.b.store_at(Width::B8, X6, FP, neg_off(h.depth).wrapping_add(o1 as i64));
+                            self.b.store_at(Width::B64, X4, FP, first);
+                            self.b.store_at(Width::B64, X5, FP, first.wrapping_add(8));
+                            self.b.store_at(Width::B8, X6, FP, second);
                         }
                         mir::WideOp::OverflowingSub => {
                             if let Some(&borrow_op) = ops.get(2) {
@@ -1758,9 +1774,9 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                                 self.b.emit(cset(X9, Cond::Lo));
                                 self.b.emit(orr_reg(X6, X6, X9));
                             }
-                            self.b.store_at(Width::B64, X4, FP, neg_off(h.depth).wrapping_add(o0 as i64));
-                            self.b.store_at(Width::B64, X5, FP, neg_off(h.depth).wrapping_add(o0 as i64).wrapping_add(8));
-                            self.b.store_at(Width::B8, X6, FP, neg_off(h.depth).wrapping_add(o1 as i64));
+                            self.b.store_at(Width::B64, X4, FP, first);
+                            self.b.store_at(Width::B64, X5, FP, first.wrapping_add(8));
+                            self.b.store_at(Width::B8, X6, FP, second);
                         }
                         mir::WideOp::OverflowingMul => {
                             emit_mul_256(&mut self.b, signed);
@@ -1776,9 +1792,9 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                                 self.b.emit(cmp_imm(X10, 0));
                                 self.b.emit(cset(X9, Cond::Ne));
                             }
-                            self.b.store_at(Width::B64, X4, FP, neg_off(h.depth).wrapping_add(o0 as i64));
-                            self.b.store_at(Width::B64, X5, FP, neg_off(h.depth).wrapping_add(o0 as i64).wrapping_add(8));
-                            self.b.store_at(Width::B8, X9, FP, neg_off(h.depth).wrapping_add(o1 as i64));
+                            self.b.store_at(Width::B64, X4, FP, first);
+                            self.b.store_at(Width::B64, X5, FP, first.wrapping_add(8));
+                            self.b.store_at(Width::B8, X9, FP, second);
                         }
                         mir::WideOp::WideningMul => {
                             emit_mul_256(&mut self.b, signed);
@@ -1810,10 +1826,10 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                                     self.b.emit(adc_reg(X7, X7, XZR));
                                 }
                             }
-                            self.b.store_at(Width::B64, X4, FP, neg_off(h.depth).wrapping_add(o0 as i64));
-                            self.b.store_at(Width::B64, X5, FP, neg_off(h.depth).wrapping_add(o0 as i64).wrapping_add(8));
-                            self.b.store_at(Width::B64, X6, FP, neg_off(h.depth).wrapping_add(o1 as i64));
-                            self.b.store_at(Width::B64, X7, FP, neg_off(h.depth).wrapping_add(o1 as i64).wrapping_add(8));
+                            self.b.store_at(Width::B64, X4, FP, first);
+                            self.b.store_at(Width::B64, X5, FP, first.wrapping_add(8));
+                            self.b.store_at(Width::B64, X6, FP, second);
+                            self.b.store_at(Width::B64, X7, FP, second.wrapping_add(8));
                         }
                         mir::WideOp::WideningCarrylessMul => {
                             // 128x128 carryless multiply: A=(X0,X1), B=(X2,X3) -> low=(X4,X5), high=(X6,X7)
@@ -1855,10 +1871,10 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                             self.b.emit(lsl_imm(X0, X0, 1));
                             self.b.emit(sub_imm(X12, X12, 1));
                             self.b.cbnz(X12, lp);
-                            self.b.store_at(Width::B64, X4, FP, neg_off(h.depth).wrapping_add(o0 as i64));
-                            self.b.store_at(Width::B64, X5, FP, neg_off(h.depth).wrapping_add(o0 as i64).wrapping_add(8));
-                            self.b.store_at(Width::B64, X6, FP, neg_off(h.depth).wrapping_add(o1 as i64));
-                            self.b.store_at(Width::B64, X7, FP, neg_off(h.depth).wrapping_add(o1 as i64).wrapping_add(8));
+                            self.b.store_at(Width::B64, X4, FP, first);
+                            self.b.store_at(Width::B64, X5, FP, first.wrapping_add(8));
+                            self.b.store_at(Width::B64, X6, FP, second);
+                            self.b.store_at(Width::B64, X7, FP, second.wrapping_add(8));
                         }
                     }
                 } else {
@@ -1884,8 +1900,8 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                     } else {
                         Width::B8
                     };
-                    self.b.store_at(w0, X0, FP, neg_off(h.depth).wrapping_add(o0 as i64));
-                    self.b.store_at(w1, X2, FP, neg_off(h.depth).wrapping_add(o1 as i64));
+                    self.b.store_at(w0, X0, FP, first);
+                    self.b.store_at(w1, X2, FP, second);
                 }
             }
             Intrinsic::Select(_) => {
