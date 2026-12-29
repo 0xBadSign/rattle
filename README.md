@@ -240,7 +240,7 @@ The core comes first: language, library, compiler and proofs, then the tools. Fr
 
 <p>
 <a href="rattle/examples/ray_tracer/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-ray-dark.svg"><img src="docs/images/readme/card-ray-light.svg" width="416" alt="The ray tracer: a ray runs from the eye through a pixel to a ball and on to the sun. Proved from the rendering equation down to the threads."></picture></a>
-<a href="rattle/examples/exprc/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-exprc-dark.svg"><img src="docs/images/readme/card-exprc-light.svg" width="416" alt="The compiler: 1 2 add 7 mul neg compiles to a program that prints -21, proved."></picture></a>
+<a href="rattle/examples/exprc/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/card-exprc-dark.svg"><img src="docs/images/readme/card-exprc-light.svg" width="416" alt="The compiler: the expression 1 2 add 7 mul neg compiles to a program that prints -21, proved."></picture></a>
 </p>
 
 <p>

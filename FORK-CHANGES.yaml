@@ -2106,3 +2106,4 @@ files:
   - {"path": "rattle/compiler/driver/files/tests/src/lib.rt", "change": "edited", "why": "Tests `read_up_to` (#791)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "What `rattle @FILE` takes (#791)"}
   - {"path": "rattle/tests/prover/BUILD.bazel", "change": "edited", "why": "The test `words`: a step does the same with its words in a file (#791)"}
+  - {"path": "rattle/examples/exprc/README.md", "change": "edited", "why": "Say that the theorem is for runs whose writes succeed"}
