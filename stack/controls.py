@@ -1218,7 +1218,7 @@ CONTROLS = [
      "self.stream.write(&buf[..buf.len().min(WRITE_SLICE)])", "self.stream.write(&buf[..buf.len().min(WRITE_SLICE * 2)])",
      "a_write_is_given_at_most_a_slice_so_the_deadline_is_checked_between_slices"),
     ("client", "client/src/lib.rs",
-     "self.stream.set_write_timeout(Some(self.left()?))?;", "self.stream.set_write_timeout(Some(Duration::from_millis(500)))?;",
+     "self.stream.set_write_timeout(Some(self.left()?))", "self.stream.set_write_timeout(Some(Duration::from_millis(500)))",
      "a_peer_that_reads_slowly_cannot_hold_a_request_past_the_deadline"),
     ("client", "client/src/lib.rs",
      "answer.recv_timeout(deadline.saturating_duration_since(Instant::now()))", "answer.recv_timeout(deadline.saturating_duration_since(Instant::now()) + Duration::from_secs(3600))",
@@ -10383,8 +10383,8 @@ def why(log, names):
 
 
 IGNORED = {
-    # The last one's control is in what every other system builds.
-    "darwin": {"an_answer_sent_before_the_body_was_read_still_counts", "a_window_that_cannot_open_is_an_error"},
+    # Its control is in what every other system builds.
+    "darwin": {"a_window_that_cannot_open_is_an_error"},
     # Tests of code that only macOS builds, and of shells that Linux may lack.
     "linux": {"webview::a_window_off_the_main_thread_is_refused_and_its_answers_are_dropped", "zsh_is_asked_for_the_right_words",
               "platform::without_a_reason_in_info_plist_nothing_is_asked"},
