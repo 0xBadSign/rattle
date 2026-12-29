@@ -960,7 +960,9 @@ CONTROLS = [
      "let woken = reached || !state.accepting;", "let woken = reached;",
      ("shutdown::a_client_that_comes_before_the_wake_up_ends_the_loop_as_well",
       "drain::a_stop_wakes_the_loops_of_the_async_mode_without_connecting_to_them",
-      "asynch::an_accept_that_finds_no_room_never_ends_the_server_and_a_stop_ends_the_wait")),
+      "asynch::an_accept_that_finds_no_room_never_ends_the_server_and_a_stop_ends_the_wait",
+      # Fails too where a wake-up connection of its `stop` is refused, which depends on which thread ran first.
+      "?shutdown::a_new_connection_while_the_last_request_drains_is_refused_not_left_hanging")),
     ("server", "server/src/lib.rs",
      "let deadline = Instant::now().checked_add(life.timeout);\n    while !bytes.is_empty() {", "let deadline: Option<Instant> = None;\n    while !bytes.is_empty() {",
      ("a_client_that_reads_slowly_cannot_hold_a_response_or_a_streamed_piece_past_the_timeout", "the_socket_is_given_only_what_is_left_after_each_piece")),
