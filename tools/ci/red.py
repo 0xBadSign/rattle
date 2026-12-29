@@ -5,21 +5,23 @@
 
     python3 tools/ci/red.py                  # the newest finished run of the current branch
     python3 tools/ci/red.py 52143249145      # a run, a job, a pull request (775), a commit, or the address of one of them
-    python3 tools/ci/red.py 775 --run        # and repeat the failures in this checkout (x86-64 Linux)
+    python3 tools/ci/red.py 775 --run        # and repeat the failures in this checkout (x86-64 Linux; that commit's code runs here)
     python3 tools/ci/red.py --again          # after an edit: what still failed, and once that passes, what the edit reaches
     python3 tools/ci/red.py --log FILE       # the same from a log that was saved in the browser, with no network
 
 The cause is named, not what follows from it: if a theorem fails, Bazel reports every test above it as "FAILED TO BUILD" and lists five of
-them. A failed proof is repeated alone: through the crate's `theorem_test` target, or its `.dev` target where it has no such test, without
-building code or the proofs of the crates below it.
+them. A failed proof is repeated alone: through the crate's `theorem_test` target, or its `.dev` target where it has no such test (a trial:
+only a build checks the rest and gives a verdict), without building code or the proofs of the crates below it.
 
 Bazel runs the compiler at rattle/build/rattle. If the checkout changes nothing that a compiler is built from, that is main's, which
 compiler.py fetches and checks. If it does, main's would test the old code, so it is never used: tools/incremental/build.py builds one, and
 where that is missing you build it yourself and say so with --own-compiler.
 
 A log is data. No text from it is run: a name reaches a command only if it has the exact form of a target, a test, a crate or a path, and
-no command goes through a shell. GitHub is only read. Exit status: 0 nothing is red, or all of it passes here; 1 something fails; 2 it could
-not be found out. Standard library only, and the GitHub CLI for everything but --log and --again.
+no command goes through a shell. Printing the commands runs nothing; `--run` runs the tested commit's code on this machine, including
+tools such as `stack/controls.py` from that checkout. GitHub is only read. Exit status: 0 nothing is red, or all of it passes here; 1
+something fails; 2 it could not be found out, or nothing was tested. Standard library only, and the GitHub CLI for everything but --log
+and --again.
 """
 import argparse
 import hashlib
@@ -123,6 +125,12 @@ def lines_of(log):
     return out
 
 
+def clean(text):
+    """The text without escape codes and control characters: a job name or a file name from GitHub can carry them, and
+    they reach the terminal with it."""
+    return UNPRINTABLE.sub("", text)
+
+
 ACTION = re.compile(rf"^ERROR: \S+:\d+:\d+: (?P<what>[A-Z][\w -]*?) (?P<repo>@@?[\w.+-]*)?(?P<label>{LABEL}) failed: ", re.A)
 RESULT = re.compile(rf"^(?P<label>{LABEL}) +(?P<state>FAILED TO BUILD|FAILED|TIMEOUT|FLAKY|NO STATUS)\b(?P<rest>.*)$", re.A)
 SUMMARY = re.compile(rf"^(?P<state>FAILED|TIMEOUT): (?P<label>{LABEL}) \(Summary\)$", re.A)
@@ -159,7 +167,8 @@ def read_bazel(lines):
         m = ACTION.match(line)
         if m:
             end = next((k for k in range(n + 1, len(lines)) if lines[k].startswith(("ERROR: ", "INFO: ", "==="))), len(lines))
-            kind = "theorem" if re.fullmatch(r"Checking the (?:theorem|contracts|typing) of", m["what"]) else "build"
+            # A typing failure gets a build: the `.dev` target of a crate runs the theorem step only, and a build checks the rest.
+            kind = "theorem" if re.fullmatch(r"Checking the (?:theorem|contracts) of", m["what"]) else "build"
             where = "rattle" if m["repo"] else ws
             found.setdefault((kind, where, m["label"]), Failure(kind, m["label"], where, reasons(lines[n + 1:end]), "\n".join(lines[n + 1:end])))
             continue
@@ -314,6 +323,23 @@ class Reading:
 MERGE = re.compile(r"^HEAD is now at [0-9a-f]+ Merge ([0-9a-f]{40}) into ([0-9a-f]{40})$")
 
 
+def checkout_merge(log):
+    """(the commit of the change, the commit of main that CI merged it into), from the checkout step: git's
+    `HEAD is now at` line sits inside the step's ##[group], which lines_of leaves out as hidden, so it is read here."""
+    group = ""
+    for raw in log.split("\n"):
+        line = UNPRINTABLE.sub("", TIME.sub("", raw))
+        if line.startswith("##[group]"):
+            group = line[len("##[group]"):].lower()
+        elif line.startswith("##[endgroup]"):
+            group = ""
+        elif group and "checkout" in group:
+            m = MERGE.match(line)
+            if m:
+                return m.groups()
+    return ()
+
+
 def read(log, job="this log"):
     """Everything that one job's log says about its failures."""
     lines = lines_of(log)
@@ -326,7 +352,7 @@ def read(log, job="this log"):
         failures = [Failure("machine", job, why=broke[:3])] if broke else [read_other(lines, job)]
     for failure in failures:
         failure.jobs.append(job)
-    return Reading(failures, flaky, unbuilt, next((m.groups() for m in map(MERGE.match, lines) if m), ()))
+    return Reading(failures, flaky, unbuilt, checkout_merge(log))
 
 
 def joined(readings):
@@ -364,11 +390,11 @@ class GitHub:
         if code == 4 or "gh auth login" in said or "HTTP 401" in said:
             return Stop("The GitHub CLI is not logged in: run `gh auth login`, or save the job's log in the browser and pass it with --log FILE.")
         if "HTTP 404" in said:
-            return Stop(f"GitHub knows no {what}: check the number, or name the repository with --repo.")
+            return Stop(f"GitHub knows no {clean(what)}: check the number, or name the repository with --repo.")
         if "HTTP 403" in said or "HTTP 429" in said:
             return Stop("GitHub refuses more questions for now (its limit per hour) or this login may not read that: `gh api rate_limit` tells which.")
         if "HTTP " in said:
-            return Stop(f"GitHub answered with an error ({UNPRINTABLE.sub('', said.strip())[:120]}): try again.")
+            return Stop(f"GitHub answered with an error ({clean(said.strip())[:120]}): try again.")
         return Stop("GitHub can't be reached: with no network, `--again` repeats the last failures and `--log FILE` reads a saved log.")
 
     def get(self, path, what="such page"):
@@ -473,30 +499,31 @@ def change_of(gh, run):
     sha, branch = checked("commit", run["head_sha"]), run.get("head_branch") or ""
     owner = ((run.get("head_repository") or {}).get("owner") or {}).get("login")
     if branch == "main" and run.get("event") != "pull_request":
-        return None, [f["filename"] for f in gh.get(f"commits/{sha}").get("files", [])], "main"
+        return None, [clean(f["filename"]) for f in gh.get(f"commits/{sha}").get("files", [])], "main"
     pulls = [p for p in run.get("pull_requests") or [] if p["head"]["sha"] == sha] or [p for p in gh.get(f"commits/{sha}/pulls") if p["head"]["sha"] == sha]
     if pulls:
         number = int(pulls[0]["number"])
-        return number, [f["filename"] for f in gh.pages(f"pulls/{number}/files")], pulls[0]["base"]["ref"]
+        return number, [clean(f["filename"]) for f in gh.pages(f"pulls/{number}/files")], pulls[0]["base"]["ref"]
     pulls = gh.get(f"pulls?state=all&head={quoted(owner + ':' + branch)}") if owner and branch else []
     base = pulls[0]["base"]["ref"] if pulls else "main"
-    files = [f["filename"] for f in gh.get(f"compare/{quoted(base)}...{sha}").get("files", [])]
+    files = [clean(f["filename"]) for f in gh.get(f"compare/{quoted(base)}...{sha}").get("files", [])]
     return int(pulls[0]["number"]) if pulls else None, files, base
 
 
 def readings_of(gh, jobs, pool):
     """What the logs of these jobs say, or, without a log, what GitHub says about the job."""
     def one(job):
+        name = clean(job["name"])
         log = gh.log(job["id"])
         if log is not None:
-            return read(log, job["name"])
+            return read(log, name)
         notes = gh.notes(job["id"])
         step = next((s["name"] for s in job.get("steps") or [] if s.get("conclusion") in RED), None)
-        why = [UNPRINTABLE.sub("", x) for note in notes for x in note.splitlines()[:1]]
+        why = [clean(x) for note in notes for x in note.splitlines()[:1]]
         broke = any(BROKE.search(x) or LIMIT.search(x) for x in why)
-        said = why + [f"its log is gone (GitHub keeps one for 90 days){'; failed step: ' + UNPRINTABLE.sub('', step) if step else ''}: "
+        said = why + [f"its log is gone (GitHub keeps one for 90 days){'; failed step: ' + clean(step) if step else ''}: "
                       "run the job again on GitHub, or push again"]
-        return Reading([Failure("machine" if broke else "other", job["name"], why=said, jobs=[job["name"]])], {}, [])
+        return Reading([Failure("machine" if broke else "other", name, why=said, jobs=[name])], {}, [])
     return list(pool.map(one, jobs))
 
 
@@ -515,8 +542,11 @@ def group_verdicts(verdicts):
 
 
 def touched_by(failure, changed):
-    """The changed files that a failure is about: its log names them, or they are in its folder."""
-    named = {m.group(0) for m in PATH.finditer("\n".join([*failure.why, failure.text]))}
+    """The changed files that a failure is about: its log names them, or they are in its folder. Each line is cut short before
+    the search: on a very long line the path search takes quadratic time."""
+    named = set()
+    for line in "\n".join([*failure.why, failure.text]).splitlines():
+        named.update(m.group(0) for m in PATH.finditer(line[:1000]))
     ends = {"/".join(x.split("/")[-3:]) for x in named if x.count("/") >= 2}
     folder = ""
     if failure.kind in ("theorem", "build", "test"):
@@ -534,63 +564,85 @@ def touched_by(failure, changed):
 
 
 def sign_of(failure):
-    """What the same failure looks like in another run: the name, and the first reason without what differs from machine to machine."""
-    first = next((x for x in failure.why if x.strip()), "")
-    return failure.kind, failure.name, re.sub(r"\d+", "0", re.sub(r"/\S+/", "/", first)).strip()
+    """What the same failure looks like in another run: the name and every reason without what differs from machine to
+    machine. None when no reason is left to compare: a "too long for the log" failure says nothing about its cause, and
+    two failures are never the same on that alone."""
+    why = tuple(x for x in (re.sub(r"/\S+/", "/", re.sub(r"\d+", "0", x)).strip() for x in failure.why) if x and TOO_LONG not in x)
+    return (failure.kind, failure.name, why) if why else None
 
 
-def elsewhere(gh, run, failures, pool):
-    """{sign: [(run, branch)]} of failures that runs of other changes had in the same days."""
+def elsewhere(gh, run, failures, pool, base="main"):
+    """{sign: [(run, branch)]} of failures that runs of other changes had in the same days. Red runs of the base branch
+    are asked first: only a red run there lets a failure be called the base's, never another change stacked on this one."""
     wanted = {re.sub(r"\d+", "", job) for f in failures for job in f.jobs}
     made = datetime.strptime(run["created_at"], "%Y-%m-%dT%H:%M:%SZ")
     span = "..".join((made + timedelta(days=d)).strftime("%Y-%m-%dT%H:%M:%SZ") for d in (-OTHER_DAYS, OTHER_DAYS))
-    runs = gh.get(f"actions/workflows/{int(run['workflow_id'])}/runs?status=failure&per_page=100&created={span}")["workflow_runs"]
-    runs = [r for r in runs if r["head_sha"] != run["head_sha"] and r["head_branch"] != run["head_branch"]]
+    path = f"actions/workflows/{int(run['workflow_id'])}/runs?status=failure"
+    runs = gh.get(f"{path}&per_page=100&created={span}")["workflow_runs"]
+    main_runs = gh.get(f"{path}&per_page=20&created={span}&branch={quoted(base)}")["workflow_runs"]
+    runs = [r for r in runs + main_runs if r["head_sha"] != run["head_sha"] and r["head_branch"] != run["head_branch"]]
+    runs = list({r["id"]: r for r in runs}.values())
     runs.sort(key=lambda r: abs(datetime.strptime(r["created_at"], "%Y-%m-%dT%H:%M:%SZ") - made))
 
     def red_jobs(other):
         jobs = gh.get(f"actions/runs/{int(other['id'])}/jobs?per_page=100")["jobs"]
         return [(other, j) for j in jobs if j["conclusion"] in RED and re.sub(r"\d+", "", j["name"]) in wanted][:OTHER_JOBS]
 
-    # Most red runs are red for another reason, and each costs one question: only those with such a job count.
-    alike = [jobs for jobs in pool.map(red_jobs, runs[:3 * OTHER_RUNS]) if jobs]
-    found = [pair for jobs in alike[:OTHER_RUNS] for pair in jobs]
+    # Most red runs are red for another reason, and each costs one question: only those with such a job count. The base
+    # branch is looked at even when many other branches are nearer in time.
+    base_runs = [r for r in runs if r["head_branch"] == base]
+    other_runs = [r for r in runs if r["head_branch"] != base]
+    alike = [jobs for jobs in pool.map(red_jobs, base_runs[:4]) if jobs]
+    other_alike = [jobs for jobs in pool.map(red_jobs, other_runs[:3 * OTHER_RUNS]) if jobs]
+    found = [pair for jobs in alike + other_alike[:OTHER_RUNS] for pair in jobs]
     out = {}
     for (other, job), log in zip(found, pool.map(lambda x: gh.log(x[1]["id"]), found)):
-        for f in read(log, job["name"]).failures if log else []:
-            seen = out.setdefault(sign_of(f), [])
-            if other["head_branch"] not in [b for _, b in seen]:
-                seen.append((other["id"], other["head_branch"]))
+        for f in read(log, clean(job["name"])).failures if log else []:
+            sign = sign_of(f)
+            if sign is None:
+                continue
+            seen = out.setdefault(sign, [])
+            if clean(other["head_branch"]) not in [b for _, b in seen]:
+                seen.append((other["id"], clean(other["head_branch"])))
     return out
 
 
-def judge(failure, changed, others):
-    """(whose fault it looks like, why). `others` is None if it was not looked up."""
+def judge(failure, changed, others, base="main"):
+    """(whose fault it looks like, why). `others` is None if it was not looked up; `base` is the branch the change goes into."""
     if failure.kind == "gate":
-        return "CI's rules", "every test that ran passed; there is nothing to repeat"
+        # What ci-ok itself says: a cancelled or skipped job makes it red, and that is not "every test passed".
+        said = "; ".join(clean(x) for x in failure.why)
+        return "CI's rules", said or "ci-ok is red without saying why: look at its page"
     if failure.kind == "machine":
-        return "the machine", "it ran out of time: a hang or a slow machine; the limit is no verdict on the code" if any(map(LIMIT.search, failure.why)) \
-            else "it broke off: run the job again on GitHub"
+        return "the machine", ("it ran out of time: a hang or a slow machine, and a hang can be the change's fault"
+                               if any(map(LIMIT.search, failure.why)) else "it broke off: run the job again on GitHub")
     if any("No test targets were found" in x for x in failure.why + [failure.text]):
         return "CI's rules", "Bazel was asked to test targets that have no test"
     mine = touched_by(failure, changed)
-    same = (others or {}).get(sign_of(failure), [])
-    runs = ", ".join(f"{i} ({UNPRINTABLE.sub('', b)})" for i, b in same[:3])
+    inputs = [p for p in changed if compiler.is_input(p)] if failure.kind in ("theorem", "build", "test") else []
+    sign = sign_of(failure)
+    same = (others or {}).get(sign, []) if sign is not None else []
+    runs = ", ".join(f"{i} ({clean(b)})" for i, b in same[:3])
+    base_name = clean(base)
     if same and mine:
-        return "open", f"the change touches {mine[0]}, yet other changes fail the same way: runs {runs}"
+        return "open", f"the change touches {clean(mine[0])}, yet other changes fail the same way: runs {runs}"
     if same:
-        return "the base", f"other changes fail the same way, and this one touches no file that it names: runs {runs}"
+        if any(b == base_name for _, b in same):
+            return "the base", f"{base_name} fails the same way, and this change touches no file that it names: runs {runs}"
+        if inputs:
+            return "open", f"the change touches {clean(inputs[0])}, which the compiler or the library is built from; other changes fail the " \
+                           f"same way but no red run of {clean(base)} does: runs {runs}"
+        return "open", f"other changes fail the same way, but no red run of {clean(base)} does: one of them may have broken it: runs {runs}"
     if mine:
-        return "the change", f"it touches {mine[0]}" + (f" and {len(mine) - 1} more that this is about" if len(mine) > 1 else "")
+        return "the change", f"it touches {clean(mine[0])}" + (f" and {len(mine) - 1} more that this is about" if len(mine) > 1 else "")
     if not changed:
         return "open", "the files of the change are not known"
     unseen = "" if others is None else " and no other red run of these days has the same failure"
-    inputs = [p for p in changed if compiler.is_input(p)] if failure.kind in ("theorem", "build", "test") else []
     if inputs:
-        return "the change", f"probably: it touches {inputs[0]}, which the compiler or the library is built from{unseen}"
+        return "the change", f"probably: it touches {clean(inputs[0])}, which the compiler or the library is built from{unseen}"
     beside = [p for p in changed if p.startswith("stack/")] if failure.kind in ("control", "stack") else []
     if beside:
-        return "the change", f"probably: it touches {beside[0]}, which this crate may use{unseen}"
+        return "the change", f"probably: it touches {clean(beside[0])}, which this crate may use{unseen}"
     return "open", f"the change touches none of the files that it names{unseen}"
 
 
@@ -602,6 +654,7 @@ class Command:
     argv: list
     failures: list      # the names of what it repeats
     needs_compiler: bool = False
+    trial: bool = False  # a `.dev` target: runs the theorem step only, a trial
 
     def text(self):
         line = shlex.join(self.argv)
@@ -611,9 +664,12 @@ class Command:
 PYTHON = "python3"
 
 
-def planted(path, tests, root):
-    """The words that make stack/controls.py run this one planted bug, by its place in the list as it is now; or its crate if it is not found."""
+def planted(path, tests, root, load=True):
+    """The words that make stack/controls.py run this one planted bug, by its place in the list as it is now; or its crate if it is not
+    found. Without `load` the checkout's stack/controls.py is not imported: printing commands runs nothing from that commit."""
     crate = path.split("/")[0]
+    if not load:
+        return [[crate]]
     try:
         spec = importlib.util.spec_from_file_location("stack_controls", root / "stack" / "controls.py")
         module = importlib.util.module_from_spec(spec)
@@ -681,7 +737,7 @@ def proof_target(root, ws, label):
     return "build", label
 
 
-def commands(failures, root):
+def commands(failures, root, load_controls=True):
     """The commands that repeat these failures and nothing else, the quick ones first. Every name is checked here once more."""
     out, bazel, runs = [], {}, []
     for f in failures:
@@ -698,7 +754,7 @@ def commands(failures, root):
             out.append(Command(".", [PYTHON, "tools/ci/controls.py", checked("path", f.name)], [f.name]))
         elif f.kind == "control":
             path, _, tests = f.name.partition(" -> ")
-            for words in planted(checked("path", path), tests, root):
+            for words in planted(checked("path", path), tests, root, load_controls):
                 out.append(Command(".", [PYTHON, "stack/controls.py", checked("crate", words[0]), *words[1:]], [f.name]))
         elif f.kind == "stack":
             out.append(Command(".", ["stack/test.sh", checked("crate", f.name)], [f.name]))
@@ -723,14 +779,12 @@ def commands(failures, root):
                 group["failures"].append(f.name)
                 group["rank"] = min(group["rank"], rank)
                 group["long"] = group["long"] or TOO_LONG in "".join(f.why)
-    unique = {(c.cwd, *c.argv): c for c in out}
-    out = list(unique.values())
     for rank, ws, target, f in sorted(runs, key=lambda x: (x[0], x[1], x[2])):
         here = root / ws
         flags = [*bazel_select.BUILD_FLAGS, *([bazel_select.local_lock(here)] if here.is_dir() else [])]
         if TOO_LONG in "".join(f.why):
             flags.append("--experimental_ui_max_stdouterr_bytes=-1")
-        out.append(Command(ws, ["bazel", "run", *flags, target], [f.name], True))
+        out.append(Command(ws, ["bazel", "run", *flags, target], [f.name], True, target.endswith(".dev")))
     for (ws, verb), group in sorted(bazel.items(), key=lambda x: (x[1]["rank"], x[0][1], x[0][0])):
         here = root / ws
         flags = [*bazel_select.BUILD_FLAGS, *([bazel_select.local_lock(here)] if here.is_dir() else [])]
@@ -742,7 +796,17 @@ def commands(failures, root):
         else:
             argv = ["bazel", "test", *flags, "--test_output=errors"]
         out.append(Command(ws, [*argv, *sorted(set(group["labels"]))], sorted(set(group["failures"])), True))
-    return out
+    merged = {}
+    for command in out:
+        key = (command.cwd, tuple(command.argv))
+        if key in merged:
+            kept = merged[key]
+            kept.failures += [name for name in command.failures if name not in kept.failures]
+            kept.needs_compiler = kept.needs_compiler or command.needs_compiler
+            kept.trial = kept.trial or command.trial
+        else:
+            merged[key] = command
+    return list(merged.values())
 
 
 # ---- This checkout
@@ -810,7 +874,8 @@ def compiler_commands(root, base, inputs):
 
 def prepare_compiler(root, base, own, call=subprocess.call):
     """Puts a compiler that has all of this checkout's sources at rattle/build/rattle, or stops. A note beside it says what it was made
-    from, so the next run asks nothing. A compiler that this script did not put there is never overwritten."""
+    from and who put it there, so the next run asks nothing. A compiler that the user built is never deleted or overwritten, even when
+    the flag that named it is missing the next time."""
     target, note = root / "rattle/build/rattle", root / "rattle/build/rattle.red.json"
     now = inputs_now(root)
     try:
@@ -818,15 +883,17 @@ def prepare_compiler(root, base, own, call=subprocess.call):
     except (OSError, ValueError):
         known = {}
     present = compiler.sha256_of(target) if target.is_file() else None
-    ours = present is not None and known.get("sha256") == present
-    if ours and known.get("inputs") == now:
-        print(f"compiler: {known.get('what')} (checked earlier)", flush=True)
+    same = present is not None and known.get("sha256") == present
+    # Only a note this script wrote as "script" may be removed; an older note without `by` is treated like a user's.
+    ours = same and known.get("by") == "script"
+    if same and known.get("inputs") == now:
+        print(f"compiler: {clean(str(known.get('what')))} (checked earlier)", flush=True)
         return
     inputs, sentence = compiler_note(root, edited_since(root, base) if base else None)
 
-    def keep(what):
-        note.write_text(json.dumps({"inputs": now, "sha256": compiler.sha256_of(target), "what": what}), encoding="utf-8")
-        print(f"compiler: {what}", flush=True)
+    def keep(what, by):
+        note.write_text(json.dumps({"inputs": now, "sha256": compiler.sha256_of(target), "what": what, "by": by}), encoding="utf-8")
+        print(f"compiler: {clean(what)}", flush=True)
 
     if own:
         if not target.is_file():
@@ -834,25 +901,26 @@ def prepare_compiler(root, base, own, call=subprocess.call):
         late = [p for p in inputs or [] if (root / p).is_file() and (root / p).stat().st_mtime > target.stat().st_mtime]
         if late:
             raise Stop(f"rattle/build/rattle is older than {late[0]}, so it can't contain it: build it again.")
-        return keep("your own, at rattle/build/rattle")
+        return keep("your own, at rattle/build/rattle", "user")
     if inputs is None:
         raise Stop(sentence + " Then add --own-compiler.")
     if ours:
         target.unlink()     # Put there by this script for other sources.
         present = None
+    if present:
+        who = "which you put there" if known.get("by") == "user" else "that this script did not put there"
+        raise Stop(f"rattle/build/rattle is a compiler {who}: move it away, or, if it contains the change, add --own-compiler.")
     if not inputs:
         if call([sys.executable, "tools/ci/compiler.py", "fetch-main"], cwd=root):
             raise Stop("Main's compiler for these sources could not be put in place (the reason is above; main keeps one for a day): merge main and try "
                        "again, move rattle/build/rattle away if one is there, or build one with bootstrap.sh and add --own-compiler.")
-        return keep("main's, for exactly these sources")
+        return keep("main's, for exactly these sources", "script")
     if not (root / QUICK_BUILD).is_file():
         raise Stop(sentence)
-    if present:
-        raise Stop("rattle/build/rattle is a compiler that this script did not put there: move it away, or, if it contains the change, add --own-compiler.")
     if call([sys.executable, QUICK_BUILD, "--compiler-too", "--level", QUICK_LEVEL], cwd=root):
         raise Stop("The compiler with the change does not build (the reason is above), so no test can run with it: that is the first thing to repair.")
     shutil.copy2(root / f"rattle/build/incremental/{QUICK_LEVEL}/rattle", target)
-    keep(f"built from this checkout by {QUICK_BUILD}")
+    keep(f"built from this checkout by {QUICK_BUILD}", "script")
 
 
 # ---- Repeating
@@ -877,17 +945,20 @@ def repeat(root, state, own, call=subprocess.call):
     for command in commands(failures, root):
         if command.needs_compiler:
             prepare_compiler(root, base, own, call)
-        print(f"+ {command.text()}", flush=True)
+        print(f"+ {clean(command.text())}", flush=True)
         try:
             good = call([sys.executable if x == PYTHON else x for x in command.argv], cwd=root / command.cwd) == 0
         except FileNotFoundError:
-            raise Stop(f"`{command.argv[0]}` is not installed here, so this can't run: {command.text()}") from None
+            raise Stop(f"`{command.argv[0]}` is not installed here, so this can't run: {clean(command.text())}") from None
+        if command.trial:
+            print("Note: that was a `.dev` target, a trial: it runs the theorem step only and does not link the proofs, check the starts of "
+                  "statics or assemble machine code. Only a build checks the rest and gives the verdict.", flush=True)
         for name in command.failures:
             passed[name] = passed.get(name, True) and good
     left = [f for f in failures if not passed.get(f.name)]
     save(root, {**state, "left": [asdict(f) for f in left]})
     if left:
-        print(f"\n{len(left)} of {len(failures)} still fail: " + "; ".join(f.title() for f in left[:5]) + "\nEdit, then: python3 tools/ci/red.py --again")
+        print(f"\n{len(left)} of {len(failures)} still fail: " + "; ".join(clean(f.title()) for f in left[:5]) + "\nEdit, then: python3 tools/ci/red.py --again")
         return 1
     return finish(root, state, base, call)
 
@@ -904,9 +975,10 @@ def finish(root, state, base, call=subprocess.call):
     inputs = [p for p in edits if compiler.is_input(p)]
     print(f"\nAll of them pass now. What the {len(edits)} edited file(s) reach comes next.", flush=True)
     if inputs:
-        print(f"{inputs[0]} is built into the compiler, so that is nearly every test, for hours: leave it to CI, or run\n  {shlex.join(argv)}")
+        print(f"{clean(inputs[0])} is built into the compiler, so that is nearly every test, for hours: leave it to CI, or run\n  "
+              f"{clean(shlex.join(argv))}")
     else:
-        print(f"+ {shlex.join(argv)}", flush=True)
+        print(f"+ {clean(shlex.join(argv))}", flush=True)
         if call([sys.executable, *argv[1:]], cwd=root):
             print("\nThe edit breaks something else (above). Edit, then run that line again.")
             return 1
@@ -932,16 +1004,16 @@ def short(text, width=170):
 
 def show(reading):
     for n, f in enumerate(reading.failures, 1):
-        print(f"\n{n}. {f.title()}")
+        print(f"\n{n}. {clean(f.title())}")
         for line in f.why:
-            print(f"     {short(line.strip())}")
-        jobs = [j for j in f.jobs if j != f.name]
+            print(f"     {short(clean(line.strip()))}")
+        jobs = [clean(j) for j in f.jobs if j != f.name]
         if jobs:
             print(f"   in {jobs[0]}" + (f" and {len(jobs) - 1} more jobs" if len(jobs) > 1 else ""))
     if reading.unbuilt:
-        print(f"\nNot run because of that: {', '.join(reading.unbuilt[:5])}{' and others' if len(reading.unbuilt) >= 5 else ''}")
+        print(f"\nNot run because of that: {clean(', '.join(reading.unbuilt[:5]))}{' and others' if len(reading.unbuilt) >= 5 else ''}")
     for label, how in reading.flaky.items():
-        print(f"\nNot why the run is red: {label} is flaky ({how}); it passed when CI tried again.")
+        print(f"\nNot why the run is red: {clean(label)} is flaky ({clean(how)}); it passed when CI tried again.")
 
 
 def show_commands(root, found, base, changed):
@@ -950,11 +1022,11 @@ def show_commands(root, found, base, changed):
     print("\nRepeat only this:")
     if any(c.needs_compiler for c in found):
         inputs, sentence = compiler_note(root, changed)
-        print(f"  # {sentence}")
+        print(f"  # {clean(sentence)}")
         for line in compiler_commands(root, base, inputs):
-            print(f"  {line}")
+            print(f"  {clean(line)}")
     for command in found:
-        print(f"  {command.text()}")
+        print(f"  {clean(command.text())}")
 
 
 def report(root, gh, word, options, clock=time.monotonic):
@@ -968,16 +1040,35 @@ def report(root, gh, word, options, clock=time.monotonic):
         open_jobs = sum(j["status"] != "completed" for _, jobs in listed for j in jobs)
         for run, jobs in listed:
             if run["conclusion"] in RED and not jobs:
-                print(f"{run['name']}, run {run['id']}: failed without starting a job. GitHub says why only on its page: {run['html_url']}")
+                print(f"{clean(run['name'])}, run {run['id']}: failed without starting a job. GitHub says why only on its page: "
+                      f"{clean(run['html_url'])}")
         red = [(run, jobs) for run, jobs in red if jobs]
         if not red:
             waiting = open_jobs or any(r["status"] != "completed" for r in runs)
             failed = any(r["conclusion"] in RED for r in runs)
             cancelled = sum(r["conclusion"] == "cancelled" for r in runs)
-            if not failed:
-                print(f"Nothing is red in {asked}" + (f"; {open_jobs} job(s) still run" if waiting else "")
+            if failed:
+                return 1
+            tested = any(r["conclusion"] == "success" for r in runs) or any(
+                j["status"] == "completed" and j["conclusion"] == "success" for _, jobs in listed for j in jobs)
+            if tested:
+                print(f"Nothing is red in {clean(asked)}" + (f"; {open_jobs} job(s) still run" if waiting else "")
                       + (f"; {cancelled} run(s) were cancelled, by a newer push or by hand" if cancelled else "") + ".")
-            return 1 if failed else 0
+                return 0
+            approval = sum(r["conclusion"] == "action_required" for r in runs)
+            reasons = []
+            if approval:
+                reasons.append(f"{approval} run(s) wait for a maintainer's approval")
+            if waiting:
+                reasons.append(f"{open_jobs or sum(r['status'] != 'completed' for r in runs)} job(s) or run(s) still run")
+            if cancelled:
+                reasons.append(f"{cancelled} run(s) were cancelled, by a newer push or by hand")
+            rest = sum(r["status"] == "completed" and r["conclusion"] not in ("success", "cancelled", "action_required")
+                       for r in runs)
+            if rest:
+                reasons.append(f"{rest} run(s) ended without a result")
+            print(f"Nothing was tested in {clean(asked)}: " + "; ".join(reasons or ["no run has a result yet"]) + ".")
+            return 2
         run = max(red, key=lambda x: len(x[1]))[0]
         change = pool.submit(change_of, gh, run)
         readings = {}
@@ -987,32 +1078,32 @@ def report(root, gh, word, options, clock=time.monotonic):
         whole = joined(readings.values())
         number, changed, target = change.result()
         print(f"Commit {run['head_sha'][:9]}" + (f" of pull request #{number}" if number else "") + ": "
-              + ", ".join(f"run {r['id']} ({r['name']}) has {len(j)} red job(s)" for r, j in red)
+              + ", ".join(f"run {r['id']} ({clean(r['name'])}) has {len(j)} red job(s)" for r, j in red)
               + (f", and {open_jobs} job(s) still run" if open_jobs else "") + f". [{clock() - start:.0f} s]")
         if number and target != "main":
-            print(f"It goes into {UNPRINTABLE.sub('', target)} and not into main: ci-ok stays red until that is changed.")
+            print(f"It goes into {clean(target)} and not into main: ci-ok stays red until that is changed.")
         show(whole)
         sys.stdout.flush()
 
-        found = commands(whole.failures, root)
+        found = commands(whole.failures, root, options.run)
         merged_into = whole.merge[1] if whole.merge else None
         base = base_of(root, merged_into)
         stand = stands_at(root, run["head_sha"], number, merged_into, gh.repo)
         if found and stand:
-            print(f"\n{stand[1]}")
+            print(f"\n{clean(stand[1])}")
         show_commands(root, found, base, changed if stand and stand[0] or not base else edited_since(root, base))
         sys.stdout.flush()
 
         others = None
         if found and not options.no_compare:
             try:
-                others = elsewhere(gh, run, whole.failures, pool)
+                others = elsewhere(gh, run, whole.failures, pool, target)
             except Stop as why:
-                print(f"\n(Not compared with other runs: {why})")
+                print(f"\n(Not compared with other runs: {clean(why)})")
     print(f"\nWhose fault: [{clock() - start:.0f} s]")
-    verdicts = [judge(f, changed, others) for f in whole.failures]
+    verdicts = [judge(f, changed, others, target) for f in whole.failures]
     for n, (who, why, how_many) in enumerate(group_verdicts(verdicts), 1):
-        print(f"  {n}. {who}: {why}" + (f" (the same verdict for {how_many} failures)" if how_many > 1 else ""))
+        print(f"  {n}. {clean(who)}: {clean(why)}" + (f" (the same verdict for {how_many} failures)" if how_many > 1 else ""))
     if any(who == "the base" for who, _ in verdicts):
         print("  A fault of the base is not yours to repair here: merge main once it is mended there, or say so in the pull request.")
     left = [asdict(f) for f, (who, _) in zip(whole.failures, verdicts) if f.kind not in ("gate", "machine", "other")]
@@ -1041,14 +1132,15 @@ def from_log(root, path, options):
     except OSError as why:
         raise Stop(f"{path} can't be read: {why.strerror}.") from None
     show(whole)
-    found = commands(whole.failures, root)
+    found = commands(whole.failures, root, options.run)
     merged_into = whole.merge[1] if whole.merge else None
     base = base_of(root, merged_into)
     changed = edited_since(root, base) if base else None
     show_commands(root, found, base, changed)
     print("\nWhose fault (from this checkout alone):")
     for n, f in enumerate(whole.failures, 1):
-        print("  {}. {}: {}".format(n, *judge(f, changed or [], None)))
+        who, why = judge(f, changed or [], None)
+        print(f"  {n}. {clean(who)}: {clean(why)}")
     if not found:
         return 1
     save(root, {"run": None, "sha": whole.merge[0] if whole.merge else None, "base": merged_into, "left": [asdict(f) for f in whole.failures
@@ -1059,7 +1151,8 @@ def from_log(root, path, options):
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("what", nargs="?", help="a run, a job, a pull request, a commit, or the address of one (default: the newest finished run of this branch)")
-    ap.add_argument("--run", action="store_true", help="repeat the failures in this checkout")
+    ap.add_argument("--run", action="store_true", help="repeat the failures in this checkout: runs that commit's code on this "
+                                                        "machine (x86-64 Linux)")
     ap.add_argument("--again", action="store_true", help="repeat what still failed the last time, and then what the edits reach; needs no network")
     ap.add_argument("--own-compiler", action="store_true", help="rattle/build/rattle is built from this checkout: use it")
     ap.add_argument("--no-compare", action="store_true", help="don't look for the same failure in other runs (a few seconds)")
@@ -1083,7 +1176,7 @@ def main(argv):
             raise Stop("--repo wants OWNER/NAME.")
         return report(ROOT, GitHub(a.repo), a.what, a)
     except Stop as why:
-        print(f"red: {why}", file=sys.stderr)
+        print(f"red: {clean(str(why))}", file=sys.stderr)
         return 2
 
 
