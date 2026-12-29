@@ -1582,27 +1582,72 @@ CONTROLS = [
     (CI + "remote.py", '    if status in UNAVAILABLE_CODES or REFUSED.search(output or ""):', "    if False:", "test_remote",
      ("test_a_refusal_or_a_limit_is_unavailable_not_failed", "test_skipped_and_unavailable_say_so_in_the_summary_and_that_github_gives_the_answer")),
     # --- the workflow that runs `cargo-rattle prove` from the published package (prove-package.yml) and its script
-    # A refusal with another exit status than 101 passes.
-    (".github/scripts/prove_package.py", "        if status != 101:\n            problems.append(f\"the exit status is {status}, not 101\")",
-     "        if False:\n            problems.append(f\"the exit status is {status}, not 101\")",
-     "test_prove_package", ("test_a_refusal_with_another_status_is_a_problem", "test_a_refusal_with_the_wrong_status_fails_the_check")),
-    # A refusal that says `Proved` passes.
-    (".github/scripts/prove_package.py", "        if proved:\n            problems.append(\"the output says `Proved`\")",
-     "        if False:\n            problems.append(\"the output says `Proved`\")",
-     "test_prove_package", ("test_a_refusal_that_also_says_proved_is_a_problem", "test_a_refusal_that_says_proved_fails_the_check")),
-    # A true package with no `Proved` in its output passes.
-    (".github/scripts/prove_package.py", "        if not proved:\n            problems.append(\"the output has no `Proved`\")",
-     "        if False:\n            problems.append(\"the output has no `Proved`\")",
-     "test_prove_package", "test_a_true_package_with_status_0_and_no_proved_is_a_problem"),
-    # A refusal that does not say nothing is proved passes.
-    (".github/scripts/prove_package.py", '        if "nothing is proved" not in text:', "        if False:",
-     "test_prove_package", "test_a_refusal_that_does_not_say_nothing_is_proved_is_a_problem"),
-    # One refusal is taken for the other.
-    (".github/scripts/prove_package.py", "        if other in text:", "        if False:",
-     "test_prove_package", "test_one_refusal_taken_for_the_other_is_a_problem"),
+    # Any exit status passes.
+    (".github/scripts/prove_package.py", "    if status != wanted:",
+     "    if False:",
+     "test_prove_package", "test_another_exit_status_is_a_problem"),
+    # Any verdict passes.
+    (".github/scripts/prove_package.py", '    if end.get("verdict") != verdict:',
+     "    if False:",
+     "test_prove_package", "test_another_verdict_is_a_problem"),
+    # The last line may name another exit status than the real one.
+    (".github/scripts/prove_package.py", '    if end.get("exit_status") != status:',
+     "    if False:",
+     "test_prove_package", "test_a_last_line_with_another_exit_status_than_the_real_one_is_a_problem"),
+    # A line of a version that the script does not know is read.
+    (".github/scripts/prove_package.py", '        elif type(line.get("version")) is not int or line["version"] != JSON_VERSION:',
+     "        elif False:",
+     "test_prove_package", "test_a_line_of_another_version_is_a_problem"),
+    # An output that was cut off is read.
+    (".github/scripts/prove_package.py", "    if not problems and ends != [len(lines) - 1]:",
+     "    if not problems and not ends:",
+     "test_prove_package", "test_an_answer_that_was_cut_off_or_ends_twice_is_a_problem"),
     # The refusal does not have to name the goal.
-    (".github/scripts/prove_package.py", "        if named not in text:", "        if False:",
-     "test_prove_package", "test_a_refusal_that_does_not_name_the_goal_is_a_problem"),
+    (".github/scripts/prove_package.py", '    if goals != ([("double", "returns", "refused")] if case in ("false", "new") else []):',
+     "    if False:",
+     "test_prove_package", ("test_a_goal_that_is_not_the_one_of_the_false_contract_is_a_problem",
+                            "test_a_goal_in_a_package_that_is_proved_is_a_problem")),
+    # Any error passes for the hole.
+    (".github/scripts/prove_package.py", 'str(e.get("message")).startswith("this hole needs")',
+     "True",
+     "test_prove_package", "test_an_error_that_is_not_the_hole_is_a_problem"),
+    # An error beside the goal passes.
+    (".github/scripts/prove_package.py", "    elif errors:",
+     "    elif False:",
+     "test_prove_package", "test_an_error_beside_the_goal_is_a_problem_and_a_warning_is_none"),
+    # A failure for another reason passes for the damaged kit.
+    (".github/scripts/prove_package.py", '        if f"{damaged} {DAMAGE[case]}" not in str(end.get("message")):',
+     "        if False:",
+     "test_prove_package", "test_a_failure_that_does_not_say_what_is_wrong_with_the_damaged_file_is_a_problem"),
+    # A step may run with a damaged kit.
+    (".github/scripts/prove_package.py", "        if steps(err):",
+     "        if False:",
+     "test_prove_package", ("test_a_step_that_ran_with_a_damaged_kit_is_a_problem",
+                            "test_each_fault_of_a_package_fails_the_cases_that_show_it")),
+    # The false contract is in a newer file, so an answer that is kept by the file's time does not show.
+    (".github/scripts/prove_package.py", "        os.utime(lib, ns=(time_of_true - DAY, time_of_true - DAY))\n",
+     "",
+     "test_prove_package", "test_each_fault_of_a_package_fails_the_cases_that_show_it"),
+    # The changed byte is written through the link, into the package itself.
+    (".github/scripts/prove_package.py", "    file.unlink(missing_ok=True)\n",
+     "    if plant or case != \"byte\":\n        file.unlink(missing_ok=True)\n",
+     "test_prove_package", "test_the_package_itself_is_not_changed"),
+    # The folders of the copy stay as they are in the package, and removing the copy changes the modes of the package's files.
+    (".github/scripts/prove_package.py", "        os.chmod(folder, 0o700)\n",
+     "        pass\n",
+     "test_prove_package", "test_the_package_itself_is_not_changed"),
+    # A refusal that says `Proved` in its text passes.
+    (".github/scripts/prove_package.py", '    if verdict != "proved" and f"Proved `{NAME}`" in err:',
+     "    if False:",
+     "test_prove_package", "test_a_refusal_whose_text_says_proved_is_a_problem"),
+    # A proof that takes an axiom, or the results of somebody else, passes.
+    (".github/scripts/prove_package.py", "    if trusted:",
+     "    if False:",
+     "test_prove_package", "test_a_proof_that_rests_on_more_than_the_package_is_a_problem"),
+    # The changed file has a new time.
+    (".github/scripts/prove_package.py", "    shutil.copystat(source, file)  # the same size and time: only its bytes tell\n",
+     "",
+     "test_prove_package", "test_a_changed_byte_keeps_the_size_and_the_time_of_the_file"),
     # The download is not compared with the sums.
     (".github/scripts/prove_package.py", "        if value != got:", "        if False:",
      "test_prove_package", ("test_a_download_that_differs_from_SHA256SUMS_is_refused",
@@ -1614,8 +1659,8 @@ CONTROLS = [
     (".github/scripts/prove_package.py", 'if not r.get("draft") and', "if True and",
      "test_prove_package", "test_the_newest_published_release_with_a_linux_package_is_taken"),
     # The planted hole is always written.
-    (".github/scripts/prove_package.py", '            if case == "hole" and args.plant != "hole-closed":', '            if case == "hole":',
-     "test_prove_package", "test_each_planted_fault_fails_the_check_and_names_its_package"),
+    (".github/scripts/prove_package.py", '        if args.plant != "hole-closed":', '        if True:',
+     "test_prove_package", "test_each_planted_fault_fails_the_check_and_names_its_case"),
     # A download with no sum to compare against is taken.
     (".github/scripts/prove_package.py", "    if not wanted:\n        fail(", "    if False:\n        fail(",
      "test_prove_package", "test_a_release_that_names_no_sum_is_refused"),

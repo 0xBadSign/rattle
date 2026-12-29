@@ -3,7 +3,7 @@
 """The workflow that runs `cargo-rattle prove` from the published package (prove-package.yml): the shape that was decided for it stays.
 
 It runs by hand and once a week, never on a pull request (it tests what was published, not a change), it reads the repository and nothing
-else, and it plants a fault for each of the three packages, so that a check that can no longer fail is seen. workflow_rules.py keeps the
+else, and it plants a fault for each of the cases, so that a check that can no longer fail is seen. workflow_rules.py keeps the
 rules that hold for every workflow; this keeps what is true of this one.
 """
 import re
@@ -69,14 +69,16 @@ class ProvePackage(unittest.TestCase):
 
     def test_it_runs_the_real_check_and_then_each_planted_fault(self):
         self.assertIn("run package/rattle-x86_64-linux\n", self.workflow)
-        self.assertIn("for plant in true-refused false-accepted hole-closed; do", self.workflow)
+        self.assertIn("for pair in true-refused:proved false-accepted:false again-refused:again new-accepted:new hole-closed:hole byte-kept:byte "
+                      "file-kept:missing; do", self.workflow)
         self.assertIn('--plant "$plant"', self.workflow)
         self.assertIn("the check did not notice the planted fault", self.workflow)
+        self.assertIn("""if [ "$(grep '^FAILED' "plant-$plant.txt" | cut -d: -f1)" != "FAILED  $case" ]; then""", self.workflow)
 
     def test_the_planted_faults_are_the_ones_the_script_knows(self):
         script = text(ROOT / ".github/scripts/prove_package.py")
         plants = re.search(r"PLANTS = \(([^)]*)\)", script).group(1)
-        self.assertEqual(re.findall(r'"([\w-]+)"', plants), ["true-refused", "false-accepted", "hole-closed"])
+        self.assertEqual(re.findall(r'"([\w-]+)"', plants), ["true-refused", "false-accepted", "again-refused", "new-accepted", "hole-closed", "byte-kept", "file-kept"])
 
 
 
