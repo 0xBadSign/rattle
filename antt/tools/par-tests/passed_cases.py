@@ -86,7 +86,7 @@ class Room:
 
 
 def cases(expect):
-    for case in (what_changes, failures, damage, two_runs, in_doubt, the_gate):
+    for case in (what_changes, failures, damage, two_runs, in_doubt, escapes, late_tool, umask_case, tool_content, the_gate):
         with tempfile.TemporaryDirectory() as folder:
             case(Room(folder), expect)
 
@@ -231,6 +231,63 @@ def in_doubt(room, expect):
     expect("a store among AnTT's files: status 2", (status, started) == (2, []) and not room.store.exists())
     room.store = room.root / "target/store"
     expect("a store in target/ is fine", room.run()[0] == 0)
+
+
+def escapes(room, expect):
+    room.add("concat", source='fn main() { concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/concat"); }')
+    room.add("chained", source='fn main() { join("../..").join("../x"); }')
+    room.add("bare", source='fn main() { read("../../../docs/bare"); }')
+    bare = room.folder / "docs/bare"
+    bare.parent.mkdir()
+    bare.write_text("one")
+    room.run()
+    always = ["concat", "chained"]
+    expect("a path up named by a concat! with CARGO_MANIFEST_DIR, or by a join after the first that goes up, runs each time", room.run()[1] == always)
+    bare.write_text("two")
+    expect("a bare path up beside AnTT's folder is keyed by what lies there", room.run()[1] == [*always, "bare"])
+
+
+def late_tool(room, expect):
+    bin_dir = room.folder / "bin"
+    bin_dir.mkdir()
+    path = str(bin_dir)
+    room.add("one")
+    room.add("two")
+    every = ["one", "two"]
+    expect("with the folder on the PATH but the tool not in it, the first run starts every program", room.run(PATH=path)[1] == every)
+    tool = bin_dir / "setfacl"
+    tool.write_text("#!/bin/sh\nexit 0\n")
+    tool.chmod(0o755)
+    expect("a tool that appears later in a folder on the PATH starts the programs again", room.run(PATH=path)[1] == every)
+
+
+def umask_case(room, expect):
+    room.add("one")
+    old = os.umask(0o022)
+    try:
+        room.run()
+        os.umask(0o077)
+        started = room.run()[1]
+    finally:
+        os.umask(old)
+    expect("a changed umask starts the programs again", started == ["one"])
+
+
+def tool_content(room, expect):
+    bin_dir = room.folder / "bin"
+    bin_dir.mkdir()
+    path = str(bin_dir)
+    room.add("one")
+    tool = bin_dir / "setfacl"
+    first = "#!/bin/sh\nexit 0\n"
+    tool.write_text(first)
+    tool.chmod(0o755)
+    room.run(PATH=path)
+    second = "#!/bin/sh\nexit 1\n"
+    seen = tool.stat()
+    tool.write_text(second)
+    os.utime(tool, ns=(seen.st_atime_ns, seen.st_mtime_ns))
+    expect("a tool of the same size and time but other content starts the programs again", len(second) == len(first) and room.run(PATH=path)[1] == ["one"])
 
 
 def the_gate(room, expect):

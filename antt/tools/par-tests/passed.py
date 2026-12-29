@@ -7,15 +7,22 @@ A program that passed is not started again while its key is the same. The key is
 
 - the program itself, its arguments and the folder that it runs in, and each program of AnTT's that cargo built with it, such as `antt`;
 - every file of AnTT's folder, by name and content. Left out are cargo's target folders and Python's __pycache__. A .rs file is
-  compiled into the programs, so it counts by itself only for a program that may read it as a text: `may_read` tells;
-- the environment but for IGNORED, the limits of the process, the number of processors, the system, and the programs in STARTED;
+  compiled into the programs, so it counts by itself only for a program that may read it as a text: `may_read` tells.
+  A path that goes up with `..`, bare or in a join, is keyed by what lies in the folders it reaches beside AnTT's. A path
+  named in a way the source does not tell — a string that starts with `/`, as a `concat!` with CARGO_MANIFEST_DIR does, or
+  a `join` after the first that goes up — has no key, and the program runs.
+- the environment but for IGNORED, the limits of the process, the number of processors, the system, the umask, and the
+  programs in STARTED by their content, since a tool that Nix rebuilds keeps its size and its mtime;
 - this script and par_tests.py.
 
 Where one of these can't be told, the program has no key, and it runs. Only a program that passed at once is kept, never a failure.
 Nothing is kept if a file has changed while the programs ran, since nobody knows then which of the two contents a program saw.
 AnTT's own cache is empty at the start of each run, as in the gate, so no result hangs on what an earlier run left there.
 
-Not in the key: how busy the machine is, how much memory is free, the time, and what lies in /tmp or in cargo's folder for the tests' files.
+Not in the key: how busy the machine is, the memory — how much is free, and the limit antt takes as its default, nine
+tenths of the machine's memory or, if that is less, of the control group's limit — the time, what lies in /tmp or in
+cargo's folder for the tests' files, and the folders themselves by name and mode — a folder that comes to hold a cache,
+as a __pycache__ does, is not a change a result hangs on, and the walk cannot tell one that matters from it.
 """
 
 import concurrent.futures
@@ -49,10 +56,11 @@ IGNORED = {
     "SSH_CLIENT",
     "SSH_CONNECTION",
     "SSH_TTY",
+    "TERM_SESSION_ID",
     "XDG_SESSION_ID",
 }
 # The system's programs that tests start.
-STARTED = ("bash", "kill", "mkfifo", "python3", "sh", "taskset")
+STARTED = ("bash", "kill", "mkfifo", "python3", "setfacl", "sh", "taskset", "timeout")
 
 # A file that was written less than this long ago may be written once more and keep its time: a file system's clock has ticks.
 TICK = 50_000_000
@@ -146,11 +154,18 @@ COMPILED = re.compile(
 )
 READS_SOURCES = re.compile(r'"(?:[^"\n]*[./])?rs"')
 READS_TESTS_SOURCES = re.compile(r'\b(?:join|read\w*|open)\(\s*"(?:[^"\n]*/)?tests(?:/[^"\n]*\.rs)?"')
-READS_ABOVE = re.compile(r'\bjoin\(\s*"((?:\.\./){2}\.\.(?:/[^"\n]*)?)"')
+# A string that names a path going up three folders or more, as `join("../../..")` or a bare `"../../../x"` does: it
+# may reach beside AnTT's folder, and key() tells which of them do. A string that starts with `/` may be a concat!
+# with CARGO_MANIFEST_DIR, and where it points is not told from the source, so the program runs.
+UP_PATH = re.compile(r'"([^"\n]*(?:\.\./){2}\.\.[^"\n]*)"')
+# The strings the joins of a program name, in the order they are written. A join after the first that goes up composes
+# with the ones before it a reach that no single string shows, as join("../..").join("../x") does, and the program runs.
+JOINS = re.compile(r'\bjoin\(\s*"([^"\n]*)"')
 
 
 def may_read(p):
-    """What the program may read as texts, by its sources: whether AnTT's sources, whether those of tests, and which paths outside its folder.
+    """What the program may read as texts, by its sources: whether AnTT's sources, whether those of tests, which paths
+    beside its folder a string that goes up names, and whether it names such a path in a way the source does not tell.
 
     Cargo's compiler writes a program's sources into a file beside it. A source that names a file or an ending `.rs` counts as reading them all.
     """
@@ -163,8 +178,14 @@ def may_read(p):
         if name.endswith(".rs"):
             path = pathlib.Path(p["root"], name.replace("\\ ", " "))
             text += COMPILED.sub("", path.read_text(encoding="utf-8")) + "\n"
-    above = {os.path.realpath(os.path.join(p["folder"], it)) for it in READS_ABOVE.findall(text)}
-    return bool(READS_SOURCES.search(text)), bool(READS_TESTS_SOURCES.search(text)), sorted(above)
+    joins = JOINS.findall(text)
+    above, unsure = set(), any(".." in it for it in joins[1:])
+    for it in UP_PATH.findall(text):
+        if it.startswith("/"):
+            unsure = True  # A concat! with CARGO_MANIFEST_DIR: where it points is not told from the source.
+        else:
+            above.add(os.path.realpath(os.path.join(p["folder"], it)))
+    return bool(READS_SOURCES.search(text)), bool(READS_TESTS_SOURCES.search(text)), sorted(above), unsure
 
 
 def system():
@@ -177,14 +198,19 @@ def system():
     for name in (*STARTED, os.environ.get("PYTHON3")):
         found = shutil.which(name) if name else None
         real = os.path.realpath(found) if found else None
-        programs.append([name, real, *(state_of(real)[:3:2] if real else ())])
+        # A tool that Nix rebuilds keeps its size and its mtime, so what tells two of them apart is the content.
+        programs.append([name, real, sum_of(real) if real else None])
     ours = getattr(os, "sched_getaffinity", None)
     it = platform.uname()
+    # The umask decides the mode of the files a program writes, so a change in it changes what a run can make.
+    umask = os.umask(0)
+    os.umask(umask)
     return [
         [it.system, it.release, it.version, it.machine],
         len(ours(0)) if ours else os.cpu_count(),
         limits,
         programs,
+        umask,
     ]
 
 
@@ -235,7 +261,9 @@ class Store:
     def key(self, p):
         """The program's key, or None if it has to run."""
         try:
-            sources, tests_sources, above = may_read(p)
+            sources, tests_sources, above, unsure = may_read(p)
+            if unsure:
+                return None  # It names a path up in a way the source does not tell; it runs.
             data, read, tests = self.tree(p["root"])[1]
             outside, root = [], os.path.realpath(p["root"])
             for path in above:
