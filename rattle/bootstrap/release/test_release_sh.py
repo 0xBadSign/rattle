@@ -128,6 +128,7 @@ class Release(unittest.TestCase):
         # RATTLE can name a compiler of another checkout; the trace that matters is the one beside that
         # file, and a release takes the image of the compiler it is given, not of this tree's build folder.
         other = self.root / "other-checkout" / "build" / "rattle"
+        other.parent.mkdir(parents=True, exist_ok=True)
         (other.parent / "rattle.kept-image").write_text("")
         done = self.release(self.commit, compiler=other)
         self.assertNotEqual(done.returncode, 0, done.stdout)
