@@ -15,7 +15,9 @@ use mir::{
     GenericArg, Generics, ImplConstant, IntTy, Intrinsic, Local, Mask, Operand, Place, Projection, Rvalue,
     Statement, Ty, UnaryOp, VectorOp,
 };
-use std::collections::HashSet;
+use std::cell::Cell;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashSet};
 
 /// Why a function, or one statement of it, has no code.
 #[derive(Drop)]
@@ -199,6 +201,127 @@ pub(crate) fn place_homes(homes: &mut [Home], by_rank: bool, start: u64) -> u64 
     cursor
 }
 
+/// Where a function uses a home. Its statements are counted in the order in which they are emitted.
+#[derive(Clone, Copy, PartialEq)]
+struct Uses {
+    /// The first and the last statement that uses it. `first` is `u64::MAX` if none does.
+    first: u64,
+    last: u64,
+    /// The body that the first statement is in, and how many bodies are around that one.
+    body: u64,
+    around: usize,
+    /// Whether the first statement sets it without reading it, and all others come after that one in the same body.
+    /// Then no value goes from one round of a loop around that body to the next.
+    is_set_first: bool,
+}
+
+const UNUSED: Uses = Uses { first: u64::MAX, last: 0, body: 0, around: 0, is_set_first: false };
+
+/// The first and the last statement of a loop, and the loop around it.
+#[derive(Clone, Copy, PartialEq)]
+struct LoopAt {
+    top: u64,
+    end: u64,
+    around: Option<usize>,
+}
+
+/// The outermost loop that has this statement and begins after statement `after`. `loops` are in the order in which
+/// they begin.
+#[partial]
+fn outermost_loop(loops: &[LoopAt], statement: u64, after: u64) -> Option<LoopAt> {
+    let mut next = loops.partition_point(|of| of.top <= statement).checked_sub(1);
+    let mut outermost = None;
+    while let Some(&of) = next.and_then(|at| loops.get(at)) {
+        if of.top <= after {
+            break;
+        }
+        if statement <= of.end {
+            outermost = Some(of);
+        }
+        next = of.around;
+    }
+    outermost
+}
+
+/// Homes of up to this many bytes in all keep their own places, since sharing takes a second pass.
+const MOST_UNSHARED: u64 = 192;
+
+/// Lets homes of the same size share a place if no statement needs both, and places them as `place_homes` does.
+///
+/// MIR can't take a home's address, and what a statement does with one ends with it. So what a home holds matters only
+/// between its uses, and on the ways back to the top of a loop. `promote` finds a home by its place and the statement, so
+/// of two that share one, the first must have no use after the other begins.
+#[partial]
+fn share_homes(homes: &mut [Home], uses: &[Uses], loops: &[LoopAt], by_rank: bool, start: u64) -> u64 {
+    let mut order: Vec<(u64, u64, u64, u64, usize)> = Vec::new();
+    for (i, home) in homes.iter().enumerate() {
+        let mut used = uses.get(i).copied().unwrap_or(UNUSED);
+        if used.first == u64::MAX {
+            continue;
+        }
+        // A loop that has only some of the uses, or whose rounds hand the value on, needs the home from its top to its
+        // end.
+        let after = if used.is_set_first { used.first } else { 0 };
+        if let Some(of_last) = outermost_loop(loops, used.last, after) {
+            used.last = of_last.end;
+        }
+        if let Some(of_first) = outermost_loop(loops, used.first, after) {
+            used.first = of_first.top;
+        }
+        order.push((home.size, home.align, used.first, used.last, i));
+    }
+    order.sort_unstable();
+
+    // The places of one size, by the last statement that needs each.
+    let mut free: BinaryHeap<Reverse<(u64, usize)>> = BinaryHeap::new();
+    let mut places: Vec<Home> = Vec::new();
+    let mut place_of: Vec<usize> = vec![usize::MAX; homes.len()];
+    let mut of_size = (u64::MAX, u64::MAX);
+    for &(size, align, first, last, i) in &order {
+        if of_size != (size, align) {
+            of_size = (size, align);
+            free.clear();
+        }
+        let mut place = places.len();
+        if let Some(&Reverse((end, ended))) = free.peek() {
+            if end < first {
+                let _ = free.pop();
+                place = ended;
+            }
+        }
+        if place == places.len() {
+            if let Some(home) = homes.get(i) {
+                places.push(*home);
+            }
+        }
+        free.push(Reverse((last, place)));
+        if let Some(of_home) = place_of.get_mut(i) {
+            *of_home = place;
+        }
+    }
+    let cursor = place_homes(&mut places, by_rank, start);
+    for (home, &place) in homes.iter_mut().zip(&place_of) {
+        match places.get(place) {
+            Some(shared) => home.depth = shared.depth,
+            // Nothing uses it.
+            None => home.size = 0,
+        }
+    }
+    cursor
+}
+
+/// The word where each statement begins, once all are emitted. Where `undo` dropped code, a later statement begins before
+/// an earlier one did, and the earlier one has no code left there.
+pub(crate) fn begins_in_the_end(begins: &[usize]) -> Vec<usize> {
+    let mut begins = begins.to_vec();
+    let mut next = usize::MAX;
+    for at in begins.iter_mut().rev() {
+        next = next.min(*at);
+        *at = next;
+    }
+    begins
+}
+
 /// The low 64 bits. An `as` alone must fit.
 fn low_half(bits: u128) -> u64 {
     (bits & 0xFFFF_FFFF_FFFF_FFFF) as u64
@@ -343,6 +466,18 @@ struct FnCtx<'a, 'b> {
     scratch_depth: u64,
     /// Emit ARMv8.0-A LL/SC atomics (`ldaxr`/`stlxr`) instead of ARMv8.1 LSE.
     armv80_atomics: bool,
+    /// Where each parameter and variable of the function is used so far, for `share_homes`.
+    uses: Vec<Cell<Uses>>,
+    /// The statement that is being emitted, counted from 1.
+    statement: u64,
+    /// The word where each statement begins. What comes before the first one is statement 0.
+    begins: Vec<usize>,
+    /// The bodies that this statement is in, the innermost last, and how many there were so far.
+    open: Vec<u64>,
+    bodies: u64,
+    /// The loops so far, and which of them this statement is in, the innermost.
+    loops: Vec<LoopAt>,
+    in_loop: Option<usize>,
 }
 
 impl<'a, 'b> FnCtx<'a, 'b> {
@@ -471,7 +606,44 @@ impl<'a, 'b> FnCtx<'a, 'b> {
         Ok(())
     }
 
+    /// The home of a local that is read. Every use of a local comes here or to `home_to_set`, and so is noted.
     fn home(&self, local: Local) -> Home {
+        self.note_use(local, false)
+    }
+
+    /// The home of the local that the statement sets, all of it.
+    fn home_to_set(&self, local: Local) -> Home {
+        self.note_use(local, true)
+    }
+
+    /// Where each home lies and from which word on, in the order in which they are first used.
+    fn ranges(&self) -> Vec<Range> {
+        let begins = begins_in_the_end(&self.begins);
+        let mut order: Vec<(u64, usize)> = self.uses.iter().enumerate().map(|(i, uses)| (uses.get().first, i)).collect();
+        order.sort_unstable();
+        let mut ranges = Vec::new();
+        for &(first, i) in &order {
+            // A home that nothing uses has no such statement.
+            if let (Some(&from), Some(home)) = (begins.get(first as usize), self.homes.get(i)) {
+                ranges.push(Range { depth: home.depth, size: home.size, from });
+            }
+        }
+        ranges
+    }
+
+    fn note_use(&self, local: Local, is_set: bool) -> Home {
+        if let Some(noted) = self.uses.get(local as usize) {
+            let mut uses = noted.get();
+            if uses.first == u64::MAX {
+                let around = self.open.len().wrapping_sub(1);
+                let body = self.open.get(around).copied().unwrap_or(0);
+                uses = Uses { first: self.statement, last: 0, body, around, is_set_first: is_set };
+            } else if (uses.first == self.statement && !is_set) || self.open.get(uses.around) != Some(&uses.body) {
+                uses.is_set_first = false;
+            }
+            uses.last = self.statement;
+            noted.set(uses);
+        }
         self.homes
             .get(local as usize)
             .copied()
@@ -547,7 +719,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
 
     /// Store a scalar word from `rs` into local `to`.
     fn store_word(&mut self, to: Local, rs: u32) {
-        let h = self.home(to);
+        let h = self.home_to_set(to);
         if h.size > 0 {
             let w = Width::from_bytes(h.size);
             self.b.store_at(w, rs, FP, neg_off(h.depth));
@@ -556,7 +728,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
 
     /// Store a 128-bit value from `(lo, hi)` into local `to`.
     fn store_128(&mut self, to: Local, lo: u32, hi: u32) {
-        let h = self.home(to);
+        let h = self.home_to_set(to);
         self.b.store_at(Width::B64, lo, FP, neg_off(h.depth));
         self.b
             .store_at(Width::B64, hi, FP, neg_off(h.depth).wrapping_add(8));
@@ -931,7 +1103,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                 } else {
                     self.interner.note_static(sid)
                 };
-                let h = self.home(to);
+                let h = self.home_to_set(to);
                 if h.size > 0 {
                     self.b.load_item_addr(X11, key, 0);
                     self.b.copy_fixed(FP, neg_off(h.depth), X11, 0, h.size);
@@ -970,7 +1142,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
 
     #[partial]
     fn emit_assign(&mut self, to: Local, rvalue: &Rvalue<'_>) -> Result<(), Stop> {
-        let h = self.home(to);
+        let h = self.home_to_set(to);
         match rvalue {
             Rvalue::Operand(op) => {
                 self.write_operand_to(*op, FP, neg_off(h.depth))?;
@@ -1380,7 +1552,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
         intr: &Intrinsic<'_>,
         args: &mir::List<'_, Operand>,
     ) -> Result<(), Stop> {
-        let h = self.home(to);
+        let h = self.home_to_set(to);
         let mut ops = Vec::new();
         for a in args.clone() {
             ops.push(a);
@@ -1956,7 +2128,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
 
     #[partial]
     fn emit_vector(&mut self, to: Local, vop: &VectorOp<'_>) -> Result<(), Stop> {
-        let h = self.home(to);
+        let h = self.home_to_set(to);
         match vop {
             VectorOp::FromArray(a) | VectorOp::ToArray(a) | VectorOp::Reinterpret(a) => {
                 self.write_operand_to(*a, FP, neg_off(h.depth))?;
@@ -2491,7 +2663,18 @@ impl<'a, 'b> FnCtx<'a, 'b> {
 
     #[partial]
     fn emit_body(&mut self, body: &Body<'_>, cur_depth: u64) -> Result<(), Stop> {
+        self.bodies = self.bodies.wrapping_add(1);
+        self.open.push(self.bodies);
+        let outcome = self.emit_statements(body, cur_depth);
+        let _ = self.open.pop();
+        outcome
+    }
+
+    #[partial]
+    fn emit_statements(&mut self, body: &Body<'_>, cur_depth: u64) -> Result<(), Stop> {
         for stmt in body.clone() {
+            self.statement = self.statement.wrapping_add(1);
+            self.begins.push(self.b.words.len());
             let mark = self.b.mark();
             // Scopes nest thousands deep in a long function, so what recurses has a small frame, and
             // `emit_statement`, whose frame is large, has only the others.
@@ -2702,7 +2885,14 @@ impl<'a, 'b> FnCtx<'a, 'b> {
         let l_top = self.b.new_label();
         self.b.bind(l_top);
         self.exits.push(l_top);
+        let (number, around) = (self.loops.len(), self.in_loop);
+        self.loops.push(LoopAt { top: self.statement, end: self.statement, around });
+        self.in_loop = Some(number);
         self.emit_body(inner, cur_depth)?;
+        self.in_loop = around;
+        if let Some(of) = self.loops.get_mut(number) {
+            of.end = self.statement;
+        }
         let _ = self.exits.pop();
         self.b.b(l_top);
         Ok(())
@@ -2840,7 +3030,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                     }
 
                     // Hidden indirect-return pointer in X8 (RES_REG)
-                    let rh = self.home(to);
+                    let rh = self.home_to_set(to);
                     if !rh.is_word && rh.size > 0 {
                         self.b.sub_const(RES_REG, FP, rh.depth);
                     }
@@ -2877,7 +3067,7 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                         self.b.bind(done);
                     }
                 }
-                // `emit_body` has these.
+                // `emit_statements` has these.
                 Statement::WithStorage(..)
                 | Statement::WithWitness(..)
                 | Statement::Cond(..)
@@ -3009,7 +3199,8 @@ pub fn compile_function(
         b.emit(brk(3));
         return Ok(b);
     }
-    let outcome = function_code(
+    let mut noted = Noted { uses: Vec::new(), loops: Vec::new(), is_worth_sharing: false };
+    let mut outcome = function_code(
         types,
         func,
         generic_args,
@@ -3018,7 +3209,21 @@ pub fn compile_function(
         armv80_atomics,
         short_branches,
         optimizes,
+        &mut noted,
     );
+    if outcome.is_ok() && noted.is_worth_sharing {
+        outcome = function_code(
+            types,
+            func,
+            generic_args,
+            interner,
+            foreign_adapters,
+            armv80_atomics,
+            short_branches,
+            optimizes,
+            &mut noted,
+        );
+    }
     match outcome {
         Ok(code) => Ok(code),
         Err(Stop::NoRoom) => {
@@ -3035,6 +3240,15 @@ pub fn compile_function(
     }
 }
 
+/// What the first pass over a function notes for the second.
+#[derive(Drop)]
+struct Noted {
+    uses: Vec<Uses>,
+    loops: Vec<LoopAt>,
+    is_worth_sharing: bool,
+}
+
+/// Emits a function. With uses in `noted`, homes share places by them. Otherwise it notes them.
 #[partial]
 fn function_code(
     types: &mut Types<'_>,
@@ -3045,6 +3259,7 @@ fn function_code(
     armv80_atomics: bool,
     short_branches: bool,
     optimizes: bool,
+    noted: &mut Noted,
 ) -> Result<CodeBuf, Stop> {
     let env = types
         .instantiate(&func.generics, generic_args)
@@ -3097,7 +3312,19 @@ fn function_code(
 
     // Homes go below FP, after the 64 bytes that hold the result's address and, for `promote`, X19 to X25. Their
     // depths are set here, in one place.
+    let is_sharing = noted.is_worth_sharing;
     let mut cursor = place_homes(&mut homes, optimizes, 64);
+    let is_large = cursor.saturating_sub(64) > MOST_UNSHARED;
+    if is_sharing {
+        let mut shared = homes.clone();
+        let end = share_homes(&mut shared, &noted.uses, &noted.loops, optimizes, 64);
+        // Shared places are in another order, which may need more room between them.
+        if end < cursor {
+            homes = shared;
+            cursor = end;
+        }
+    }
+    let uses = homes.iter().map(|_| Cell::new(UNUSED)).collect();
 
     // Reserve 16-byte scratch slot right after homes
     cursor = slot_below(cursor, 16, 16);
@@ -3126,6 +3353,13 @@ fn function_code(
         resume_labels: Vec::new(),
         scratch_depth,
         armv80_atomics,
+        uses,
+        statement: 0,
+        begins: vec![0],
+        open: vec![0],
+        bodies: 0,
+        loops: Vec::new(),
+        in_loop: None,
     };
 
     // ---- Prologue: stack limit check, frame setup, then arguments directly to homes.
@@ -3193,6 +3427,19 @@ fn function_code(
     }
 
     ctx.emit_body(&func.body, cursor)?;
+    if is_large && !is_sharing {
+        noted.uses = ctx.uses.iter().map(|uses| uses.get()).collect();
+        noted.loops = std::mem::take(&mut ctx.loops);
+        noted.is_worth_sharing = true;
+        return Ok(ctx.b);
+    }
+    if is_sharing {
+        // The places are right only for the statements that the first pass counted.
+        let uses: Vec<Uses> = ctx.uses.iter().map(|uses| uses.get()).collect();
+        if uses != noted.uses || ctx.loops != noted.loops {
+            return Err(unsupported("arm64: the second pass over a function has other statements than the first"));
+        }
+    }
     // An await point after a statement that aborts has no code, and nothing can stop there to resume.
     let unreached: Vec<usize> = ctx.resume_labels.iter().copied().filter(|&l| !ctx.b.is_bound(l)).collect();
     if !unreached.is_empty() {
@@ -3201,7 +3448,7 @@ fn function_code(
         }
         ctx.b.jump_item(rt_key(RT_PANIC));
     }
-    let ranges: Vec<(u64, u64)> = ctx.homes.iter().map(|h| (h.depth, h.size)).collect();
+    let ranges = ctx.ranges();
     ctx.b.promote(entry, &ranges);
     ctx.b.simplify_copies();
     ctx.b.resolve_labels();

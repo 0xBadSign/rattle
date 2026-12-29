@@ -7,6 +7,7 @@ use crate::arm64::*;
 
 mod copies;
 mod promote;
+pub(crate) use promote::Range;
 
 /// A symbolic item in the linked Mach-O image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -126,6 +127,7 @@ pub struct Mark {
     words: usize,
     fixups: usize,
     patches: usize,
+    escaped: usize,
 }
 
 /// Resizable 32-bit ARM64 instruction stream with labels and link-time relocations.
@@ -140,8 +142,8 @@ pub struct CodeBuf {
     pub frame: u64,
     /// A label can have other incoming edges. Never forward across one.
     after_label: usize,
-    // Frame addresses materialized by the emitter may be used indirectly.
-    escaped: Vec<u64>,
+    // Frame addresses materialized by the emitter may be used indirectly. Each has the word where that is.
+    escaped: Vec<(usize, u64)>,
     variable_sp: bool,
     /// Why `resolve_labels` could not finish: the first branch that it could not write.
     failure: Option<String>,
@@ -195,7 +197,12 @@ impl CodeBuf {
 
     /// Where the code stands now, for `undo`.
     pub fn mark(&self) -> Mark {
-        Mark { words: self.words.len(), fixups: self.fixups.len(), patches: self.patches.len() }
+        Mark {
+            words: self.words.len(),
+            fixups: self.fixups.len(),
+            patches: self.patches.len(),
+            escaped: self.escaped.len(),
+        }
     }
 
     /// Drops the code written since `mark`. A label bound in it is where the code goes on.
@@ -203,6 +210,7 @@ impl CodeBuf {
         self.words.truncate(mark.words);
         self.fixups.truncate(mark.fixups);
         self.patches.truncate(mark.patches);
+        self.escaped.truncate(mark.escaped);
         for label in self.labels.iter_mut() {
             if let Some(at) = label {
                 if *at > mark.words {
@@ -470,7 +478,7 @@ impl CodeBuf {
     pub fn sub_const(&mut self, rd: u32, rn: u32, n: u64) {
         if self.frame != 0 {
             if rn == FP {
-                self.escaped.push(n);
+                self.escaped.push((self.words.len(), n));
             } else if rd == SP && rn == SP {
                 self.variable_sp = true;
             }

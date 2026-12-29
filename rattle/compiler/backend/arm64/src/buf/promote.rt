@@ -5,6 +5,16 @@
 use crate::arm64::*;
 use super::CodeBuf;
 
+/// Where a home lies in the frame, and since when: a place can have several homes, one after the other.
+#[derive(Clone, Copy)]
+pub(crate) struct Range {
+    pub(crate) depth: u64,
+    pub(crate) size: u64,
+    /// The place is this home's from this word on, up to the next home that has it.
+    pub(crate) from: usize,
+}
+
+/// Eight bytes of a home. Homes that share a place have slots of their own.
 #[derive(Clone, Copy)]
 struct Slot {
     owner: usize,
@@ -43,30 +53,51 @@ fn index(depth: u64) -> usize {
     (depth.wrapping_add(7) >> 3) as usize
 }
 
+/// Which slot has which part of the frame, and from which word on: the part, the word and the slot, in this order.
+#[derive(Drop)]
+struct Slots {
+    at: Vec<(usize, usize, usize)>,
+}
+
+impl Slots {
+    /// The slot that has this depth at this word, or 0, which is no home's. Of homes that begin at the same word, only the
+    /// last one has code.
+    fn find(&self, depth: u64, word: usize) -> usize {
+        let after = self.at.partition_point(|&(part, from, _)| (part, from) <= (index(depth), word));
+        match after.checked_sub(1).and_then(|last| self.at.get(last)) {
+            Some(&(part, _, slot)) if part == index(depth) => slot,
+            _ => 0,
+        }
+    }
+}
+
+/// `ranges` are in the order in which the homes are first used.
 #[partial]
-fn slots_of(frame: u64, ranges: &[(u64, u64)], escaped: &[u64]) -> Vec<Slot> {
-    let mut slots = vec![empty(); index(frame).wrapping_add(1)];
-    for &(depth, size) in ranges {
+fn slots_of(ranges: &[Range], escaped: &[(usize, u64)]) -> (Slots, Vec<Slot>) {
+    let mut found = Slots { at: Vec::new() };
+    let mut slots = vec![empty()];
+    for &Range { depth, size, from } in ranges {
         // A home may consist of multiple eight-byte lanes. Exclude larger
         // copies because the emitter addresses them indirectly via X10/X11.
         if size > 0 && size <= 64 {
+            let owner = slots.len();
             let mut i = 0;
             while i < size {
-                if let Some(slot) = slots.get_mut(index(depth.wrapping_sub(i))) {
-                    slot.owner = index(depth);
-                }
+                found.at.push((index(depth.wrapping_sub(i)), from, slots.len()));
+                slots.push(Slot { owner, ..empty() });
                 i = i.wrapping_add(8);
             }
         }
     }
-    for &depth in escaped {
-        if let Some(owner) = slots.get(index(depth)).map(|s| s.owner) {
+    found.at.sort_unstable();
+    for &(word, depth) in escaped {
+        if let Some(owner) = slots.get(found.find(depth, word)).map(|s| s.owner) {
             if let Some(slot) = slots.get_mut(owner) {
                 slot.escapes = true;
             }
         }
     }
-    slots
+    (found, slots)
 }
 
 /// A fresh value defined in a loop need not occupy a register on the
@@ -104,10 +135,13 @@ fn assign(
         // A jump that bypasses the first store might need a value left by
         // an earlier iteration. Keep that register through the entire loop.
         if !s.local && !loops.is_empty() && reenters(s, incoming) {
-            for &(a, b) in loops {
-                if a <= s.last && s.first <= b {
-                    s.first = s.first.min(a);
-                    s.last = s.last.max(b);
+            // The loops are in order and none meets another, so the first and the last that this one meets are enough.
+            let after = loops.partition_point(|&(top, _)| top <= s.last);
+            let first = loops.partition_point(|&(_, end)| end < s.first);
+            if first < after {
+                if let (Some(&(top, _)), Some(&(_, end))) = (loops.get(first), loops.get(after.wrapping_sub(1))) {
+                    s.first = s.first.min(top);
+                    s.last = s.last.max(end);
                 }
             }
         }
@@ -188,9 +222,9 @@ fn preserve(words: &mut Vec<u32>, count: u32, restore: bool) {
 
 impl CodeBuf {
     #[partial]
-    pub fn promote(&mut self, entry: usize, ranges: &[(u64, u64)]) {
+    pub(crate) fn promote(&mut self, entry: usize, ranges: &[Range]) {
         if self.variable_sp || self.frame > 32768 || ranges.is_empty() { return; }
-        let mut slots = slots_of(self.frame, ranges, &self.escaped);
+        let (found, mut slots) = slots_of(ranges, &self.escaped);
         let mut split = vec![false; self.words.len().wrapping_add(1)];
         let mut loops: Vec<(usize, usize)> = Vec::new();
         for label in &self.labels {
@@ -220,13 +254,14 @@ impl CodeBuf {
             }
             if (word & 31) == X6 || (word & 31) == X7 { wide = true; }
             if let Some((depth, load, width)) = access(word, self.frame) {
+                let at = found.find(depth, pc);
                 if depth & 7 != 0 {
                     // An unaligned store can overlap two adjacent lanes.
-                    if let Some(owner) = slots.get(index(depth)).map(|s| s.owner) {
+                    if let Some(owner) = slots.get(at).map(|s| s.owner) {
                         if let Some(home) = slots.get_mut(owner) { home.escapes = true; }
                     }
                 }
-                if let Some(slot) = slots.get_mut(index(depth)) {
+                if let Some(slot) = slots.get_mut(at) {
                     if slot.first == usize::MAX {
                         slot.first = pc;
                         slot.width = width;
@@ -261,7 +296,7 @@ impl CodeBuf {
             now.push(out.len());
             if word == mov_sp(SP, FP) { preserve(&mut out, used, true); }
             if let Some((depth, load, width)) = access(word, self.frame) {
-                let reg = slots.get(index(depth)).map(|s| s.reg).unwrap_or(0);
+                let reg = slots.get(found.find(depth, pc)).map(|s| s.reg).unwrap_or(0);
                 if reg == XZR { continue; }
                 let rt = word & 31;
                 if reg != 0 {
