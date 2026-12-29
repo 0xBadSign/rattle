@@ -55,6 +55,16 @@ class Compare(unittest.TestCase):
         self.assertEqual([x[0] for x in weekly.newly_failing(before, after)], ["a"])
         self.assertEqual(weekly.newly_passing([row("b", "refused")], [row("b")]), ["b"])
 
+    def test_a_change_of_version_is_neither_a_regression_nor_a_recovery(self):
+        before = [row("a"), row("b", "refused")]
+        after = [dict(row("a", "refused"), version="0.2.0"), dict(row("b"), version="0.2.0")]
+        text = weekly.summary(after, {"release": "v2"}, before, {"release": "v1"})
+        self.assertIn("What newly fails (0)", text)
+        self.assertNotIn("Newly passing", text)
+        self.assertNotIn("New in the index", text)
+        self.assertIn("`a`: 0.2.0 (refused), 0.1.0 (ok)", text)
+        self.assertIn("`b`: 0.2.0 (ok), 0.1.0 (refused)", text)
+
     def test_the_text_says_that_the_fault_may_be_ours_and_names_the_package(self):
         text = weekly.summary([row("a", "refused", cause="prove: nope"), row("c")], {"release": "v2"}, [row("a"), row("c")], {"release": "v1"})
         self.assertIn("may well be ours", text)

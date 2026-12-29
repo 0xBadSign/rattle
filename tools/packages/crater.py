@@ -618,14 +618,16 @@ def causes(rows):
 
 
 def differences(a, b):
-    """Packages in both whose verdict of any step differs, and those only in one."""
+    """Keep changes of verdict on the same version apart from changes of version and names only in one run."""
     a, b = {r["name"]: r for r in a}, {r["name"]: r for r in b}
-    diff = []
+    diff, versions = [], []
     for name in sorted(set(a) & set(b)):
         x, y = a[name], b[name]
-        if x.get("summary") != y.get("summary") or x["verdict"] != y["verdict"]:
+        if x["version"] != y["version"]:
+            versions.append((name, x, y))
+        elif x.get("summary") != y.get("summary") or x["verdict"] != y["verdict"]:
             diff.append((name, x.get("summary", x["verdict"]), y.get("summary", y["verdict"]), x.get("cause", ""), y.get("cause", "")))
-    return diff, sorted(set(a) - set(b)), sorted(set(b) - set(a))
+    return diff, versions, sorted(set(a) - set(b)), sorted(set(b) - set(a))
 
 
 def seconds(rows, step):
@@ -648,10 +650,14 @@ def report(a, b=None, names=("A", "B")):
         lines += ["", "Causes of refusals, %s:" % n, ""]
         lines += ["- %d x `%s` (%s)" % (len(v), clean(k), ", ".join(v[:3])) for k, v in causes(r)] or ["- none"]
     if b is not None:
-        diff, only_a, only_b = differences(a, b)
+        diff, versions, only_a, only_b = differences(a, b)
         lines += ["", "Differences (%d): name, %s, %s, causes" % (len(diff), names[0], names[1]), ""]
         lines += ["- `%s`: %s -> %s %s" % (n, clean(x), clean(y), ("(%s | %s)" % (clean(cx), clean(cy))) if cx or cy else "")
                   for n, x, y, cx, cy in diff] or ["- none"]
+        if versions:
+            lines += ["", "Different package versions (%d), not compared: name, %s, %s" % (len(versions), names[0], names[1]), ""]
+            lines += ["- `%s`: %s (%s), %s (%s)" % (clean(n), clean(x["version"]), clean(x["verdict"]), clean(y["version"]), clean(y["verdict"]))
+                      for n, x, y in versions]
         if only_a or only_b:
             lines += ["", "Only in %s: %s. Only in %s: %s." % (names[0], ", ".join(only_a) or "-", names[1], ", ".join(only_b) or "-")]
     return "\n".join(lines) + "\n"
