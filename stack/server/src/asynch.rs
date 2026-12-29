@@ -181,7 +181,7 @@ fn start_threads(ctx: &Arc<Ctx>, listeners: Vec<std::net::TcpListener>, loops: &
             }
         }
         #[cfg(test)]
-        if ctx.shared.slow_loops.load(Ordering::SeqCst) {
+        if index + 1 < count && ctx.shared.slow_loops.load(Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
     }
