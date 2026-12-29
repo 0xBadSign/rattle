@@ -325,8 +325,9 @@ lay_out_image() {
 # that cannot be computed — a folder or rustc that fails — is no key, and the run takes no kept image and
 # caches none. The key is computed again before storing, so an image whose sources changed during the build
 # is not kept under a key that no longer fits. The kept image carries its sha256 beside it, so a damaged
-# file is no kept image and is made again. bootstrap.sh leaves a trace beside build/rattle when the switch
-# was on, and release.sh refuses a compiler while that trace is there: a release never carries a kept image.
+# file is no kept image and is made again. bootstrap.sh leaves a trace beside build/rattle from the start of
+# a run with the switch, and removes it only after the new compiler is installed at the end of a run
+# without it; release.sh refuses a compiler while that trace is there: a release never carries a kept image.
 image_key() (
   set -eo pipefail
   # The Rust that builds the image is the one antt/ pins, asked the way Cargo asks it: in antt/, with the
@@ -334,20 +335,31 @@ image_key() (
   rustc=$(env -i -C ../antt PATH="$PATH" HOME="$HOME" TMPDIR="$PWD/$workspace/tmp" \
     ${CARGO_HOME:+"CARGO_HOME=$CARGO_HOME"} ${RUSTUP_HOME:+"RUSTUP_HOME=$RUSTUP_HOME"} \
     RUSTFLAGS="$RUSTFLAGS" RUSTC_WRAPPER="$RUSTC_WRAPPER" rustc -vV) || exit 1
-  # Cargo reads its configuration files: $CARGO_HOME's, and every .cargo/config.toml from antt/ up to the
-  # root. Any of them can change the profile or patch a crate, so each that is there goes into the key, and
-  # one that is there but cannot be read is a failure, not a missing input.
+  # The workspace's Cargo.lock is a copy of antt's that Cargo rewrites during the build, so it is left out
+  # of the walk; antt's own lock file is in the key through the link. Cargo reads config.toml and the
+  # older name config from $CARGO_HOME and from every .cargo folder from antt/ up to the root. Any of them
+  # can change the profile or patch a crate, so each that is there goes into the key. A config that
+  # includes another file is no key: the files it names are not followed here, and a key with a gap in it
+  # is worse than no key. One that is there but cannot be read is a failure, not a missing input.
   cargo_home=${CARGO_HOME:-$HOME/.cargo}
   config=$(cd ../antt && pwd)
+  dirs=("$cargo_home")
+  while :; do
+    dirs+=("$config/.cargo")
+    if [ "$config" = / ]; then break; fi
+    config=$(dirname "$config")
+  done
   {
-    { find -L "$workspace" \( -name target -o -name .lake -o -name .git \) -prune -o -type f -print0; } |
-      sort -z | xargs -0 sha256sum
-    sha256sum bootstrap/for-musl.sh bootstrap/steps.sh bazel/rust.bzl
-    if [ -f "$cargo_home/config.toml" ]; then sha256sum "$cargo_home/config.toml" || exit 1; fi
-    while :; do
-      if [ -f "$config/.cargo/config.toml" ]; then sha256sum "$config/.cargo/config.toml" || exit 1; fi
-      if [ "$config" = / ]; then break; fi
-      config=$(dirname "$config")
+    { find -L "$workspace" \( -name target -o -name .lake -o -name .git -o -path "$workspace/Cargo.lock" \) -prune -o -type f -print0; } |
+      sort -z | xargs -0 sha256sum || exit 1
+    sha256sum bootstrap/for-musl.sh bootstrap/steps.sh bazel/rust.bzl || exit 1
+    for dir in "${dirs[@]}"; do
+      for name in config.toml config; do
+        if [ -f "$dir/$name" ]; then
+          if grep -qE '^[[:space:]]*include[[:space:]]*=' "$dir/$name"; then exit 1; fi
+          sha256sum "$dir/$name" || exit 1
+        fi
+      done
     done
     printf 'target %s\nflags %s\nenv %s\nrustc %s\nprofile %s\n' "$musl" "$RUSTFLAGS" \
       "PATH=$PATH HOME=$HOME TMPDIR=$PWD/$workspace/tmp CARGO_HOME=${CARGO_HOME-} RUSTUP_HOME=${RUSTUP_HOME-} RUSTC_WRAPPER=$RUSTC_WRAPPER" \

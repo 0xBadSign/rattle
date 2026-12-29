@@ -882,13 +882,22 @@ CONTROLS = [
     ("rattle/bootstrap/steps.sh", '[ "$(sha256sum "$image_cache/$key.image" | cut -d\' \' -f1)" = "$(cat "$image_cache/$key.sha256")" ]; then',
      '[ -f "$image_cache/$key.image" ]; then',
      "test_bootstrap_image", "test_a_damaged_kept_image_is_rebuilt"),
+    # The gate keeps a run with no key from caching anything: every test that a no-key run caches none
+    # pins it.
     ("rattle/bootstrap/steps.sh", 'if [ -n "$key" ]; then', 'if [ -n "${key:-x}" ]; then',
-     "test_bootstrap_image", "test_a_key_that_cannot_be_computed_caches_nothing"),
+     "test_bootstrap_image", ("test_a_key_that_cannot_be_computed_caches_nothing",
+                              "test_a_cargo_config_with_an_include_is_no_key", "test_a_find_that_fails_leaves_no_key",
+                              "test_a_missing_key_input_is_no_key")),
+    # A walk that fails is no key: every build takes no kept image and caches none, so every test of a
+    # kept image fails.
     ("rattle/bootstrap/steps.sh", 'find -L "$workspace"', 'find -L "$workspace/nope"',
-     "test_bootstrap_image", ("test_each_changed_file_links_again", "test_the_cache_holds_only_the_newest_few",
+     "test_bootstrap_image", ("test_the_same_files_link_once", "test_a_kept_image_is_what_a_fresh_build_makes",
+                              "test_the_kept_line_says_the_key", "test_the_rust_version_is_in_the_key",
+                              "test_a_stopped_build_caches_nothing", "test_the_two_profiles_are_kept_under_different_keys",
                               "test_an_edit_during_the_build_is_not_kept")),
     ("rattle/bootstrap/steps.sh", "sha256sum bootstrap/for-musl.sh bootstrap/steps.sh bazel/rust.bzl",
-     "sha256sum bootstrap/steps.sh bazel/rust.bzl", "test_bootstrap_image", "test_each_changed_file_links_again"),
+     "sha256sum bootstrap/steps.sh bazel/rust.bzl",
+     "test_bootstrap_image", ("test_each_changed_file_links_again", "test_a_missing_key_input_is_no_key")),
     ("rattle/bootstrap/steps.sh", "sha256sum bootstrap/for-musl.sh bootstrap/steps.sh bazel/rust.bzl",
      "sha256sum bootstrap/for-musl.sh bazel/rust.bzl", "test_bootstrap_image", "test_each_changed_file_links_again"),
     ("rattle/bootstrap/steps.sh", "sha256sum bootstrap/for-musl.sh bootstrap/steps.sh bazel/rust.bzl",
@@ -901,9 +910,31 @@ CONTROLS = [
     # A rustc that fails is no key: the run must say so and cache none, not keep going with a silent gap.
     ("rattle/bootstrap/steps.sh", "rustc -vV) || exit 1", "rustc -vV) || :",
      "test_bootstrap_image", "test_a_key_that_cannot_be_computed_caches_nothing"),
+    # A walk that fails and a script that is not there are no key either: set -e does not apply inside
+    # the $(image_key ...) of the if, so each pipeline that can fail says so itself.
+    ("rattle/bootstrap/steps.sh", "sort -z | xargs -0 sha256sum || exit 1", "sort -z | xargs -0 sha256sum || :",
+     "test_bootstrap_image", "test_a_find_that_fails_leaves_no_key"),
+    ("rattle/bootstrap/steps.sh", "sha256sum bootstrap/for-musl.sh bootstrap/steps.sh bazel/rust.bzl || exit 1",
+     "sha256sum bootstrap/for-musl.sh bootstrap/steps.sh bazel/rust.bzl || :",
+     "test_bootstrap_image", "test_a_missing_key_input_is_no_key"),
     # A Cargo config that is there can change the profile or patch a crate, so it is in the key.
-    ("rattle/bootstrap/steps.sh", 'if [ -f "$cargo_home/config.toml" ]; then sha256sum "$cargo_home/config.toml" || exit 1; fi', "",
-     "test_bootstrap_image", "test_the_cargo_config_is_in_the_key"),
+    ("rattle/bootstrap/steps.sh", 'sha256sum "$dir/$name" || exit 1\n', "",
+     "test_bootstrap_image", ("test_the_cargo_config_is_in_the_key", "test_the_old_config_name_is_in_the_key",
+                              "test_a_cargo_config_in_the_folder_is_in_the_key")),
+    # Cargo reads the older name config beside config.toml; a key that misses it keeps an image a
+    # config change should have missed.
+    ("rattle/bootstrap/steps.sh", "for name in config.toml config; do", "for name in config.toml; do",
+     "test_bootstrap_image", "test_the_old_config_name_is_in_the_key"),
+    # A config that includes another file is not followed here, so it is no key; a key with a gap in it
+    # would keep an image a config change should have missed.
+    ("rattle/bootstrap/steps.sh", "if grep -qE '^[[:space:]]*include[[:space:]]*=' \"$dir/$name\"; then exit 1; fi\n", "",
+     "test_bootstrap_image", "test_a_cargo_config_with_an_include_is_no_key"),
+    # The workspace's Cargo.lock is a copy that Cargo rewrites during the build; a key that names the
+    # copy never matches again, and no image is ever kept.
+    ("rattle/bootstrap/steps.sh", '-o -path "$workspace/Cargo.lock" ', "",
+     "test_bootstrap_image", ("test_the_same_files_link_once", "test_a_kept_image_is_what_a_fresh_build_makes",
+                              "test_the_kept_line_says_the_key", "test_the_rust_version_is_in_the_key",
+                              "test_a_stopped_build_caches_nothing", "test_the_two_profiles_are_kept_under_different_keys")),
     # The key is computed again before storing, so a source that changed during the build is not kept under the old key.
     ("rattle/bootstrap/steps.sh", 'recomputed=$(image_key "$profile") || recomputed=', "recomputed=$key",
      "test_bootstrap_image", "test_an_edit_during_the_build_is_not_kept"),
@@ -911,11 +942,17 @@ CONTROLS = [
      "test_bootstrap_image", "test_the_cache_holds_only_the_newest_few"),
     ("rattle/bootstrap/release.sh", '[ -z "${RATTLE_IMAGE_CACHE:-}" ] || fail', '[ -z "${RATTLE_STEP_CACHE:-}" ] || fail',
      "test_release_sh", "test_the_image_cache_switch_is_refused"),
-    # A release never carries a kept image: bootstrap.sh leaves a trace beside build/rattle when the switch was
-    # on, and release.sh refuses while it is there, whatever the later shell's environment says.
+    # A release never carries a kept image: bootstrap.sh leaves a trace beside build/rattle from the start
+    # of a run with the switch, and removes it only after the new compiler is installed at the end of a
+    # run without it; release.sh refuses while it is there, whatever the later shell's environment says.
     ("rattle/bootstrap/release.sh", "[ ! -e build/rattle.kept-image ] || fail", "[ ! -e build/rattle.kept-image.nothing ] || fail",
      "test_release_sh", "test_a_kept_image_trace_is_refused_even_without_the_switch"),
     ("rattle/bootstrap.sh", ": > build/rattle.kept-image", ": > build/rattle.kept-image.nothing",
+     "test_bootstrap_image", ("test_bootstrap_leaves_a_trace_when_the_switch_is_on",
+                              "test_a_run_with_the_switch_leaves_the_trace_from_the_start")),
+    # The trace goes only after the new compiler is installed: a run that stops below the last stage
+    # leaves the build/rattle of the run before, and the trace must still be there for it.
+    ("rattle/bootstrap.sh", "rm -f build/rattle.kept-image", "rm -f build/rattle.kept-image.nothing",
      "test_bootstrap_image", "test_bootstrap_leaves_a_trace_when_the_switch_is_on"),
     # --- the tests of another package: left out unless `-p` names it, and said
     ("stack/cargo-rattle/cargo-rattle", "        return package is not self.project.package and package.name not in", "        return False and package.name not in",

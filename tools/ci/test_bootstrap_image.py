@@ -42,6 +42,10 @@ if os.environ.get("RUSTFLAGS") is None or "STRAY" in os.environ:
     sys.exit("the caller's variables")
 sources = [workspace / it for it in ("main.rs", "allocator.rs", "memory.rs", "antt.shims")]
 (out / "image").write_text(" ".join(hashlib.sha256(it.read_bytes()).hexdigest() for it in sources))
+# Like the real Cargo, the stand-in rewrites the workspace's lock file: the facade is a package antt's
+# lock file lacks, and Cargo adds it. The key must not name the copy, or no image is ever kept.
+lock = workspace / "Cargo.lock"
+lock.write_text(lock.read_text() + '[[package]]\\nname = "antt-facade"\\n')
 # The record of the runs lives beside the workspace, which build_image removes at the start of every build.
 runs = workspace.parent / profile
 runs.mkdir(parents=True, exist_ok=True)
@@ -199,12 +203,55 @@ class Image(unittest.TestCase):
 
     def test_a_cargo_config_in_the_folder_is_in_the_key(self):
         self.built("release", **SWITCH)
-        # Cargo reads .cargo/config.toml in antt/ and every folder above it; one that appears is in the key.
-        config_dir = self.root / "antt" / ".cargo"
+        # Cargo reads .cargo/config.toml in antt/ and every folder above it; the walk over the sources
+        # already covers antt/ itself, so a config above antt/ is what tests the walk up the folders.
+        config_dir = self.root / ".cargo"
         config_dir.mkdir(parents=True, exist_ok=True)
         (config_dir / "config.toml").write_text("[build]\n")
         self.built("release", **SWITCH)
         self.assertEqual(self.runs(), 2)
+        self.assertTrue(self.is_right())
+
+    def test_the_old_config_name_is_in_the_key(self):
+        cargo_home = self.root / "cargo-home"
+        self.built("release", CARGO_HOME=str(cargo_home), **SWITCH)
+        # Cargo reads the older name config beside config.toml, in $CARGO_HOME and in the .cargo folders;
+        # one that is there is in the key.
+        cargo_home.mkdir(parents=True, exist_ok=True)
+        (cargo_home / "config").write_text("[build]\n")
+        self.built("release", CARGO_HOME=str(cargo_home), **SWITCH)
+        self.assertEqual(self.runs(), 2)
+        self.assertTrue(self.is_right())
+
+    def test_a_cargo_config_with_an_include_is_no_key(self):
+        # A config that includes another file is not followed here, and a key with a gap in it is no key:
+        # the run takes no kept image and caches none, and the image is still made.
+        cargo_home = self.root / "cargo-home"
+        cargo_home.mkdir(parents=True, exist_ok=True)
+        (cargo_home / "config.toml").write_text('include = "other.toml"\n[build]\n')
+        done = self.build("build_image release", CARGO_HOME=str(cargo_home), **SWITCH)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("key could not be computed", done.stderr)
+        self.assertEqual(self.cached(), [])
+        self.assertTrue(self.is_right())
+
+    def test_a_missing_key_input_is_no_key(self):
+        # The three scripts are hashed by name; one that is not there fails the key, and the run takes no
+        # kept image and caches none.
+        (self.rattle / "bootstrap" / "for-musl.sh").unlink()
+        done = self.build("build_image release", **SWITCH)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("key could not be computed", done.stderr)
+        self.assertEqual(self.cached(), [])
+        self.assertTrue(self.is_right())
+
+    def test_a_find_that_fails_leaves_no_key(self):
+        # The walk over the sources fails: the key is no key, the run takes no kept image and caches none.
+        self.tool("find", f"#!{sys.executable}\nimport sys\nsys.exit(1)\n")
+        done = self.build("build_image release", **SWITCH)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("key could not be computed", done.stderr)
+        self.assertEqual(self.cached(), [])
         self.assertTrue(self.is_right())
 
     def test_an_edit_during_the_build_is_not_kept(self):
@@ -309,6 +356,51 @@ pathlib.Path({str(facade)!r}).write_text("// changed while the build ran\\n")
         self.assertNotEqual(self.build("build_image nonsense").returncode, 0)
 
 
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("bash"), "needs bash and the tools of Linux")
+class Trace(unittest.TestCase):
+    """The trace beside build/rattle, run with a stand-in that stops the build at stage 0: a run that
+    stops early leaves the build/rattle of the run before, and the trace must be there for it."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="trace-")
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.rattle = self.root / "rattle"
+        for name in ("bootstrap.sh", "bootstrap/steps.sh", "bazel/rust.bzl"):
+            (self.rattle / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(RATTLE / name, self.rattle / name)
+        (self.root / "antt").mkdir()
+        (self.root / "antt" / "Cargo.lock").write_text('source = "a"\n')
+        self.tools = self.root / "tools"
+        self.tools.mkdir()
+        # Cargo that fails: the build stops at stage 0, below every stage that could install a compiler.
+        (self.tools / "cargo").write_text(f"#!{sys.executable}\nimport sys\nsys.exit(1)\n")
+        (self.tools / "cargo").chmod(0o755)
+
+    def run_bootstrap(self, *arguments, **env):
+        base = {**os.environ, "PATH": f"{self.tools}:{os.environ['PATH']}",
+                "GIT_CEILING_DIRECTORIES": str(self.root.parent)}
+        base.update(env)
+        return subprocess.run(["bash", "bootstrap.sh", *arguments], cwd=self.rattle,
+                              env=base, capture_output=True, text=True)
+
+    def test_a_run_with_the_switch_leaves_the_trace_from_the_start(self):
+        done = self.run_bootstrap(**SWITCH)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertTrue((self.rattle / "build" / "rattle.kept-image").exists())
+
+    def test_a_run_that_stops_early_keeps_a_trace_for_the_compiler_it_leaves(self):
+        # A run with the switch, then a run without it that stops at stage 0: the build/rattle of the
+        # first run is still there, and the trace must still be there for release.sh to refuse it.
+        (self.rattle / "build").mkdir()
+        (self.rattle / "build" / "rattle").write_text("#!/bin/sh\nexit 1\n")
+        (self.rattle / "build" / "rattle.kept-image").write_text("")
+        done = self.run_bootstrap("build/rattle")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertTrue((self.rattle / "build" / "rattle").exists())
+        self.assertTrue((self.rattle / "build" / "rattle.kept-image").exists())
+
+
 class Settings(unittest.TestCase):
     def test_the_two_profiles(self):
         profiles = tomllib.loads((BOOTSTRAP / "image/Cargo.toml").read_text(encoding="utf-8"))["profile"]
@@ -331,9 +423,15 @@ class Settings(unittest.TestCase):
 
     def test_bootstrap_leaves_a_trace_when_the_switch_is_on(self):
         text = (RATTLE / "bootstrap.sh").read_text(encoding="utf-8")
-        # The trace is left beside build/rattle when the switch is on and removed when it is off, so that
-        # release.sh refuses a compiler that may carry a kept image whatever the later shell's environment says.
-        self.assertRegex(text, r'if \[ -n "\$\{RATTLE_IMAGE_CACHE:-\}" \]; then\n\s+: > build/rattle\.kept-image\nelse\n\s+rm -f build/rattle\.kept-image\nfi')
+        # The trace is left from the start of a run with the switch, and removed only after the new
+        # compiler is installed at the end of a run without it: a run that stops below the last stage
+        # leaves the build/rattle of the run before, which may carry a kept image, and the trace must
+        # still be there for it. release.sh refuses a compiler while the trace is there, whatever the
+        # later shell's environment says.
+        self.assertRegex(text, r'if \[ -n "\$\{RATTLE_IMAGE_CACHE:-\}" \]; then\n\s+: > build/rattle\.kept-image\nfi')
+        self.assertRegex(text, r'if \[ -z "\$\{RATTLE_IMAGE_CACHE:-\}" \]; then\n\s+rm -f build/rattle\.kept-image\nfi')
+        self.assertLess(text.index(": > build/rattle.kept-image"), text.index('echo "Stage 0"'))
+        self.assertGreater(text.index("rm -f build/rattle.kept-image"), text.index("install build/stage5/rattle build/rattle"))
 
 
 if __name__ == "__main__":
