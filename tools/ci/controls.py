@@ -2233,6 +2233,12 @@ CONTROLS = [
      '          if [ "$state" = green ] && [ "$PINNED" != true ]; then\n            echo "no compiler pinned: nothing ran, leaving any open issue untouched"\n            exit 0\n          fi\n',
      "",
      "test_nightly_bench_workflow", "test_unpinned_run_skips_without_closing_open_issue"),
+    # A step above its figure does not fail the run.
+    (CI + "step_memory.py", "1 if wrong else 0", "0",
+     "test_step_memory.Running", "test_a_step_above_its_figure_makes_the_run_fail"),
+    # The watcher never looks, so no started step is measured and the run cannot see it is above its figure.
+    (CI + "step_memory.py", "self.look()", "pass",
+     "test_step_memory.Running", "test_a_step_above_its_figure_makes_the_run_fail"),
 ]
 
 COPY = [CI.rstrip("/"), "rattle/reference/stage0/stage0.sh", "rattle/reference/antt-project.json", "rattle/reference/stage0/antt-project.json", "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "rattle/bootstrap/for-musl.sh", "rattle/bootstrap/release.sh", "rattle/bootstrap/image/Cargo.toml", "rattle/bootstrap/image/main.rs", "rattle/bazel/rust.bzl", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh", "stack/cargo-rattle", "tools/packages", ".github/rulesets", "rattle/tests/packages", "rattle/bazel/crates.bzl", "rattle/bazel/step_cache.sh", "rattle/bazel/step_cache_test.sh", "rattle/bazel/test_step_cache.py", "rattle/tests/windows/build", "rattle/compiler/syntax/tests/roundtrip/BUILD.bazel",
