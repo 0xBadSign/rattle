@@ -573,6 +573,17 @@ pub fn exact(x: u8) -> u8
 { x }
 
 #[total]
+pub fn empty_at_zero(x: u8) -> u8
+    ensures { x ≡ 1 }
+    ensures { result ≡ 2 }
+{ 2 }
+
+#[total]
+pub fn answer() -> u8
+    ensures { result ≡ 42 }
+{ 42 }
+
+#[total]
 pub fn impossible(x: u8) -> u8
     requires { x ≡ 0 }
     requires { x ≡ 1 }
@@ -581,7 +592,7 @@ pub fn impossible(x: u8) -> u8
 ''', encoding="utf-8")
             run = subprocess.run([sys.executable, str(TOOL), "strength", "--examples", "--message-format", "json",
                                   "--deny-loose", "--compiler", real_compiler()], cwd=package, capture_output=True,
-                                 text=True, encoding="utf-8", timeout=1800)
+                                 text=True, encoding="utf-8", timeout=1800, check=False)
             self.assertEqual(run.returncode, 101, run.stderr)
             found = {e["function"]: e for e in map(json.loads, run.stdout.splitlines())}
             window = found["window"]["examples"]
@@ -591,7 +602,11 @@ pub fn impossible(x: u8) -> u8
             self.assertCountEqual(found["either"]["examples"]["allowed"], [0, 1])
             self.assertIsNone(found["any"]["examples"]["excluded"])
             self.assertEqual(found["exact"]["verdict"], "fixed")
-            self.assertEqual(found["exact"]["examples"], {"inputs": "x = 2", "allowed": [2], "excluded": 0})
+            exact = found["exact"]["examples"]
+            self.assertEqual((exact["inputs"], exact["allowed"]), ("x = 2", [2]))
+            self.assertNotIn(exact["excluded"], [None, 2])
+            self.assertEqual(found["empty_at_zero"]["examples"], {"inputs": "x = 0", "allowed": [], "excluded": None})
+            self.assertEqual(found["answer"]["examples"]["allowed"], [42])
             self.assertEqual(found["impossible"]["verdict"], "open")
             self.assertIsNone(found["impossible"]["examples"])
 
