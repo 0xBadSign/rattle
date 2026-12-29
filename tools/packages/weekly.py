@@ -6,8 +6,8 @@
     python3 tools/packages/weekly.py merge   --manifest M.jsonl --release TAG --out DIR ROWS.jsonl...
     python3 tools/packages/weekly.py summary --current DIR [--previous DIR]
 
-`merge` writes DIR/merged.jsonl (one row per package, by name) and DIR/meta.json, and says which packages of the manifest have
-no row (a shard that died): status 1 then. `summary` prints Markdown for the run's summary: the counts, then what newly fails
+`merge` writes DIR/merged.jsonl (one row per package) and DIR/meta.json. Missing, duplicate or wrong-version rows
+make it exit 1; only unambiguous results are kept. `summary` prints Markdown for the run's summary: the counts, then what newly fails
 since the last run on the same package version. A version that passed last time and does not now is a thing for us to look at, and the text
 says so: the cause may be the compiler's, not the package's. Nothing here is a verdict on a package or its author.
 Standard library only.
@@ -28,12 +28,9 @@ def name_of(name):
     return name if re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", str(name)) else clean(name, 64)
 
 
-def merge(files):
-    rows = {}
-    for f in files:
-        for row in crater.load_jsonl(f):
-            rows[row["name"]] = row
-    return [rows[k] for k in sorted(rows)]
+def merge(files, expected):
+    rows, bad = crater.index_rows((row for f in files for row in crater.load_jsonl(f)), expected)
+    return [rows[k] for k in sorted(rows)], bad
 
 
 def missing(manifest, rows):
@@ -120,14 +117,16 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == "merge":
         manifest = crater.load_jsonl(a.manifest)
-        rows = merge(a.rows)
+        expected = {e["name"]: e["vers"] for e in crater.select(manifest)}
+        rows, bad = merge(a.rows, expected)
         lost = missing(manifest, rows)
-        write_merged(a.out, rows, a.release, len(crater.select(manifest)))
-        print("%d rows, %d expected" % (len(rows), len(crater.select(manifest))))
+        write_merged(a.out, rows, a.release, len(expected))
+        print("%d rows, %d expected" % (len(rows), len(expected)))
+        if bad:
+            print("duplicate results or an unexpected package version: " + " ".join(map(name_of, bad[:50])))
         if lost:
-            print("no row for: " + " ".join(lost[:50]))
-            return 1
-        return 0
+            print("no row for: " + " ".join(map(name_of, lost[:50])))
+        return 1 if bad or lost else 0
     current, meta = load(a.current)
     previous, previous_meta = load(a.previous) if a.previous and (Path(a.previous) / "merged.jsonl").exists() else (None, None)
     sys.stdout.write(summary(current, meta, previous, previous_meta))

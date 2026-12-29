@@ -581,4 +581,6 @@ A job may run 6 hours. An organization on the Team plan may run 60 jobs at once,
 
 **Giving way.** Both start by counting the runs of other workflows that wait for a runner. At 4 or more they stop with a note in the summary and are green (`tools/ci/free_night.py queue`); the fuzz asks again after every 40 programs. Each has a concurrency group of its own. A pull request starts neither: when its own files change, only `selftest` runs (one job, 5 minutes). On a Sunday they overlap for a while and use about 40 of the 60 jobs; the nightly Rattle run (`nightly.yml`, 02:23 UTC) takes up to 14 more, and a pull request's own plan has up to 20.
 
+The package report needs exactly one row per selected name and version. A missing, duplicate or unexpected row makes the run red. The summary still shows the other packages, but the run cannot become the next baseline. For a local `crater.py run --resume`, use a fresh `--out` if the versions in the manifest have changed.
+
 `tools/ci/test_free_night.py` tests the script and reads the two workflows (shapes, guards, permissions); `tools/packages/test_*.py` test the runner and the weekly summary; their planted bugs are in `tools/ci/controls.py`.

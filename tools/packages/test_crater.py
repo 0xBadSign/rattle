@@ -298,6 +298,13 @@ class CompareTests(unittest.TestCase):
         self.assertIn("`b`: 0.1.0 (ok), 0.1.1 (ok)", text)
         self.assertNotIn("Only in", text)
 
+    def test_a_second_result_cannot_silently_hide_a_failure(self):
+        bad = self.row("a", "ok/ok/refused")
+        good = self.row("a", "ok/ok/ok")
+        for rows in ([good, bad], [bad, good]):
+            with self.assertRaisesRegex(SystemExit, "duplicate.*a"):
+                crater.report(rows, [good])
+
     def test_causes_sorted_by_count(self):
         rows = [self.row("a", "r", "x"), self.row("b", "r", "y"), self.row("c", "r", "y"), self.row("d", "ok/ok/ok")]
         self.assertEqual([(k, len(v)) for k, v in crater.causes(rows)], [("y", 2), ("x", 1)])
@@ -415,6 +422,23 @@ class VolumeTests(unittest.TestCase):
 
 
 class DockerTests(unittest.TestCase):
+    def test_resumption_refuses_an_old_version_without_changing_the_results(self):
+        with tempfile.TemporaryDirectory() as t:
+            manifest, out = Path(t, "manifest.jsonl"), Path(t, "rows.jsonl")
+            out.write_text('{"name":"gauge","version":"0.1.0","verdict":"ok"}\n')
+            original = out.read_bytes()
+            cmd = ["run", "--manifest", str(manifest), "--archives", t, "--package-volume", "v",
+                   "--resume", "--out", str(out), "--docker", "no-such-docker"]
+            manifest.write_text('{"name":"gauge","vers":"0.1.0","file":"gauge-0.1.0.zip"}\n')
+            try:
+                self.assertEqual(crater.main(cmd), 0)
+            except OSError as e:
+                self.fail(f"a completed run started docker: {e}")
+            manifest.write_text('{"name":"gauge","vers":"0.2.0","file":"gauge-0.2.0.zip"}\n')
+            with self.assertRaisesRegex(SystemExit, "unexpected package version.*gauge"):
+                crater.main(cmd)
+            self.assertEqual(out.read_bytes(), original)
+
     def test_a_part_with_no_package_starts_no_container_and_leaves_an_empty_file(self):
         with tempfile.TemporaryDirectory() as t:
             manifest, out = Path(t, "manifest.jsonl"), Path(t, "rows.jsonl")

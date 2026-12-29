@@ -1849,9 +1849,16 @@ CONTROLS = [
     # the rows of the twenty parts land on one file, and one part is all that the week reads
     (".github/workflows/nightly-packages.yml", 'path: ${{ runner.temp }}/rows-${{ matrix.index }}.jsonl\n', 'path: ${{ runner.temp }}/rows.jsonl\n',
      "test_free_packages", "test_the_rows_of_every_part_reach_the_report_under_a_name_of_their_own"),
-    # a part with no package starts Docker for nothing
+    # a part with no package starts Docker for nothing, even when resuming a completed run
     ("tools/packages/crater.py", "    if not entries:", "    if False:",
-     "test_crater", "test_a_part_with_no_package_starts_no_container_and_leaves_an_empty_file"),
+     "test_crater", ("test_a_part_with_no_package_starts_no_container_and_leaves_an_empty_file",
+                     "test_resumption_refuses_an_old_version_without_changing_the_results")),
+    # an old result is taken as the verdict on a new version
+    ("tools/packages/crater.py", 'expected.get(name) != row["version"]', "False",
+     "test_crater.DockerTests", "test_resumption_refuses_an_old_version_without_changing_the_results"),
+    # a package update is counted as a change of verdict on the same program
+    ("tools/packages/crater.py", 'if x["version"] != y["version"]:', "if False:",
+     "test_crater.CompareTests", "test_different_versions_are_named_even_when_they_both_pass"),
     # --- the stream into a volume is the same on every system, and an unpacking that failed is no volume
     ("tools/packages/crater.py", "format=tarfile.GNU_FORMAT", "format=tarfile.PAX_FORMAT", "test_crater",
      "test_the_package_goes_in_through_a_pipe_and_no_host_path_is_mounted"),
