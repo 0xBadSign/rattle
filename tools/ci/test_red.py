@@ -44,13 +44,15 @@ class Bazel(unittest.TestCase):
         self.assertIn("compiler/cli/rattle/src/build/incremental.rt:62:10", "\n".join(got.failures[0].why))
         self.assertEqual(got.unbuilt, ["//compiler/cli:cli_test"])
 
-    def test_a_typing_failure_is_a_build_and_not_sent_to_a_dev_target(self):
+    def test_a_typing_failure_of_a_program_is_repeated_by_its_verdict_and_not_by_a_dev_target(self):
         # Made up: a typing step of a crate that has a .dev target.
         log = "ERROR: /r/BUILD:1:1: Checking the typing of //compiler/cli/rattle:rattle.crate failed: (Exit 1)\n  error: bad type\n"
         got = reading(log)
-        self.assertEqual([f.kind for f in got.failures], ["build"])
+        self.assertEqual([f.kind for f in got.failures], ["typing"])
         texts = [c.text() for c in red.commands(got.failures, ROOT)]
-        self.assertTrue(any("bazel build" in t and "rattle.crate" in t for t in texts), texts)
+        # The build of rattle.crate would leave its typing out.
+        self.assertTrue(any("bazel build" in t and "rattle_verdict_test" in t for t in texts), texts)
+        self.assertFalse(any("rattle.crate" in t for t in texts), texts)
         self.assertFalse(any(".dev" in t for t in texts), texts)
 
     def test_a_test_that_only_failed_once_is_flaky_and_is_not_the_cause(self):
@@ -215,6 +217,26 @@ class Commands(unittest.TestCase):
         got = [c for c in self.commands([f]) if c.argv[0] == "bazel"]
         self.assertTrue(any("rattle.dev" in t for c in got for t in c.argv), got)
         self.assertTrue(all(c.trial for c in got), got)
+
+    def test_a_crate_that_does_not_prove_on_build_gets_the_test_that_needs_its_proof(self):
+        for kind in ("theorem", "typing"):
+            f = red.Failure(kind, "//compiler/antt:antt", "rattle", ["error: fault"])
+            got = self.commands([f])
+            self.assertEqual([c.argv[-1] for c in got], ["//compiler/antt:antt_test"], kind)
+            self.assertEqual(red.unrepeated([f], ROOT), [])
+
+    def test_a_proof_that_no_target_here_repeats_gets_no_command_and_is_named(self):
+        root = Path(tempfile.mkdtemp(prefix="red-proves-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        (root / "rattle/a").mkdir(parents=True)
+        (root / "rattle/a/BUILD.bazel").write_text(
+            'rattle_library(\n    name = "late",\n    proves_on_build = False,\n)\nrattle_library(\n    name = "now",\n)\n'
+            'printed_crate(\n    name = "table",\n)\n', encoding="utf-8")
+        late, now, table = (red.Failure("typing", f"//a:{name}", "rattle", ["error: fault"]) for name in ("late", "now", "table"))
+        with mock.patch.object(red.bazel_select, "local_lock", return_value="--lockfile_mode=off"):
+            got = red.commands([late, now, table], root)
+        self.assertEqual([c.argv[-1] for c in got], ["//a:now"])
+        self.assertEqual(red.unrepeated([late, now, table], root), [late, table])
 
     def test_no_shell_anywhere_and_names_checked(self):
         f = red.Failure("test", "//tests/dialect/x:x_test", "tests", ["error: fault"])
@@ -702,6 +724,23 @@ class Repeat(unittest.TestCase):
         self.assertIn("still fail", buf.getvalue())
         kept = json.loads((self.root / ".git/red.json").read_text(encoding="utf-8"))
         self.assertEqual([f["name"] for f in kept["left"]], ["//x:y_test"])
+
+    def test_a_proof_that_was_not_repeated_never_counts_as_passed(self):
+        # Another failure of the same crate passes: its name alone must not settle the step that nothing repeated.
+        (self.root / "rattle/a").mkdir(parents=True)
+        (self.root / "rattle/a/BUILD.bazel").write_text('rattle_library(\n    name = "late",\n    proves_on_build = False,\n)\n', encoding="utf-8")
+        both = [red.Failure(kind, "//a:late", "rattle", ["error: fault"]) for kind in ("typing", "build")]
+        state = {"run": 1, "sha": None, "base": None, "left": [asdict(f) for f in both]}
+        command = red.Command(".", [sys.executable, "-c", "pass"], ["//a:late"])
+        buf = io.StringIO()
+        with mock.patch.object(red, "commands", return_value=[command]), \
+                mock.patch.object(red, "finish", side_effect=AssertionError("must not finish")), redirect_stdout(buf):
+            status = red.repeat(self.root, state, False, call=lambda argv, cwd=None: 0)
+        self.assertEqual(status, 1)
+        self.assertIn("Not repeated here", buf.getvalue())
+        self.assertNotIn("still fail", buf.getvalue())
+        kept = json.loads((self.root / ".git/red.json").read_text(encoding="utf-8"))
+        self.assertEqual([f["kind"] for f in kept["left"]], ["typing"])
 
     def test_shared_command_passes_only_if_the_command_passes_for_both_failures(self):
         first = asdict(red.Failure("python", "test_dup_one.T.x", "tests-ci", ["error: one"]))

@@ -2398,6 +2398,10 @@ CONTROLS = [
     (CI + "red.py", 'elif group == "Checking out the ref":', 'elif group == "Checking out":',
      "test_red.Bazel.test_the_merge_commit_is_read_from_the_checkout_group_not_from_a_test_print",
      "test_the_merge_commit_is_read_from_the_checkout_group_not_from_a_test_print"),
+    # A proof step that nothing repeated counts as passed, because a build of the same crate did.
+    (CI + "red.py", "if f in skipped or not passed.get(f.name)]", "if not passed.get(f.name)]",
+     "test_red.Repeat.test_a_proof_that_was_not_repeated_never_counts_as_passed",
+     "test_a_proof_that_was_not_repeated_never_counts_as_passed"),
     # A fork's own main is taken for the base's, and its red run is called the base's.
     (CI + "red.py", 'return ((run.get("head_repository") or {}).get("full_name")) == gh.repo', "return True",
      "test_red.Elsewhere.test_a_fork_s_own_main_is_not_the_base", "test_a_fork_s_own_main_is_not_the_base"),

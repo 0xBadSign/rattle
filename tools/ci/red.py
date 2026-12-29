@@ -86,7 +86,7 @@ def is_name(kind, text):
 @dataclass
 class Failure:
     """One thing to repeat. `where` is a Bazel workspace, a Cargo or stack crate, the folder of a Python test, or a changed file."""
-    kind: str       # theorem, build, test, python, control, ci-control, cargo, stack, step; or, with no command: gate, machine, other
+    kind: str       # theorem, typing, build, test, python, control, ci-control, cargo, stack, step; or, with no command: gate, machine, other
     name: str
     where: str = ""
     why: list = field(default_factory=list)
@@ -95,11 +95,11 @@ class Failure:
 
     def title(self):
         return {
-            "theorem": f"proof of {self.name}", "build": f"build of {self.name}", "test": f"test {self.name}", "python": f"test {self.name}",
+            "theorem": f"proof of {self.name}", "typing": f"typing of {self.name}", "build": f"build of {self.name}", "test": f"test {self.name}", "python": f"test {self.name}",
             "control": f"planted bug in {self.name.partition(' -> ')[0]}, which {self.name.partition(' -> ')[2]} must catch",
             "ci-control": f"planted bug in {self.name}", "cargo": f"test {self.name} ({self.where})", "stack": f"tests of the stack crate {self.name}",
             "step": f"step {self.name} of tools/check.py",
-        }.get(self.kind, self.name) + (f" in {self.where}" if self.kind in ("theorem", "build", "test") and self.where != "rattle" else "")
+        }.get(self.kind, self.name) + (f" in {self.where}" if self.kind in ("theorem", "typing", "build", "test") and self.where != "rattle" else "")
 
 
 # ---- Reading a log
@@ -167,8 +167,10 @@ def read_bazel(lines):
         m = ACTION.match(line)
         if m:
             end = next((k for k in range(n + 1, len(lines)) if lines[k].startswith(("ERROR: ", "INFO: ", "==="))), len(lines))
-            # A typing failure gets a build: the `.dev` target of a crate runs the theorem step only, and a build checks the rest.
-            kind = "theorem" if re.fullmatch(r"Checking the (?:theorem|contracts) of", m["what"]) else "build"
+            # A typing failure is a kind of its own: the `.dev` target of a crate runs the theorem step only, and the build of a
+            # crate with `proves_on_build = False` runs neither step.
+            step = re.fullmatch(r"Checking the (theorem|contracts|typing) of", m["what"])
+            kind = "build" if not step else "typing" if step[1] == "typing" else "theorem"
             where = "rattle" if m["repo"] else ws
             found.setdefault((kind, where, m["label"]), Failure(kind, m["label"], where, reasons(lines[n + 1:end]), "\n".join(lines[n + 1:end])))
             continue
@@ -188,7 +190,7 @@ def read_bazel(lines):
                 block = lines[starts[-1] + 1:end]
             why = reasons(block)
             found["test", ws, label] = Failure("test", label, ws, ["it ran out of its time"] + why if state == "TIMEOUT" else why, "\n".join(block))
-    if unbuilt and not any(f.kind in ("theorem", "build") for f in found.values()):
+    if unbuilt and not any(f.kind in ("theorem", "typing", "build") for f in found.values()):
         for label in unbuilt:
             found["test", ws, label] = Failure("test", label, ws, ["Bazel could not build it"])
         unbuilt = []
@@ -551,7 +553,7 @@ def touched_by(failure, changed):
         named.update(m.group(0) for m in PATH.finditer(line[:1000]))
     ends = {"/".join(x.split("/")[-3:]) for x in named if x.count("/") >= 2}
     folder = ""
-    if failure.kind in ("theorem", "build", "test"):
+    if failure.kind in ("theorem", "typing", "build", "test"):
         folder = f"{failure.where}/{failure.name[2:].partition(':')[0]}/"
     elif failure.kind == "stack":
         folder = f"stack/{failure.name}/"
@@ -645,7 +647,7 @@ def judge(failure, changed, others, base="main"):
     if any("No test targets were found" in x for x in failure.why + [failure.text]):
         return "CI's rules", "Bazel was asked to test targets that have no test"
     mine = touched_by(failure, changed)
-    inputs = [p for p in changed if compiler.is_input(p)] if failure.kind in ("theorem", "build", "test") else []
+    inputs = [p for p in changed if compiler.is_input(p)] if failure.kind in ("theorem", "typing", "build", "test") else []
     sign = sign_of(failure)
     same = (others or {}).get(sign, []) if sign is not None else []
     runs = ", ".join(f"{i} ({clean(b)})" for i, b in same[:3])
@@ -737,30 +739,53 @@ def starlark_calls(text, macros):
                     break
 
 
-def proof_target(root, ws, label):
-    """(the verb and the target that repeat a failed proof alone). A `theorem_test` builds only its crate's theorem; a `.crate`
-    target without one has a `.dev` script that rechecks the crate's proof; any other target's build checks its proof."""
+def value_of(body, key):
+    m = re.search(rf'\b{key}\s*=\s*"([^"]+)"', body)
+    return m[1] if m else ""
+
+
+def proof_target(root, ws, label, kind="theorem"):
+    """(the verb and the target that repeat a failed theorem or typing step), or None if no target here is known to.
+
+    A `theorem_test` builds only its crate's proof, and the verdict of a program needs the typing of its `.crate`. A `.crate` target
+    without a `theorem_test` has a `.dev` script that rechecks the theorem, and no more. Any other target's build checks its proof,
+    unless the crate says `proves_on_build = False`: that build is green and has left the failed step out."""
     package, _, name = label[2:].partition(":")
     try:
         text = (root / ws / package / "BUILD.bazel").read_text(encoding="utf-8")
     except OSError:
         return "build", label
-    calls = list(starlark_calls(text, ["theorem_test", "rattle_library", "rattle_binary"]))
+    stem = name.removesuffix(".crate")
+    crates = ["rattle_library", "rattle_binary", "printed_crate"]
+    calls = list(starlark_calls(text, ["theorem_test", "verdict_test", *crates]))
     for macro, body in calls:
-        if macro != "theorem_test":
-            continue
-        test, crate = re.search(r'\bname\s*=\s*"([^"]+)"', body), re.search(r'\bcrate\s*=\s*"([^"]+)"', body)
-        if test and crate and crate.group(1).rpartition(":")[2] == name:
-            target = f"//{package}:{test.group(1)}"
-            if is_name("label", target):
-                return "build", target
-    if name.endswith(".crate"):
-        stem = name[:-len(".crate")]
-        if any(re.search(rf'\bname\s*=\s*"{re.escape(stem)}"', body) for macro, body in calls if macro != "theorem_test"):
-            target = f"//{package}:{stem}.dev"
-            if is_name("label", target):
-                return "run", target
+        proves = macro == "theorem_test" and value_of(body, "crate").rpartition(":")[2] == name
+        if kind == "typing" and stem != name:
+            proves = proves or macro == "verdict_test" and value_of(body, "program").rpartition(":")[2] == stem
+        target = f"//{package}:{value_of(body, 'name')}"
+        if proves and is_name("label", target):
+            return "build", target
+    own = [(macro, body) for macro, body in calls if macro in crates and value_of(body, "name") == stem]
+    if kind == "theorem" and stem != name and own:
+        target = f"//{package}:{stem}.dev"
+        if is_name("label", target):
+            return "run", target
+    # `printed_crate` (compiler/backend/abi/tables/listings/defs.bzl) always says it.
+    if any(macro == "printed_crate" or re.search(r"\bproves_on_build\s*=\s*False\b", body) for macro, body in own):
+        return None
     return "build", label
+
+
+def unrepeated(failures, root):
+    """The failed proof steps that no command here repeats."""
+    return [f for f in failures if f.kind in ("theorem", "typing")
+            and proof_target(root, checked("path", f.where), checked("label", f.name), f.kind) is None]
+
+
+def show_unrepeated(failures):
+    for f in failures:
+        print(f"\nNot repeated here: the {clean(f.title())}. A build of that target leaves the step out (`proves_on_build = False`), and its "
+              "BUILD file has no test that needs it. Only the CI job, or a target that depends on this proof, shows whether it passes.")
 
 
 def commands(failures, root, load_controls=True):
@@ -788,15 +813,18 @@ def commands(failures, root, load_controls=True):
             crate, _, target = f.where.partition(" ")
             exact = ["--", "--exact", checked("rust test", f.name)] if f.name else []
             out.append(Command("antt", ["cargo", "test", "--locked", "-p", checked("crate", crate), *checked("cargo target", target).split(), *exact], [f.name]))
-        elif f.kind in ("theorem", "build", "test"):
+        elif f.kind in ("theorem", "typing", "build", "test"):
             ws = checked("path", f.where)
             label = checked("label", f.name)
             verb, target, rank = "test", label, 2
             if f.kind == "build":
                 verb, rank = "build", 1
-            elif f.kind == "theorem":
-                verb, target = proof_target(root, ws, label)
-                rank = 0
+            elif f.kind in ("theorem", "typing"):
+                repeats = proof_target(root, ws, label, f.kind)
+                if repeats is None:
+                    continue  # `unrepeated` names it.
+                verb, target = repeats
+                rank = 0 if f.kind == "theorem" else 1
             if verb == "run":
                 runs.append((rank, ws, checked("label", target), f))
             else:
@@ -981,10 +1009,14 @@ def repeat(root, state, own, call=subprocess.call):
                   "statics or assemble machine code. Only a build checks the rest and gives the verdict.", flush=True)
         for name in command.failures:
             passed[name] = passed.get(name, True) and good
-    left = [f for f in failures if not passed.get(f.name)]
+    skipped = unrepeated(failures, root)
+    left = [f for f in failures if f in skipped or not passed.get(f.name)]
     save(root, {**state, "left": [asdict(f) for f in left]})
+    show_unrepeated(skipped)
+    failing = [f for f in left if f not in skipped]
+    if failing:
+        print(f"\n{len(failing)} of {len(failures)} still fail: " + "; ".join(clean(f.title()) for f in failing[:5]) + "\nEdit, then: python3 tools/ci/red.py --again")
     if left:
-        print(f"\n{len(left)} of {len(failures)} still fail: " + "; ".join(clean(f.title()) for f in left[:5]) + "\nEdit, then: python3 tools/ci/red.py --again")
         return 1
     return finish(root, state, base, call)
 
@@ -1118,6 +1150,7 @@ def report(root, gh, word, options, clock=time.monotonic):
         if found and stand:
             print(f"\n{clean(stand[1])}")
         show_commands(root, found, base, changed if stand and stand[0] or not base else edited_since(root, base))
+        show_unrepeated(unrepeated(whole.failures, root))
         sys.stdout.flush()
 
         others = None
@@ -1163,6 +1196,7 @@ def from_log(root, path, options):
     base = base_of(root, merged_into)
     changed = edited_since(root, base) if base else None
     show_commands(root, found, base, changed)
+    show_unrepeated(unrepeated(whole.failures, root))
     print("\nWhose fault (from this checkout alone):")
     for n, f in enumerate(whole.failures, 1):
         who, why = judge(f, changed or [], None)
