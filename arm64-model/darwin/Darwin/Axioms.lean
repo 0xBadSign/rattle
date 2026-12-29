@@ -9,6 +9,7 @@ import Darwin.Read
 import Darwin.Write.Wide
 import Darwin.Exit
 import Darwin.Startup
+import Darwin.StackGuard
 import Darwin.FileSum
 import Darwin.Interrupted
 import Darwin.CheckedRetry
@@ -19,15 +20,20 @@ import Darwin.EntrySearch
 import Darwin.StartupSearch
 import Darwin.ReadSearch
 import Darwin.InlineRead
+import Darwin.ShortRead
 import Darwin.InlineAdd
 import Darwin.ReadAdd
 import Darwin.ReadWrite
+import Darwin.Reload
 import Darwin.WriteSearch
 import Darwin.PositiveWrites
 import Darwin.ThroughMain
 import Darwin.Selected
 import Darwin.Commands
+import Darwin.TinyReturn
 import Darwin.FixtureImports
+import Darwin.FixtureCalls
+import Darwin.WriteCost
 import Darwin.Placement
 import Darwin.Write.Examples
 import Darwin.Write.Install
@@ -36,7 +42,7 @@ import Darwin.Write.Install
 `win-model/win-user/lean/WinUser/Axioms.lean`.
 
 1. Scans non-internal-detail `Darwin.*` theorems, definitions, opaques, and axioms in the imported
-   environment (`Darwin.Signature`, `Darwin.Rows`, `Darwin.Call`, `Darwin.Checks`, `Darwin.Read`, `Darwin.Exit`, `Darwin.Startup`, `Darwin.FileSum`, `Darwin.EntryPath`, `Darwin.StartupSearch`, `Darwin.ReadSearch`, `Darwin.InlineRead`, `Darwin.InlineAdd`, `Darwin.ReadAdd`, `Darwin.ReadWrite`,
+   environment (`Darwin.Signature`, `Darwin.Rows`, `Darwin.Call`, `Darwin.Checks`, `Darwin.Read`, `Darwin.Exit`, `Darwin.Startup`, `Darwin.FileSum`, `Darwin.EntryPath`, `Darwin.StartupSearch`, `Darwin.ReadSearch`, `Darwin.InlineRead`, `Darwin.InlineAdd`, `Darwin.ReadAdd`, `Darwin.ReadWrite`, `Darwin.Reload`,
    `Darwin.WriteSearch`, `Darwin.PositiveWrites`, `Darwin.ThroughMain`, `Darwin.Selected`,
    `Darwin.Commands`, `Darwin.Placement`, `Darwin.Write.*`) and fails
    `lake build` if any is an `axiom` or rests on an axiom outside Lean's core three (`propext`,

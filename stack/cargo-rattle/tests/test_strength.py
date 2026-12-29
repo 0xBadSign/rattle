@@ -485,6 +485,62 @@ def real_compiler():
 
 @unittest.skipUnless(real_compiler(), "no compiler package with a proof kit in $RATTLE_COMPILER")
 class RealCompiler(unittest.TestCase):
+    def test_a_mutable_slice_can_change_contents_but_not_length(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp)
+            (package / "src").mkdir()
+            shutil.copy(CASES / "Rattle.json", package)
+            shutil.copytree(CASES / "proofs", package / "proofs")
+            (package / "src" / "lib.rt").write_text('''#![targets("x86_64-linux")]
+
+#[total]
+pub fn size_only(items: &mut [u8])
+    requires { length items.old ≡ 2 }
+    ensures { length items.new ≡ length items.old }
+{ }
+
+#[total]
+pub fn both(a: &mut [u8], b: &mut [u16])
+    requires { length a.old ≡ 0 }
+    ensures { a.new ≡ a.old }
+    ensures { length b.new ≡ length b.old }
+{ }
+
+#[total]
+pub fn unchanged(items: &mut [u8])
+    ensures { items.new ≡ items.old }
+{ }
+
+#[total]
+pub fn empty(items: &mut [u8])
+    requires { length items.old ≡ 0 }
+    ensures { length items.new ≡ length items.old }
+{ }
+
+#[total]
+pub fn array(items: &mut [u8; 2])
+    ensures { length items.new ≡ length items.old }
+{ }
+''', encoding="utf-8")
+            run = subprocess.run([sys.executable, str(TOOL), "strength", "--message-format", "json", "--deny-loose",
+                                  "--compiler", real_compiler()], cwd=package, capture_output=True, text=True,
+                                 encoding="utf-8", timeout=1800)
+            self.assertEqual(run.returncode, 101, run.stderr)
+            found = {e["function"]: e for e in map(json.loads, run.stdout.splitlines())}
+            self.assertEqual({k: v["verdict"] for k, v in found.items()},
+                             {"size_only": "loose", "both": "loose", "unchanged": "fixed",
+                              "empty": "fixed", "array": "loose"}, found)
+            for name in ("size_only", "both"):
+                w = found[name]["witness"]
+                self.assertNotEqual(w["first"], w["second"])
+                if name == "both":
+                    self.assertIn("a = []", w["inputs"])
+                    for key in ("first", "second"):
+                        self.assertIn("a becomes []", w[key])
+                else:
+                    for key in ("first", "second"):
+                        self.assertRegex(w[key], r"^items becomes \[\d+, \d+\]$")
+
     def test_more_lax_contracts_than_the_compiler_prints_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             package = Path(tmp) / "cases"
