@@ -16,7 +16,7 @@ use crate::arm64::{
 };
 use crate::buf::{
     CodeBuf, FixupKind, IMPORT_POINTER, ItemKey, KIND_FOREIGN_ADAPTER, KIND_FUNCTION, KIND_RUNTIME, KIND_STATIC,
-    MARKER_IMPORTS_START, MAX_FRAME, RT_ENTER, RT_LOCALS_KEY, RT_OVERFLOW, RT_PANIC, RT_THREAD_END,
+    MARKER_IMPORTS_START, MAX_FRAME, RT_ENTER, RT_LOCALS_KEY, RT_OVERFLOW, RT_PANIC, RT_STACK_OVERFLOW, RT_THREAD_END,
 };
 use crate::darwin::{
     darwin_value, lookup_syscall, CallKind, DylibImport, Translated, IMP_CLOCK_SETTIME, IMP_ERROR, IMP_EXIT,
@@ -28,7 +28,8 @@ use crate::linux_runtime::emit_spawn_dynamic;
 use crate::numbers::*;
 use crate::runtime::{
     emit_create_locals_key, emit_export_trampoline, emit_foreign_adapter, emit_forget_locals, emit_import_pointer,
-    emit_limit, emit_limit_in_stack, emit_offer_limit, emit_syscall, emit_take_limit, foreign_adapter_frame, MOVED_BYTES,
+    emit_limit, emit_limit_in_stack, emit_offer_limit, emit_stack_overflow, emit_syscall, emit_take_limit,
+    foreign_adapter_frame, MOVED_BYTES, OVERFLOWED,
 };
 use crate::incremental::{Arm64Incremental, encode_plain_stub, encode_runtime_buf};
 use crate::macho::{build_fixups, build_import_pages, refuse_imports};
@@ -727,13 +728,13 @@ fn run(words: &[u32], x: &mut [u64; 32]) -> usize {
     pc
 }
 
-/// Whether the code jumps to `RT_OVERFLOW` here, where it adds to `BASE_REG`.
-fn overflows(code: &CodeBuf, at: usize) -> bool {
+/// Whether the code jumps to this routine here, where it adds to `BASE_REG`.
+fn jumps_to(code: &CodeBuf, at: usize, id: u64) -> bool {
     code.words[at..].starts_with(&[add_reg(X16, BASE_REG, X16), br(X16)])
-        && loaded(code, at, X16) == Some((routine(RT_OVERFLOW), 0))
+        && loaded(code, at, X16) == Some((routine(id), 0))
 }
 
-/// Whether the function goes on past its stack check. If not, it goes to `RT_OVERFLOW`, and nothing if to neither.
+/// Whether the function goes on past its stack check. If not, it goes to `RT_STACK_OVERFLOW`, and nothing if to neither.
 fn checked(code: &CodeBuf, sp: u64, limit: u64) -> Option<bool> {
     let mut x = [0; 32];
     x[SP as usize] = sp;
@@ -742,27 +743,52 @@ fn checked(code: &CodeBuf, sp: u64, limit: u64) -> Option<bool> {
     if code.words[at] == stp_pre(FP, LR, SP, -2) {
         return Some(true);
     }
-    if overflows(code, at) { Some(false) } else { None }
+    // A frame that no stack has room for needs no check: all of its code is a jump to `RT_OVERFLOW`.
+    let is_refused = code.words.len() == 4 && jumps_to(code, 2, RT_OVERFLOW);
+    if is_refused || jumps_to(code, at, RT_STACK_OVERFLOW) { Some(false) } else { None }
 }
 
 fn enters(code: &CodeBuf, sp: u64, limit: u64) -> bool {
     checked(code, sp, limit).unwrap()
 }
 
-/// A check that ends elsewhere, or that only calls `RT_OVERFLOW`, is none.
+/// A check that ends elsewhere, or that only calls `RT_STACK_OVERFLOW`, is none.
 #[test]
 fn a_stack_check_has_to_jump_to_the_right_routine() {
     let mut code = adapter_of_arrays(4080, 1, false);
     assert_eq!(checked(&code, 4096, 0), Some(false));
     let at = code.fixups[0].word_idx + 2;
-    assert!(overflows(&code, at));
+    assert!(jumps_to(&code, at, RT_STACK_OVERFLOW));
     code.fixups[0].target = routine(RT_PANIC);
     assert_eq!(checked(&code, 4096, 0), None);
-    code.fixups[0].target = routine(RT_OVERFLOW);
+    code.fixups[0].target = routine(RT_STACK_OVERFLOW);
     code.words[at + 1] = blr(X16);
     assert_eq!(checked(&code, 4096, 0), None);
     // Where there is room, that code isn't reached.
     assert_eq!(checked(&code, 1 << 20, 0), Some(true));
+}
+
+/// The routine names each text with its whole length, first the main thread's, and it ends in `RT_OVERFLOW`.
+#[test]
+fn a_full_stack_says_what_happened() {
+    for is_linux in [false, true] {
+        let code = emit_stack_overflow(is_linux);
+        assert!(code.failure().is_none());
+        let bytes: Vec<u8> = code.words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        let mut said = Vec::new();
+        for (at, pair) in code.words.windows(2).enumerate() {
+            // `ADR X1, text` and then `MOVZ X2, length`.
+            if pair[0] & 0x9f00_001f == adr(X1, 0) && pair[1] & 0xffe0_001f == movz(X2, 0, 0) {
+                let start = 4 * at + ((pair[0] >> 3 & 0x1f_fffc) | (pair[0] >> 29 & 3)) as usize;
+                said.push(bytes[start..start + (pair[1] >> 5 & 0xffff) as usize].to_vec());
+            }
+        }
+        assert_eq!(said, OVERFLOWED.map(|text| text.as_bytes().to_vec()));
+        let end = code.fixups.last().unwrap().word_idx + 2;
+        assert!(jumps_to(&code, end, RT_OVERFLOW));
+        // Only the texts come after the jump.
+        assert_eq!(code.words.len() - (end + 2), OVERFLOWED.iter().map(|text| text.len().div_ceil(4)).sum::<usize>());
+    }
 }
 
 /// The adapter of a C function that takes `count` arrays of `size` bytes by value.
@@ -1582,7 +1608,7 @@ fn homes_of_more_than_64_bits_together_get_no_frame() {
         for optimizes in [false, true] {
             let code = with_arrays(MAX_TYPE_BYTES, count, false, optimizes);
             assert_eq!(code.frame, 0);
-            assert!(code.words.len() == 4 && overflows(&code, 2));
+            assert!(code.words.len() == 4 && jumps_to(&code, 2, RT_OVERFLOW));
         }
     }
 }
