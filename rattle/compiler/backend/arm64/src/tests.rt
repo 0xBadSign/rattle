@@ -762,6 +762,57 @@ fn compiled_with(
     compile_function(&mut types, &function, &[], interner, &HashSet::new(), false, false, optimizes)
 }
 
+#[test]
+fn to_bitmask_does_not_repeat_bit_zero_at_lane_64() {
+    use mir::VectorOp;
+    let mut body = BodyBuf::new();
+    body.push(&Statement::Vector(1, VectorOp::ToBitmask(Operand::Copy(0))));
+    let vars = [Ty::Term(0), Ty::Int(IntTy::U64)];
+    let terms = [Term::FixedSimd(Ty::Bool, 128)];
+    match compiled(&terms, &vars, &body, false) {
+        Err(note) => assert!(note.contains("at most 64 lanes")),
+        Ok(_) => panic!("unexpected 128-lane reduction"),
+    }
+}
+
+#[test]
+fn to_bitmask_places_all_64_bits() {
+    use mir::VectorOp;
+    for (ty, top) in [
+        (Ty::Bool, 0), (Ty::Int(IntTy::U8), 7), (Ty::Int(IntTy::U16), 15),
+        (Ty::Int(IntTy::U32), 31), (Ty::Int(IntTy::U64), 63),
+    ] {
+        let mut body = BodyBuf::new();
+        body.push(&Statement::Vector(1, VectorOp::ToBitmask(Operand::Copy(0))));
+        let vars = [Ty::Term(0), Ty::Int(IntTy::U64)];
+        let terms = [Term::FixedSimd(ty, 64)];
+        let code = compiled(&terms, &vars, &body, false).unwrap();
+        let mut lane = 0u32;
+        let mut signs = 0;
+        let mut shifts = 0;
+        for &word in &code.words {
+            if word == orr_reg(X0, X0, X9) {
+                lane += 1;
+            }
+            if word & 0xffc0_03ff == 0xd340_0129 {
+                let r = (word >> 16) & 63;
+                let s = (word >> 10) & 63;
+                if s == 63 {
+                    assert_eq!(r, top);
+                    signs += 1;
+                } else {
+                    assert_eq!(r + lane, 64);
+                    shifts += 1;
+                    assert_eq!(s + lane, 63);
+                }
+            }
+        }
+        assert_eq!(lane, 64);
+        assert_eq!(shifts, 63);
+        assert_eq!(signs, if top == 0 { 0 } else { 64 });
+    }
+}
+
 /// Bit `i` of `wide` says whether argument `i` is a constant of 16 bytes, which gets a slot, or a word.
 fn a_call_fits_its_frame(count: u32, wide: u32, is_in_storage: bool, optimizes: bool) -> bool {
     let pointer: Local = 0;
