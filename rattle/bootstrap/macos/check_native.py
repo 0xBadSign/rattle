@@ -65,6 +65,32 @@ def check_compiler_path(compiler, folder):
     print('compiler-path OK', flush=True)
 
 
+def check_null_input(compiler, folder):
+    """An empty source stays empty when the driver checks its inputs again."""
+    alias = folder / 'null.rt'
+    alias.symlink_to('/dev/null')
+    for target in ('arm64-macos', 'x86_64-linux'):
+        for i, source in enumerate(('/dev/null', alias)):
+            output = folder / f'empty-{target}-{i}.interface'
+            sp.run([compiler, 'interface', '--target', target, '--crate-name', 'empty',
+                    '--output', output, source], cwd=folder, check=True, timeout=30)
+            if not output.stat().st_size:
+                raise SystemExit(f'empty interface for {source} on {target}')
+    # A named pipe can give different bytes on a second open. It must still be refused.
+    pipe = folder / 'named.rt'
+    os.mkfifo(pipe)
+    output = folder / 'named.interface'
+    with sp.Popen(['/bin/sh', '-c', 'echo "// source" > "$1"', 'writer', pipe]) as writer:
+        try:
+            run = sp.run([compiler, 'interface', '--crate-name', 'empty', '--output', output, pipe],
+                         cwd=folder, capture_output=True, text=True, timeout=30)
+            if writer.wait(timeout=5) or run.returncode != 4 or output.exists() or 'pipe or a device' not in run.stderr:
+                raise SystemExit(f'named pipe: writer={writer.returncode}, exit={run.returncode}, {run.stderr!r}')
+        finally:
+            writer.kill()
+    print('null input OK', flush=True)
+
+
 def check_current_exe(compiler, folder, args):
     """Exercise a retry, a short read and an ordinary symlink in a native program."""
     lib = TESTS.parents[2] / 'library'
@@ -625,6 +651,7 @@ def main():
     compiler = parser.parse_args().compiler.resolve()
     with tempfile.TemporaryDirectory() as temp:
         check_compiler_path(compiler, Path(temp))
+        check_null_input(compiler, Path(temp))
         check_debug_info(compiler, Path(temp))
         for args in (['--baseline'], ['-O3', '--whole-program', '--no-fallback']):
             check(compiler, Path(temp), 'smoke', args, 55, b'Hello from native Rattle ARM64 on macOS!\n')
