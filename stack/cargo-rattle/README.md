@@ -561,6 +561,15 @@ to a few dozen extra runs, gives up after 300 seconds (`--fill-seconds`), finds 
 nothing for a package that is proved as it is. It needs `fill.py` beside `cargo-rattle`, it copies no package that
 holds a link, and it does not go with `--message-format json`.
 
+For `while left < right` with a local `right`, it can try `left ≤ right` and the distance
+`right - left`. If the loop moves the upper end it also tries to bound it by its value on
+entry. The same idea works for a countdown to a lower limit, including `while n != 0`.
+The checker must prove that the bounds hold initially and after each turn, and that the
+distance strictly decreases whenever the loop continues. A bound alone says nothing about
+the contents of the part of a slice already searched. If the postcondition describes all
+indices `i < result` and all indices `result ≤ i`, `--fill` can try those claims for
+`i < left` and `right ≤ i`, leaving the middle undecided. A failed guess adds no assumption.
+
 If AnTT reaches its step limit, use `cargo rattle prove --step-limit COUNT` to change the budget for
 each proof task. `COUNT` is a positive integer less than 2^64. Without the option, each task has
 50 million steps. The budget also applies to proof steps rerun by `--recheck`. `--check-kit` does not

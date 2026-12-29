@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""What fill.py reads and writes, with no prover. That a guess is right or wrong is the prover's to say."""
+"""What fill.py reads and writes. With a proof kit, check the guessed interval and a stalled loop too."""
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import shutil
 import signal
@@ -140,6 +141,40 @@ class Fill(unittest.TestCase):
         self.assertEqual(fill.base(loop), ["now.i ≤ length now.args.xs.now"])
         self.assertEqual(loop.measure, "(length now.args.xs - now.i)")
 
+    def test_a_local_limit_can_be_fixed_or_move(self):
+        for decl, body in [("let cap", "i += 1;"), ("let mut cap", "cap -= 1;")]:
+            with self.subTest(decl=decl):
+                _, loop = one("fn f(limit: usize) { let mut i = 0; " + decl + ": usize = limit; "
+                              "'walk: while i < cap && i != 4 { " + body + " } }")
+                self.assertEqual(loop.name, "walk")
+                self.assertEqual(loop.measure, "(now.cap - now.i)")
+                self.assertEqual(fill.base(loop), ["now.i ≤ now.cap"] +
+                                 (["now.cap ≤ now.cap-initial"] if "mut" in decl else []))
+
+    def test_counting_down_to_a_bound_or_zero(self):
+        for guard, distance in [("n > 0", "now.n"), ("n != 0", "now.n"),
+                                ("n > floor", "(now.n - now.args.floor)"), ("n != 7", None)]:
+            with self.subTest(guard=guard):
+                _, loop = one(f"fn f(mut n: u32, floor: u32) {{ while {guard} {{ n -= 1; }} }}")
+                self.assertEqual(loop.measure, distance)
+
+    def test_each_partition_stops_at_its_own_end(self):
+        f, loop = one("""pub fn cut(xs: &[u8], k: u8) -> usize
+            ensures before { (j : ℕ) → j < result → left xs.now j k }
+            ensures after { (t : ℕ) → result ≤ t → right xs.now t k }
+            ensures untouched { (j : ℕ) → j < k → property result j }
+        {
+            let mut low = 0;
+            let mut high = xs.len();
+            while low < high { if xs[low] < k { low += 1; } else { high -= 1; } }
+            low
+        }""")
+        self.assertEqual(fill.partitions(f, loop, {("cut", "in_bounds-xs")}), [
+            "now.high ≤ length now.args.xs.now",
+            "(j : ℕ) → j < now.low → left now.args.xs.now j now.args.k",
+            "(t : ℕ) → now.high ≤ t → right now.args.xs.now t now.args.k",
+        ])
+
     def test_a_range_over_a_list_is_a_walk_over_it(self):
         f, loop = one("pub fn f(xs: &[u32]) { for i in 0..xs.len() { } }")
         self.assertEqual(loop.left, "(drop now.i now.args.xs.now)")
@@ -271,6 +306,59 @@ def load_cargo_rattle():
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader("cargo_rattle", loader))
     loader.exec_module(module)
     return module
+
+
+@unittest.skipUnless((Path(os.environ.get("RATTLE_COMPILER", ".")) / "prove/KIT.json").is_file(),
+                     "needs a compiler package with proofs")
+class CheckedInterval(unittest.TestCase):
+    def test_an_interval_is_checked_and_must_shrink(self):
+        source = """ghost { from native.List use get_elem? as at_index };
+
+#[total]
+pub fn before(xs: &[u8], stop: u8) -> usize
+    ensures seen { (j : ℕ) → j < result → (v : ℕ) → at_index xs.now j ≡ Some v → v < stop }
+{
+    let mut pos = 0;
+    while pos < xs.len() && xs[pos] < stop { pos += 1; }
+    pos
+}
+
+#[total]
+pub fn trim(xs: &[u8]) -> usize
+    ensures range { result ≤ length xs.now }
+{
+    let mut start = 0;
+    let mut end = xs.len();
+    while start < end {
+        if xs[start] == 0 { start += 1; } else { end -= 1; }
+    }
+    start
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            (root / "proofs").mkdir()
+            (root / "Rattle.json").write_text('{"name":"trim","version":"0.1.0",'
+                                              '"crates":{"trim":{"path":".","deps":["std"]}}}', encoding="utf-8")
+            (root / "proofs/Lib.antt").write_text(fill.DEFAULT + "\n", encoding="utf-8")
+            program = root / "src/lib.rt"
+            program.write_text(source, encoding="utf-8")
+            cmd = [sys.executable, "-B", load_cargo_rattle().__file__, "prove", "--offline", "--no-cache", "-j", "2"]
+
+            def prove(*flags):
+                return subprocess.run([*cmd, *flags], cwd=root, capture_output=True, text=True, timeout=600)
+
+            guessed = prove("--fill")
+            self.assertEqual(guessed.returncode, 0, guessed.stderr)
+            self.assertEqual(program.read_text(encoding="utf-8"), source)
+            self.assertTrue((root / "proofs/Invariants.antt").is_file())
+            program.write_text(source.replace("start += 1", "start += 0"), encoding="utf-8")
+            stalled = prove("--message-format", "json")
+            self.assertEqual(stalled.returncode, 101, stalled.stderr)
+            rows = [json.loads(line) for line in stalled.stdout.splitlines()]
+            self.assertEqual(rows[-1]["verdict"], "refused")
+            self.assertIn("loop-start-smaller", [r["name"] for r in rows if r["reason"] == "goal"])
 
 
 class Writing(unittest.TestCase):
