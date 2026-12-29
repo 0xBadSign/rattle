@@ -196,6 +196,21 @@ class UnprovedTests(unittest.TestCase):
             self.assertIn("plant_paren", out)
             self.assertIn("3 new/grown, 0 stale/excess", out)
 
+            # Negated blocks (`= !{ ... }` and `if !{ ... }`) must not be misread as macro calls.
+            with open(os_unproved, "w", encoding="utf-8") as f:
+                f.write(
+                    "pub unsafe fn fork() -> isize {\n"
+                    "    let flag = !{ fn plant_neg_let() -> bool { true } plant_neg_let() };\n"
+                    "    if !{ fn plant_neg_if() -> bool { false } plant_neg_if() } { 1 } else { flag as isize }\n"
+                    "}\n"
+                    "fn raw_fork() -> isize { 0 }\n"
+                )
+            code, out = self.run_cli(root, lockfile, "--check")
+            self.assertEqual(code, 1)
+            self.assertIn("plant_neg_let", out)
+            self.assertIn("plant_neg_if", out)
+            self.assertIn("2 new/grown, 0 stale/excess", out)
+
             # Increasing the count of an already-recorded name also fails.
             with open(os_unproved, "w", encoding="utf-8") as f:
                 f.write(
@@ -361,7 +376,8 @@ class UnprovedTests(unittest.TestCase):
             code, out = self.run_cli(missing_root, lockfile, "--write")
             self.assertEqual(code, 1)
             self.assertIn("does not exist", out)
-            self.assertIn("demo | x | x.rt | f | 1 | keep", open(lockfile, encoding="utf-8").read())
+            with open(lockfile, encoding="utf-8") as f:
+                self.assertIn("demo | x | x.rt | f | 1 | keep", f.read())
 
             # Aliased load, array impl header, non-test cfg(testing), and #[path] children.
             root = os.path.join(tmp, "library")

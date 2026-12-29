@@ -57,6 +57,16 @@ LIBRARY = os.path.join(ROOT, "rattle", "library")
 LOCKFILE = os.path.join(HERE, "unproved.txt")
 WHOLE_CRATE_REGION = "proved = False"
 SKIP_DIRS = frozenset({"third_party"})
+# Keywords that can precede unary `!{ ... }` / `!(...)` and are never macro names.
+KEYWORDS = frozenset(
+    {
+        "as", "async", "await", "box", "break", "const", "continue", "crate", "else",
+        "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop",
+        "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self",
+        "static", "struct", "super", "trait", "true", "try", "type", "unsafe", "use",
+        "where", "while", "yield",
+    }
+)
 
 Token = tuple[str, int]
 EntryKey = tuple[str, str, str, str]  # (crate, region, file, fn_name)
@@ -322,7 +332,7 @@ def parse_items(toks: Sequence[Token], *, in_body: bool = False) -> list[ParsedI
             marks = set()
             i = end if end > 0 and toks[end - 1][0] == "}" and t in ("struct", "enum", "union") else end + 1
             continue
-        elif a0 == "!" and a1 in OPEN:
+        elif is_name(t) and t not in KEYWORDS and a0 == "!" and a1 in OPEN:
             # Skip macro invocations so macro-generated functions are counted once at definition.
             i = match_close(toks, i + 2, a1, OPEN[a1]) + 1
             marks = set()
