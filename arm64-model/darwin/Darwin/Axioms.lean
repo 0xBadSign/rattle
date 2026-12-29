@@ -19,6 +19,7 @@ import Darwin.EntrySearch
 import Darwin.StartupSearch
 import Darwin.ReadSearch
 import Darwin.InlineRead
+import Darwin.InlineAdd
 import Darwin.WriteSearch
 import Darwin.PositiveWrites
 import Darwin.ThroughMain
@@ -31,7 +32,7 @@ import Darwin.Write.Install
 `win-model/win-user/lean/WinUser/Axioms.lean`.
 
 1. Scans non-internal-detail `Darwin.*` theorems, definitions, opaques, and axioms in the imported
-   environment (`Darwin.Signature`, `Darwin.Rows`, `Darwin.Call`, `Darwin.Checks`, `Darwin.Read`, `Darwin.Exit`, `Darwin.Startup`, `Darwin.FileSum`, `Darwin.EntryPath`, `Darwin.StartupSearch`, `Darwin.ReadSearch`, `Darwin.InlineRead`,
+   environment (`Darwin.Signature`, `Darwin.Rows`, `Darwin.Call`, `Darwin.Checks`, `Darwin.Read`, `Darwin.Exit`, `Darwin.Startup`, `Darwin.FileSum`, `Darwin.EntryPath`, `Darwin.StartupSearch`, `Darwin.ReadSearch`, `Darwin.InlineRead`, `Darwin.InlineAdd`,
    `Darwin.WriteSearch`, `Darwin.PositiveWrites`, `Darwin.Write.*`) and fails
    `lake build` if any is an `axiom` or rests on an axiom outside Lean's core three (`propext`,
    `Classical.choice`, `Quot.sound`) — catching `sorry` and `native_decide` in those declarations
