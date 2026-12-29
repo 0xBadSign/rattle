@@ -916,6 +916,28 @@ CONTROLS = [
     # --- two test files of one name took the note on tests that did not run with them
     ("stack/cargo-rattle/cargo-rattle", "        files = _integration_list(project.package.folder)  #", "        files = _integration_files(project.package.folder).items()  #",
      "test_prove_json", "test_two_test_files_of_one_name_are_both_counted"),
+    # --- replay-prove-kit.py: a kit that vouches for what its compiler did not make, or did not check
+    ("stack/cargo-rattle/replay-prove-kit.py", "if before[n] <= ended]", "if True]",
+     "test_replay_prove_kit", "test_a_step_begins_only_when_what_it_reads_is_made"),
+    ("stack/cargo-rattle/replay-prove-kit.py", "    if re.search(cargo_rattle._COMPILER_NOTE.pattern, said, re.M):", "    if False:",
+     "test_replay_prove_kit", "test_a_compiler_that_checks_no_proof_makes_no_kit"),
+    ("stack/cargo-rattle/replay-prove-kit.py", "    copy.check_replay()\n", "",
+     "test_replay_prove_kit", "test_a_recipe_that_leaves_a_result_out_is_refused_before_the_first_step"),
+    ("stack/cargo-rattle/replay-prove-kit.py", " or rel.casefold().startswith(\"source/\" + packer.BIN.split(\"/\")[0]):", ":",
+     "test_replay_prove_kit", "test_a_result_among_the_texts_is_refused"),
+    ("stack/cargo-rattle/replay-prove-kit.py", "            if hashes(work / path) != was:", "            if False:",
+     "test_replay_prove_kit", "test_a_text_or_a_result_that_changes_meanwhile_leaves_no_kit"),
+    # --- compare-prove-kits.py: another proof passes for another build
+    ("stack/cargo-rattle/compare-prove-kits.py", "    return (h1, b1) == (h2, b2) and ", "    return h1 == h2 and ",
+     "test_compare_prove_kits", "test_every_other_difference_is_named"),
+    ("stack/cargo-rattle/compare-prove-kits.py", "    if records(a, wrote[0]) != records(b, wrote[1]):", "    if False:",
+     "test_compare_prove_kits", "test_every_other_difference_is_named"),
+    ("stack/cargo-rattle/compare-prove-kits.py", "json.dumps(value, sort_keys=True) for key, value", "value for key, value",
+     "test_compare_prove_kits", "test_another_text_or_recipe_is_named"),
+    ("stack/cargo-rattle/compare-prove-kits.py", "        if max(map(len, builds)) > 1:", "        if False:",
+     "test_compare_prove_kits", "test_a_kit_of_more_than_one_run_is_no_answer"),
+    ("stack/cargo-rattle/compare-prove-kits.py", "        return None if same else ", "        return None if True else ",
+     "test_compare_prove_kits", "test_a_folder_that_is_no_whole_kit_is_no_answer"),
     # --- `prove --fill` that is stopped: proofs/ back, no trial left running, and what a killed run left is named
     ("stack/cargo-rattle/cargo-rattle", "    with _stop_unwinds():", "    with contextlib.nullcontext():",
      "test_fill", "test_a_signal_in_the_proof_after_the_search_puts_every_byte_back"),

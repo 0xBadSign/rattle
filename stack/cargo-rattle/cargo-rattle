@@ -11841,8 +11841,39 @@ def _die_with_parent():
     return set_in_child
 
 
+_WINDOWS_COMMAND = 32767  # what a command line may have on Windows, in units of UTF-16 and with the NUL at its end
+
+
+@contextlib.contextmanager
+def _startable(command, what):
+    """COMMAND as this system can start it. Windows takes no command line as long as those for the theorems of `core` and
+    `std`: such a step gets its words from a file, as `rattle @FILE`, with one word on each line. The compiler takes that
+    file for an input of the step, so it stays until the step has ended."""
+    if not IS_WINDOWS or len(subprocess.list2cmdline(command).encode("utf-16-le", "surrogatepass")) // 2 < _WINDOWS_COMMAND:
+        yield command
+        return
+    for word in command[1:]:
+        if not word or any(c in "\n\r\0" or "\ud800" <= c <= "\udfff" for c in word):  # as a line, it would be another word or none
+            die("the command for the %s is too long for Windows, and %s cannot stand in a file of words" % (what, q(word)))
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="cargo-rattle-step-") as folder:
+        words = Path(folder) / "words"
+        words.write_bytes("".join(word + "\n" for word in command[1:]).encode("utf-8"))
+        yield [command[0], "@%s" % words]
+
+
 def _prove_exec(command, cwd, env, what):
     """Start one step: (status, stdout, stderr). The one place where `prove` starts the compiler."""
+    with _startable(command, what) as started:
+        status, out, err = _prove_wait(started, cwd, env, what)
+    if started is not command and status == 1 and err.startswith("usage: "):
+        die("the command for the %s is too long for Windows, and this compiler cannot read its words from a file "
+            "(`rattle @FILE`): it needs a newer compiler package" % what)
+    return status, out, err
+
+
+def _prove_wait(command, cwd, env, what):
+    """Run COMMAND to its end, for `_prove_exec`."""
     try:
         proc = subprocess.Popen(command, cwd=str(cwd), stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
