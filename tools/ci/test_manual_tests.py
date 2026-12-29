@@ -19,13 +19,24 @@ def tree(text):
     return root
 
 
-def answers(*labels):
-    return lambda expr, cwd, bazel="bazel": set(labels)
+def answers(*labels, unproved=(), left_out=M.reach.LEFT_OUT):
+    return lambda expr, cwd, bazel="bazel": {*unproved, *left_out} if expr == M.UNPROVED else set(labels)
 
 
 class ManualTests(unittest.TestCase):
     def test_a_list_that_agrees_with_bazel_is_quiet(self):
         self.assertEqual(M.check(tree(LISTED), answers("//tests/a:one_test", "//tests/b:two_test")), [])
+
+    def test_a_proved_crate_that_the_whole_run_does_not_build_is_named(self):
+        got = M.check(tree(LISTED), answers("//tests/a:one_test", "//tests/b:two_test", unproved=["//tests/c:crate"]))
+        self.assertEqual(len(got), 1)
+        self.assertIn("//tests/c:crate", got[0])
+        self.assertIn("nothing proves it", got[0])
+
+    def test_a_crate_left_out_by_name_that_is_built_again_is_named(self):
+        got = M.check(tree(LISTED), answers("//tests/a:one_test", "//tests/b:two_test", left_out=[]))
+        self.assertEqual(len(got), len(M.reach.LEFT_OUT))
+        self.assertIn("take it out", got[0])
 
     def test_a_new_manual_test_with_no_line_is_named(self):
         got = M.check(tree(LISTED), answers("//tests/a:one_test", "//tests/b:two_test", "//tests/c:new_test"))

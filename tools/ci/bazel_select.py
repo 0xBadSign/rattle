@@ -13,8 +13,8 @@ optionally running them, without a shard budget, cleaning the checkout's Bazel c
 
 `select` asks Bazel (`bazel query`, nothing is built) for the test targets that the changed paths reach. The
 paths-to-packages part is tools/proofs/reach.py, which has no Bazel in it. The targets are then split in two kinds,
-run in this order: `tests` (what `bazel test //...` runs) and `proofs` (the members of `//compiler:proved`, the
-compiler's own proofs, and the proofs of the stack workspaces). Each kind is cut into shards by measured time
+run in this order: `tests` (the tests that `bazel test //...` runs) and `proofs` (the members of `//compiler:proved`, the
+compiler's own proofs, the proved crates that no test proves, and the proofs of the stack workspaces). Each kind is cut into shards by measured time
 (`bazel_timings.json`; a target that was never timed gets a default, never zero), at most MAX_SHARDS of
 SHARD_SECONDS each. What does not fit is listed as NOT RUN in the summary and left to the nightly run: a shard
 that would outlast its time limit is a worse answer than a plain list of what was left out.
@@ -47,6 +47,9 @@ SHARD_SECONDS = 1800          # one shard should take about this long on a 4-CPU
 MAX_SHARDS = {"tests": 6, "proofs": 6}
 # Seconds per target when nothing was measured: a proof checks a whole library, a test runs one program.
 DEFAULT_SECONDS = {"tests": 30.0, "proofs": 120.0}
+# A crate that no test proves (`reach.UNTESTED_CRATES`), when it has no time of its own: most are small, and a shard builds the
+# libraries below them once. Measured: 564 of them with their libraries took 21 minutes on 6 CPUs.
+CRATE_SECONDS = 15.0
 VERDICTS = "//compiler:verdicts"
 # A verdict (a target of the rule `_verdict_test`, or what `reach.built_not_tested` returns: `//compiler:verdicts`) whose dependencies
 # reach at least this share of all the packages that the proofs of the selection reach "needs the proofs of the whole compiler": it
@@ -274,7 +277,7 @@ def select(root, base, head, everything=False, bazel="bazel", query=bazel_query,
     if changed is None:
         changed, reason = [], "the changed paths could not be read, so everything is selected"
     plan, notes = _plan(root, base, changed, tree_files(root), reason)
-    tests, proofs, heavy, errors = [], [], [], []
+    tests, proofs, heavy, errors, untested = [], [], [], [], []
     for ws in plan.workspaces:
         reach_q, all_q = reach.selection_queries(plan, ws)
         if reach_q is None:
@@ -286,9 +289,12 @@ def select(root, base, head, everything=False, bazel="bazel", query=bazel_query,
             labels = (query(reach_q, cwd, bazel)[0] & everything_set) if reach_q != all_q else everything_set
             if ws == reach.RATTLE:
                 proved, _ = query("tests(//compiler:proved)", cwd, bazel)
-                tests += [(ws, l) for l in labels if l not in proved]
+                crates, errs = query(reach.UNTESTED_CRATES, cwd, bazel)
+                errors += [f"{ws}: {e}" for e in errs]
+                tests += [(ws, l) for l in labels if l not in proved and l not in crates]
                 mine = sorted({l for l in labels if l in proved} | set(reach.built_not_tested(plan, ws)))
-                proofs += [(ws, l) for l in mine]
+                untested += sorted((labels & crates) - set(mine))
+                proofs += [(ws, l) for l in mine + sorted((labels & crates) - set(mine))]
                 if mine:
                     verdicts, _ = query('kind("_verdict_test rule", set(' + " ".join(mine) + "))", cwd, bazel)
                     candidates = set(verdicts) | set(reach.built_not_tested(plan, ws))
@@ -300,7 +306,7 @@ def select(root, base, head, everything=False, bazel="bazel", query=bazel_query,
                 proofs += [(ws, l) for l in labels]
         except RuntimeError as e:
             errors.append(str(e))
-    return {"tests": tests, "proofs": proofs, "heavy": heavy, "notes": notes, "errors": errors, "reason": reason or "",
+    return {"tests": tests, "proofs": proofs, "untested": untested, "heavy": heavy, "notes": notes, "errors": errors, "reason": reason or "",
             "workspaces": {w: sorted(plan.packages[w]) for w in plan.workspaces}, "full": dict(plan.full)}
 
 
@@ -314,6 +320,8 @@ def split(selection, timings=None, budget=SHARD_SECONDS, cap=None, shard_limit=S
     """Cuts a selection into shards. -> the file that `run` reads. The proofs that need the whole compiler's proofs
     (`selection["heavy"]`) are one shard of their own, first, with a limit of its own."""
     timings = timings if timings is not None else load_timings()
+    small = {l.lstrip("/"): CRATE_SECONDS for l in selection.get("untested", [])}
+    timings = {**timings, "targets": {**small, **timings.get("targets", {})}}
     out = {"tests": [], "proofs": [], "not_run": [], "notes": selection["notes"], "errors": selection["errors"],
            "reason": selection["reason"], "full": selection["full"], "shard_limit": shard_limit}
     heavy = set(selection.get("heavy", []))
@@ -521,13 +529,11 @@ def local(root, base, bazel, run, query=bazel_query, runner=subprocess.call):
             return query(expr, root / ws, bazel, local_lockfile=lock)[0]
 
         if ws == reach.RATTLE:
-            # Keep the tests and manual compiler proofs CI runs. Some library proof crates have no
+            # Keep the tests and manual compiler proofs CI runs. Some proved crates have no
             # test target or dependent executable at all; they must be built directly.
-            tests = ask(all_targets if reached == all_targets else f"({reached}) intersect ({all_targets})")
-            groups.append((ws, "test", sorted(tests), lock))
-            libs = f'kind("^_library rule$", filter("^//library/", {reach.affected_rules(plan, ws)}))'
-            builds = ask(f'let libs = attr("proves_on_build", "1", attr("proved", "1", {libs})) in '
-                         '$libs except attr("tags", "manual", $libs)')
+            found = ask(all_targets if reached == all_targets else f"({reached}) intersect ({all_targets})")
+            builds = found & ask(reach.UNTESTED_CRATES)
+            groups.append((ws, "test", sorted(found - builds), lock))
             builds.update(reach.built_not_tested(plan, ws))
         else:
             builds = ask(reached)

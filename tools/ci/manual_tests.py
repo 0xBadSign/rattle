@@ -19,9 +19,19 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "proofs"))
+import reach  # noqa: E402  (tools/proofs/reach.py: what the whole run selects)
+
 LIST = "tests/manual-tests.txt"
 WHOLE_RUN = "//compiler:proved + //compiler:verdicts"
 QUERY = ('attr(tags, "\\bmanual\\b", tests(//...)) except tests(%s) except kind(".*_test rule", deps(%s))' % (WHOLE_RUN, WHOLE_RUN))
+
+
+# A crate that building proves and that the whole run neither names nor builds below a test: nothing proves it. The selection is meant
+# to leave this empty; manual crates are left out on purpose.
+UNPROVED = ('let built = attr("proves_on_build", "1", attr("proved", "1", kind("^_(library|binary) rule$", //...))) in '
+            '$built except attr("tags", "\\bmanual\\b", $built) '
+            'except deps((%s) except rdeps(//..., attr("proved", "0", kind(rule, //...))))' % reach.ALL_RATTLE)
 
 
 def bazel_query(expr, cwd, bazel="bazel"):
@@ -52,6 +62,12 @@ def check(root, query=bazel_query, bazel="bazel"):
     """The lines to print, empty when the list and Bazel agree."""
     rows, problems = read_list(Path(root) / LIST)
     found = query(QUERY, root, bazel)
+    unproved = query(UNPROVED, root, bazel)
+    for label in sorted(unproved - set(reach.LEFT_OUT)):
+        problems.append(f"{label} is a proved crate that the whole run does not build, so nothing proves it: see UNTESTED_CRATES in "
+                        "tools/proofs/reach.py")
+    for label in sorted(set(reach.LEFT_OUT) - unproved):
+        problems.append(f"LEFT_OUT in tools/proofs/reach.py names {label}, which is not a crate that the whole run misses: take it out")
     if not found:
         problems.append("bazel named no manual test at all: the query is broken, not the tree")
     for label in sorted(found - set(rows)):

@@ -411,7 +411,8 @@ CONTROLS = [
      "test_workflow_rules", "test_every_cache_entry_is_restored_from_the_path_it_is_saved_from"),
     # bazel test is used for a workspace that holds no test.
     (CI + "bazel_select.py", "    if own is not None:\n        return float(own)\n", "",
-     "test_bazel_select", ("test_the_time_of_a_target_itself_wins_over_its_package", "test_the_slowest_tests_never_meet_in_one_shard")),
+     "test_bazel_select", ("test_the_time_of_a_target_itself_wins_over_its_package", "test_the_slowest_tests_never_meet_in_one_shard",
+                          "test_a_proved_crate_that_no_test_names_is_built_with_the_proofs")),
     (CI + "bazel_select.py", '            rc = runner([bazel, "build", *BUILD_FLAGS, *common], cwd=cwd)\n', "            rc = 0\n",
      "test_bazel_select", ("test_proof_targets_without_a_test_are_decided_by_a_build", "test_that_build_can_fail_the_shard")),
     (CI + "bazel_select.py", 'if rc == NO_TESTS and kind == "proofs" and', "if rc == NO_TESTS and",
@@ -766,7 +767,8 @@ CONTROLS = [
                            "test_the_slowest_tests_never_meet_in_one_shard",
                            "test_the_shards_of_a_pull_request_hold_the_proofs_of_every_workspace")),
     # The proofs of the compiler are run as plain tests.
-    (CI + "bazel_select.py", "                tests += [(ws, l) for l in labels if l not in proved]", "                tests += [(ws, l) for l in labels]",
+    (CI + "bazel_select.py", "                tests += [(ws, l) for l in labels if l not in proved and l not in crates]",
+     "                tests += [(ws, l) for l in labels if l not in crates]",
      "test_bazel_select", ("test_the_members_of_the_proved_set_are_proofs_not_tests", "test_a_change_to_a_build_input_selects_everything",
                            "test_a_full_run_selects_everything_and_says_why")),
     # Bazel's failure is not the shard's failure.
@@ -790,7 +792,8 @@ CONTROLS = [
                            "test_a_package_that_does_not_load_is_an_error_not_an_empty_answer", "test_a_change_to_a_build_input_selects_everything",
                            "test_a_change_that_no_proof_reads_selects_nothing_and_says_so",
                            "test_a_new_folder_with_no_build_file_reaches_nothing_and_says_so",
-                           "test_the_target_of_a_link_and_a_deleted_build_file_are_still_reached")),
+                           "test_the_target_of_a_link_and_a_deleted_build_file_are_still_reached",
+                           "test_a_proved_crate_that_no_test_names_is_built_with_the_proofs")),
     # --- lanes.py: one issue per lane
     (CI + "lanes.py", '        if i["title"] == title:', '        if title in i["title"]:',
      "test_lanes", "test_an_issue_with_another_title_is_not_ours"),
@@ -1922,6 +1925,18 @@ CONTROLS = [
      "test_manual_tests", "test_a_new_manual_test_with_no_line_is_named"),
     (CI + "manual_tests.py", "    for label in sorted(set(rows) - found):", "    for label in ():",
      "test_manual_tests", "test_a_line_for_a_target_that_left_is_named"),
+    # --- a proved crate that no test names is proved by no run, or nobody hears of it
+    ("tools/proofs/reach.py", "ALL_RATTLE = '%s union (%s)' % (_TESTS, UNTESTED_CRATES)", "ALL_RATTLE = _TESTS",
+     "test_reach.Selection", "test_a_proved_crate_that_no_test_names_is_selected"),
+    (CI + "bazel_select.py", "                proofs += [(ws, l) for l in mine + sorted((labels & crates) - set(mine))]\n",
+     "                proofs += [(ws, l) for l in mine]\n",
+     "test_bazel_select", "test_a_proved_crate_that_no_test_names_is_built_with_the_proofs"),
+    (CI + "bazel_select.py", "    timings = {**timings, \"targets\": {**small, **timings.get(\"targets\", {})}}\n", "",
+     "test_bazel_select", "test_a_proved_crate_that_no_test_names_is_built_with_the_proofs"),
+    (CI + "manual_tests.py", "    for label in sorted(unproved - set(reach.LEFT_OUT)):", "    for label in ():",
+     "test_manual_tests", "test_a_proved_crate_that_the_whole_run_does_not_build_is_named"),
+    (CI + "manual_tests.py", "    for label in sorted(set(reach.LEFT_OUT) - unproved):", "    for label in ():",
+     "test_manual_tests", "test_a_crate_left_out_by_name_that_is_built_again_is_named"),
     (CI + "manual_tests.py", "    if not found:", "    if False:",
      "test_manual_tests", "test_an_empty_answer_is_a_broken_query_not_a_clean_tree"),
     # --- contracts.py: a line of a spec is filed under the definition that it is part of
