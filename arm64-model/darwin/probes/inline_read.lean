@@ -12,7 +12,43 @@ def both (s : State) : Option State := do
   let a ← one 64 64 s
   one 64 65 a
 
+open Darwin.Stream
+
+-- Synthetic caller, starting at read(3, buf, 8). X19..X22 survive replies.
+-- For small sums the code emits one digit into buf+4 beside a preset newline.
+def caller (digit : BitVec 32) : State :=
+  let words : Array (BitVec 32) := #[
+    0xd2800060, 0x91000a61, 0xd28000c2, 0xd63f0280, -- read(3, buf+2, 6)
+    0xd2800060, 0xd63f02a0,                         -- close(3)
+    0x39400269, 0x3940066b,                         -- ldrb w9,[x19] and w11,[x19,#1]
+    0x8b0b0129, digit, 0x39001269,                  -- add, convert, strb
+    0xd2800020, 0x91001261, 0xd2800042, 0xd63f02c0] -- write(1, buf+4, 2)
+  { pc := readTarget, sp := 4096,
+    regs := fun i => match i.val with
+      | 0 => 3
+      | 1 | 19 => 4096
+      | 2 => 8
+      | 20 => readTarget
+      | 21 => closeTarget
+      | 22 => writeTarget
+      | _ => 0
+    code := fun a => if a % 4 == 0 then words[a / 4]? else none
+    mem := fun a =>
+      if 4096 ≤ a && a < 4104 then some (if a == 4101 then 10 else 0)
+      else if cell.toNat ≤ a && a < cell.toNat + 4 then some 0 else none }
+
+def checkCaller : IO Unit := do
+  let some t := sumRequest (caller 0x9100c129) 0x0201 -- add x9,x9,#48
+    | throw (IO.userError "missed read-to-write path")
+  unless t.pc == writeTarget && t.regs 1 == 4100 && t.mem 4100 == some 51 do
+    throw (IO.userError "expected a request for 3")
+  let bad := caller 0x9100c529 -- add x9,x9,#49
+  let some u := toOutput bad 0x0201 | throw (IO.userError "control missed write")
+  unless u.mem 4100 == some 52 do throw (IO.userError "control did not produce 4")
+  if (sumRequest bad 0x0201).isSome then throw (IO.userError "accepted wrong sum")
+
 def main : IO Unit := do
+  checkCaller
   let s := sample 0x39400149 0x3940054b 7
   let some t := both s | throw (IO.userError "missed valid loads")
   unless t.pc == 8 && t.regs 9 == 255 && t.regs 11 == 7 do
@@ -22,7 +58,11 @@ def main : IO Unit := do
   let some u := run 2 duplicate | throw (IO.userError "duplicate did not execute")
   unless u.regs 9 == 255 && u.regs 11 == 255 do throw (IO.userError "wrong control")
   let absent := { s with mem := fun i => if i == 64 then some 255 else none }
-  for bad in [duplicate, absent, sample 0x3940015f 0x3940054b 7,
-      sample 0x79400149 0x3940054b 7, sample 0x39400149 0x3900054b 7] do
-    if (both bad).isSome then throw (IO.userError "accepted invalid loads")
+  for (label, bad) in [
+    ("duplicate address", duplicate),
+    ("missing second byte", absent),
+    ("discarded destination", sample 0x3940015f 0x3940054b 7),
+    ("halfword load", sample 0x79400149 0x3940054b 7),
+    ("byte store", sample 0x39400149 0x3900054b 7)] do
+    if (both bad).isSome then throw (IO.userError s!"accepted invalid loads: {label}")
   IO.println "PASS byte loads"
