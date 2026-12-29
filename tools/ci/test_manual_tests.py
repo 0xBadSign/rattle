@@ -80,6 +80,14 @@ class ManualTests(unittest.TestCase):
         got = M.check(tree(LISTED + "//tests/a:one_test | again | run\n"), answers("//tests/a:one_test", "//tests/b:two_test"))
         self.assertTrue(any("listed twice" in p for p in got))
 
+    def test_part_of_an_answer_about_proofs_is_an_error_and_of_the_list_of_manual_tests_it_is_read(self):
+        part = M.subprocess.CompletedProcess([], 3, "//a:x\n", "ERROR: a package did not load")
+        with mock.patch.object(M.subprocess, "run", return_value=part):
+            for query in (M.UNPROVED, M.reach.UNTESTED_CRATES):
+                with self.assertRaises(RuntimeError):
+                    M.bazel_query(query, ".")
+            self.assertEqual(M.bazel_query(M.QUERY, "."), {"//a:x"})
+
     def test_the_query_leaves_out_what_the_whole_run_already_reaches(self):
         self.assertIn("except tests(//compiler:proved + //compiler:verdicts)", M.QUERY)
         self.assertIn('deps(//compiler:proved + //compiler:verdicts)', M.QUERY)

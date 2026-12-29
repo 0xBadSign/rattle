@@ -1947,6 +1947,10 @@ CONTROLS = [
      "test_run.Crates", "test_a_crate_that_no_test_names_is_built_not_tested_so_that_its_build_is_its_result"),
     ("tools/proofs/run.py", '"crates": reach.crates_query(w), ', "",
      "test_run.Plan", "test_all_selects_everything"),
+    ("tools/proofs/reach.py", '"^(_library|_binary|alias) rule$", rdeps', '"^_(library|binary) rule$", rdeps',
+     "test_reach.Selection", "test_a_select_behind_an_alias_counts_for_nothing_either"),
+    (CI + "manual_tests.py", "(0,) if expr in (UNPROVED, reach.UNTESTED_CRATES) else (0, 3)", "(0, 3)",
+     "test_manual_tests", "test_part_of_an_answer_about_proofs_is_an_error_and_of_the_list_of_manual_tests_it_is_read"),
     (CI + "manual_tests.py", "    if not found:", "    if False:",
      "test_manual_tests", "test_an_empty_answer_is_a_broken_query_not_a_clean_tree"),
     # --- contracts.py: a line of a spec is filed under the definition that it is part of

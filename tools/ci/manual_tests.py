@@ -12,6 +12,11 @@ names it, from the file) or `red` (it is known to fail and is left out of the co
 the file, or a line of the file for a target that is no longer `manual` or no longer exists, fails this check: a test cannot be
 forgotten without a word, and the file cannot go stale.
 
+The check also names a proved crate that the whole run does not build (`UNPROVED`). That query is made of the same parts as the
+selection (tools/proofs/reach.py), so it notices a change to the selection that leaves crates out. It does not notice a test rule
+that is listed as proving and stops asking for the theorem, and it looks only at crates with `proves_on_build = True`. Comparing with
+Bazel's action graph would notice the first; nothing does that in CI.
+
 `bazel query` builds nothing. Standard library only.
 """
 import argparse
@@ -40,7 +45,9 @@ READ_IN_PART = ("//tests/language/rival_impls/callable:callable",)
 def bazel_query(expr, cwd, bazel="bazel"):
     done = subprocess.run([bazel, "query", expr, "--keep_going", "--noshow_progress", "--output=label"], cwd=cwd,
                           capture_output=True, text=True)
-    if done.returncode not in (0, 3):  # 3: some package did not load, the labels that did are still answered
+    # 3: some package did not load, the labels that did are still answered. A crate of that package would be missing from the
+    # answer about proofs, and the check would pass without having seen it, so that answer has to be whole.
+    if done.returncode not in ((0,) if expr in (UNPROVED, reach.UNTESTED_CRATES) else (0, 3)):
         raise RuntimeError(f"bazel query failed in {cwd} (exit {done.returncode}): {done.stderr[-600:]}")
     return {line.strip() for line in done.stdout.splitlines() if line.startswith("//")}
 
