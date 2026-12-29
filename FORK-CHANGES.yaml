@@ -659,6 +659,19 @@ files:
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "Show when a total loop needs only a measure and which level arguments to use (#443)"}
   - {"path": "rattle/tests/prover/advice.sh", "change": "edited", "why": "Exercise loop measures alone, a missing fact, mixed fields and a typo (#443)"}
   - {"path": "rattle/compiler/proving/proof-terms/src/builder.rt", "change": "edited", "why": "Share the test for the claim level with the loop hint (#443)"}
+  - {"path": "rattle/logic/generated/src/Terms.antt", "change": "edited", "why": "`sixteen_bytes`, which stands for sixteen bytes of a quoted text (#453)"}
+  - {"path": "rattle/compiler/proving/quote/src/bodies.rt", "change": "edited", "why": "Quote sixteen bytes in a row as one number, so that a long text nests less deep (#453)"}
+  - {"path": "rattle/compiler/proving/quote/specs/Bodies.antt", "change": "edited", "why": "Say which bytes are quoted as one number (#453)"}
+  - {"path": "rattle/compiler/proving/quote/specs/Internal/Parts.antt", "change": "edited", "why": "The meaning of what `sixteen_bytes` gives (#453)"}
+  - {"path": "rattle/compiler/proving/quote/specs/Lemmas.antt", "change": "edited", "why": "List the lemmas on packed bytes (#453)"}
+  - {"path": "rattle/compiler/proving/quote/proofs/Invariants.antt", "change": "edited", "why": "The invariant of the loop that packs bytes (#453)"}
+  - {"path": "rattle/compiler/limits/src/lib.rt", "change": "edited", "why": "`MAX_PROVED_BYTES`, the longest text that a proof takes (#453)"}
+  - {"path": "rattle/compiler/limits/specs/TheConstants.antt", "change": "edited", "why": "List `MAX_PROVED_BYTES` (#453)"}
+  - {"path": "rattle/compiler/proving/goals/src/mentions.rt", "change": "edited", "why": "Give strings and tables of bytes a limit of their own (#453)"}
+  - {"path": "rattle/compiler/proving/proof-terms/README.md", "change": "edited", "why": "The limit for texts, and the time and memory that one takes (#453)"}
+  - {"path": "rattle/compiler/proving/proof-terms/src/callees/statics.rt", "change": "edited", "why": "Say how long a text or a table may be, and to split it (#453)"}
+  - {"path": "rattle/compiler/proving/proof-terms/tests/unsupported/data/src/statics.rt", "change": "edited", "why": "Test the new limit for bytes, and the old one with `u16` (#453)"}
+  - {"path": "rattle/tests/prover/imports/statics.sh", "change": "edited", "why": "Use a table of `u16`, since one of bytes may now be longer (#453)"}
   - {"path": "rattle/compiler/backend/codegen/common/graph/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/codegen/optimizing/passes/columns/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
   - {"path": "rattle/compiler/backend/codegen/quick/ir/src/lib.rt", "change": "edited", "why": "Lists `x86_64-windows` beside `x86_64-linux`, so that the crate compiles for Windows (#291)"}
