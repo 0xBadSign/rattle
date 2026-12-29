@@ -541,6 +541,60 @@ pub fn array(items: &mut [u8; 2])
                     for key in ("first", "second"):
                         self.assertRegex(w[key], r"^items becomes \[\d+, \d+\]$")
 
+    def test_examples_need_proofs_in_both_directions_at_the_same_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp)
+            (package / "src").mkdir()
+            shutil.copy(CASES / "Rattle.json", package)
+            shutil.copytree(CASES / "proofs", package / "proofs")
+            (package / "src/lib.rt").write_text('''#![targets("x86_64-linux")]
+
+#[total]
+pub fn window(x: u8) -> u8
+    requires { x ≡ 5 }
+    ensures { x ≤ result }
+    ensures { result ≤ 7 }
+{ x }
+
+#[total]
+pub fn either() -> u8
+    ensures { result ≤ 1 }
+{ 0 }
+
+#[total]
+pub fn any(x: u8) -> u8
+    ensures { result ≤ 255 }
+{ x }
+
+#[total]
+pub fn exact(x: u8) -> u8
+    requires { x ≡ 2 }
+    ensures { result ≡ x }
+{ x }
+
+#[total]
+pub fn impossible(x: u8) -> u8
+    requires { x ≡ 0 }
+    requires { x ≡ 1 }
+    ensures { result ≡ x }
+{ x }
+''', encoding="utf-8")
+            run = subprocess.run([sys.executable, str(TOOL), "strength", "--examples", "--message-format", "json",
+                                  "--deny-loose", "--compiler", real_compiler()], cwd=package, capture_output=True,
+                                 text=True, encoding="utf-8", timeout=1800)
+            self.assertEqual(run.returncode, 101, run.stderr)
+            found = {e["function"]: e for e in map(json.loads, run.stdout.splitlines())}
+            window = found["window"]["examples"]
+            self.assertEqual(window["inputs"], "x = 5")
+            self.assertCountEqual(window["allowed"], [5, 6, 7])
+            self.assertNotIn(window["excluded"], [None, 5, 6, 7])
+            self.assertCountEqual(found["either"]["examples"]["allowed"], [0, 1])
+            self.assertIsNone(found["any"]["examples"]["excluded"])
+            self.assertEqual(found["exact"]["verdict"], "fixed")
+            self.assertEqual(found["exact"]["examples"], {"inputs": "x = 2", "allowed": [2], "excluded": 0})
+            self.assertEqual(found["impossible"]["verdict"], "open")
+            self.assertIsNone(found["impossible"]["examples"])
+
     def test_more_lax_contracts_than_the_compiler_prints_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             package = Path(tmp) / "cases"
