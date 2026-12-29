@@ -16483,6 +16483,13 @@ class _StTypes:
         raise _StNoValues(kind)
 
 
+def _st_has_call(value):
+    """A constructor call, including one inside a tuple, struct, variant or sequence."""
+    if isinstance(value, dict):
+        return "made" in value or any(_st_has_call(v) for _, v in value["fields"])
+    return isinstance(value, (tuple, list)) and any(map(_st_has_call, value))
+
+
 def _st_show(value):
     """A value as the output says it."""
     if value is True or value is False:
@@ -16596,6 +16603,27 @@ class _StHelpers:
         if returns:
             body.append("r")
         return self.function(name, "", [], returns, "", [], body)
+
+    def apart(self, name, first, second):
+        """A different expression need not give a different value. Ask about the values themselves."""
+        kinds = [self.concrete(self.f.returns)] + [self.concrete(k) for _, k, how in self.f.params if how == "mut"]
+        fields, left, right = [], [], []
+        for kind, a, b in zip(kinds, (first[0], *first[1]), (second[0], *second[1]), strict=True):
+            if a == b:
+                continue
+            # A slice's post-state is a list of the original length. Construct both arrays.
+            slice_ = _ST_SLICE.fullmatch(kind)
+            fields.append("[%s; %d]" % (slice_[1], len(a)) if slice_ else kind)
+            left.append(self.types.code(kind, a))
+            right.append(self.types.code(kind, b))
+
+        def group(parts):
+            return parts[0] if len(parts) == 1 else "(%s)" % ", ".join(parts)
+
+        ty = group(fields)
+        return self.function(name, "", [], "(%s, %s)" % (ty, ty), "",
+                             ["    ensures { result.0 ≡ result.1 → ⊥ }"],
+                             ["(%s, %s)" % (group(left), group(right))])
 
     def twin(self, name, values, outcome):
         """The function's signature and contract, the inputs pinned, and a body that gives `outcome`."""
@@ -16867,6 +16895,30 @@ def _st_marked(f, name):
     return name in f.marks
 
 
+def _st_pairs(helpers, trials, proved, apart):
+    """Pairs whose caller and both twins proved, and the helpers needed to justify each pair."""
+    import itertools
+    f = helpers.f
+    for n, (values, outcomes) in enumerate(trials):
+        caller = "strength_%d_in%d" % (f.number, n)
+        if caller not in proved:
+            continue
+        twins = ["strength_%d_w%d_%d" % (f.number, n, m) for m in range(len(outcomes))]
+        for i, j in itertools.combinations((m for m, h in enumerate(twins) if h in proved), 2):
+            a, b = outcomes[i], outcomes[j]
+            evidence = [caller, twins[i], twins[j]]
+            if not (_st_has_call(a) or _st_has_call(b)):
+                yield (values, a, b), evidence
+                return  # different literal values need no further proof
+            # The search deduplicates expressions, not values. The same two calls
+            # can turn up for several inputs; prove their difference only once.
+            key = f, _st_show(a), _st_show(b)
+            if key not in apart:
+                h = "strength_%d_apart%d" % (f.number, len(apart))
+                apart[key] = (h, f.path, f.at, helpers.apart(h, a, b), f.prefix + h)
+            yield (values, a, b), evidence + [apart[key][0]]
+
+
 def _st_one_crate(job, name, functions, types):
     """The verdicts for these functions of one crate."""
     item = job.items[name]
@@ -17021,16 +17073,18 @@ def _st_one_crate(job, name, functions, types):
             out[f] = (_StVerdict(f, "fixed") if ok else
                       _StVerdict(f, "open", "proved equal under its `requires`, but no input that meets them was found "
                                  "(they may contradict each other)"))
-    for f in loose:
-        if f in out:
-            continue
+
+    apart = {}
+    pairs = {f: list(_st_pairs(made[f], tries[f], proved, apart)) for f in loose if f not in out}
+    if apart:
+        sent.update((h[0], h) for h in apart.values())
+        checked, _, _ = job.judge(name, canary + list(apart.values()))
+        proved.update(checked)
+    for f, choices in pairs.items():
         witness = None
-        for n, (values, outcomes) in enumerate(tries[f]):
-            good = [m for m in range(len(outcomes)) if "strength_%d_w%d_%d" % (f.number, n, m) in proved]
-            if "strength_%d_in%d" % (f.number, n) in proved and len(good) > 1:
-                witness = (values, outcomes[good[0]], outcomes[good[1]])
-                rests[f] = (["strength_%d_in%d" % (f.number, n)]
-                            + ["strength_%d_w%d_%d" % (f.number, n, m) for m in good[:2]])
+        for candidate, evidence in choices:
+            if all(h in proved for h in evidence):
+                witness, rests[f] = candidate, evidence
                 break
         # a value that a constructor made is one that a program can make
         closed = next(filter(None, (types.hidden(made[f].concrete(k)) for n, (_, k, _) in enumerate(f.params)
@@ -17040,9 +17094,12 @@ def _st_one_crate(job, name, functions, types):
             out[f] = _StVerdict(f, "open", "two outcomes keep the contract, but only an input written field by field "
                                 "shows it, and `%s` has private fields: it may be a value that no program can make"
                                 % closed, witness=witness)
+        elif witness:
+            out[f] = _StVerdict(f, "loose", witness=witness)
+        elif choices:
+            out[f] = _StVerdict(f, "open", "the twins keep the contract, but no two outcomes were proved different")
         else:
-            out[f] = (_StVerdict(f, "loose", witness=witness) if witness else
-                      _StVerdict(f, "open", "no proof that it is fixed, and no checked counterexample"))
+            out[f] = _StVerdict(f, "open", "no proof that it is fixed, and no checked counterexample")
     controls = [_st_control(sent[h]) for f in rests for h in rests[f] if out[f].verdict != "open"]
     if controls:
         _, _, checked = job.judge(name, canary + controls)
