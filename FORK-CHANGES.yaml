@@ -2138,3 +2138,4 @@ files:
   - {"path": "rattle/library/heap/src/local/zeros.rt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
   - {"path": "rattle/library/heap/src/run.rt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
   - {"path": "rattle/library/third_party/mimalloc/heap/src/local.rt", "change": "edited", "why": "A thread holds a run of frees for each page of one segment with no heap, not one in all (#928)"}
+  - {"path": "antt/bench/cross/summarize.py", "change": "edited", "why": "Do not report raw wall times as baseline-subtracted when base fails or is missing"}
