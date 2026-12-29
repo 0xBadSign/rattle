@@ -574,6 +574,7 @@ indices `i < result` and all indices `result ≤ i`, `--fill` can try those clai
 
 A loop can also test whether a whole block fits: `while size - offset >= chunk` or
 `while 4 <= size - offset`. The guess is `offset ≤ size` and the distance `size - offset`.
+The same guess works for a slice length, as in `while text.len() - end > 32`.
 The bound keeps the subtraction safe even on the last test. Advancing by zero doesn't prove
 progress, and advancing by five when only four fit can break the bound.
 

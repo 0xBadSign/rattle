@@ -81,8 +81,8 @@ class Loop:
 
     @property
     def field(self):
-        """An explicit label is already the field name. Only inferred names start with `loop-`."""
-        return self.name if self.label else "loop-" + self.name
+        """As in derivation's loop_name: `given` is reserved for the function's own record."""
+        return self.name if self.label and self.label != "given" else "loop-" + self.name
 
 
 class Function:
@@ -196,6 +196,25 @@ def _local_before(f, name, at):
     return re.compile(r"\blet\s+(?:mut\s+)?%s\b" % re.escape(name)).search(mask(f.body), 0, at)
 
 
+def _block_guard(f, guard, at):
+    """Name and bound to *try* for a whole block. Subtraction needs offset ≤ limit even on the last test."""
+    distance = r"(\w+)(\s*\.\s*len\s*\(\s*\))?\s*-\s*([A-Za-z_]\w*)"
+    remaining = re.fullmatch(distance + r"\s*>=?\s*\w+", guard)
+    if remaining:
+        limit, length, counter = remaining.groups()
+        width = None
+    else:
+        reverse = re.fullmatch(r"(\w+)\s*<=?\s*" + distance, guard)
+        if not reverse:
+            return None
+        width, limit, length, counter = reverse.groups()
+    # Derivation names the loop after the first variable it tests, not necessarily the moving one.
+    name = counter if limit.isdecimal() else limit
+    if width and not width.isdecimal() and (width in f.params or _local_before(f, width, at)):
+        name = width
+    return name, (counter, "<", limit, length)
+
+
 def loops(f):
     """The loops of a function, each with the list that it walks, if this can tell. A second loop of one name is
     `NAME-2`, as the compiler calls it."""
@@ -235,38 +254,26 @@ def loops(f):
             # A descending counter gives a distance too. Keep the first comparison's left
             # operand for the name, even when it is the upper end of the interval.
             parts = header.split("&&")
-            found = [re.fullmatch(r"(\w+)\s*(<|>|!=)\s*(\w+)(\s*\.\s*len\s*\(\s*\))?", part.strip())
-                     for part in parts]
-            if not found[0]:
-                # `size - offset >= chunk` tests a whole block. The subtraction
-                # needs offset ≤ size even on the last, unsuccessful test.
-                guard = parts[0].strip()
-                remaining = re.fullmatch(r"(\w+)\s*-\s*([A-Za-z_]\w*)\s*>=\s*\w+", guard)
-                if remaining:
-                    limit, counter = remaining.groups()
-                    chunk = None
-                else:
-                    width = re.fullmatch(r"(\w+)\s*<=\s*(\w+)\s*-\s*([A-Za-z_]\w*)", guard)
-                    if not width:
-                        continue
-                    chunk, limit, counter = width.groups()
-                # The compiler names this loop after the first variable, not the counter.
-                name = counter if limit.isdecimal() else limit
-                if chunk and not chunk.isdecimal() and (chunk in f.params or _local_before(f, chunk, m.start())):
-                    name = chunk
-                loop = Loop(name, "while", header, m.start(), end, label)
-                loop.index = "now." + counter
-                interval(f, loop, counter, "<", limit, None)
-                yield named(loop)
-                continue
-            var = found[0].group(1)
-            loop = Loop(var, "while", header, m.start(), end, label)
+            found = []
+            for part in parts:
+                test = re.fullmatch(r"(\w+)\s*(<|>|!=)\s*(\w+)(\s*\.\s*len\s*\(\s*\))?", part.strip())
+                found.append(test.groups() if test else None)
+            if found[0]:
+                name = found[0][0]
+            else:
+                block = _block_guard(f, parts[0].strip(), m.start())
+                if not block:
+                    continue
+                name, bound = block
+                found = [bound]
+            var = found[0][0]
+            loop = Loop(name, "while", header, m.start(), end, label)
             loop.index = "now.%s" % var
             measures = []
             for i, h in enumerate(found):
                 if not h:
                     continue
-                counter, op, over, length = h.groups()
+                counter, op, over, length = h
                 if op != "<" or over not in f.params:
                     continue
                 if length:
@@ -282,7 +289,7 @@ def loops(f):
             if measures:
                 loop.measure = " + ".join(measures)
             else:
-                interval(f, loop, *found[0].groups())
+                interval(f, loop, *found[0])
             yield named(loop)
 
 

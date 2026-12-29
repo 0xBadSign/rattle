@@ -168,6 +168,14 @@ class Fill(unittest.TestCase):
                 self.assertEqual(fill.base(loop), ["now.used ≤ now.args.size"])
                 self.assertEqual(loop.measure, "(now.args.size - now.used)")
 
+    def test_a_block_can_end_at_the_length_of_a_slice(self):
+        for guard in ("text.len() - end > 32", "32 <= text.len() - end", "32 < text.len() - end"):
+            with self.subTest(guard=guard):
+                _, loop = one(f"fn f(text: &[u8]) {{ let mut end = 0; while {guard} {{ end += 32; }} }}")
+                self.assertEqual(loop.field, "loop-text")
+                self.assertEqual(fill.base(loop), ["now.end ≤ length now.args.text.now"])
+                self.assertEqual(loop.measure, "(length now.args.text - now.end)")
+
     def test_the_first_variable_names_a_block_loop(self):
         _, loop = one("fn f(n: u32) { let w = 4; let mut i = 0; while w <= n - i { i += w; } }")
         self.assertEqual(loop.field, "loop-w")
@@ -178,6 +186,9 @@ class Fill(unittest.TestCase):
         f = next(fill.functions("fn f(n: u32) { let mut i = 0; "
                                 "'n: while 2 <= n - i { i += 2; } while n - i >= 1 { i += 1; } }"))
         self.assertEqual([loop.field for loop in fill.loops(f)], ["n", "loop-n"])
+        f = next(fill.functions("fn f(n: u32) { let mut i = 0; "
+                                "'given: while 2 <= n - i { i += 2; } 'given: while i < n { i += 1; } }"))
+        self.assertEqual([loop.field for loop in fill.loops(f)], ["loop-given", "loop-given-2"])
 
     def test_each_partition_stops_at_its_own_end(self):
         f, loop = one("""pub fn cut(xs: &[u8], k: u8) -> usize
@@ -353,6 +364,26 @@ pub fn first_short(size: usize, chunk: usize) -> usize
     while size - consumed >= chunk { consumed += chunk; }
     consumed
 }
+
+#[total]
+pub fn remainder(size: u32) -> u32
+    ensures { result < 2 }
+{
+    let mut used = 0;
+    'given: while size - used >= 2 { used += 2; }
+    size - used
+}
+
+#[total]
+pub fn toward(text: &[u8], start: usize) -> usize
+    requires { start < length text.now }
+    ensures extent { result ≤ length text.now }
+    ensures tail { length text.now - result ≤ 32 }
+{
+    let mut end = start;
+    while text.len() - end > 32 { end += 32; }
+    end
+}
 """
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -364,17 +395,18 @@ pub fn first_short(size: usize, chunk: usize) -> usize
             program = root / "src/lib.rt"
             program.write_text(source, encoding="utf-8")
             cmd = [sys.executable, "-B", load_cargo_rattle().__file__, "prove", "--offline", "--no-cache", "-j", "1"]
-            run = subprocess.run([*cmd, "--fill"], cwd=root, capture_output=True, text=True, timeout=600)
+            run = subprocess.run([*cmd, "--fill"], cwd=root, capture_output=True, text=True, timeout=600, check=False)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertEqual(program.read_text(encoding="utf-8"), source)
             wrong = source.replace("offset += 4", "offset += 5").replace("consumed += chunk", "consumed += 0")
-            program.write_text(wrong, encoding="utf-8")
+            program.write_text(wrong.replace("end += 32", "end += 34"), encoding="utf-8")
             run = subprocess.run([*cmd, "--message-format", "json"], cwd=root,
-                                 capture_output=True, text=True, timeout=600)
+                                 capture_output=True, text=True, timeout=600, check=False)
             self.assertEqual(run.returncode, 101, run.stderr)
             goals = {r["name"] for r in map(json.loads, run.stdout.splitlines()) if r["reason"] == "goal"}
             self.assertIn("blocks-preserved", goals)
             self.assertIn("loop-size-smaller", goals)
+            self.assertIn("loop-text-preserved", goals)
 
     def test_an_interval_is_checked_and_must_shrink(self):
         source = """ghost { from native.List use get_elem? as at_index };
