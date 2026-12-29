@@ -699,6 +699,9 @@ pub fn halve(a: u32) -> u32
 `--deny-loose` ends with status 101 if a function is loose with no such line; `--message-format json` gives one object
 for each function.
 
+An input can be a `Result`, too. If only `Err(1)` meets `requires`, both proposed outcomes must keep the
+contract on `Err(1)`, not just on some error. This needs a payload the command can write in a clause.
+
 For `&mut [T]`, a witness can change the elements, not the length. For instance, a contract that promises only
 `length items.new ≡ length items.old` can allow both `[0]` and `[1]` for the same input `[0]`. If the only legal
 input is `[]`, there is no such pair.

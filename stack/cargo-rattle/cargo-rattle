@@ -16435,7 +16435,7 @@ class _StTypes:
         kind = re.sub(r"^&\s*(?:'\w+\s+)?", "", kind)
         if isinstance(value, dict) and "made" in value:
             return [(None, text) for text in self.said(path, value)]
-        if re.match(r"^Result\s*<", kind) or kind in self.enums:
+        if kind in self.enums:
             raise _StNoValues(kind)
         if kind in _ST_UINTS:
             return [(path, str(value))]
@@ -16470,9 +16470,16 @@ class _StTypes:
     def term(self, kind, value):
         if isinstance(value, dict) and "made" in value:
             raise _StNoValues(kind)
+        if kind == "()":
+            return "tt"
         option = re.match(r"^Option\s*<(.+)>$", kind)
         if option:
             return "None" if value == ("None",) else "(Some %s)" % self.term(option.group(1), value[1])
+        result = re.match(r"^Result\s*<(.+)>$", kind)
+        if result:
+            tag, payload = value
+            inner = _st_type_args(result.group(1))[tag == "Err"]
+            return f"({tag} ({self.term(inner, payload)}))"
         listed = re.match(r"^(?:Vec\s*<(.+)>|\[([^;]+?)(?:;\s*\w+)?\])$", kind)
         if listed:
             each = listed.group(1) or listed.group(2)
