@@ -184,6 +184,8 @@ def script_steps():
         ["bash", "rattle/bootstrap/release/test-build-name.sh"], need="bash", hint="bash is not installed")
     add("tests-antt-measure", "scripts", "unit tests of AnTT's timing script",
         PY + ["-m", "unittest", "discover", "-s", "antt/bench", "-p", "test_measure.py"])
+    add("tests-antt-cross-summarize", "scripts", "unit tests of AnTT's cross-benchmark summary script",
+        PY + ["-m", "unittest", "discover", "-s", "antt/bench/cross", "-p", "test_*.py"])
     add("tests-antt-tools", "scripts", "AnTT's tools stay inside the folders they are given",
         PY + ["-m", "unittest", "discover", "-s", "antt/tools", "-p", "test_files.py"])
     add("tests-antt-wasm-cache", "scripts", "the default cache of AnTT's WebAssembly fixtures is the user's own",
