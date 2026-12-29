@@ -53,7 +53,7 @@ What it records: wall clock and CPU time (user plus system) of every run, from `
 What is compared, and when:
 
 - Before the builds are timed, all seven builds of every program (the two plain `rustc` builds too) run on a small input, and the script stops if two outputs differ.
-- Before each run stage is timed, the builds of that stage run on its input, with the same check.
+- Before timing execution, all variants in that stage must agree on the answer for its input. Every warm-up and measured run must then exit successfully and print those exact bytes. The child's writes to a temporary file are timed; creating and reading the file and comparing the bytes are not.
 - "The fastest Rust" in the tables is the fastest of all five Rust builds whose run time is measured, the one with LTO included. The tables say which one it was.
 - A ratio counts as a difference only when it is more than 10 percent away from 1 and also farther than the spread of both numbers in its row (`NO_DIFFERENCE` in `report.py`). The spread is the larger distance of the middle half of the runs from the median.
 - By default the proof is timed for `hello`, `spikes`, `sha256`, `nbody` and `wordcount`; the page names the programs that were not tried (`--proof-subjects ""` times all of them).

@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 import Darwin.InlineAdd
 import Darwin.ReadAdd
+import Darwin.ReadWrite
 open A64 Darwin.InlineRead
 
 -- From the optimized Mac file-sum image built at 631d6848a0, file offset 54720.
@@ -105,6 +106,47 @@ private def checkJoined : IO Unit := do
         (Darwin.InlineAdd.readAdd bad 65535).isNone do throw (IO.userError "invalid control")
   IO.println "PASS joined loads and sum"
 
+open Darwin.ReadWrite
+
+-- Append the four words at file offset 54812 in the same optimized image.
+-- Synthetic frame: FP = 12272, result at 8192, saved pointer at 12160.
+private def withStore (store : BitVec 32) : State :=
+  let s := joined 0xd280002b 0xd2801fef
+  let ops := #[0xd3403c00,0xaa0003f1,0xf85903aa,store]
+  { s with
+    regs := fun i => if i.val == 29 then 12272 else s.regs i
+    code := fun a => if a < 144 then s.code a else
+      if a % 4 == 0 then ops[(a-144)/4]? else none
+    mem := fun a => if 12160 ≤ a && a < 12168 then some (if a == 12161 then 32 else 0)
+      else s.mem a }
+
+private def checkStore : IO Unit := do
+  let s := withStore 0x79000140
+  for (w,lo,hi) in [(0,0,0),(0xff00,255,0),(0x01ff,0,1),(0xffff,254,1)] do
+    let some u := readSpill s w | throw (IO.userError "missed result store")
+    unless u.mem 8192 == some lo && u.mem 8193 == some hi && u.pc == 160 do
+      throw (IO.userError "wrong stored sum")
+  for i in List.range 8 do
+    let bad := { s with mem := fun a => if a == 12160+i then none else s.mem a }
+    let some t := Darwin.InlineAdd.readAdd bad 65535 | throw (IO.userError "missed ADD")
+    let some u := run 4 t | throw (IO.userError "missed raw store")
+    unless (readSpill bad 65535).isNone && ((u.mem 8192 == some 254) == (i != 1)) do
+      throw (IO.userError "missing pointer byte")
+  let moved := { s with mem := fun a => if a == 12160 then some 2 else s.mem a }
+  for bad in [moved, withStore 0x79000540] do
+    let some t := Darwin.InlineAdd.readAdd bad 65535 | throw (IO.userError "missed ADD")
+    let some u := run 4 t | throw (IO.userError "missed displaced store")
+    unless u.mem 8194 == some 254 && u.mem 8195 == some 1 && (readSpill bad 65535).isNone do
+      throw (IO.userError "accepted displaced store")
+  -- The raw store still writes 510 when its address falls below SP.
+  let some t := Darwin.InlineAdd.readAdd s 65535 | throw (IO.userError "boundary ADD")
+  for (sp,accept) in [(8192,true),(8208,false)] do
+    let edge := { t with sp := sp }
+    let some u := run 4 edge | throw (IO.userError "boundary store")
+    unless u.mem 8192 == some 254 && u.mem 8193 == some 1 &&
+        (spill edge).isSome == accept do throw (IO.userError "stack boundary")
+  IO.println "PASS framed result store"
+
 def main : IO Unit := do
   checkCaller
   let s := sample 0x39400149 0x3940054b 7
@@ -126,3 +168,4 @@ def main : IO Unit := do
   IO.println "PASS byte loads"
   checkAdd
   checkJoined
+  checkStore

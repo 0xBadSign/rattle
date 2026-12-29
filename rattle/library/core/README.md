@@ -97,7 +97,9 @@ The closure of a sort or a `select_nth_unstable` may have a `requires`, which ha
 
 Encoding, checking and decoding UTF-8 have contracts, which place an error and say what `utf8_chunks` yields, and so does parsing an integer or a float, though not which error it gives. So do slicing, ASCII's classes and cases, trimming, `lines`, and searching and splitting, unless the pattern is a closure. So do UTF-16 and escapes, though `escape_debug`'s doesn't say which characters past ASCII are printable. Nothing says what Unicode's cases do. A float's fewest digits have a contract, and `proofs/Numbers/Floats/ReadsBack.antt` proves that their text is read as that float. Its digits up to a given place have one too.
 
-Of a slice's methods, `fill_with`, `is_sorted_by`, `is_sorted_by_key`, `as_ptr_range` and `Option::as_mut_slice` have no contracts. `element_offset` says only that an index is in range, and may always panic as far as a proof knows, since a plain clause can't name a type's size. For the same reason, a caller of `as_flattened` has to bound the length.
+`fill_with` says what the generator returns at each position, from left to right, including how its state changes. Each old element is dropped, and so is the generator in its final state. For an empty slice that is its initial state. `is_sorted_by` and `is_sorted_by_key` describe the comparisons, and `Option::as_mut_slice` says what the option gets back.
+
+The pointer ranges `as_ptr_range` and `as_mut_ptr_range` have no contracts. `element_offset` says only that an index is in range, and may always panic as far as a proof knows, since a plain clause can't name a type's size. For the same reason, a caller of `as_flattened` has to bound the length.
 
 When a slice lends an array through `as_mut_array`, `first_chunk_mut`, `last_chunk_mut`, either `split_*_chunk_mut` method or `slice::chunk_at_mut`, show that the array ends with length `N` to prove what the slice gets back. The same holds for `try_from` and `try_into` from `&mut [T]` to `&mut [T; N]`. A split gives back both parts in order. A failed request leaves the slice unchanged.
 

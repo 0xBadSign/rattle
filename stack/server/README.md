@@ -31,6 +31,8 @@ A handler gets a `Call`: the parsed `request`, the route's decoded `params`, the
 | Handler returns `Response::streaming(..)` | Pieces written as they come: chunked for HTTP/1.1, until the connection closes for HTTP/1.0, nothing for `HEAD`, 204 and 304. If a piece fails, no end is written and the connection closes. An HTTP/1.0 client has only that close to go by: over TLS it is an error alert (`Transport::cut`), on a plain socket nothing tells it from the end |
 | Handler returns `Response::streaming_sized(.., length, ..)` | Pieces written as they are, with `Content-Length`. Pieces that end short of `length`, or would pass it, cut the body and close the connection, so the client sees a short body, never a wrong one that looks whole |
 
+Every final answer, over either version, has a `Date` (RFC 9110 section 6.6.1), worked out once a second. A handler that sets its own keeps it, and interim answers such as `100 Continue` have none.
+
 An HTTP/1 connection is closed, with `Connection: close` in the last answer, after `Connection: close` (in any case, in any field, among other items), after any HTTP/1.0 request, after a streamed answer whose body ends with the connection (`Response::until_close`, which rpc's downloads and event streams use), after a refused request, after a 404 or 405 for a request that has a body, after a panic, and at the request limit below. A head that comes in small pieces is searched once, not again from its start for each piece.
 
 ## Limits
