@@ -3,6 +3,8 @@
 
 //! Monomorphizing ARM64 MIR function code generator.
 
+ghost { from RattleLemmas.Results use IfOk, IfErr };
+
 use crate::arm64::*;
 use crate::buf::*;
 use crate::data::Interner;
@@ -167,6 +169,22 @@ pub(crate) struct Home {
     pub(crate) align: u64,
     pub(crate) ty: Concrete,
     pub(crate) is_word: bool,
+}
+
+/// Bit position within the selected word of an unsigned integer mask.
+pub(crate) fn packed_shift(lane: u64) -> Result<u32, Stop>
+    ensures low { IfOk result λ it. (lane < 64) → it ≡ lane }
+    ensures high { IfOk result λ it. (64 ≤ lane) → it + 64 ≡ lane }
+    ensures fits { IfOk result λ it. it < 64 }
+    ensures refused { IfErr result λ why. (lane < 128) → ⊥ }
+{
+    if lane < 64 {
+        return Ok(lane as u32);
+    }
+    if lane < 128 {
+        return Ok((lane - 64) as u32);
+    }
+    Err(unsupported("arm64: packed mask exceeds 128 bits"))
 }
 
 /// How near SP a home goes in optimized code: the higher the rank, the nearer. A load or store reaches a home
@@ -2763,8 +2781,24 @@ impl<'a, 'b> FnCtx<'a, 'b> {
                 self.b.emit(lsr_imm(X0, X0, (lsz.wrapping_mul(8).wrapping_sub(1)) as u32));
             }
             Mask::SetBits(op) => {
-                self.load_word(op, X0);
-                self.b.emit(lsr_imm(X0, X0, lane as u32));
+                let shift = packed_shift(lane)?;
+                if lane < 64 {
+                    self.load_word(op, X0);
+                } else {
+                    // A register shift selects a bit within one word, not the word itself.
+                    match op {
+                        Operand::Copy(local) => {
+                            let h = self.home(local);
+                            if h.size != 16 {
+                                return Err(unsupported("arm64: packed mask has no high word"));
+                            }
+                            self.b.load_at(Width::B64, X0, FP, neg_off(h.depth).wrapping_add(8));
+                        }
+                        Operand::WideConstant(_, bits) => self.b.load_imm(X0, low_half(bits >> 64)),
+                        Operand::Constant(_, _) => self.b.emit(movz(X0, 0, 0)),
+                    }
+                }
+                self.b.emit(lsr_imm(X0, X0, shift));
                 self.b.emit(movz(X9, 1, 0));
                 self.b.emit(and_reg(X0, X0, X9));
             }

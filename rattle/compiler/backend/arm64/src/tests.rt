@@ -2617,3 +2617,46 @@ fn a_deeply_nested_body_compiles() {
     }
     assert!(compiled(&[], &[Ty::Int(IntTy::U64)], &body, false).is_ok());
 }
+
+#[test]
+fn a_packed_mask_selects_the_word_before_shifting() {
+    use mir::{Mask, VectorOp};
+    let value = Operand::WideConstant(Ty::Int(IntTy::U128), (10u128 << 64) | 5);
+    let mut body = BodyBuf::new();
+    body.push(&Statement::Vector(0, VectorOp::ToBools(Mask::SetBits(value))));
+    let terms = [Term::FixedSimd(Ty::Bool, 128)];
+    let code = compiled(&terms, &[Ty::Term(0)], &body, false).unwrap();
+    let mut lane = 1u32;
+    for i in 1..code.words.len() {
+        // UBFM X0, X0, #shift, #63 (LSR). Only the six shift bits vary.
+        if code.words[i] & 0xffc0_ffff == 0xd340_fc00 && (code.words[i] >> 16) & 63 != 0 {
+            let half = if lane < 64 { 5 } else { 10 };
+            assert_eq!(code.words[i - 1], movz(X0, half, 0));
+            assert_eq!((code.words[i] >> 16) & 63, lane % 64);
+            lane += 1;
+            if lane == 64 { lane += 1; }
+        }
+    }
+    assert_eq!(lane, 128);
+}
+
+#[test]
+fn a_packed_mask_reads_the_second_word_of_a_local() {
+    use mir::{Mask, VectorOp};
+    let ty = Ty::Int(IntTy::U128);
+    let mut body = BodyBuf::new();
+    body.push(&Statement::Assign(0, Rvalue::Operand(Operand::WideConstant(ty, (10u128 << 64) | 5))));
+    // Pass the local by address so that promotion leaves it in memory.
+    let callee = FunctionRef::Function(ItemId::root("callee"), List::empty());
+    body.push(&Statement::Call(2, callee, List::new(&[Operand::Copy(0)])));
+    body.push(&Statement::Vector(1, VectorOp::ToBools(Mask::SetBits(Operand::Copy(0)))));
+    let terms = [Term::FixedSimd(Ty::Bool, 128)];
+    let code = compiled(&terms, &[ty, Ty::Term(0), Ty::Unit], &body, false).unwrap();
+    let passed = depths_passed(&code, X0);
+    assert_eq!(passed.len(), 1);
+    let [loads, _] = frame_accesses(&code);
+    assert_eq!(loads.len(), 128);
+    for i in 0..128 {
+        assert_eq!(loads[i], if i < 64 { passed[0] } else { passed[0] - 8 });
+    }
+}
