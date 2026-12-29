@@ -188,8 +188,9 @@ fn dedent(lines: &[String]) -> String {
     cut.join("\n").trim().to_string()
 }
 
-/// The type an `impl` line names. A trait's impl gives a name too, but
-/// its methods can't be `pub`, so none of them is listed.
+/// The type that the header of an `impl` names, its lines joined. A trait's
+/// impl gives a name too, but its methods can't be `pub`, so none of them is
+/// listed.
 fn inherent_impl(code: &str) -> Option<String> {
     let rest = code.strip_prefix("impl")?;
     if !rest.starts_with([' ', '<']) {
@@ -198,9 +199,14 @@ fn inherent_impl(code: &str) -> Option<String> {
     // Skip the impl's own generics, then take the type's name.
     let mut angle = 0;
     let mut start = None;
+    let mut before = ' ';
     for (i, c) in rest.char_indices() {
+        let arrow = before == '-' && c == '>';
+        before = c;
         match c {
             '<' => angle += 1,
+            // The `>` of `Fn() -> bool` closes nothing.
+            '>' if arrow => {}
             '>' => angle -= 1,
             c if angle == 0 && (c.is_alphanumeric() || c == '_') => {
                 start = Some(i);
@@ -209,8 +215,9 @@ fn inherent_impl(code: &str) -> Option<String> {
             _ => {}
         }
     }
-    let name: String = rest[start?..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-    Some(name)
+    // Of a path such as `self::Thing`, the last name is the type's.
+    let path: String = rest[start?..].chars().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | ':')).collect();
+    path.split("::").filter(|name| !name.is_empty()).last().map(str::to_string)
 }
 
 /// One item being read: its head, its lines so far, and its bracket depth.
@@ -233,6 +240,8 @@ pub fn parse(text: &str) -> Module {
     let mut module_doc: Vec<String> = Vec::new();
     let mut pending: Option<Pending> = None;
     let mut impl_type: Option<String> = None;
+    // The header of an `impl` whose `{` has not come yet: a `where` often has lines of its own.
+    let mut impl_head: Option<String> = None;
     for raw in text.lines() {
         let chars: Vec<char> = raw.chars().collect();
         let starts_in_code = open == Open::Code;
@@ -253,8 +262,11 @@ pub fn parse(text: &str) -> Module {
         } else {
             let code_trim = code_text.trim();
             let in_impl = at == 1 && impl_type.is_some();
-            if at == 0 {
-                impl_type = inherent_impl(code_trim);
+            if let Some(head) = impl_head.as_mut() {
+                head.push(' ');
+                head.push_str(code_trim);
+            } else if at == 0 && code_trim.starts_with("impl") {
+                impl_head = Some(code_trim.to_string());
             }
             if let Some((kind, name)) = item_head(code_trim).filter(|(kind, _)| at == 0 || (in_impl && kind == "fn")) {
                 let method_of = if at == 0 { None } else { impl_type.clone() };
@@ -273,6 +285,12 @@ pub fn parse(text: &str) -> Module {
         if depth <= 0 {
             depth = 0;
             impl_type = None;
+            // `impl A {}` has no body to look into.
+            if code_text.trim_end().ends_with(['}', ';']) {
+                impl_head = None;
+            }
+        } else if let Some(head) = impl_head.take() {
+            impl_type = inherent_impl(&head);
         }
     }
     if let Some(item) = pending {
